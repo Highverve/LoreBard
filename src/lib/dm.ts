@@ -448,7 +448,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "gender, age, ancestry and role describe how they look and what they do, as far as the story tells or implies it (a barmaid is a woman and a barkeep; guess human when unsaid). " +
           "Ignore animals and crowds without a single person singled out. Someone from a group under KNOWN (\"Guards\") uses that group's name rather than a new entry (\"a guard\", \"the guard's companion\"). Return an empty list if no one qualifies.\n\n" +
           "creatures: monsters, hostile beasts or enemies who arrive ready to fight or threaten in the LATEST message (attacking, charging, emerging, surrounding), and are NOT already under IGNORE. Not people who are merely rude or armed. " +
-          "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (minion, standard, elite, boss, legendary); looks = a short description. " +
+          "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked): ${present.map((c) => c.name).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +

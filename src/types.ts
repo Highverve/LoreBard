@@ -45,7 +45,7 @@ export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
 export type Rarity = "common" | "uncommon" | "rare" | "very_rare" | "legendary" | "artifact";
 
 /** How dangerous a monster is, from fodder to world-ending. See lib/monsters.ts. */
-export type Threat = "minion" | "standard" | "elite" | "boss" | "legendary";
+export type Threat = "harmless" | "minion" | "standard" | "elite" | "boss" | "legendary";
 
 /**
  * A creature in the bestiary (the Monsters tab). In a chat, each one that

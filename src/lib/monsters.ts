@@ -23,6 +23,8 @@ export interface ThreatInfo {
 }
 
 export const THREATS: ThreatInfo[] = [
+  // Animals and critters that aren't a threat: a deer, a cat, a farm horse. They flee rather than fight.
+  { key: "harmless", label: "Harmless", level: [1, 1], hp: [1, 4], ac: [8, 11], dice: "1d2", text: "text-teal-200", border: "border-teal-300/20", bg: "bg-teal-300/10", look: "small, timid, ordinary" },
   { key: "minion", label: "Minion", level: [1, 2], hp: [4, 12], ac: [10, 12], dice: "1d6", text: "text-zinc-300", border: "border-zinc-400/25", bg: "bg-zinc-400/10", look: "scrawny, ragged" },
   { key: "standard", label: "Standard", level: [2, 5], hp: [15, 45], ac: [12, 14], dice: "1d8+2", text: "text-sky-300", border: "border-sky-400/35", bg: "bg-sky-400/10", look: "dangerous" },
   { key: "elite", label: "Elite", level: [5, 9], hp: [50, 110], ac: [14, 16], dice: "2d8+3", text: "text-violet-300", border: "border-violet-400/45", bg: "bg-violet-400/10", look: "powerful, battle-scarred, menacing" },
@@ -30,7 +32,7 @@ export const THREATS: ThreatInfo[] = [
   { key: "legendary", label: "Legendary", level: [15, 20], hp: [250, 450], ac: [18, 21], dice: "4d12+8", text: "text-rose-300", border: "border-rose-400/60", bg: "bg-rose-400/10", look: "colossal, ancient, awe-inspiring, wreathed in power" },
 ];
 
-export const threatOf = (t?: Threat): ThreatInfo => THREATS.find((x) => x.key === t) ?? THREATS[1];
+export const threatOf = (t?: Threat): ThreatInfo => THREATS.find((x) => x.key === t) ?? THREATS.find((x) => x.key === "standard")!;
 const mid = ([a, b]: [number, number]) => Math.round((a + b) / 2);
 export const clampTo = (n: number, [a, b]: [number, number]) => Math.min(b, Math.max(a, Math.round(n)));
 
@@ -131,7 +133,8 @@ export function monsterCharacter(i: MonsterInstance): Character {
     color: s.color,
     description: `${s.description}${s.type ? ` (${threatOf(s.threat).label.toLowerCase()} ${s.type.toLowerCase()})` : ""}`,
     personality:
-      `${s.behavior || "Hostile."} ` +
+      `${s.behavior || (s.threat === "harmless" ? "Timid: it keeps its distance and flees if threatened." : "Hostile.")} ` +
+      (s.threat === "harmless" ? "It is no threat: it never starts a fight, and only bites or kicks to get away. " : "") +
       (s.speaks
         ? "It can talk, in its own way."
         : "It cannot speak: it acts, moves and makes sounds (growls, hisses, shrieks), but never says words. Write only what it does, in *asterisks*."),

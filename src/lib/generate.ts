@@ -3,9 +3,9 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
-import type { Ability, Character, ID, ItemKind, Location, Monster, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
+import type { Ability, CatalogItem, Character, ID, ItemKind, Location, Monster, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
-import { RARITIES, rarityOf } from "./items";
+import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
 import { completeJSON } from "./llm";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
@@ -15,6 +15,8 @@ const EFFECTS = ["damage", "healing", "utility"] as const;
 const KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
 
 interface Draft {
+  /** Only asked for when mature content is on. */
+  undergarments?: { name: string; description: string }[];
   name: string;
   description: string;
   personality: string;
@@ -64,7 +66,7 @@ const SCHEMA = {
     },
     inventory: {
       type: "array",
-      maxItems: 8,
+      maxItems: 10,
       items: {
         type: "object",
         properties: { name: str, description: str, kind: { type: "string", enum: KINDS }, quantity: int, dice: str, effect: str },
@@ -78,9 +80,120 @@ const SCHEMA = {
   ],
 };
 
+/** First pass of "Generate characters": just enough to pick from. */
+export interface CharacterIdea {
+  name: string;
+  /** Their role, e.g. "Hedge-mage", "Gate Warden". */
+  title: string;
+  gender: string;
+  age: string;
+  /** One line: who they are. */
+  summary: string;
+  /** Where they're found, one of the places picked (or none). */
+  locationId?: ID;
+}
+
+const IDEA_CHARS = 6;
+
+export interface CharacterIdeasArgs {
+  settings: Settings;
+  world: World;
+  /** Places to spread them over; none means anywhere in the world. */
+  locationIds: ID[];
+  direction: string;
+  count: number;
+  existingNames: string[];
+  signal?: AbortSignal;
+  onBatch?: (ideas: CharacterIdea[]) => void;
+}
+
+/**
+ * "Generate characters", first pass: a name, role, age, gender and one line
+ * each, spread over the chosen places. `generateCharacter` fleshes out the
+ * ones kept.
+ */
+export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<CharacterIdea[]> {
+  const { settings, world, direction, count, signal } = args;
+  const places = args.locationIds.map((id) => world.locations.find((l) => l.id === id)).filter(Boolean) as Location[];
+  const parentOf = (l: Location) => (l.parentId ? world.locations.find((p) => p.id === l.parentId) : undefined);
+  const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
+  const out: CharacterIdea[] = [];
+  let failures = 0;
+  while (out.length < count && !signal?.aborted) {
+    const n = Math.min(IDEA_CHARS, count - out.length);
+    const res = await completeJSON<{ characters: { name: string; title: string; gender: string; age: string; summary: string; place: string }[] }>({
+      profile: settings.chatModel,
+      signal,
+      schemaName: "character_ideas",
+      maxTokens: 80 * n + 80,
+      temperature: 0.95,
+      schema: {
+        type: "object",
+        properties: {
+          characters: {
+            type: "array",
+            minItems: n,
+            maxItems: n,
+            items: {
+              type: "object",
+              properties: {
+                name: str,
+                title: str,
+                gender: { type: "string", enum: ["female", "male", "nonbinary"] },
+                age: { type: "string", enum: ["young adult", "adult", "middle-aged", "old"] },
+                summary: str,
+                place: places.length ? { type: "string", enum: places.map((l) => l.name) } : str,
+              },
+              required: ["name", "title", "gender", "age", "summary", "place"],
+            },
+          },
+        },
+        required: ["characters"],
+      },
+      messages: [
+        {
+          role: "system",
+          content: `You create characters for a tabletop-style roleplay game. List ${n} distinct, original people who belong in the world below${direction.trim() ? " and match the request" : ""}.
+- name: a full name that fits the world's cultures. Vary the naming styles and initials.
+- title: their role or occupation in this world, 1-3 words ("Hedge-mage", "Gate Warden", "Ash Smuggler").
+- summary: ONE short sentence: who they are and what makes them interesting.
+- place: ${places.length ? `where they're found, one of: ${places.map((l) => l.name).join(", ")}. Spread them over these places, and make each fit their place.` : "\"\" (anywhere)"}
+Mix genders, ages and walks of life unless the request says otherwise.
+${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
+${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}`,
+        },
+        {
+          role: "user",
+          content:
+            `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}` +
+            (places.length ? `\n\n## Places\n${places.map((l) => `- ${l.name}${parentOf(l) ? ` (in ${parentOf(l)!.name})` : ""}: ${l.description}`).join("\n")}` : "") +
+            `\n\n## Request\n${direction.trim() || "Anyone interesting the player could meet."}`,
+        },
+      ],
+    });
+    const fresh: CharacterIdea[] = [];
+    for (const r of res.characters ?? []) {
+      const name = r.name?.trim();
+      if (!name || taken.has(name.toLowerCase())) continue;
+      taken.add(name.toLowerCase());
+      const place = places.find((l) => l.name === r.place?.trim()) ?? (places.length ? places[(out.length + fresh.length) % places.length] : undefined);
+      fresh.push({ name, title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: place?.id });
+    }
+    if (!fresh.length && ++failures >= 2) break;
+    const keep = fresh.slice(0, count - out.length);
+    out.push(...keep);
+    if (keep.length) args.onBatch?.(keep);
+  }
+  return out;
+}
+
 export interface GenerateArgs {
   world: World;
   locationId?: string;
+  /** Flesh out this idea (name, role and summary kept) instead of inventing someone. */
+  idea?: CharacterIdea;
+  /** The world's item catalog: gear named like a catalog item becomes a copy of it. */
+  catalog?: CatalogItem[];
   direction: string;
   settings: Settings;
   /** Characters that already exist, so the model doesn't duplicate them. */
@@ -88,7 +201,18 @@ export interface GenerateArgs {
   signal?: AbortSignal;
 }
 
-export async function generateCharacter({ world, locationId, direction, settings, existingNames, signal }: GenerateArgs): Promise<Character> {
+/** Underwear and the like, by name. */
+export const UNDERGARMENT =
+  /\b(underwear|undergarments?|underclothes|underclothing|smallclothes|small ?clothes|bra|brassiere|briefs|panties|knickers|loincloth|lingerie|chemise|corset|bindings?|breast ?band|drawers|undershirt|garters?|stockings|thong|bodice|braies|shift)\b/i;
+
+export async function generateCharacter({ world, locationId, idea, direction, settings, existingNames, catalog = [], signal }: GenerateArgs): Promise<Character> {
+  // Mature: they get underwear too, from the catalog where something fits.
+  const under = settings.allowNsfw ? catalog.filter((i) => (i.kind === "armor" || i.kind === "misc") && UNDERGARMENT.test(i.name)) : [];
+  const underLine = settings.allowNsfw
+    ? `\n- undergarments: 1-2 things they wear underneath, fitting who they are (not also listed in inventory).${
+        under.length ? ` Prefer these items from the world's catalog, by their exact name, when one fits: ${under.map((i) => `${i.name} (${i.description.split(/(?<=[.!?])\s/)[0]})`).join("; ")}.` : ""
+      }`
+    : "";
   const location = world.locations.find((l) => l.id === locationId);
   const parent = location?.parentId ? world.locations.find((l) => l.id === location.parentId) : undefined;
 
@@ -96,7 +220,22 @@ export async function generateCharacter({ world, locationId, direction, settings
     profile: settings.chatModel,
     signal,
     schemaName: "character",
-    schema: SCHEMA,
+    // Mature: underwear is its own required field, or the model leaves it out.
+    schema: settings.allowNsfw
+      ? {
+          ...SCHEMA,
+          properties: {
+            ...SCHEMA.properties,
+            undergarments: {
+              type: "array",
+              minItems: 1,
+              maxItems: 2,
+              items: { type: "object", properties: { name: str, description: str }, required: ["name", "description"] },
+            },
+          },
+          required: [...SCHEMA.required, "undergarments"],
+        }
+      : SCHEMA,
     maxTokens: 2200,
     temperature: 0.85,
     messages: [
@@ -113,7 +252,7 @@ Field guide:
 - level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). dice like "2d6" or "1d8+3", or "" if none.
-- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.
+- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${underLine}
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${existingNames.length ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
       },
@@ -123,12 +262,30 @@ ${existingNames.length ? `Do not reuse these existing names: ${existingNames.joi
           `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore}` : ""}` +
           (world.locations.length ? `\n\nPlaces: ${world.locations.map((l) => l.name).join(", ")}` : "") +
           (location ? `\n\n## Where they are found: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}` : "") +
-          `\n\n## Direction\n${direction.trim() || "Surprise me: someone interesting the player could meet here."}`,
+          (idea
+            ? `\n\n## Who they are (keep this name and role)\n${idea.name}, ${idea.title} (${idea.age} ${idea.gender}): ${idea.summary}` +
+              (direction.trim() ? `\n\n## Direction\n${direction.trim()}` : "")
+            : `\n\n## Direction\n${direction.trim() || "Surprise me: someone interesting the player could meet here."}`),
       },
     ],
   });
+  if (idea) {
+    draft.name = idea.name;
+    if (!draft.className?.trim()) draft.className = idea.title;
+  }
 
-  return toCharacter(draft, world, locationId);
+  const c = toCharacter(draft, world, locationId);
+  for (const u of draft.undergarments ?? []) {
+    const name = u.name?.trim();
+    if (!name || c.inventory.some((i) => i.name.toLowerCase() === name.toLowerCase())) continue;
+    c.inventory.push({ id: newId(), name, description: u.description?.trim() ?? "", kind: "armor", quantity: 1, equipped: true });
+  }
+  // Gear named like a catalog item is a copy of it (icon, rarity, value), worn as before.
+  c.inventory = c.inventory.map((i) => {
+    const match = catalogMatch(catalog, i.name);
+    return match ? { ...i, ...copyFields(match), equipped: i.equipped ?? (match.kind === "armor" || undefined) } : i;
+  });
+  return c;
 }
 
 const clamp = (n: unknown, lo: number, hi: number, fallback: number) =>
@@ -398,7 +555,7 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
           role: "system",
           content: `You invent monsters for a tabletop-style fantasy roleplay game. List ${n} distinct creatures that match the request${world ? " and belong in the world below, drawn from its lore and tone" : ""}.
 - name: what people call this kind of creature, 1-3 words, Title Case (a kind, not a personal name: "Ash Wraith", not "Morgath"). Vary the naming: not every name a compound.
-- threat: ${threat ? `always ${threat}` : "minion, standard, elite, boss or legendary; fits the request, mostly standard if it doesn't say"}.
+- threat: ${threat ? `always ${threat}` : "harmless (animals and critters that flee rather than fight), minion, standard, elite, boss or legendary; fits the request, mostly standard if it doesn't say"}.
 - type: ${type ? `always ${type}` : `one of ${MONSTER_TYPES.join(", ")}`}.
 - description: ONE short sentence, what it looks like and what it does.
 ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,

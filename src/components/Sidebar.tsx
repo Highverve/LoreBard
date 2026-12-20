@@ -209,8 +209,8 @@ function CharacterList({ editingId }: { editingId: string | null }) {
         >
           <Plus size={16} /> New
         </button>
-        <button className="btn-ghost flex-[1.6] whitespace-nowrap border border-ember/25 text-ember" title="Draft a character from a world's lore" onClick={() => setGenerating(true)}>
-          <Wand2 size={15} /> Generate in world
+        <button className="btn-ghost flex-[1.6] whitespace-nowrap border border-ember/25 text-ember" title="Draft characters from a world's lore and places" onClick={() => setGenerating(true)}>
+          <Wand2 size={15} /> Generate characters
         </button>
         <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} />
       </div>

@@ -11,6 +11,9 @@ import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
 import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput } from "./form";
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
+import { ItemPickerDialog } from "./ItemPickerDialog";
+import { copyFields, rarityOf } from "../lib/items";
+import { ItemIconBox } from "./ItemDialog";
 
 const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 const ITEM_KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
@@ -86,6 +89,7 @@ function Editor({ original }: { original: Character }) {
   const setView = useStore((s) => s.setView);
   const openNewChat = useStore((s) => s.openNewChat);
   const [c, setC] = useState<Character>(original);
+  const [pickingItems, setPickingItems] = useState(false);
   const { saved, flush, cancel } = useAutosave(c, saveCharacter);
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const [drawing, setDrawing] = useState(false);
@@ -422,19 +426,41 @@ function Editor({ original }: { original: Character }) {
           <Section
             title="Inventory"
             action={
-              <button
-                className="btn-ghost"
-                onClick={() => patch({ inventory: [...c.inventory, { id: newId(), name: "New item", description: "", kind: "misc", quantity: 1 }] })}
-              >
-                <Plus size={14} /> Add item
-              </button>
+              <div className="flex gap-1">
+                <button
+                  className="btn-ghost"
+                  title="Write a new item for this character only"
+                  onClick={() => patch({ inventory: [...c.inventory, { id: newId(), name: "New item", description: "", kind: "misc", quantity: 1 }] })}
+                >
+                  <Plus size={14} /> New item
+                </button>
+                <button className="btn-ghost border border-ember/25 text-ember" title="Pick items from the Items catalog" onClick={() => setPickingItems(true)}>
+                  <Package size={14} /> Add item
+                </button>
+              </div>
             }
           >
             {c.inventory.length === 0 && <Empty icon={<Package size={18} />} text="Empty pockets." />}
+            <ItemPickerDialog
+              open={pickingItems}
+              onClose={() => setPickingItems(false)}
+              worldId={c.homes?.[0]?.worldId}
+              have={Object.fromEntries(c.inventory.filter((i) => i.catalogId).map((i) => [i.catalogId!, i.quantity]))}
+              onPick={(item) =>
+                // Another of something they already carry adds to it; otherwise a copy of the catalog item.
+                setC((x) => {
+                  const same = x.inventory.find((i) => i.catalogId === item.id);
+                  return same
+                    ? { ...x, inventory: x.inventory.map((i) => (i === same ? { ...i, quantity: i.quantity + 1 } : i)) }
+                    : { ...x, inventory: [...x.inventory, { id: newId(), quantity: 1, ...copyFields(item), equipped: item.kind === "armor" || undefined }] };
+                })
+              }
+            />
             <AnimatePresence initial={false}>
               {c.inventory.map((i) => (
-                <motion.div key={i.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                  <div className="grid grid-cols-12 gap-2">
+                <motion.div key={i.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className={`flex gap-3 rounded-xl border bg-ink-950/40 p-3 ${i.rarity ? rarityOf(i.rarity).border : "border-white/5"}`}>
+                  {i.icon && <ItemIconBox icon={i.icon} size={76} />}
+                  <div className="grid min-w-0 flex-1 grid-cols-12 gap-2">
                     <input className="field col-span-4 font-semibold" value={i.name} onChange={(e) => updateItem(i.id, { name: e.target.value })} placeholder="Name" />
                     <select className="field col-span-2 capitalize" value={i.kind} onChange={(e) => updateItem(i.id, { kind: e.target.value as ItemKind })}>
                       {ITEM_KINDS.map((k) => (

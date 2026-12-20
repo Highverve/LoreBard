@@ -193,8 +193,8 @@ function Editor({ original }: { original: World }) {
           />
           <SavedBadge saved={saved} />
         </div>
-        <button className="btn-ghost" title="Draft a new character who lives in this world" onClick={() => (flush(), setGenerating(true))}>
-          <Wand2 size={15} /> Generate character
+        <button className="btn-ghost" title="Draft characters who live in this world" onClick={() => (flush(), setGenerating(true))}>
+          <Wand2 size={15} /> Generate characters
         </button>
         <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={w.id} />
         <GenerateLocationsDialog world={w} open={genIn !== null} parentId={genIn ?? undefined} onClose={() => setGenIn(null)} onAdd={addGenerated} />

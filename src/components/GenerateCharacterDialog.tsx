@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { Loader2, Sparkles, Wand2, X } from "lucide-react";
+import { Check, Loader2, MapPin, Square, Wand2, X } from "lucide-react";
+import type { ID } from "../types";
 import { useStore } from "../store";
-import { generateCharacter } from "../lib/generate";
+import { Modal } from "./PortraitGrid";
+import { Field } from "./form";
+import { generateCharacter, generateCharacterIdeas, type CharacterIdea } from "../lib/generate";
+import { itemsForWorld } from "../lib/items";
+import { LocationTreePicker } from "./LocationTreePicker";
 
-const IDEAS = [
-  "A grumpy blacksmith who secretly writes poetry",
-  "A charming smuggler with a debt to the wrong people",
-  "A young acolyte who has started hearing voices",
-  "A retired adventurer running the local tavern",
-  "A rival mage who wants what the party is after",
-];
+const MAX = 20;
+
+const IDEAS = ["Townsfolk worth talking to", "A rival party", "Smugglers and dealers", "Guards and officials", "Someone in need"];
 
 /**
- * "Generate in world": pick a world (and optionally a place), give a short
- * direction, and the model drafts a full character that opens in the editor.
+ * "Generate characters": a quick list of people (name, role, one line) spread
+ * over the places you pick, then full characters written only for the ones
+ * you keep, each saved as soon as it's done.
  */
 export function GenerateCharacterDialog({
   open,
@@ -25,7 +26,7 @@ export function GenerateCharacterDialog({
   open: boolean;
   onClose: () => void;
   defaultWorldId?: string;
-  /** Keep the current view instead of opening the new character in the editor. */
+  /** Keep the current view instead of opening the first new character in the editor. */
   stay?: boolean;
 }) {
   const worlds = useStore((s) => s.worlds);
@@ -37,10 +38,14 @@ export function GenerateCharacterDialog({
 
   const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const [worldId, setWorldId] = useState("");
-  const [locationId, setLocationId] = useState("");
+  const [places, setPlaces] = useState<ID[]>([]);
   const [direction, setDirection] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
+  const [count, setCount] = useState(4);
+  const [drafts, setDrafts] = useState<CharacterIdea[]>([]);
+  const [keep, setKeep] = useState<Set<number>>(new Set());
+  const [running, setRunning] = useState(false);
+  /** While writing full characters: how many of how many. */
+  const [writing, setWriting] = useState<{ done: number; total: number; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
@@ -49,167 +54,270 @@ export function GenerateCharacterDialog({
     if (!open) return;
     const pick = [defaultWorldId, activeWorldId, worldList[0]?.id].find((id) => id && worlds[id]) ?? "";
     setWorldId(pick);
-    setLocationId("");
+    setPlaces([]);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  useEffect(() => {
-    if (!busy) return;
-    const start = Date.now();
-    const t = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 250);
-    return () => clearInterval(t);
-  }, [busy]);
-
   const world = worlds[worldId];
+  const placeName = (id?: ID) => world?.locations.find((l) => l.id === id)?.name;
 
   const close = () => {
     abort.current?.abort();
-    setBusy(false);
+    setDrafts([]);
+    setKeep(new Set());
+    setError(null);
+    setRunning(false);
+    setWriting(null);
     onClose();
   };
 
   const run = async () => {
-    if (!world || busy) return;
-    setBusy(true);
-    setElapsed(0);
+    if (!world) return;
+    abort.current = new AbortController();
+    setRunning(true);
     setError(null);
-    const ctrl = new AbortController();
-    abort.current = ctrl;
+    let seen = drafts.length;
     try {
-      const character = await generateCharacter({
-        world,
-        locationId: locationId || undefined,
-        direction,
+      await generateCharacterIdeas({
         settings,
-        existingNames: Object.values(characters).map((c) => c.name),
-        signal: ctrl.signal,
+        world,
+        locationIds: places,
+        direction,
+        count: Math.max(1, Math.min(MAX, count)),
+        existingNames: [...Object.values(characters).map((c) => c.name), ...drafts.map((d) => d.name)],
+        signal: abort.current.signal,
+        onBatch: (batch) => {
+          // State updaters run later, so take this batch's first index now.
+          const first = seen;
+          seen += batch.length;
+          setDrafts((d) => [...d, ...batch]);
+          setKeep((k) => {
+            const n = new Set(k);
+            batch.forEach((_, i) => n.add(first + i));
+            return n;
+          });
+        },
       });
-      if (ctrl.signal.aborted) return;
-      saveCharacter(character);
-      if (!stay) setView({ kind: "characters", editingId: character.id });
-      setDirection("");
-      onClose();
     } catch (err) {
-      if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : String(err));
+      if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setRunning(false);
     }
   };
 
+  const save = async () => {
+    if (!world) return;
+    const picked = drafts.filter((_, i) => keep.has(i));
+    abort.current = new AbortController();
+    const signal = abort.current.signal;
+    // Only the kept ones stay listed, each leaving as it's saved.
+    setDrafts(picked);
+    setRunning(true);
+    setError(null);
+    const failed: string[] = [];
+    let firstId: ID | undefined;
+    for (const [i, idea] of picked.entries()) {
+      if (signal.aborted) break;
+      setWriting({ done: i, total: picked.length, name: idea.name });
+      try {
+        const c = await generateCharacter({
+          world,
+          locationId: idea.locationId,
+          idea,
+          direction,
+          settings,
+          existingNames: Object.values(useStore.getState().characters).map((x) => x.name),
+          catalog: itemsForWorld(Object.values(useStore.getState().items), world.id),
+          signal,
+        });
+        saveCharacter(c);
+        firstId ??= c.id;
+        setDrafts((list) => list.filter((x) => x !== idea));
+      } catch (err) {
+        if (signal.aborted) break;
+        failed.push(idea.name);
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    setWriting(null);
+    setRunning(false);
+    if (!signal.aborted && !failed.length) {
+      if (!stay && firstId) setView({ kind: "characters", editingId: firstId });
+      close();
+    } else {
+      setKeep(new Set());
+      if (failed.length) setError(`Couldn't write ${failed.join(", ")}. The others are saved; tick these to try again.`);
+    }
+  };
+
+  const toggle = (i: number) =>
+    setKeep((k) => {
+      const n = new Set(k);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+  const reviewing = drafts.length > 0;
+  const locked = running || reviewing;
+
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
-          onMouseDown={(e) => e.target === e.currentTarget && !busy && close()}
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 420, damping: 34 }}
-            className="w-full max-w-lg rounded-2xl border border-white/8 bg-ink-900 shadow-2xl"
-          >
-            <header className="flex items-center gap-3 border-b border-white/5 px-5 py-4">
-              <span className="flex size-9 items-center justify-center rounded-xl bg-ember/15 text-ember">
-                <Wand2 size={18} />
-              </span>
-              <div className="flex-1">
-                <h2 className="font-display text-lg">Generate in world</h2>
-                <p className="text-xs text-muted">A full character drafted from the world's lore. You can edit everything after.</p>
-              </div>
-              <button className="icon-btn" onClick={close} title="Close">
-                <X size={16} />
-              </button>
-            </header>
+    <Modal open={open} onClose={() => !running && close()} width="max-w-3xl">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
+          <Wand2 size={18} className="text-ember" />
+          <h2 className="font-display text-xl text-parchment">Generate characters</h2>
+          <button className="icon-btn ml-auto" onClick={close}>
+            <X size={16} />
+          </button>
+        </header>
 
-            <div className="space-y-4 p-5">
-              {worldList.length === 0 ? (
-                <p className="rounded-xl border border-white/5 bg-ink-950/40 p-4 text-sm text-muted">Create a world first, in the Worlds tab.</p>
-              ) : (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="label">World</label>
-                    <select
-                      className="field"
-                      value={worldId}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setWorldId(e.target.value);
-                        setLocationId("");
-                      }}
-                    >
-                      {worldList.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="label">Found at</label>
-                    <select className="field" value={locationId} disabled={busy || !world?.locations.length} onChange={(e) => setLocationId(e.target.value)}>
-                      <option value="">Anywhere</option>
-                      {world?.locations.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <label className="label">Direction</label>
-                <textarea
-                  className="field min-h-24 resize-y font-serif"
-                  placeholder="Who should they be? A few words is plenty. Blank = surprise me."
+        <div className="space-y-3 border-b border-white/5 p-5">
+          {worldList.length === 0 ? (
+            <p className="rounded-xl border border-white/5 bg-ink-950/40 p-4 text-sm text-muted">Create a world first, in the Worlds tab.</p>
+          ) : (
+            <>
+              <Field label="Who to make" hint="Optional. Leave it empty and they'll come from the world and its places.">
+                <input
+                  className="field"
+                  autoFocus
+                  placeholder='e.g. "regulars at the tavern", "rival mages", "people who want the player dead"'
                   value={direction}
-                  disabled={busy}
+                  disabled={running}
                   onChange={(e) => setDirection(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void run();
-                  }}
+                  onKeyDown={(e) => e.key === "Enter" && !running && !reviewing && run()}
                 />
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {IDEAS.map((idea) => (
-                    <button
-                      key={idea}
-                      disabled={busy}
-                      onClick={() => setDirection(idea)}
-                      className="rounded-full border border-white/8 px-2.5 py-1 text-[11px] text-muted transition hover:border-ember/30 hover:text-parchment"
-                    >
-                      {idea}
-                    </button>
-                  ))}
-                </div>
+                {!reviewing && (
+                  <div className="mt-2 flex gap-1.5 overflow-hidden whitespace-nowrap">
+                    {IDEAS.map((idea) => (
+                      <button
+                        key={idea}
+                        disabled={running}
+                        onClick={() => setDirection(idea)}
+                        className="shrink-0 rounded-full border border-white/8 px-2.5 py-1 text-[11px] text-muted transition hover:border-ember/30 hover:text-parchment"
+                      >
+                        {idea}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </Field>
+              <div className="grid grid-cols-[7rem_1fr] gap-2">
+                <Field label="How many">
+                  <input
+                    type="number"
+                    min={1}
+                    max={MAX}
+                    className="field tabular-nums"
+                    value={count}
+                    disabled={running}
+                    onChange={(e) => setCount(Math.max(1, Math.min(MAX, Number(e.target.value) || 1)))}
+                  />
+                </Field>
+                <Field label="World">
+                  <select
+                    className="field"
+                    value={worldId}
+                    disabled={locked}
+                    onChange={(e) => {
+                      setWorldId(e.target.value);
+                      setPlaces([]);
+                    }}
+                  >
+                    {worldList.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
+              {world && world.locations.length > 0 && (
+                <Field label="Found in" hint={places.length ? "They're spread over the picked places, each fitting theirs." : "None picked: anywhere in the world."}>
+                  <LocationTreePicker locations={world.locations} selected={places} onChange={setPlaces} disabled={locked} />
+                </Field>
+              )}
+            </>
+          )}
+        </div>
 
-              {error && <p className="rounded-xl border border-blood/30 bg-blood/10 p-3 text-xs text-rose-200">{error}</p>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+          {!reviewing && !running && (
+            <p className="py-8 text-center text-sm text-muted">
+              First a quick list of people to pick from. Their full sheets (looks, personality, greeting, stats, actions and gear) are written when you save, for the ones you
+              keep.
+            </p>
+          )}
+          <div className="space-y-1.5">
+            {drafts.map((d, i) => {
+              const on = !!writing || keep.has(i);
+              return (
+                <button
+                  key={i}
+                  onClick={() => !running && toggle(i)}
+                  className={`flex w-full gap-3 rounded-xl border p-2.5 text-left transition ${on ? "border-ember/30 bg-ink-950/40" : "border-white/5 opacity-45"}`}
+                >
+                  <span className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
+                    {on && <Check size={12} strokeWidth={3} />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-semibold text-parchment">{d.name}</span>
+                      <span className="text-xs text-ember/90">{d.title}</span>
+                      <span className="text-xs text-muted capitalize">
+                        {d.age} {d.gender}
+                      </span>
+                      {placeName(d.locationId) && (
+                        <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-muted">
+                          <MapPin size={11} /> {placeName(d.locationId)}
+                        </span>
+                      )}
+                      {writing?.name === d.name && <Loader2 size={12} className="animate-spin self-center text-ember" />}
+                    </div>
+                    <p className="font-serif text-[13px] leading-snug text-parchment/75">{d.summary}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          {running && (
+            <div className="flex items-center gap-2 py-3 text-sm text-muted">
+              <Loader2 size={14} className="animate-spin" />
+              {writing ? `Writing ${writing.name} (${writing.done + 1} of ${writing.total}), about 30 seconds each…` : `Thinking up people… ${drafts.length} so far`}
             </div>
+          )}
+          {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+        </div>
 
-            <footer className="flex items-center justify-between gap-3 border-t border-white/5 px-5 py-4">
-              <span className="text-xs text-muted">
-                {busy ? `Writing their story… ${elapsed}s (usually under a minute)` : "Ctrl+Enter to generate"}
-              </span>
-              <div className="flex gap-2">
-                <button className="btn-ghost" onClick={close}>
-                  {busy ? "Cancel" : "Close"}
-                </button>
-                <button className="btn-primary" disabled={!world || busy} onClick={run}>
-                  {busy ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-                  {busy ? "Generating" : "Generate"}
-                </button>
-              </div>
-            </footer>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        <footer className="flex items-center gap-2 border-t border-white/5 px-5 py-3">
+          {reviewing && !running && (
+            <>
+              <button className="btn-ghost" onClick={() => setKeep(new Set(drafts.map((_, i) => i)))}>
+                All
+              </button>
+              <button className="btn-ghost" onClick={() => setKeep(new Set())}>
+                None
+              </button>
+            </>
+          )}
+          <div className="ml-auto flex gap-2">
+            {running ? (
+              <button className="btn-ghost" onClick={() => abort.current?.abort()}>
+                <Square size={13} /> Stop
+              </button>
+            ) : (
+              <button className={reviewing ? "btn-ghost" : "btn-primary"} disabled={!world} onClick={run}>
+                <Wand2 size={14} /> {reviewing ? `Generate ${count} more` : "Generate"}
+              </button>
+            )}
+            {reviewing && (
+              <button className="btn-primary" disabled={running || keep.size === 0} onClick={save} title="Writes each one's full sheet, then saves them as characters">
+                Add {keep.size} character{keep.size === 1 ? "" : "s"}
+              </button>
+            )}
+          </div>
+        </footer>
+      </div>
+    </Modal>
   );
 }

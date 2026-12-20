@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, Loader2, PlugZap, X, XCircle } from "lucide-react";
-import type { ModelProfile, ResponseLength, Settings } from "../types";
+import { ArrowLeftRight, CheckCircle2, Loader2, PlugZap, X, XCircle } from "lucide-react";
+import type { ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
+import { generationSize, listCheckpoints } from "../lib/comfy";
 import { LENGTHS } from "../lib/defaults";
 import { useStore } from "../store";
 import { listModels } from "../lib/llm";
@@ -216,6 +217,25 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               )}
             </div>
 
+            <ImageSection draft={draft.images} onChange={(images) => setDraft((d) => ({ ...d, images }))} />
+
+            <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Ambience</h3>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+              <div>
+                <div className="text-sm">Background sound volume</div>
+                <div className="text-xs text-muted">Each place plays a looping sound that fits it (tavern, forest, rain...). 0 turns it off.</div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                className="w-32 accent-amber-500"
+                value={draft.ambienceVolume}
+                onChange={(e) => setDraft((d) => ({ ...d, ambienceVolume: Number(e.target.value) }))}
+              />
+            </div>
+
             <div className="mt-6 flex justify-end gap-2">
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
@@ -292,5 +312,117 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
         transition={{ type: "spring", stiffness: 600, damping: 35 }}
       />
     </button>
+  );
+}
+
+const KIND_LABEL: Record<ImageKind, string> = { portrait: "Character portraits", icon: "Item icons", location: "Places", scene: "Scenes" };
+
+function ImageSection({ draft, onChange }: { draft: ImageSettings; onChange: (v: ImageSettings) => void }) {
+  const [checkpoints, setCheckpoints] = useState<string[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const set = (patch: Partial<ImageSettings>) => onChange({ ...draft, ...patch });
+  const setSize = (k: ImageKind, w: number, h: number) =>
+    set({ sizes: { ...draft.sizes, [k]: { width: Math.max(64, Math.min(2048, w || 64)), height: Math.max(64, Math.min(2048, h || 64)) } } });
+
+  const test = async () => {
+    setErr(null);
+    try {
+      setCheckpoints(await listCheckpoints(draft.url));
+    } catch (e) {
+      setCheckpoints(null);
+      setErr((e instanceof Error ? e.message : String(e)) + " (Is ComfyUI running? launch.bat starts it.)");
+    }
+  };
+
+  return (
+    <>
+      <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Pictures (ComfyUI)</h3>
+      <div className="space-y-3">
+        <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+          <div>
+            <div className="text-sm">Make pictures</div>
+            <div className="text-xs text-muted">Portraits, item icons, places and scenes, made on your GPU by a local ComfyUI.</div>
+          </div>
+          <Toggle checked={draft.enabled} onChange={(v) => set({ enabled: v })} />
+        </label>
+        {draft.enabled && (
+          <>
+            <div>
+              <label className="label">ComfyUI address</label>
+              <div className="flex gap-2">
+                <input className="field" value={draft.url} onChange={(e) => set({ url: e.target.value })} />
+                <button className="btn-ghost shrink-0" onClick={test}>
+                  <PlugZap size={14} /> Test
+                </button>
+              </div>
+              {err && <p className="mt-1 text-xs text-red-300">{err}</p>}
+            </div>
+            <div>
+              <label className="label">Image model (checkpoint)</label>
+              {checkpoints ? (
+                <select className="field" value={draft.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
+                  {!checkpoints.includes(draft.checkpoint) && <option value={draft.checkpoint}>{draft.checkpoint} (not found)</option>}
+                  {checkpoints.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input className="field" placeholder="Press Test to pick from ComfyUI's models" value={draft.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })} />
+              )}
+            </div>
+            <div>
+              <label className="label">Style, added to every picture</label>
+              <textarea className="field min-h-16" value={draft.style} onChange={(e) => set({ style: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              <NumberField label="Steps" value={draft.steps} step={1} onChange={(v) => set({ steps: Math.max(1, Math.round(v)) })} />
+              <NumberField label="CFG" value={draft.cfg} step={0.5} onChange={(v) => set({ cfg: v })} />
+              <div>
+                <label className="label">Sampler</label>
+                <input className="field" value={draft.sampler} onChange={(e) => set({ sampler: e.target.value })} />
+              </div>
+              <div>
+                <label className="label">Scheduler</label>
+                <input className="field" value={draft.scheduler} onChange={(e) => set({ scheduler: e.target.value })} />
+              </div>
+            </div>
+
+            <div>
+              <label className="label">Sizes (width × height)</label>
+              <div className="space-y-1.5 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+                {(Object.keys(KIND_LABEL) as ImageKind[]).map((k) => {
+                  const s = draft.sizes[k];
+                  const g = generationSize(s);
+                  return (
+                    <div key={k} className="flex items-center gap-2 text-sm">
+                      <span className="flex-1">{KIND_LABEL[k]}</span>
+                      <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.width} onChange={(e) => setSize(k, Number(e.target.value), s.height)} />
+                      <span className="text-muted">×</span>
+                      <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.height} onChange={(e) => setSize(k, s.width, Number(e.target.value))} />
+                      <button className="icon-btn" title="Swap landscape / portrait" onClick={() => setSize(k, s.height, s.width)}>
+                        <ArrowLeftRight size={14} />
+                      </button>
+                      <span className="w-28 whitespace-nowrap text-right text-[11px] text-muted tabular-nums" title="Made at this size, then shrunk: the image model needs about 1024 px to draw well">
+                        made at {g.width}×{g.height}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+              <div>
+                <div className="text-sm">Swap the chat model out while drawing</div>
+                <div className="text-xs text-muted">Unloads the chat model in LM Studio while pictures are made, then loads it back. Needed when the GPU can't hold both.</div>
+              </div>
+              <Toggle checked={draft.swapChatModel} onChange={(v) => set({ swapChatModel: v })} />
+            </label>
+          </>
+        )}
+      </div>
+    </>
   );
 }

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Camera, Check, Gauge, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
+import { Camera, Check, Gauge, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
 import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
 import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey } from "../lib/mechanics";
 import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
+import { characterPortrait } from "../lib/imagegen";
 import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput, fileToThumbnail } from "./form";
 
 const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
@@ -85,6 +86,8 @@ function Editor({ original }: { original: Character }) {
   const [c, setC] = useState<Character>(original);
   const { saved, flush, cancel } = useAutosave(c, saveCharacter);
   const fileRef = useRef<HTMLInputElement>(null);
+  const imagesOn = useStore((s) => s.settings.images.enabled);
+  const [drawing, setDrawing] = useState(false);
 
   const patch = (p: Partial<Character>) => setC((x) => ({ ...x, ...p }));
   const patchStats = (p: Partial<Character["stats"]>) => setC((x) => ({ ...x, stats: { ...x.stats, ...p } }));
@@ -148,6 +151,26 @@ function Editor({ original }: { original: Character }) {
               <input type="color" value={c.color} onChange={(e) => patch({ color: e.target.value })} className="size-4 cursor-pointer rounded border-0 bg-transparent p-0" />
               Accent color
             </label>
+            {imagesOn && (
+              <button
+                className="flex items-center gap-1 hover:text-parchment disabled:opacity-60"
+                disabled={drawing}
+                title="Draw a portrait from the description"
+                onClick={async () => {
+                  setDrawing(true);
+                  try {
+                    patch({ avatar: await characterPortrait(useStore.getState().settings, c) });
+                  } catch (err) {
+                    useStore.getState().setError(`Couldn't draw the portrait: ${err instanceof Error ? err.message : String(err)}`);
+                  } finally {
+                    setDrawing(false);
+                  }
+                }}
+              >
+                {drawing ? <Loader2 size={12} className="animate-spin" /> : <Paintbrush size={12} />}
+                {drawing ? "Drawing…" : "Draw portrait"}
+              </button>
+            )}
             {c.avatar && (
               <button className="hover:text-parchment" onClick={() => patch({ avatar: undefined })}>
                 Remove portrait

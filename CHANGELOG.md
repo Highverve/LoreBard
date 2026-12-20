@@ -6,7 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Pictures, drawn locally with ComfyUI.** Settings has a new Pictures section: the ComfyUI address, image model, a style added to every picture, sampler settings, and a width × height for each kind of picture with a landscape/portrait swap. Pictures are drawn at about 1024 px in the same shape (what SDXL models need to draw cleanly) and shrunk to your size.
+- **Image library** (new button below the sidebar): makes a starter set of 72 portraits for background figures and 42 item icons in one batch, about 10 seconds each. Entries can be redrawn or deleted.
+- **Faces for the crowd.** The DM now notes each new figure's look (gender, age, ancestry, role) and they get the closest library portrait, different from the others in the scene. Click a crowd figure's face to pick another, use your own picture, or draw a new one from what the story has said about them.
+- **Item icons** in character inventories, matched from the library by the item's name.
+- **Places get painted on request** (brush button in the chat header). A dimmed, blurred copy becomes the chat's backdrop; places without a picture use their parent place's.
+- **Picture this moment**: a button on each message draws the scene, shown under the message; click it to see it large.
+- **Draw portrait** in the character editor, from the character's description.
+- **Background ambience**: each place plays a looping sound (tavern, forest, night, cave, city, rain, sea, wind, fireside), guessed from its name and description or chosen per place in the side panel. It crossfades when you travel. A volume slider is in Settings and a mute button in the chat header. The sounds are CC0; see public/ambience/CREDITS.md.
+- **GPU sharing.** While pictures are drawn, LoreBard unloads the chat model in LM Studio and loads it back afterwards with the same settings, because a 16 GB card can't hold both. A batch keeps the GPU until it's done, chat requests wait for the model to come back, and the model is never unloaded mid-request. This can be turned off in Settings.
+- `launch.bat` also starts ComfyUI, in its own minimized window, when it's installed in the folder named at the top of the file.
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
+
+### Changed
+- Settings and the image library moved out of the sidebar header into a small card of their own below the sidebar.
 
 ## [0.1.0] - 2026-12-20
 

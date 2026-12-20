@@ -1,5 +1,8 @@
+import { useImage } from "../lib/images";
+
 export function Avatar({ name, color, src, size = 36 }: { name: string; color: string; src?: string; size?: number }) {
   const initial = name.trim().charAt(0).toUpperCase() || "?";
+  const url = useImage(src);
   return (
     <div
       className="relative shrink-0 overflow-hidden rounded-full font-display font-semibold"
@@ -12,8 +15,8 @@ export function Avatar({ name, color, src, size = 36 }: { name: string; color: s
         color,
       }}
     >
-      {src ? (
-        <img src={src} alt={name} className="size-full object-cover" />
+      {url ? (
+        <img src={url} alt={name} className="size-full object-cover" />
       ) : (
         <span className="flex size-full items-center justify-center">{initial}</span>
       )}

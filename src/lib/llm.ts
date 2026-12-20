@@ -8,6 +8,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
+import { withChatModel } from "./comfy";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 
@@ -37,7 +38,11 @@ export async function listModels(baseUrl: string): Promise<string[]> {
  * Non-streaming call constrained to a JSON schema (LM Studio enforces it with a
  * grammar, so the output always parses). Used by the DM for decisions.
  */
-export async function completeJSON<T>(opts: {
+export function completeJSON<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
+  return withChatModel(() => rawCompleteJSON<T>(opts));
+}
+
+async function rawCompleteJSON<T>(opts: {
   profile: ModelProfile;
   messages: ChatMessage[];
   schemaName: string;
@@ -77,7 +82,11 @@ export async function completeJSON<T>(opts: {
 }
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */
-export async function streamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {
+export function streamChat(opts: StreamOptions): Promise<string> {
+  return withChatModel(() => rawStreamChat(opts));
+}
+
+async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {
   const res = await doFetch(`${trimSlash(profile.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

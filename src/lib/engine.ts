@@ -9,6 +9,7 @@ import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { deriveStates, findParticipant, resolveActions, type Action } from "./mechanics";
 import { decideResponders, detectActions, detectPeople, type Candidate } from "./dm";
+import { assignPortraits } from "./library";
 import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
@@ -57,7 +58,7 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
  */
 function applyMoves(chatId: ID, events: GameEvent[]) {
   if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd")) return;
-  update(chatId, (c) => applySceneEvents(c, events, state().characters));
+  update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
   queuePromotions(chatId);
 }
 

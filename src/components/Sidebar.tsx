@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Globe2, MessagesSquare, Plus, Search, Settings, Trash2, Users, Wand2 } from "lucide-react";
+import { Globe2, Images, MessagesSquare, Plus, Search, Settings, Trash2, Users, Wand2 } from "lucide-react";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
@@ -9,7 +9,7 @@ import { blankCharacter, blankWorld } from "../lib/defaults";
 
 type Tab = View["kind"];
 
-const TABS: { kind: Tab; label: string; icon: typeof Users }[] = [
+const TABS: { kind: Exclude<Tab, "library">; label: string; icon: typeof Users }[] = [
   { kind: "chat", label: "Chats", icon: MessagesSquare },
   { kind: "characters", label: "Characters", icon: Users },
   { kind: "worlds", label: "Worlds", icon: Globe2 },
@@ -20,7 +20,8 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const setView = useStore((s) => s.setView);
 
   return (
-    <aside className="panel flex w-72 shrink-0 flex-col overflow-hidden rounded-2xl">
+    <div className="flex w-72 shrink-0 flex-col gap-3">
+    <aside className="panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         <div className="flex items-center gap-2.5">
           <img src="/icon.svg" alt="" className="size-10 shrink-0" />
@@ -29,9 +30,6 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
             <div className="text-[11px] uppercase tracking-[0.2em] text-muted">Tales &amp; Tables</div>
           </div>
         </div>
-        <button className="icon-btn" title="Settings" onClick={onOpenSettings}>
-          <Settings size={16} />
-        </button>
       </div>
 
       <nav className="mx-3 mb-3 flex rounded-xl bg-ink-950/60 p-1">
@@ -64,12 +62,33 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {view.kind === "chat" && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library") && <ChatList />}
           {view.kind === "characters" && <CharacterList editingId={view.editingId} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
       </AnimatePresence>
     </aside>
+
+      {/* Tools: library and settings */}
+      <div className="panel flex shrink-0 gap-1.5 rounded-2xl p-1.5">
+        <button
+          title="Image library"
+          onClick={() => setView({ kind: "library" })}
+          className={`flex flex-1 items-center justify-center rounded-xl py-2 transition ${
+            view.kind === "library" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"
+          }`}
+        >
+          <Images size={17} />
+        </button>
+        <button
+          title="Settings"
+          onClick={onOpenSettings}
+          className="flex flex-1 items-center justify-center rounded-xl bg-ink-950/60 py-2 text-muted transition hover:bg-white/5 hover:text-parchment"
+        >
+          <Settings size={17} />
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -1,0 +1,134 @@
+/**
+ * Picture actions wired to the store: paint a place, picture a moment, give a
+ * crowd figure a new portrait. Each runs in the background; usePictureBusy
+ * tells buttons what's in progress.
+ */
+import { create } from "zustand";
+import type { ID, Location } from "../types";
+import { useStore } from "../store";
+import { deleteImage } from "./images";
+import { crowdPortrait, paintLocation, pictureMoment } from "./imagegen";
+import { placeOf } from "./scene";
+
+export const usePictureBusy = create<Record<string, true>>(() => ({}));
+const busy = (key: string, on: boolean) =>
+  usePictureBusy.setState((s) => {
+    const next = { ...s };
+    if (on) next[key] = true;
+    else delete next[key];
+    return next;
+  }, true);
+
+async function track<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> {
+  if (usePictureBusy.getState()[key]) return;
+  busy(key, true);
+  try {
+    return await fn();
+  } catch (err) {
+    console.error(err);
+    useStore.getState().setError(`Couldn't make the picture: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    busy(key, false);
+  }
+}
+
+/** The place itself, or the nearest parent that has a backdrop. */
+export function backdropOf(places: Location[], place?: Location): string | undefined {
+  for (let p = place, hops = 0; p && hops < 6; p = places.find((l) => l.id === p!.parentId), hops++) {
+    if (p.backdrop) return p.backdrop;
+  }
+  return undefined;
+}
+
+/** Paints a place of a chat's world (or a place found in the story) and saves it where the place lives. */
+export function paintPlace(chatId: ID, locationId: ID) {
+  return track(`place:${locationId}`, async () => {
+    const s = useStore.getState();
+    const chat = s.chats[chatId];
+    const world = chat?.worldId ? s.worlds[chat.worldId] : undefined;
+    const place = chat && placeOf(chat, world, locationId);
+    if (!chat || !place) return;
+    const parent = place.parentId ? placeOf(chat, world, place.parentId) : undefined;
+    const worldText = [parent && `${parent.name}: ${parent.description}`, world?.description].filter(Boolean).join("\n");
+    const pic = await paintLocation(s.settings, place, worldText);
+    const patch = (l: Location) => {
+      if (l.id !== locationId) return l;
+      deleteImage(l.image);
+      deleteImage(l.backdrop);
+      return { ...l, ...pic };
+    };
+    const now = useStore.getState();
+    const w = world && now.worlds[world.id];
+    if (w?.locations.some((l) => l.id === locationId)) now.saveWorld({ ...w, locations: w.locations.map(patch) });
+    else now.updateChat(chatId, (c) => ({ ...c, places: (c.places ?? []).map(patch) }));
+  });
+}
+
+/** Sets a place's ambience ("none" = silent, undefined = guess). */
+export function setPlaceAmbience(chatId: ID, locationId: ID, ambience: string | undefined) {
+  const s = useStore.getState();
+  const chat = s.chats[chatId];
+  const w = chat?.worldId ? s.worlds[chat.worldId] : undefined;
+  const patch = (l: Location) => (l.id === locationId ? { ...l, ambience } : l);
+  if (w?.locations.some((l) => l.id === locationId)) s.saveWorld({ ...w, locations: w.locations.map(patch) });
+  else s.updateChat(chatId, (c) => ({ ...c, places: (c.places ?? []).map(patch) }));
+}
+
+/** A picture of one message, shown on its current swipe. */
+export function pictureMessage(chatId: ID, messageId: ID) {
+  return track(`msg:${messageId}`, async () => {
+    const s = useStore.getState();
+    const chat = s.chats[chatId];
+    const message = chat?.messages.find((m) => m.id === messageId);
+    if (!chat || !message) return;
+    const world = chat.worldId ? s.worlds[chat.worldId] : undefined;
+    const place = placeOf(chat, world, chat.currentLocationId);
+    const placeText = place ? `${place.name}. ${place.description}` : "unknown";
+    const swipe = message.activeSwipe;
+    const image = await pictureMoment(s.settings, chat, message, s.characters, placeText);
+    useStore.getState().updateChat(chatId, (c) => ({
+      ...c,
+      messages: c.messages.map((m) => {
+        if (m.id !== messageId) return m;
+        const swipes = [...m.swipes];
+        if (!swipes[swipe]) return m;
+        deleteImage(swipes[swipe].image);
+        swipes[swipe] = { ...swipes[swipe], image };
+        return { ...m, swipes };
+      }),
+    }));
+  });
+}
+
+export function removeMessagePicture(chatId: ID, messageId: ID) {
+  useStore.getState().updateChat(chatId, (c) => ({
+    ...c,
+    messages: c.messages.map((m) => {
+      if (m.id !== messageId) return m;
+      const swipes = [...m.swipes];
+      const sw = swipes[m.activeSwipe];
+      if (!sw?.image) return m;
+      deleteImage(sw.image);
+      swipes[m.activeSwipe] = { ...sw, image: undefined };
+      return { ...m, swipes };
+    }),
+  }));
+}
+
+/** Sets a crowd figure's portrait (a library image, an upload or undefined). */
+export function setCrowdPortrait(chatId: ID, crowdId: ID, portrait: string | undefined) {
+  useStore.getState().updateChat(chatId, (c) => ({
+    ...c,
+    crowd: (c.crowd ?? []).map((m) => (m.id === crowdId ? { ...m, portrait } : m)),
+  }));
+}
+
+/** Makes a new portrait for a crowd figure from what the story has told about them. */
+export function newCrowdPortrait(chatId: ID, crowdId: ID) {
+  return track(`crowd:${crowdId}`, async () => {
+    const s = useStore.getState();
+    const member = s.chats[chatId]?.crowd?.find((m) => m.id === crowdId);
+    if (!member) return;
+    setCrowdPortrait(chatId, crowdId, await crowdPortrait(s.settings, member));
+  });
+}

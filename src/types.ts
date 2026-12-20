@@ -133,7 +133,12 @@ export interface Location {
   description: string;
   /** For nesting: a tavern inside a city inside a region. */
   parentId?: ID;
+  /** Picture of the place (an image ref, see lib/images.ts). */
   image?: string;
+  /** Dimmed, blurred copy of `image` shown behind the chat. */
+  backdrop?: string;
+  /** Looping background sound for this place (see lib/ambience.ts). Unset = guessed from the name. */
+  ambience?: string;
 }
 
 export interface World {
@@ -203,6 +208,8 @@ export interface Swipe {
   direction?: string;
   /** Game events resolved for this swipe (dice, mana spent, items used). */
   events?: GameEvent[];
+  /** A picture of this moment, made on request (an image ref). */
+  image?: string;
 }
 
 export interface Message {
@@ -242,7 +249,7 @@ export type GameEvent =
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string }
   /** A background figure appears, is described further, or leaves. */
-  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string }
+  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[] }
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string };
 
@@ -253,7 +260,53 @@ export interface CrowdMember {
   /** What we know about them, one detail per entry. Enough details promote them to a real character. */
   details: string[];
   locationId?: ID;
+  /** Portrait (an image ref), usually picked from the library. */
+  portrait?: string;
+  /** Library tags describing them (gender, age, ancestry, role...), used to pick a portrait. */
+  tags?: string[];
   createdAt: number;
+}
+
+/** A pre-made image in the library: a portrait for background figures, or an item icon. */
+export interface LibraryEntry {
+  id: ID;
+  kind: "portrait" | "icon";
+  /** Image ref (see lib/images.ts). */
+  image: string;
+  /** Portraits: tags such as "woman", "old", "dwarf", "barkeep". Icons: item keywords such as "dagger". */
+  tags: string[];
+  /** Readable description, also the prompt it was made from. */
+  label: string;
+  createdAt: number;
+}
+
+/** Image generation through a local ComfyUI server. */
+export interface ImageSettings {
+  enabled: boolean;
+  /** ComfyUI server, e.g. http://127.0.0.1:8188 */
+  url: string;
+  /** Checkpoint file name as ComfyUI lists it. */
+  checkpoint: string;
+  /** Added to every prompt so all images share one look. */
+  style: string;
+  /** Sampler settings for the checkpoint (Lightning models want few steps and low CFG). */
+  steps: number;
+  cfg: number;
+  sampler: string;
+  scheduler: string;
+  /**
+   * Unload the chat model in LM Studio while generating and reload it after,
+   * for GPUs that can't hold both.
+   */
+  swapChatModel: boolean;
+  /** Saved size of each kind of picture. Generation runs near 1024 px in the same shape, then shrinks to this. */
+  sizes: Record<ImageKind, ImageSize>;
+}
+
+export type ImageKind = "portrait" | "icon" | "location" | "scene";
+export interface ImageSize {
+  width: number;
+  height: number;
 }
 
 export interface Chat {
@@ -329,4 +382,7 @@ export interface Settings {
   promoteAt: number;
   /** Allow "Play as" on characters outside your group. */
   playAnyone: boolean;
+  images: ImageSettings;
+  /** Ambience volume 0-1; 0 = off. */
+  ambienceVolume: number;
 }

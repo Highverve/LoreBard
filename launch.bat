@@ -11,6 +11,10 @@ rem The chat model LM Studio loads (its identifier from "lms ls"), and how.
 set "MODEL=mistral-small-cydonia-24b"
 set "CONTEXT=16384"
 
+rem ComfyUI (for pictures). Leave COMFY empty, or point it at a folder that doesn't exist, to skip it.
+set "COMFY=%USERPROFILE%\Applications\AI\Software\ComfyUI\ComfyUI_windows_portable"
+set "COMFY_URL=http://127.0.0.1:8188"
+
 where npm >nul 2>nul
 if errorlevel 1 (
   echo Node.js is not installed or not on PATH. Get it from https://nodejs.org/
@@ -22,6 +26,7 @@ rem LoreBard already running? Make sure the model is up, then just open it.
 curl.exe -s -o nul "%URL%" >nul 2>nul
 if not errorlevel 1 (
   call :lmstudio
+  call :comfyui
   goto open
 )
 
@@ -36,6 +41,7 @@ if not exist "node_modules\" (
 )
 
 call :lmstudio
+call :comfyui
 
 echo Starting the LoreBard dev server in its own window...
 start "LoreBard dev server" cmd /k npm run dev
@@ -81,4 +87,20 @@ if not errorlevel 1 (
 echo Loading %MODEL% (full GPU, %CONTEXT% context^)... this takes a few seconds.
 "%LMS%" load "%MODEL%" --gpu max -c %CONTEXT% --parallel 1 -y
 if errorlevel 1 echo Couldn't load %MODEL%. Check the name with "lms ls", or load a model in LM Studio yourself.
+exit /b 0
+
+rem ---------------------------------------------------------------------------
+rem ComfyUI: start it in its own minimized window unless it's already running.
+rem CORS is opened so the browser version of LoreBard can reach it.
+rem ---------------------------------------------------------------------------
+:comfyui
+if "%COMFY%"=="" exit /b 0
+if not exist "%COMFY%\python_embeded\python.exe" exit /b 0
+curl.exe -s -o nul "%COMFY_URL%/system_stats" >nul 2>nul
+if not errorlevel 1 (
+  echo ComfyUI is already running.
+  exit /b 0
+)
+echo Starting ComfyUI in its own window...
+start "ComfyUI" /min /d "%COMFY%" cmd /k python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --listen 127.0.0.1 --port 8188 --enable-cors-header "*"
 exit /b 0

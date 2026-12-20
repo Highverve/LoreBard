@@ -148,7 +148,7 @@ export type Action =
   | { kind: "leave_group"; who: string }
   | { kind: "dies"; who: string; reason?: string }
   // Background figures
-  | { kind: "crowd_add"; name: string; detail?: string }
+  | { kind: "crowd_add"; name: string; detail?: string; tags?: string[] }
   | { kind: "crowd_note"; name: string; detail: string }
   | { kind: "crowd_leave"; name: string };
 
@@ -562,7 +562,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "crowd_add":
       // A named cast member is not a crowd extra.
       if (findByName(worldCast(ctx.characters, ctx.chat.worldId), a.name)) throw new NotInPartyError(`${a.name} is a known character`);
-      return push({ type: "crowd", change: "add", name: a.name.trim(), detail: a.detail?.trim() || undefined });
+      return push({ type: "crowd", change: "add", name: a.name.trim(), detail: a.detail?.trim() || undefined, tags: a.tags?.length ? a.tags : undefined });
     case "crowd_note":
       return push({ type: "crowd", change: "note", name: a.name.trim(), detail: a.detail.trim() });
     case "crowd_leave":

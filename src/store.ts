@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import type { Character, Chat, ID, Settings, World } from "./types";
+import type { Character, Chat, ID, LibraryEntry, Settings, World } from "./types";
 import * as storage from "./lib/storage";
+import { deleteImage } from "./lib/images";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
 
 interface Generating {
@@ -15,13 +16,18 @@ interface Generating {
 export type View =
   | { kind: "chat" }
   | { kind: "characters"; editingId: ID | null }
-  | { kind: "worlds"; editingId: ID | null };
+  | { kind: "worlds"; editingId: ID | null }
+  | { kind: "library" };
 
 interface AppState {
   loaded: boolean;
   characters: Record<ID, Character>;
   worlds: Record<ID, World>;
   chats: Record<ID, Chat>;
+  /** Pre-made portraits and item icons. */
+  library: Record<ID, LibraryEntry>;
+  saveLibraryEntry: (e: LibraryEntry) => void;
+  deleteLibraryEntry: (id: ID) => void;
   settings: Settings;
   activeChatId: ID | null;
   generating: Generating | null;
@@ -74,6 +80,7 @@ export const useStore = create<AppState>((set, get) => ({
   characters: {},
   worlds: {},
   chats: {},
+  library: {},
   settings: defaultSettings(),
   activeChatId: null,
   generating: null,
@@ -85,18 +92,22 @@ export const useStore = create<AppState>((set, get) => ({
   // Runs once even if called twice (React StrictMode double-invokes effects in dev),
   // so first-launch seeding can't happen twice.
   init: () => (initPromise ??= (async () => {
-    const [rawCharacters, worlds, rawChats, saved] = await Promise.all([
+    const [rawCharacters, worlds, rawChats, saved, library] = await Promise.all([
       storage.listAll<Character>("characters"),
       storage.listAll<World>("worlds"),
       storage.listAll<Chat>("chats"),
       storage.loadSettings<Settings>(),
+      storage.listAll<LibraryEntry>("library"),
     ]);
     // Upgrade data saved before custom resource bars; changed files are re-saved.
     const characters = rawCharacters.map(migrateCharacter);
     const chats = rawChats.map(migrateChat);
     characters.forEach((c, i) => c !== rawCharacters[i] && storage.saveOne("characters", c));
     chats.forEach((c, i) => c !== rawChats[i] && storage.saveOne("chats", c));
-    const settings = { ...defaultSettings(), ...(saved ?? {}) };
+    const base = defaultSettings();
+    const settings: Settings = { ...base, ...(saved ?? {}) };
+    // Settings saved before a nested section existed get its defaults, key by key.
+    settings.images = { ...base.images, ...(saved?.images ?? {}), sizes: { ...base.images.sizes, ...(saved?.images?.sizes ?? {}) } };
 
     // First launch: seed a sample world, character and chat.
     if (characters.length === 0 && worlds.length === 0 && chats.length === 0) {
@@ -122,6 +133,7 @@ export const useStore = create<AppState>((set, get) => ({
       characters: byId(characters),
       worlds: byId(worlds),
       chats: byId(chats),
+      library: byId(library),
       settings,
       activeChatId: latest?.id ?? null,
     });
@@ -179,6 +191,20 @@ export const useStore = create<AppState>((set, get) => ({
   openNewChat: (preset = {}) => set({ newChatDialog: preset }),
   promoting: [],
   setPromoting: (fn) => set((s) => ({ promoting: fn(s.promoting) })),
+
+  saveLibraryEntry: (e) => {
+    set((s) => ({ library: { ...s.library, [e.id]: e } }));
+    storage.saveOne("library", e);
+  },
+  deleteLibraryEntry: (id) => {
+    const entry = get().library[id];
+    set((s) => {
+      const { [id]: _, ...rest } = s.library;
+      return { library: rest };
+    });
+    storage.deleteOne("library", id);
+    if (entry) deleteImage(entry.image);
+  },
 
   deleteChat: (id) => {
     clearTimeout(pendingChatSaves.get(id));

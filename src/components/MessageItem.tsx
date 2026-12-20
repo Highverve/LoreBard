@@ -1,12 +1,14 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronLeft, ChevronRight, Compass, Dices, Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Compass, Dices, ImageOff, Image as ImageIcon, Loader2, Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
 import { deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
+import { useImage } from "../lib/images";
+import { pictureMessage, removeMessagePicture, usePictureBusy } from "../lib/pictures";
 
 interface Props {
   chatId: string;
@@ -19,6 +21,10 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   const isStreaming = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "writing");
   const dmThinking = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "dm");
   const busy = useStore((s) => s.generating !== null);
+  const imagesOn = useStore((s) => s.settings.images.enabled);
+  const crowdFace = useStore((s) => (message.crowdId ? s.chats[chatId]?.crowd?.find((m) => m.id === message.crowdId)?.portrait : undefined));
+  const picturing = usePictureBusy((b) => !!b[`msg:${message.id}`]);
+  const [zoomed, setZoomed] = useState(false);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -97,8 +103,8 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
     >
       {!isNarrator &&
         (isCrowd ? (
-          <div className="opacity-70 grayscale">
-            <Avatar name="?" color={color} />
+          <div className={crowdFace ? "opacity-90 saturate-50" : "opacity-70 grayscale"}>
+            <Avatar name="?" color={color} src={crowdFace} />
           </div>
         ) : (
           <Avatar name={name} color={color} src={character?.avatar} />
@@ -127,6 +133,21 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               <button className="icon-btn" title="Edit" onClick={startEdit}>
                 <Pencil size={14} />
               </button>
+              {imagesOn && text && (
+                <button
+                  className="icon-btn"
+                  title={picturing ? "Drawing..." : swipeData?.image ? "Picture this again" : "Picture this moment"}
+                  disabled={picturing}
+                  onClick={() => pictureMessage(chatId, message.id)}
+                >
+                  {picturing ? <Loader2 size={14} className="animate-spin" /> : <ImageIcon size={14} />}
+                </button>
+              )}
+              {swipeData?.image && (
+                <button className="icon-btn" title="Remove the picture" onClick={() => removeMessagePicture(chatId, message.id)}>
+                  <ImageOff size={14} />
+                </button>
+              )}
               {canRegen && (
                 <>
                   <button className="icon-btn" title="Regenerate" disabled={busy} onClick={() => regenerate(chatId, message.id)}>
@@ -204,6 +225,10 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               )}
             </motion.div>
           </AnimatePresence>
+        )}
+
+        {(swipeData?.image || picturing) && !editing && (
+          <MomentPicture imageRef={swipeData?.image} drawing={picturing} zoomed={zoomed} onZoom={setZoomed} />
         )}
 
         {/* Mechanics resolved by the DM / engine */}
@@ -349,5 +374,37 @@ function TypingDots({ color }: { color: string }) {
         />
       ))}
     </span>
+  );
+}
+
+/** A picture of the moment under the message text; click to see it large. */
+function MomentPicture({ imageRef, drawing, zoomed, onZoom }: { imageRef?: string; drawing: boolean; zoomed: boolean; onZoom: (z: boolean) => void }) {
+  const url = useImage(imageRef);
+  const size = useStore((s) => s.settings.images.sizes.scene);
+  return (
+    <>
+      <div className="mt-3 overflow-hidden rounded-xl ring-1 ring-white/8" style={{ aspectRatio: `${size.width} / ${size.height}`, maxWidth: Math.min(size.width, 640) }}>
+        {url && !drawing ? (
+          <img src={url} alt="" className="size-full cursor-zoom-in object-cover" onClick={() => onZoom(true)} />
+        ) : (
+          <div className="flex size-full items-center justify-center gap-2 bg-ink-950/60 text-xs text-muted">
+            <Loader2 size={14} className="animate-spin" /> Drawing this moment…
+          </div>
+        )}
+      </div>
+      <AnimatePresence>
+        {zoomed && url && (
+          <motion.div
+            className="fixed inset-0 z-50 flex cursor-zoom-out items-center justify-center bg-black/85 p-8"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => onZoom(false)}
+          >
+            <img src={url} alt="" className="max-h-full max-w-full rounded-xl shadow-2xl" />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

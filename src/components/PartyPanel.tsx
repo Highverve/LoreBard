@@ -11,6 +11,11 @@ import {
 import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
+import { PortraitPicker } from "./PortraitPicker";
+import { iconFor } from "../lib/library";
+import { useImage } from "../lib/images";
+import { ambienceFor, SILENT, SOUNDS } from "../lib/ambience";
+import { setPlaceAmbience } from "../lib/pictures";
 
 const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
   { value: "always", label: "Always", hint: "Replies after every message you send" },
@@ -27,6 +32,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   const worlds = useStore((s) => s.worlds);
   const busy = useStore((s) => s.generating !== null);
   const [adding, setAdding] = useState(false);
+  const [picking, setPicking] = useState<string | null>(null);
 
   const states = useMemo(() => (chat ? deriveStates(chat, characters) : {}), [chat, characters]);
 
@@ -101,6 +107,24 @@ export function PartyPanel({ chatId }: { chatId: string }) {
                 </optgroup>
               )}
             </select>
+            {here && (
+              <div className="mt-2 flex items-center gap-2 text-[11px] text-muted">
+                <span className="shrink-0">Sound</span>
+                <select
+                  className="field flex-1 py-0.5 text-[11px]"
+                  value={here.ambience ?? ""}
+                  onChange={(e) => setPlaceAmbience(chatId, here.id, e.target.value || undefined)}
+                >
+                  <option value="">Auto{(() => { const a = ambienceFor({ ...here, ambience: undefined }); return a ? ` (${SOUNDS[a].label})` : " (none fits)"; })()}</option>
+                  {Object.entries(SOUNDS).map(([k, s]) => (
+                    <option key={k} value={k}>
+                      {s.label}
+                    </option>
+                  ))}
+                  <option value={SILENT}>Silent</option>
+                </select>
+              </div>
+            )}
             {hereIsNew && here && (
               <div className="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-white/10 px-2.5 py-1.5 text-[11px] text-muted">
                 <span className="min-w-0 flex-1">
@@ -198,13 +222,14 @@ export function PartyPanel({ chatId }: { chatId: string }) {
             <div className="space-y-1">
               <AnimatePresence initial={false}>
                 {crowd.map((m) => (
-                  <CrowdCard key={m.id} chatId={chatId} member={m} busy={busy} />
+                  <CrowdCard key={m.id} chatId={chatId} member={m} busy={busy} onFace={() => setPicking(m.id)} />
                 ))}
               </AnimatePresence>
             </div>
           )}
         </div>
       </section>
+      <PortraitPicker chatId={chatId} member={crowd.find((m) => m.id === picking) ?? null} onClose={() => setPicking(null)} />
     </aside>
   );
 }
@@ -225,7 +250,7 @@ function SectionTitle({ title, hint, icon, action }: { title: string; hint?: str
 const CROWD_GRAY = "#71717a";
 
 /** A background figure: gray, just a blank portrait and a name. Voiced by the narrator. */
-function CrowdCard({ chatId, member: m, busy }: { chatId: string; member: CrowdMember; busy: boolean }) {
+function CrowdCard({ chatId, member: m, busy, onFace }: { chatId: string; member: CrowdMember; busy: boolean; onFace: () => void }) {
   const promoting = useStore((s) => s.promoting.includes(m.id));
   const name = m.name.charAt(0).toUpperCase() + m.name.slice(1);
   return (
@@ -236,9 +261,9 @@ function CrowdCard({ chatId, member: m, busy }: { chatId: string; member: CrowdM
       className="group flex items-center gap-2 rounded-lg border border-white/5 bg-ink-950/30 px-2 py-1.5"
       title={m.details.length ? m.details.join("\n") : "Nothing known yet"}
     >
-      <div className="opacity-70 grayscale">
-        <Avatar name="?" color={CROWD_GRAY} size={26} />
-      </div>
+      <button className={`shrink-0 transition hover:opacity-100 hover:grayscale-0 ${m.portrait ? "opacity-90 saturate-50" : "opacity-70 grayscale"}`} title="Change their face" onClick={onFace}>
+        <Avatar name="?" color={CROWD_GRAY} src={m.portrait} size={26} />
+      </button>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm text-zinc-300">{name}</div>
         {promoting ? (
@@ -482,7 +507,7 @@ function MemberCard({
                       }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
                     >
-                      {wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />}
+                      <ItemIcon name={i.name} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
                       <span className={`flex-1 truncate ${gear && !i.equipped ? "text-parchment/60" : "text-parchment"}`}>{i.name}</span>
                       {gear && (
                         <span className={`shrink-0 rounded px-1 text-[10px] ${i.equipped ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-muted"}`}>
@@ -555,4 +580,12 @@ function Bar({ resource, value }: { resource: Resource; value: number }) {
       </div>
     </div>
   );
+}
+
+/** An item's library icon, or a plain glyph when the library has none for it. */
+function ItemIcon({ name, fallback }: { name: string; fallback: React.ReactNode }) {
+  const library = useStore((s) => s.library);
+  const entry = useMemo(() => iconFor(Object.values(library), name), [library, name]);
+  const url = useImage(entry?.image);
+  return url ? <img src={url} alt="" className="size-6 shrink-0 rounded object-cover ring-1 ring-white/10" /> : <>{fallback}</>;
 }

@@ -22,3 +22,13 @@ Tauri 2, React + TypeScript + Vite, Tailwind CSS v4, Motion, Zustand. Data is st
 3. Desktop app: `npm run tauri dev` (needs [Rust](https://rustup.rs/)). Browser only: `npm run dev`, then open http://localhost:1420 (data is kept in the browser's localStorage).
 
 Point LoreBard at your model under Settings.
+
+### Pictures (optional)
+
+LoreBard draws portraits, item icons, places and scenes through a local [ComfyUI](https://github.com/Comfy-Org/ComfyUI) server.
+
+1. Install ComfyUI (the Windows portable build for your GPU) and put an SDXL checkpoint in `ComfyUI/models/checkpoints`. The defaults are tuned for DreamShaper XL Lightning (6 steps, CFG 2, dpmpp_sde / karras).
+2. Start it with CORS open: `python main.py --enable-cors-header "*"`. `launch.bat` does this for you if ComfyUI is in the folder set at its top.
+3. In LoreBard, open Settings → Pictures, press Test and pick the checkpoint, then open the Image library and make the starter set.
+
+If your GPU can't hold the chat model and the image model at once, leave "Swap the chat model out while drawing" on.

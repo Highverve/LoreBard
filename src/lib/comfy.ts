@@ -1,0 +1,263 @@
+/**
+ * Image generation through a local ComfyUI server.
+ *
+ * One queue runs every picture in turn. A 16 GB card can't hold the chat model
+ * and an SDXL checkpoint at once, so (when swapChatModel is on) the queue first
+ * asks LM Studio to unload the chat model, and once the queue is empty asks
+ * ComfyUI to free its memory and LM Studio to load the chat model back with
+ * the same settings. Chat requests wait for that (see chatReady).
+ */
+import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
+import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
+import { isDesktop } from "./storage";
+import { resizeImage } from "./images";
+
+const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
+const trim = (u: string) => u.replace(/\/+$/, "");
+
+/** Generation size: about one megapixel (what SDXL is trained on) in the saved shape, in steps of 64. */
+export function generationSize(size: ImageSize): ImageSize {
+  const aspect = size.width / size.height;
+  const r64 = (n: number) => Math.max(512, Math.round(n / 64) * 64);
+  return { width: r64(Math.sqrt(1024 * 1024 * aspect)), height: r64(Math.sqrt((1024 * 1024) / aspect)) };
+}
+
+const NEGATIVE = "photograph, photo, photorealistic, 3d render, light bulb, electric light, modern clothing, glasses, text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, jpeg artifacts, deformed, disfigured, extra fingers, extra limbs, bad anatomy, cropped head";
+
+function workflow(img: ImageSettings, prompt: string, negative: string, size: ImageSize, seed: number) {
+  return {
+    "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: img.checkpoint } },
+    "5": { class_type: "EmptyLatentImage", inputs: { width: size.width, height: size.height, batch_size: 1 } },
+    "6": { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["4", 1] } },
+    "7": { class_type: "CLIPTextEncode", inputs: { text: negative, clip: ["4", 1] } },
+    "3": {
+      class_type: "KSampler",
+      inputs: {
+        seed, steps: img.steps, cfg: img.cfg, sampler_name: img.sampler, scheduler: img.scheduler, denoise: 1,
+        model: ["4", 0], positive: ["6", 0], negative: ["7", 0], latent_image: ["5", 0],
+      },
+    },
+    "8": { class_type: "VAEDecode", inputs: { samples: ["3", 0], vae: ["4", 2] } },
+    "9": { class_type: "SaveImage", inputs: { filename_prefix: "lorebard", images: ["8", 0] } },
+  };
+}
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => "")}`.trim());
+  return res.json() as Promise<T>;
+}
+
+/** Checkpoints ComfyUI can see, for the settings picker. Throws if ComfyUI isn't reachable. */
+export async function listCheckpoints(url: string): Promise<string[]> {
+  const info = await json<Record<string, { input?: { required?: { ckpt_name?: [string[]] } } }>>(
+    await doFetch(`${trim(url)}/object_info/CheckpointLoaderSimple`),
+  );
+  return info.CheckpointLoaderSimple?.input?.required?.ckpt_name?.[0] ?? [];
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs one prompt in ComfyUI and returns the picture at full generation size. */
+async function render(img: ImageSettings, prompt: string, negative: string, size: ImageSize, signal?: AbortSignal): Promise<Blob> {
+  const base = trim(img.url);
+  const seed = Math.floor(Math.random() * 2 ** 32);
+  const { prompt_id } = await json<{ prompt_id: string }>(
+    await doFetch(`${base}/prompt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: workflow(img, prompt, negative, size, seed) }),
+      signal,
+    }),
+  );
+  for (;;) {
+    if (signal?.aborted) {
+      await doFetch(`${base}/interrupt`, { method: "POST" }).catch(() => {});
+      throw new DOMException("Cancelled", "AbortError");
+    }
+    await sleep(600);
+    const hist = await json<Record<string, { status?: { status_str?: string; messages?: [string, { exception_message?: string }][] }; outputs?: Record<string, { images?: { filename: string; subfolder: string; type: string }[] }> }>>(
+      await doFetch(`${base}/history/${prompt_id}`),
+    );
+    const job = hist[prompt_id];
+    if (!job) continue;
+    if (job.status?.status_str === "error") {
+      const err = job.status.messages?.find((m) => m[0] === "execution_error")?.[1]?.exception_message;
+      throw new Error(`ComfyUI couldn't make the picture${err ? `: ${err.trim()}` : ""}`);
+    }
+    const out = Object.values(job.outputs ?? {}).flatMap((o) => o.images ?? [])[0];
+    if (!out) continue;
+    const q = new URLSearchParams({ filename: out.filename, subfolder: out.subfolder, type: out.type });
+    const res = await doFetch(`${base}/view?${q}`);
+    if (!res.ok) throw new Error(`ComfyUI returned ${res.status} for the picture`);
+    return res.blob();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sharing the GPU with LM Studio
+// ---------------------------------------------------------------------------
+
+interface LoadedModel {
+  key: string;
+  instanceId: string;
+  contextLength?: number;
+  flashAttention?: boolean;
+}
+
+/** LM Studio's native REST API lives beside the OpenAI one: http://host:1234/v1 -> http://host:1234/api/v1 */
+const lmsApi = (baseUrl: string) => trim(baseUrl).replace(/\/v1$/, "") + "/api/v1";
+
+async function loadedChatModels(baseUrl: string): Promise<LoadedModel[]> {
+  const res = await json<{ models: { key: string; type: string; loaded_instances?: { id: string; config?: { context_length?: number; flash_attention?: boolean } }[] }[] }>(
+    await doFetch(`${lmsApi(baseUrl)}/models`),
+  );
+  return res.models
+    .filter((m) => m.type === "llm")
+    .flatMap((m) => (m.loaded_instances ?? []).map((i) => ({ key: m.key, instanceId: i.id, contextLength: i.config?.context_length, flashAttention: i.config?.flash_attention })));
+}
+
+let parked: { baseUrl: string; models: LoadedModel[] } | null = null;
+let chatGate: Promise<void> = Promise.resolve();
+let openGate: (() => void) | null = null;
+
+let inflight = 0;
+let idleWaiters: (() => void)[] = [];
+
+/** Chat requests await this, so they never hit LM Studio while its model is parked. */
+export const chatReady = () => chatGate;
+
+/**
+ * Wraps one request to the chat model: waits until the model is loaded, and
+ * keeps it from being parked until the request is done.
+ */
+export async function withChatModel<T>(fn: () => Promise<T>): Promise<T> {
+  // Loop: the gate can close again between waking up and starting.
+  for (;;) {
+    const gate = chatGate;
+    await gate;
+    if (gate === chatGate) break;
+  }
+  inflight++;
+  try {
+    return await fn();
+  } finally {
+    inflight--;
+    if (inflight === 0) {
+      idleWaiters.forEach((w) => w());
+      idleWaiters = [];
+    }
+  }
+}
+
+async function parkChatModel(settings: Settings) {
+  if (!settings.images.swapChatModel || parked) return;
+  const baseUrl = settings.chatModel.baseUrl;
+  chatGate = new Promise((r) => (openGate = r));
+  // Let requests already talking to the model finish first.
+  if (inflight > 0) await new Promise<void>((r) => idleWaiters.push(r));
+  try {
+    const models = await loadedChatModels(baseUrl);
+    for (const m of models) {
+      await json(await doFetch(`${lmsApi(baseUrl)}/models/unload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instance_id: m.instanceId }),
+      }));
+    }
+    parked = { baseUrl, models };
+  } catch (err) {
+    // Couldn't reach LM Studio's model API: generate anyway and hope it fits.
+    console.warn("Couldn't unload the chat model", err);
+    parked = { baseUrl, models: [] };
+  }
+}
+
+async function restoreChatModel(img: ImageSettings) {
+  await doFetch(`${trim(img.url)}/free`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ unload_models: true, free_memory: true }),
+  }).catch(() => {});
+  const was = parked;
+  parked = null;
+  try {
+    for (const m of was?.models ?? []) {
+      await json(await doFetch(`${lmsApi(was!.baseUrl)}/models/load`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
+      }));
+    }
+  } catch (err) {
+    console.error("Couldn't reload the chat model", err);
+  } finally {
+    openGate?.();
+    openGate = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The queue
+// ---------------------------------------------------------------------------
+
+export interface ImageJob {
+  kind: ImageKind;
+  /** What to draw; the style and negative prompt are added here. */
+  prompt: string;
+  /** Override the saved size for this kind. */
+  size?: ImageSize;
+  signal?: AbortSignal;
+}
+
+let tail: Promise<unknown> = Promise.resolve();
+let pending = 0;
+let holds = 0;
+let lastImg: ImageSettings | null = null;
+
+/**
+ * Keeps the GPU for image work until the returned release is called, so a
+ * batch run one picture at a time doesn't hand the chat model back (and take
+ * it away again) between pictures.
+ */
+export function holdGpu(): () => void {
+  holds++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    holds--;
+    if (holds === 0 && pending === 0 && parked && lastImg) {
+      const img = lastImg;
+      tail = tail.then(() => (pending === 0 && holds === 0 && parked ? restoreChatModel(img) : undefined)).catch(() => {});
+    }
+  };
+}
+const listeners = new Set<(n: number) => void>();
+/** Number of pictures waiting or being made, for a busy indicator. */
+export const onQueueChange = (fn: (n: number) => void) => (listeners.add(fn), () => void listeners.delete(fn));
+const setPending = (n: number) => ((pending = n), listeners.forEach((l) => l(n)));
+
+/** Makes a picture and returns it at the saved size for its kind (WebP), plus the full-size original. */
+export function generateImage(settings: Settings, job: ImageJob): Promise<{ image: Blob; full: Blob }> {
+  const img = settings.images;
+  if (!img.enabled) return Promise.reject(new Error("Image generation is turned off in Settings."));
+  const want = job.size ?? img.sizes[job.kind];
+  lastImg = img;
+  setPending(pending + 1);
+  const run = tail.then(async () => {
+    try {
+      job.signal?.throwIfAborted();
+      await parkChatModel(settings);
+      const negative = NEGATIVE + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      const full = await render(img, `${job.prompt}, ${img.style}`, negative, generationSize(want), job.signal);
+      const image = await resizeImage(full, want.width, want.height);
+      return { image, full };
+    } finally {
+      setPending(pending - 1);
+      // Give the chat model back once nothing else is queued.
+      if (pending === 0 && holds === 0 && parked) await restoreChatModel(img);
+    }
+  });
+  tail = run.catch(() => {});
+  return run;
+}

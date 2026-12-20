@@ -29,6 +29,24 @@ export const defaultSettings = (): Settings => ({
   promoteCrowd: true,
   promoteAt: 5,
   playAnyone: false,
+  images: {
+    enabled: true,
+    url: "http://127.0.0.1:8188",
+    checkpoint: "DreamShaperXL_Lightning.safetensors",
+    style: "oil painting, visible brushstrokes, fantasy concept art, medieval, warm muted earthy palette",
+    steps: 6,
+    cfg: 2,
+    sampler: "dpmpp_sde",
+    scheduler: "karras",
+    swapChatModel: true,
+    sizes: {
+      portrait: { width: 256, height: 256 },
+      icon: { width: 256, height: 256 },
+      location: { width: 256, height: 256 },
+      scene: { width: 768, height: 512 },
+    },
+  },
+  ambienceVolume: 0.4,
 });
 
 /** Ready-made bars offered in the character editor. Any name works; these just come with sensible colors. */

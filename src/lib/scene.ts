@@ -187,7 +187,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
           c.crowd = c.crowd!.map((m) => (m === member ? { ...m, details: [...m.details, e.detail!] } : m));
         }
       } else {
-        c.crowd!.push({ id: newId(), name: e.name, details: e.detail ? [e.detail] : [], locationId: c.currentLocationId, createdAt: Date.now() });
+        c.crowd!.push({ id: newId(), name: e.name, details: e.detail ? [e.detail] : [], tags: e.tags, locationId: c.currentLocationId, createdAt: Date.now() });
       }
     }
   }

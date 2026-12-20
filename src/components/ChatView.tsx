@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Dices, Eye, MapPin, ScrollText, SendHorizontal, Square, X } from "lucide-react";
+import { AlertTriangle, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
 import { COMMANDS, narrate, sendMessage, stopGeneration } from "../lib/engine";
-import { placeOf } from "../lib/scene";
+import { chatPlaces, placeOf } from "../lib/scene";
+import { useImage } from "../lib/images";
+import { ambienceFor, setAmbience, setAmbienceVolume, SOUNDS } from "../lib/ambience";
+import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { MessageItem } from "./MessageItem";
 
 export function ChatView({ chatId }: { chatId: string }) {
@@ -25,13 +28,42 @@ export function ChatView({ chatId }: { chatId: string }) {
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
   }, [chat?.messages.length, lastText]);
 
+  const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
+  const backdrop = useImage(chat ? backdropOf(chatPlaces(chat, world), location) : undefined);
+  const sound = ambienceFor(location);
+  const volume = useStore((s) => s.settings.ambienceVolume);
+  const lastVolume = useRef(volume || 0.4);
+  if (volume > 0) lastVolume.current = volume;
+  const setSettings = useStore((s) => s.setSettings);
+  const imagesOn = useStore((s) => s.settings.images.enabled);
+  const painting = usePictureBusy((b) => !!(location && b[`place:${location.id}`]));
+
+  useEffect(() => setAmbienceVolume(volume), [volume]);
+  useEffect(() => {
+    setAmbience(sound);
+  }, [sound]);
+  // Leaving the chat screen silences the place.
+  useEffect(() => () => void setAmbience(null), []);
+
   if (!chat) return null;
-  const location = placeOf(chat, world, chat.currentLocationId);
 
   return (
-    <>
-      <header className="flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
-        <div className="min-w-0">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <AnimatePresence>
+        {backdrop && (
+          <motion.div
+            key={backdrop}
+            className="pointer-events-none absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: `url(${backdrop})` }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 0.55 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.2 }}
+          />
+        )}
+      </AnimatePresence>
+      <header className="relative flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
+        <div className="min-w-0 flex-1">
           <EditableTitle chatId={chatId} title={chat.title} />
           {location && (
             <div className="flex items-center gap-1 text-xs text-muted">
@@ -40,11 +72,28 @@ export function ChatView({ chatId }: { chatId: string }) {
             </div>
           )}
         </div>
+        {location && imagesOn && (
+          <button
+            className="icon-btn"
+            disabled={painting}
+            title={painting ? `Painting ${location.name}...` : location.image ? `Paint ${location.name} again` : `Paint ${location.name} (backdrop)`}
+            onClick={() => paintPlace(chatId, location.id)}
+          >
+            {painting ? <Loader2 size={16} className="animate-spin" /> : <Paintbrush size={16} />}
+          </button>
+        )}
+        <button
+          className="icon-btn"
+          title={volume > 0 ? `Sound: ${sound ? SOUNDS[sound].label : "none for this place"}. Click to mute.` : "Sound off. Click to turn on."}
+          onClick={() => setSettings({ ambienceVolume: volume > 0 ? 0 : lastVolume.current })}
+        >
+          {volume > 0 ? <Volume2 size={16} className={sound ? "" : "opacity-40"} /> : <VolumeX size={16} />}
+        </button>
       </header>
 
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto py-4"
+        className="relative flex-1 overflow-y-auto py-4"
         onScroll={(e) => {
           const el = e.currentTarget;
           pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -71,7 +120,7 @@ export function ChatView({ chatId }: { chatId: string }) {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
-            className="mx-6 mb-2 flex items-start gap-2 rounded-xl border border-blood/30 bg-blood/10 px-3 py-2 text-sm text-rose-200"
+            className="relative mx-6 mb-2 flex items-start gap-2 rounded-xl border border-blood/30 bg-blood/10 px-3 py-2 text-sm text-rose-200"
           >
             <AlertTriangle size={16} className="mt-0.5 shrink-0" />
             <span className="flex-1">{error}</span>
@@ -83,7 +132,7 @@ export function ChatView({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       <Composer chatId={chatId} onSend={() => (pinnedToBottom.current = true)} />
-    </>
+    </div>
   );
 }
 
@@ -128,7 +177,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
   const suggestions = cmdWord ? COMMANDS.filter((c) => c.cmd.startsWith(cmdWord)) : [];
 
   return (
-    <div className="px-6 pt-1 pb-5">
+    <div className="relative px-6 pt-1 pb-5">
       <div className="relative mx-auto max-w-4xl">
         <AnimatePresence>
           {suggestions.length > 0 && (

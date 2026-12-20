@@ -1,0 +1,113 @@
+/**
+ * What each kind of picture shows. These turn story things (a library tag set,
+ * a character sheet, a place, a moment in a chat) into prompts, run them
+ * through the ComfyUI queue and store the result.
+ */
+import type { Character, Chat, CrowdMember, ID, LibraryEntry, Location, Message, Settings } from "../types";
+import { generateImage } from "./comfy";
+import { makeBackdrop, saveImage } from "./images";
+import { completeJSON } from "./llm";
+import { activeText, authorName } from "./prompt";
+import { newId } from "./defaults";
+import { portraitPrompt } from "./library";
+import { isPresent } from "./scene";
+
+/** Makes a library entry from a portrait or icon spec. */
+export async function makeLibraryEntry(
+  settings: Settings,
+  spec: { kind: "portrait" | "icon"; tags: string[]; label: string; prompt: string },
+  signal?: AbortSignal,
+): Promise<LibraryEntry> {
+  const { image } = await generateImage(settings, { kind: spec.kind, prompt: spec.prompt, signal });
+  return { id: newId(), kind: spec.kind, image: await saveImage(image), tags: spec.tags, label: spec.label, createdAt: Date.now() };
+}
+
+/** A short visual summary of free text, so prompts stay under the CLIP limit and free of story noise. */
+async function visualize(settings: Settings, what: string, text: string, signal?: AbortSignal): Promise<string> {
+  const res = await completeJSON<{ prompt: string }>({
+    profile: settings.dmModel ?? settings.chatModel,
+    signal,
+    schemaName: "image_prompt",
+    maxTokens: 400,
+    temperature: 0.3,
+    schema: { type: "object", properties: { prompt: { type: "string", maxLength: 600 } }, required: ["prompt"] },
+    messages: [
+      {
+        role: "system",
+        content:
+          `You write prompts for an image generator. Describe ${what} as one comma-separated list of concrete visual details: ` +
+          "who or what is seen, looks, clothing, pose, setting, lighting, mood. Under 60 words. No names, no story, no sounds or smells, no text in the image.",
+      },
+      { role: "user", content: text },
+    ],
+  });
+  return res.prompt.trim().replace(/\.$/, "");
+}
+
+/** A portrait for a saved character, from their description. */
+export async function characterPortrait(settings: Settings, c: Character, signal?: AbortSignal): Promise<string> {
+  const looks = await visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
+  const { image } = await generateImage(settings, {
+    kind: "portrait",
+    prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
+    signal,
+  });
+  return saveImage(image);
+}
+
+/** A new portrait for a crowd figure, from what the story has said about them. */
+export async function crowdPortrait(settings: Settings, m: CrowdMember, signal?: AbortSignal): Promise<string> {
+  const known = [m.name, ...m.details].join(". ");
+  const looks = m.details.length
+    ? await visualize(settings, "the head and shoulders of this person", known, signal)
+    : portraitPrompt(m.tags ?? ["man", "adult", "human", "commoner"]);
+  const { image } = await generateImage(settings, {
+    kind: "portrait",
+    prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
+    signal,
+  });
+  return saveImage(image);
+}
+
+/** A picture of a place, plus the dimmed, blurred backdrop shown behind the chat. */
+export async function paintLocation(
+  settings: Settings,
+  place: Location,
+  worldText: string,
+  signal?: AbortSignal,
+): Promise<{ image: string; backdrop: string }> {
+  const looks = await visualize(
+    settings,
+    "this place as an establishing shot with no people in focus",
+    `${place.name}: ${place.description || "(no description)"}\nWorld: ${worldText.slice(0, 600)}`,
+    signal,
+  );
+  const { image, full } = await generateImage(settings, { kind: "location", prompt: `wide establishing shot, ${looks}, no people`, signal });
+  const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
+  return { image: img, backdrop: bd };
+}
+
+/** A picture of one moment in a chat: the message and who is there. */
+export async function pictureMoment(
+  settings: Settings,
+  chat: Chat,
+  message: Message,
+  characters: Record<ID, Character>,
+  placeText: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const people = chat.participants
+    .filter(isPresent)
+    .map((p) => characters[p.characterId])
+    .filter(Boolean)
+    .map((c) => `${c.name}: ${c.description.slice(0, 300)}`)
+    .join("\n");
+  const looks = await visualize(
+    settings,
+    "this moment as a single illustration",
+    `Place: ${placeText}\nPeople here:\n${people}\n\nThe moment (${authorName(message, characters, settings)}):\n${activeText(message).slice(0, 1500)}`,
+    signal,
+  );
+  const { image } = await generateImage(settings, { kind: "scene", prompt: `illustration of a scene, ${looks}`, signal });
+  return saveImage(image);
+}

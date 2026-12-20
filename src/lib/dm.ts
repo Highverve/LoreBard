@@ -8,6 +8,7 @@ import { completeJSON } from "./llm";
 import { activeText, authorName, spellCost } from "./prompt";
 import { ABILITIES, type Action, type States, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
+import { LOOKS } from "./library";
 
 export const dmProfile = (settings: Settings) => settings.dmModel ?? settings.chatModel;
 
@@ -309,6 +310,11 @@ interface RawPerson {
   present: boolean;
   /** One new concrete fact the latest message reveals about them, or "". */
   new_fact: string;
+  /** Their look, as far as the story shows it: picks a portrait from the library. */
+  gender: string;
+  age: string;
+  ancestry: string;
+  role: string;
 }
 
 /**
@@ -340,8 +346,16 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           maxItems: 6,
           items: {
             type: "object",
-            properties: { name: { type: "string" }, present: { type: "boolean" }, new_fact: { type: "string" } },
-            required: ["name", "present", "new_fact"],
+            properties: {
+              name: { type: "string" },
+              present: { type: "boolean" },
+              new_fact: { type: "string" },
+              gender: { type: "string", enum: [...LOOKS.gender, "unknown"] },
+              age: { type: "string", enum: [...LOOKS.age, "unknown"] },
+              ancestry: { type: "string", enum: [...LOOKS.ancestry, "unknown"] },
+              role: { type: "string", enum: [...LOOKS.role, "other"] },
+            },
+            required: ["name", "present", "new_fact", "gender", "age", "ancestry", "role"],
           },
         },
       },
@@ -354,6 +368,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "You keep track of who is in a roleplay scene. List every person, other than the ones in IGNORE, who speaks, acts, or is described as being present in the LATEST message. " +
           "Also list people only talked about, with present=false. name = their name if the text gives one, else a short label as the text calls them (\"the serving woman\", \"a guard\"); " +
           "if they match someone under KNOWN, use that exact name, even if the text now gives them a proper name (then put \"named <Name>\" in new_fact). new_fact = one short concrete fact the LATEST message reveals about them (look, job, attitude, history, their name), or \"\" if nothing new. " +
+          "gender, age, ancestry and role describe how they look and what they do, as far as the story tells or implies it (a barmaid is a woman and a barkeep; guess human when unsaid). " +
           "Ignore animals and crowds without a single person singled out. Return an empty list if no one qualifies.\n\n" +
           `IGNORE (already tracked): ${present.map((c) => c.name).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}`,
@@ -378,7 +393,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     } else if (member) {
       if (fact) actions.push({ kind: "crowd_note", name: member.name, detail: fact });
     } else if (p.present) {
-      actions.push({ kind: "crowd_add", name, detail: fact || undefined });
+      actions.push({ kind: "crowd_add", name, detail: fact || undefined, tags: [p.gender, p.age, p.ancestry, p.role].filter((t) => t && t !== "unknown" && t !== "other") });
     }
   }
   return actions;

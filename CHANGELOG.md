@@ -73,6 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Item icons were often drawn on an open book or a square of parchment: styles like Watercolor storybook ("storybook", "paper texture"), 70s paperback, Ink & sepia and Illuminated manuscript describe books and paper, and alone with one object the image model drew them. Icons now leave those words out of the style, keep books and paper out of the picture (unless the item is a book, scroll, map and so on) and ask harder for the plain dark background. Icons drawn before keep their old look until redrawn.
 - Damage the story doesn't show (insults, a slap, a stumble) no longer costs HP: damage needs a named injury, one blow per person per message, and a blow already counted in the last few messages isn't counted again when the DM rereads them.
 - Background figures from the same group ("Guard (at gate)", "a guard", "the guard's companion") are matched to the group already in the scene ("Guards") instead of being added again.
 - "[OOC: …]" asides the model writes are hidden from replies (your own messages keep theirs) and no longer read back to the model.

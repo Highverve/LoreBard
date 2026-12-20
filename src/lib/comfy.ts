@@ -451,6 +451,26 @@ export const onQueueChange = (fn: (n: number) => void) => (listeners.add(fn), ()
 const setPending = (n: number) => ((pending = n), listeners.forEach((l) => l(n)), imagesChanged());
 
 /** Makes a picture and returns it at the saved size for its kind (WebP), plus the full-size original. */
+/** Words in a style that describe books and paper. Fine for a scene, but alone with one small object the model draws a book. */
+const BOOKISH = /\b(storybook|story book|paperback|cover art|book|journal|manuscript|vellum|parchment|paper texture|paper|pages?)\b/gi;
+/** Items that really are books, scrolls or papers keep them. */
+const PAPER_ITEM = /\b(book|tome|grimoire|codex|manual|scroll|journal|diary|ledger|page|map|letter|note|parchment|deed|contract|tract|almanac)s?\b/i;
+
+/** The style for an item icon: the medium and mood without the book and paper words. */
+export function iconStyle(style: string): string {
+  return style
+    .split(",")
+    .map((part) =>
+      part
+        .replace(BOOKISH, "")
+        .replace(/\b(an?|the|on|of|in)\s*$/i, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter((part) => part && !/^(an?|the)\b|'s$/i.test(part))
+    .join(", ");
+}
+
 export function generateImage(settings: Settings, job: ImageJob): Promise<{ image: Blob; full: Blob }> {
   const img = settings.images;
   if (!img.enabled) return Promise.reject(new Error("Image generation is turned off in Settings."));
@@ -468,10 +488,14 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
           : [!/\bhorn/i.test(job.prompt) && (/\borc/i.test(job.prompt) ? "(horns:1.9), (horned helmet:1.3), animal ears" : "(horns:1.5), animal ears"), !/pointed|\belf|\belven|\borc/i.test(job.prompt) && "pointed ears"]
               .filter(Boolean)
               .join(", ");
-      const negative = [img.avoid, NEGATIVE, faceFixes].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      // Icons: no books unless the item is one.
+      const icon = job.kind === "icon";
+      const noBooks = icon && !PAPER_ITEM.test(job.prompt) ? "book, open book, pages, paper, text, writing" : "";
+      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      const style = icon && !PAPER_ITEM.test(job.prompt) ? iconStyle(img.style) : img.style;
       // The text encoder reads 77 tokens at a time and weighs the first window most, so a long
       // description (written by the DM) goes after the style, or the style is drawn weakly.
-      const text = job.prompt.split(/\s+/).length > 35 ? `${img.style}, ${job.prompt}` : `${job.prompt}, ${img.style}`;
+      const text = job.prompt.split(/\s+/).length > 35 ? `${style}, ${job.prompt}` : `${job.prompt}, ${style}`;
       const full = await render(img, text, negative, generationSize(want), job.signal);
       const image = await resizeImage(full, want.width, want.height);
       return { image, full };

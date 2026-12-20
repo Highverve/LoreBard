@@ -97,7 +97,7 @@ export function itemLine(i: CatalogItem): string {
 export function iconPrompt(i: Pick<CatalogItem, "name" | "description" | "rarity">): string {
   const firstSentence = i.description.split(/(?<=[.!?])\s/)[0] ?? "";
   const looks = firstSentence.split(/\s+/).slice(0, 30).join(" ").replace(/[.!?]$/, "");
-  return [`game item icon of ${i.name}`, looks, rarityOf(i.rarity).look, "single object centered, on a plain dark background, soft rim light"]
+  return [`game item icon of ${i.name}`, looks, rarityOf(i.rarity).look, "single object centered, (on a plain dark background:1.3), soft rim light"]
     .filter(Boolean)
     .join(", ");
 }

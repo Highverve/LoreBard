@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Gallery** (was Portraits) has two new tabs: **Locations**, every world and place picture (from the world editor, or painted when the group arrives somewhere new), and **Scenes**, every "Picture this moment" picture from your chats. Click one to see it large, open its world or chat, or delete it.
+- **Drag locations** by the handle left of each one: drop on the top or bottom edge of another place to put it before or after, or on its middle to put it inside. Hovering over a closed place opens it; the list scrolls near its edges; Escape cancels.
+- Locations with places inside can be collapsed, and start collapsed.
 - **Memories**: every 8 messages the DM writes down what each character present will remember (one sentence each, at most two per character): events, promises, secrets, what others did to them. They belong to that character in that chat and go into their prompt: the most recent ones plus those that match what's being talked about, so the story survives old messages scrolling out of the model's context. The 🧠 button on a party card lists them, with search, add, edit and delete.
 - **Relationship sensitivity** per character (character editor, ×0 to ×2, default ×0.5): multiplies every change in how they feel about someone.
 - **Slow replies fix themselves**: a reply under 8 tokens per second means the chat model spilled out of video memory, so LoreBard frees ComfyUI's memory and loads the model back (status line: "Speeding up…"; at most once every 5 minutes). After drawing pictures, LoreBard now restarts ComfyUI instead of only asking it to free memory, because on AMD/ROCm ComfyUI kept 3–4 GB after /free and made text 3–4 times slower. The restart uses a small ComfyUI extension in `tools/comfyui`, which launch.bat copies into ComfyUI (without it, LoreBard falls back to /free).
@@ -38,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- The Portraits page is now the Gallery, and its "Item icons" tab is now "Items".
 - **Death can be undone**: a character who dies stays in the world and the scene at their lowest HP, marked dead, instead of being removed. Death is replayed from the messages like HP, so deleting or regenerating the message that killed them brings them back, and healing them above 0 HP revives them. Characters marked dead in older chats come back as away.
 - A non-player character brought to 0 HP falls unconscious instead of dying; only the story saying they die kills them. The unconscious and the dead no longer take turns.
 - Long picture descriptions written by the DM put the style first, and the DM no longer adds words like "photorealistic", so drawn portraits follow the style in Settings.

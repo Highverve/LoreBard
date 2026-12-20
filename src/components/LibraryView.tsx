@@ -9,6 +9,9 @@ import { useImage } from "../lib/images";
 import { holdGpu, listCheckpoints } from "../lib/comfy";
 import { starterIcons, starterPortraits } from "../lib/library";
 import { makeLibraryEntry } from "../lib/imagegen";
+import { PictureGrid, useLocationPictures, useScenePictures } from "./GalleryPictures";
+
+type GalleryTab = "portrait" | "icon" | "location" | "scene";
 
 type Spec = {
   kind: "portrait" | "icon";
@@ -98,7 +101,9 @@ export function LibraryView() {
   const library = useStore((s) => s.library);
   const settings = useStore((s) => s.settings);
   const job = useJob();
-  const [tab, setTab] = useState<"portrait" | "icon">("portrait");
+  const [tab, setTab] = useState<GalleryTab>("portrait");
+  const places = useLocationPictures();
+  const scenes = useScenePictures();
   const [comfy, setComfy] = useState<"checking" | "ok" | "down">("checking");
   const [dialog, setDialog] = useState<EntryDialogMode | null>(null);
 
@@ -118,7 +123,7 @@ export function LibraryView() {
     ...starterIcons().map((s) => ({ ...s, kind: "icon" as const })),
   ].filter((s) => !have.has(`${s.kind}:${s.label}`));
   const running = !!job.abort;
-  const shown = tab === "portrait" ? portraits : icons;
+  const shown = tab === "portrait" ? portraits : tab === "icon" ? icons : [];
   // Drawn pictures made in another style than the current one (uploads have no style and are left alone).
   // Starter portraits from before faces had their own hair, skin and expression ("adult human man, guard").
   const oldStarters = portraits.filter((e) => OLD_STARTER.test(e.label));
@@ -129,12 +134,12 @@ export function LibraryView() {
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-white/6 px-6 py-4">
         <div>
-          <h1 className="font-display text-2xl text-parchment">Portraits</h1>
+          <h1 className="font-display text-2xl text-parchment">Gallery</h1>
           <p className="text-sm text-muted">
-            Ready-made portraits for background figures and icons for items. The DM picks the closest match for each new face.
+            Portraits for faces (the DM picks the closest match for each new one), item icons, and every place and scene painted in your worlds and chats.
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className={`flex shrink-0 items-center gap-2 ${tab === "location" || tab === "scene" ? "hidden" : ""}`}>
           <button className="btn-ghost" onClick={() => setDialog({ kind: "upload" })}>
             <Upload size={14} /> Upload
           </button>
@@ -204,19 +209,30 @@ export function LibraryView() {
       </div>
 
       <nav className="mx-6 mt-3 flex w-fit gap-1 rounded-xl bg-ink-950/60 p-1 text-sm">
-        {(["portrait", "icon"] as const).map((k) => (
+        {(
+          [
+            ["portrait", "Portraits", portraits.length],
+            ["icon", "Items", icons.length],
+            ["location", "Locations", places.length],
+            ["scene", "Scenes", scenes.length],
+          ] as const
+        ).map(([k, label, n]) => (
           <button
             key={k}
             onClick={() => setTab(k)}
             className={`rounded-lg px-3 py-1 ${tab === k ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}
           >
-            {k === "portrait" ? `Portraits (${portraits.length})` : `Item icons (${icons.length})`}
+            {label} ({n})
           </button>
         ))}
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        {shown.length === 0 ? (
+        {tab === "location" ? (
+          <PictureGrid pictures={places} openLabel="Open the world" empty="No places painted yet. Paint one in a world's Locations, or a place gets painted when the group arrives." />
+        ) : tab === "scene" ? (
+          <PictureGrid pictures={scenes} openLabel="Open the chat" empty={'No scenes yet. Use "Picture this moment" on a message in a chat.'} />
+        ) : shown.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
             <ImagePlus size={28} />
             <p>Nothing here yet. Make the starter set, or upload or create your own.</p>

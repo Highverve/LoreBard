@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Flag, Globe2, Map as MapIcon, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
+import { ChevronRight, Flag, Globe2, GripVertical, Map as MapIcon, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
@@ -12,6 +12,7 @@ import { MapEditor } from "./MapEditor";
 import { paintLocation, paintWorld, placePictureFromFile } from "../lib/imagegen";
 import { deleteImage } from "../lib/images";
 import { pictureOf, track, usePictureBusy } from "../lib/pictures";
+import { useLocationDrag, type Drop } from "./useLocationDrag";
 
 export function WorldEditor({ worldId }: { worldId: string }) {
   const original = useStore((s) => s.worlds[worldId]);
@@ -19,15 +20,15 @@ export function WorldEditor({ worldId }: { worldId: string }) {
   return <Editor key={worldId} original={original} />;
 }
 
-/** Locations ordered as a tree (parents before children) with their depth. */
-function tree(locations: Location[]): { loc: Location; depth: number }[] {
+/** Locations ordered as a tree (parents before children) with their depth; children of closed places are left out. */
+function tree(locations: Location[], open?: Set<ID>): { loc: Location; depth: number }[] {
   const ids = new Set(locations.map((l) => l.id));
   const children = (parent?: ID) => locations.filter((l) => (parent ? l.parentId === parent : !l.parentId || !ids.has(l.parentId)));
   const out: { loc: Location; depth: number }[] = [];
   const walk = (parent: ID | undefined, depth: number) => {
     for (const l of children(parent)) {
       out.push({ loc: l, depth });
-      walk(l.id, depth + 1);
+      if (!open || open.has(l.id)) walk(l.id, depth + 1);
     }
   };
   walk(undefined, 0);
@@ -111,7 +112,46 @@ function Editor({ original }: { original: World }) {
   const addLoc = (parentId?: ID) => {
     const loc: Location = { id: newId(), name: "New location", description: "", parentId };
     setW((x) => ({ ...x, locations: [...x.locations, loc], startingLocationId: x.startingLocationId ?? loc.id }));
+    if (parentId) setOpen((s) => new Set(s).add(parentId));
   };
+
+  // Places with places inside start closed; this holds the ones opened.
+  const [open, setOpen] = useState<Set<ID>>(() => new Set());
+  const toggle = (id: ID) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+
+  /** Moves a place (with everything inside it) before or after another, or inside it as its last place. */
+  const moveLoc = (id: ID, drop: Drop) =>
+    setW((x) => {
+      const me = x.locations.find((l) => l.id === id);
+      const target = x.locations.find((l) => l.id === drop.target);
+      if (!me || !target || descendants(x.locations, id).has(target.id)) return x;
+      const rest = x.locations.filter((l) => l.id !== id);
+      let parentId = drop.where === "inside" ? target.id : target.parentId;
+      let at = drop.where === "inside" ? rest.length : rest.findIndex((l) => l.id === target.id) + (drop.where === "after" ? 1 : 0);
+      // Dropped just below an open place: it goes first inside it, where it appears.
+      if (drop.where === "after" && open.has(target.id) && rest.some((l) => l.parentId === target.id)) {
+        parentId = target.id;
+        at = rest.findIndex((l) => l.parentId === target.id);
+      }
+      rest.splice(at, 0, { ...me, parentId, map: parentId === me.parentId ? me.map : undefined });
+      return { ...x, locations: rest };
+    });
+  const openPlace = (id: ID) => setOpen((s) => new Set(s).add(id));
+  const drag = useLocationDrag(
+    w.locations,
+    open,
+    (id, drop) => {
+      moveLoc(id, drop);
+      if (drop.where === "inside") openPlace(drop.target); // show where it went
+    },
+    openPlace,
+  );
   const removeLoc = (id: ID) =>
     setW((x) => {
       const gone = x.locations.find((l) => l.id === id);
@@ -160,7 +200,7 @@ function Editor({ original }: { original: World }) {
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-4xl space-y-5 p-6">
+        <div className="mx-auto max-w-4xl space-y-5 p-6" ref={drag.listRef}>
           <Section title="The world">
             <Field label="Description" hint="The pitch: genre, tone, era. Sent with every message.">
               <TextArea
@@ -190,21 +230,44 @@ function Editor({ original }: { original: World }) {
           >
             {w.locations.length === 0 && <Empty icon={<MapPin size={18} />} text="No locations yet. Add a region, a town, a tavern…" />}
             <AnimatePresence initial={false}>
-              {tree(w.locations).map(({ loc, depth }) => {
+              {tree(w.locations, open).map(({ loc, depth }) => {
                 const blocked = descendants(w.locations, loc.id);
                 const isStart = w.startingLocationId === loc.id;
+                const inside = w.locations.filter((l) => l.parentId === loc.id).length;
+                const drop = drag.state?.drop?.target === loc.id ? drag.state.drop.where : null;
                 return (
                   <motion.div
                     key={loc.id}
+                    ref={drag.rowRef(loc.id)}
                     layout
                     initial={{ opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
+                    animate={{ opacity: drag.state?.id === loc.id ? 0.35 : 1, y: 0 }}
                     exit={{ opacity: 0, height: 0 }}
                     style={{ marginLeft: Math.min(depth, 4) * 28 }}
-                    className={`relative rounded-xl border bg-ink-950/40 p-3 ${isStart ? "border-ember/30" : "border-white/5"}`}
+                    className={`relative rounded-xl border bg-ink-950/40 p-3 ${drop === "inside" ? "border-ember ring-2 ring-ember/40" : isStart ? "border-ember/30" : "border-white/5"}`}
                   >
+                    {drop === "before" && <span className="pointer-events-none absolute inset-x-0 -top-[7px] h-0.5 rounded bg-ember shadow-[0_0_8px] shadow-ember" />}
+                    {drop === "after" && <span className="pointer-events-none absolute inset-x-0 -bottom-[7px] h-0.5 rounded bg-ember shadow-[0_0_8px] shadow-ember" />}
                     {depth > 0 && <span className="absolute top-14 -left-4 h-px w-3 bg-white/15" />}
                     <div className="flex gap-3">
+                      <div className="-ml-1 flex w-5 shrink-0 flex-col items-center gap-1">
+                        <button
+                          className="flex h-8 w-5 cursor-grab touch-none items-center justify-center rounded text-muted/60 hover:bg-white/5 hover:text-parchment active:cursor-grabbing"
+                          title="Drag to move: drop on the top or bottom edge of a place to put it before or after, or on the middle to put it inside"
+                          onPointerDown={(e) => drag.start(e, loc.id)}
+                        >
+                          <GripVertical size={15} />
+                        </button>
+                        {inside > 0 && (
+                          <button
+                            className="flex h-6 w-5 items-center justify-center rounded text-muted hover:bg-white/5 hover:text-parchment"
+                            title={open.has(loc.id) ? "Hide the places inside" : `Show the ${inside} place${inside === 1 ? "" : "s"} inside`}
+                            onClick={() => toggle(loc.id)}
+                          >
+                            <ChevronRight size={15} className={`transition ${open.has(loc.id) ? "rotate-90" : ""}`} />
+                          </button>
+                        )}
+                      </div>
                       <PictureBox
                         image={loc.image}
                         inherited={pictureOf(w.locations, loc, w).image}
@@ -256,6 +319,11 @@ function Editor({ original }: { original: World }) {
                             <X size={14} />
                           </button>
                         </div>
+                        {inside > 0 && !open.has(loc.id) && (
+                          <button className="mt-1 text-xs text-muted hover:text-parchment" onClick={() => toggle(loc.id)}>
+                            {inside} place{inside === 1 ? "" : "s"} inside
+                          </button>
+                        )}
                         <div className="mt-2">
                           <TextArea
                             serif
@@ -274,6 +342,7 @@ function Editor({ original }: { original: World }) {
           </Section>
         </div>
       </div>
+      {drag.ghost}
       <MapEditor world={w} level={mapLevel} onLevel={setMapLevel} onChange={patch} onClose={() => setMapLevel(null)} />
     </div>
   );

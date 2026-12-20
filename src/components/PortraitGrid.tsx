@@ -16,7 +16,7 @@ export function PortraitGrid({
   entries,
   selected,
   onPick,
-  empty = "The library has no portraits yet. Fill it from the Portraits page.",
+  empty = "The library has no portraits yet. Fill it from the Gallery.",
 }: {
   entries?: LibraryEntry[];
   selected?: string;

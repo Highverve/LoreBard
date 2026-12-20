@@ -77,7 +77,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
       {/* Tools: library and settings */}
       <div className="panel flex shrink-0 gap-1.5 rounded-2xl p-1.5">
         <button
-          title="Portraits"
+          title="Gallery"
           onClick={() => setView({ kind: "library" })}
           className={`flex flex-1 items-center justify-center rounded-xl py-2 transition ${
             view.kind === "library" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"

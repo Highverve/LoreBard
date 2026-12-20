@@ -4,6 +4,7 @@ import { BUILT_IN } from "./lib/ambience";
 import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
+import { noteChatModel } from "./lib/comfy";
 
 interface Generating {
   chatId: ID;
@@ -129,6 +130,9 @@ export const useStore = create<AppState>((set, get) => ({
       storage.saveSettings(settings);
     }
 
+    // Remember the loaded chat model, so it can be loaded back if pictures (or another window) leave none loaded.
+    if (settings.images.enabled) noteChatModel(settings.chatModel.baseUrl);
+
     // First launch: seed a sample world, character and chat.
     if (characters.length === 0 && worlds.length === 0 && chats.length === 0) {
       const world = sampleWorld();
@@ -224,7 +228,13 @@ export const useStore = create<AppState>((set, get) => ({
       return { library: rest };
     });
     storage.deleteOne("library", id);
-    if (entry) deleteImage(entry.image);
+    // Characters and crowd figures may wear this picture; keep the file if so.
+    const s = get();
+    const inUse =
+      !!entry &&
+      (Object.values(s.characters).some((c) => c.avatar === entry.image) ||
+        Object.values(s.chats).some((c) => (c.crowd ?? []).some((m) => m.portrait === entry.image)));
+    if (entry && !inUse) deleteImage(entry.image);
   },
 
   saveAmbience: (a) => {

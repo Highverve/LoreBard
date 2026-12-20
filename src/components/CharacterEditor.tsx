@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Camera, Check, Gauge, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
+import { Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
 import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
@@ -8,7 +8,8 @@ import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey } from
 import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
-import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput, fileToThumbnail } from "./form";
+import { SelectPortraitDialog } from "./SelectPortraitDialog";
+import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput } from "./form";
 
 const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 const ITEM_KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
@@ -85,9 +86,19 @@ function Editor({ original }: { original: Character }) {
   const openNewChat = useStore((s) => s.openNewChat);
   const [c, setC] = useState<Character>(original);
   const { saved, flush, cancel } = useAutosave(c, saveCharacter);
-  const fileRef = useRef<HTMLInputElement>(null);
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const [drawing, setDrawing] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const drawPortrait = async () => {
+    setDrawing(true);
+    try {
+      patch({ avatar: await characterPortrait(useStore.getState().settings, c) });
+    } catch (err) {
+      useStore.getState().setError(`Couldn't draw the portrait: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDrawing(false);
+    }
+  };
 
   const patch = (p: Partial<Character>) => setC((x) => ({ ...x, ...p }));
   const patchStats = (p: Partial<Character["stats"]>) => setC((x) => ({ ...x, stats: { ...x.stats, ...p } }));
@@ -122,22 +133,21 @@ function Editor({ original }: { original: Character }) {
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Header */}
       <header className="flex items-center gap-4 border-b border-white/5 px-6 py-4">
-        <button className="group relative" title="Change portrait" onClick={() => fileRef.current?.click()}>
+        <button className="group relative" title="Select portrait" onClick={() => setSelecting(true)}>
           <Avatar name={c.name} color={c.color} src={c.avatar} size={56} />
           <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 transition group-hover:opacity-100">
-            <Camera size={18} />
+            {drawing ? <Loader2 size={18} className="animate-spin" /> : <Images size={18} />}
           </span>
         </button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (f) patch({ avatar: await fileToThumbnail(f) });
-            e.target.value = "";
-          }}
+        <SelectPortraitDialog
+          open={selecting}
+          name={c.name}
+          color={c.color}
+          current={c.avatar}
+          drawing={drawing}
+          onPick={(avatar) => patch({ avatar })}
+          onDraw={drawPortrait}
+          onClose={() => setSelecting(false)}
         />
         <div className="min-w-0 flex-1">
           <input
@@ -156,16 +166,7 @@ function Editor({ original }: { original: Character }) {
                 className="flex items-center gap-1 hover:text-parchment disabled:opacity-60"
                 disabled={drawing}
                 title="Draw a portrait from the description"
-                onClick={async () => {
-                  setDrawing(true);
-                  try {
-                    patch({ avatar: await characterPortrait(useStore.getState().settings, c) });
-                  } catch (err) {
-                    useStore.getState().setError(`Couldn't draw the portrait: ${err instanceof Error ? err.message : String(err)}`);
-                  } finally {
-                    setDrawing(false);
-                  }
-                }}
+                onClick={drawPortrait}
               >
                 {drawing ? <Loader2 size={12} className="animate-spin" /> : <Paintbrush size={12} />}
                 {drawing ? "Drawing…" : "Draw portrait"}

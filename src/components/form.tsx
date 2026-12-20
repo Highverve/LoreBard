@@ -88,26 +88,3 @@ export function ConfirmButton({ onConfirm, children, confirmLabel = "Click again
     </button>
   );
 }
-
-/** Downscales an image file to a square-ish data URL thumbnail. */
-export async function fileToThumbnail(file: File, size = 320): Promise<string> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = reject;
-      i.src = url;
-    });
-    const scale = Math.min(1, size / Math.min(img.width, img.height));
-    const w = Math.round(img.width * scale);
-    const h = Math.round(img.height * scale);
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    canvas.getContext("2d")!.drawImage(img, 0, 0, w, h);
-    return canvas.toDataURL("image/webp", 0.85);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}

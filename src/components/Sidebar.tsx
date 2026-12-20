@@ -5,6 +5,7 @@ import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { activeText } from "../lib/prompt";
+import { useImage } from "../lib/images";
 import { blankCharacter, blankWorld } from "../lib/defaults";
 
 type Tab = View["kind"];
@@ -249,9 +250,7 @@ function WorldList({ editingId }: { editingId: string | null }) {
             className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition ${editingId === w.id ? "bg-white/7" : "hover:bg-white/4"}`}
           >
             {editingId === w.id && <motion.div layoutId="world-active" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-arcane/15 text-arcane">
-              <Globe2 size={16} />
-            </div>
+            <WorldIcon image={w.image} />
             <div className="min-w-0">
               <div className="truncate text-sm">{w.name || "Unnamed world"}</div>
               <div className="truncate text-xs text-muted">
@@ -262,5 +261,17 @@ function WorldList({ editingId }: { editingId: string | null }) {
         ))}
       </div>
     </>
+  );
+}
+
+/** A world's picture, or the globe while it has none. */
+function WorldIcon({ image }: { image?: string }) {
+  const url = useImage(image);
+  return url ? (
+    <img src={url} alt="" className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/10" />
+  ) : (
+    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-arcane/15 text-arcane">
+      <Globe2 size={16} />
+    </div>
   );
 }

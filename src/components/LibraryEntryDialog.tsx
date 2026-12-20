@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ImagePlus, Loader2, Sparkles, X } from "lucide-react";
+import { ImagePlus, Loader2, Paintbrush, X } from "lucide-react";
 import type { LibraryEntry } from "../types";
 import { useStore } from "../store";
 import { resizeImage, saveImage, useImage } from "../lib/images";
 import { LOOKS } from "../lib/library";
-import { makeLibraryEntry } from "../lib/imagegen";
+import { generateImage } from "../lib/comfy";
 import { newId } from "../lib/defaults";
 
 export type EntryDialogMode = { kind: "upload" } | { kind: "create" } | { kind: "edit"; entry: LibraryEntry };
@@ -26,6 +26,10 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | undefined>();
   const [working, setWorking] = useState(false);
+  // Create: the latest drawing, shown here and kept only once saved.
+  const [drawn, setDrawn] = useState<Blob | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const abort = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const editing = mode?.kind === "edit" ? mode.entry : null;
@@ -41,17 +45,44 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     setPreview(undefined);
     setError(null);
     setWorking(false);
+    setDrawn(null);
+    setDrawing(false);
+    // Closing (or reopening) stops a drawing still under way.
+    return () => abort.current?.abort();
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!file) return;
-    const url = URL.createObjectURL(file);
+    const blob = file ?? drawn;
+    if (!blob) return setPreview(undefined);
+    const url = URL.createObjectURL(blob);
     setPreview(url);
     return () => URL.revokeObjectURL(url);
-  }, [file]);
+  }, [file, drawn]);
+
+  // A drawing is made for one kind's framing and size; switching kind starts over.
+  useEffect(() => setDrawn(null), [kind]);
 
   const size = settings.images.sizes[kind];
-  const canSave = !working && tags.length > 0 && (mode?.kind === "edit" || (mode?.kind === "upload" ? !!file : prompt.trim().length > 0));
+  const canSave = !working && !drawing && tags.length > 0 && (mode?.kind === "edit" || (mode?.kind === "upload" ? !!file : !!drawn));
+  const canDraw = !drawing && !working && prompt.trim().length > 0;
+
+  const draw = async () => {
+    if (!canDraw) return;
+    const lead = kind === "portrait" ? "head and shoulders portrait of" : "game item icon of";
+    const tail =
+      kind === "portrait" ? "looking at the viewer, plain dark background, centered face" : "single object centered, on a plain dark background";
+    abort.current = new AbortController();
+    setDrawing(true);
+    setError(null);
+    try {
+      const { image } = await generateImage(settings, { kind, prompt: `${lead} ${prompt.trim()}, ${tail}`, signal: abort.current.signal });
+      setDrawn(image);
+    } catch (err) {
+      if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (!abort.current.signal.aborted) setDrawing(false);
+    }
+  };
 
   const submit = async () => {
     if (!mode || !canSave) return;
@@ -65,11 +96,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
         const image = await saveImage(await resizeImage(file!, size.width, size.height));
         save({ id: newId(), kind, image, tags, label: name, createdAt: Date.now() });
       } else {
-        const lead = kind === "portrait" ? "head and shoulders portrait of" : "game item icon of";
-        const tail =
-          kind === "portrait" ? "looking at the viewer, plain dark background, centered face" : "single object centered, on a plain dark background";
-        const entry = await makeLibraryEntry(settings, { kind, tags, label: name, prompt: `${lead} ${prompt.trim()}, ${tail}` });
-        save(entry);
+        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, createdAt: Date.now() });
       }
       onClose();
     } catch (err) {
@@ -105,22 +132,27 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
 
             <div className="flex gap-4">
               {/* Picture */}
-              {mode.kind !== "create" && (
-                <button
-                  className="flex size-28 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-ink-950/60 text-muted ring-1 ring-white/8 hover:text-parchment disabled:cursor-default"
-                  disabled={mode.kind === "edit"}
-                  onClick={() => fileRef.current?.click()}
-                  title={mode.kind === "upload" ? "Choose a picture" : undefined}
-                >
-                  {preview || existing ? (
-                    <img src={preview ?? existing} alt="" className="size-full object-cover" />
-                  ) : (
-                    <div className="flex flex-col items-center gap-1 text-xs">
-                      <ImagePlus size={20} /> Choose…
-                    </div>
-                  )}
-                </button>
-              )}
+              <button
+                className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-ink-950/60 text-muted ring-1 ring-white/8 hover:text-parchment disabled:cursor-default ${mode.kind === "create" ? "size-40" : "size-28"}`}
+                disabled={mode.kind !== "upload"}
+                onClick={() => fileRef.current?.click()}
+                title={mode.kind === "upload" ? "Choose a picture" : undefined}
+              >
+                {preview || existing ? (
+                  <img src={preview ?? existing} alt="" className={`size-full object-cover transition ${drawing ? "opacity-40" : ""}`} />
+                ) : mode.kind === "create" ? (
+                  !drawing && <div className="px-4 text-center text-xs">Describe it below, then Paint.</div>
+                ) : (
+                  <div className="flex flex-col items-center gap-1 text-xs">
+                    <ImagePlus size={20} /> Choose…
+                  </div>
+                )}
+                {drawing && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs text-parchment">
+                    <Loader2 size={20} className="animate-spin" /> Painting…
+                  </div>
+                )}
+              </button>
               <input
                 ref={fileRef}
                 type="file"
@@ -171,9 +203,15 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                   }
                   onChange={(e) => setPrompt(e.target.value)}
                 />
-                <p className="mt-1 text-[11px] text-muted">
-                  Drawn in your Pictures style, at {size.width}×{size.height}.
-                </p>
+                <div className="mt-1.5 flex items-center justify-between gap-3">
+                  <p className="text-[11px] text-muted">
+                    Drawn in your Pictures style, at {size.width}×{size.height}. Change the words and paint again until you like it.
+                  </p>
+                  <button className="btn-ghost shrink-0" disabled={!canDraw} onClick={draw}>
+                    {drawing ? <Loader2 size={14} className="animate-spin" /> : <Paintbrush size={14} />}
+                    {drawing ? "Painting…" : drawn ? "Paint again" : "Paint"}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -198,8 +236,8 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                 Cancel
               </button>
               <button className="btn-primary" disabled={!canSave} onClick={submit}>
-                {working ? <Loader2 size={14} className="animate-spin" /> : mode.kind === "create" ? <Sparkles size={14} /> : null}
-                {mode.kind === "create" ? (working ? "Drawing…" : "Create") : mode.kind === "upload" ? "Add" : "Save"}
+                {working && <Loader2 size={14} className="animate-spin" />}
+                {mode.kind === "upload" ? "Add" : "Save"}
               </button>
             </div>
           </motion.div>

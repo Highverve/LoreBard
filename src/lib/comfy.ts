@@ -116,6 +116,59 @@ async function loadedChatModels(baseUrl: string): Promise<LoadedModel[]> {
     .flatMap((m) => (m.loaded_instances ?? []).map((i) => ({ key: m.key, instanceId: i.id, contextLength: i.config?.context_length, flashAttention: i.config?.flash_attention })));
 }
 
+/**
+ * The chat models last unloaded, kept across reloads: a page closed while a
+ * picture was being made (or another window making one) would otherwise leave
+ * LM Studio with nothing loaded and no record of how to load it back.
+ */
+const REMEMBER = "lorebard:chat-models";
+const remembered = (baseUrl: string): LoadedModel[] => {
+  try {
+    const r = JSON.parse(localStorage.getItem(REMEMBER) ?? "null");
+    return r?.baseUrl === baseUrl ? r.models : [];
+  } catch {
+    return [];
+  }
+};
+
+async function loadModels(baseUrl: string, models: LoadedModel[]) {
+  for (const m of models) {
+    await json(await doFetch(`${lmsApi(baseUrl)}/models/load`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
+    }));
+  }
+}
+
+/** Notes which chat model LM Studio has loaded (at startup), so it can be loaded back if it goes missing. */
+export async function noteChatModel(baseUrl: string) {
+  const models = await loadedChatModels(baseUrl).catch(() => []);
+  if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
+}
+
+let reloading: Promise<void> | null = null;
+/**
+ * Loads the chat model back when LM Studio has none loaded: the one last
+ * unloaded for pictures, or else the profile's model at its context size.
+ */
+function reloadChatModel(profile: ChatProfile): Promise<void> {
+  reloading ??= (async () => {
+    try {
+      if ((await loadedChatModels(profile.baseUrl)).length) return;
+      const models = remembered(profile.baseUrl);
+      if (!models.length && !profile.model) throw new Error("LM Studio has no model loaded. Load one in LM Studio, or start LoreBard with launch.bat.");
+      await loadModels(profile.baseUrl, models.length ? models : [{ key: profile.model, instanceId: "", contextLength: profile.contextSize }]);
+    } finally {
+      reloading = null;
+    }
+  })();
+  return reloading;
+}
+
+type ChatProfile = { baseUrl: string; model: string; contextSize?: number };
+const NOT_LOADED = /no models loaded|model (?:is |was |has been )?unloaded|model .*not loaded/i;
+
 let parked: { baseUrl: string; models: LoadedModel[] } | null = null;
 let chatGate: Promise<void> = Promise.resolve();
 let openGate: (() => void) | null = null;
@@ -130,7 +183,7 @@ export const chatReady = () => chatGate;
  * Wraps one request to the chat model: waits until the model is loaded, and
  * keeps it from being parked until the request is done.
  */
-export async function withChatModel<T>(fn: () => Promise<T>): Promise<T> {
+export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfile): Promise<T> {
   // Loop: the gate can close again between waking up and starting.
   for (;;) {
     const gate = chatGate;
@@ -139,7 +192,15 @@ export async function withChatModel<T>(fn: () => Promise<T>): Promise<T> {
   }
   inflight++;
   try {
-    return await fn();
+    try {
+      return await fn();
+    } catch (err) {
+      // LM Studio has no model loaded (unloaded for a picture by another window, or one closed mid-picture):
+      // load it back and try once more. The error comes before any reply, so retrying is safe.
+      if (!profile || !NOT_LOADED.test(err instanceof Error ? err.message : String(err))) throw err;
+      await reloadChatModel(profile);
+      return await fn();
+    }
   } finally {
     inflight--;
     if (inflight === 0) {
@@ -165,6 +226,7 @@ async function parkChatModel(settings: Settings) {
       }));
     }
     parked = { baseUrl, models };
+    if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
   } catch (err) {
     // Couldn't reach LM Studio's model API: generate anyway and hope it fits.
     console.warn("Couldn't unload the chat model", err);
@@ -181,12 +243,11 @@ async function restoreChatModel(img: ImageSettings) {
   const was = parked;
   parked = null;
   try {
-    for (const m of was?.models ?? []) {
-      await json(await doFetch(`${lmsApi(was!.baseUrl)}/models/load`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
-      }));
+    if (was) {
+      // Nothing was loaded when this page parked (another window had already unloaded it):
+      // bring back the last known chat model, unless something is loaded by now.
+      const models = was.models.length ? was.models : (await loadedChatModels(was.baseUrl)).length ? [] : remembered(was.baseUrl);
+      await loadModels(was.baseUrl, models);
     }
   } catch (err) {
     console.error("Couldn't reload the chat model", err);

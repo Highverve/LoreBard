@@ -196,36 +196,37 @@ function Tile({ entry, busy, onEdit }: { entry: LibraryEntry; busy: boolean; onE
   return (
     <figure className="group relative overflow-hidden rounded-xl bg-white/4 ring-1 ring-white/6">
       <div className="aspect-square bg-ink-950">{url && <img src={url} alt={entry.label} className="size-full object-cover" />}</div>
-      <figcaption className="truncate px-2 py-1.5 text-xs text-muted" title={`${entry.label}\nTags: ${entry.tags.join(", ")}`}>
-        {entry.label}
+      {/* The name, swapped for the buttons on hover so they sit below the picture, not on it. */}
+      <figcaption className="flex h-8 items-center px-2 text-xs text-muted" title={`${entry.label}\nTags: ${entry.tags.join(", ")}`}>
+        <span className="truncate group-hover:hidden">{entry.label}</span>
+        <div className="hidden w-full justify-center gap-1 group-hover:flex">
+          <button className="icon-btn size-6" title="Edit name and tags" onClick={onEdit}>
+            <Pencil size={13} />
+          </button>
+          <button
+            className="icon-btn size-6"
+            title="Make a new one like this"
+            disabled={busy}
+            onClick={() =>
+              runBatch([
+                {
+                  kind: entry.kind,
+                  tags: entry.tags,
+                  label: entry.label,
+                  prompt: entry.label,
+                  replaces: entry.id,
+                  ...specPrompt(entry),
+                },
+              ])
+            }
+          >
+            <RefreshCw size={13} />
+          </button>
+          <button className="icon-btn size-6" title="Delete" onClick={() => del(entry.id)}>
+            <Trash2 size={13} />
+          </button>
+        </div>
       </figcaption>
-      <div className="absolute top-1.5 right-1.5 hidden gap-1 group-hover:flex">
-        <button className="icon-btn bg-ink-950/80" title="Edit name and tags" onClick={onEdit}>
-          <Pencil size={13} />
-        </button>
-        <button
-          className="icon-btn bg-ink-950/80"
-          title="Make a new one like this"
-          disabled={busy}
-          onClick={() =>
-            runBatch([
-              {
-                kind: entry.kind,
-                tags: entry.tags,
-                label: entry.label,
-                prompt: entry.label,
-                replaces: entry.id,
-                ...specPrompt(entry),
-              },
-            ])
-          }
-        >
-          <RefreshCw size={13} />
-        </button>
-        <button className="icon-btn bg-ink-950/80" title="Delete" onClick={() => del(entry.id)}>
-          <Trash2 size={13} />
-        </button>
-      </div>
     </figure>
   );
 }

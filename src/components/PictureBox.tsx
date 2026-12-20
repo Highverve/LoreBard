@@ -32,8 +32,6 @@ export function PictureBox({
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const file = useRef<HTMLInputElement>(null);
   const [zoom, setZoom] = useState(false);
-  // Three 24px buttons need about 80px across.
-  const compact = size < 90;
 
   return (
     <div className="group relative shrink-0" style={{ width: size, height: size }}>
@@ -65,10 +63,10 @@ export function PictureBox({
         )}
       </div>
       {!busy && (
-        // Small boxes can't fit the buttons inside, so they sit in a row just below it
+        // The buttons sit in a row just below the picture, so they never cover it or get clipped
         // (the top padding bridges the gap, so moving the mouse over doesn't lose the hover).
-        <div className={`absolute z-10 hidden group-hover:flex ${compact ? "top-full left-1/2 -translate-x-1/2 pt-1" : "top-1 right-1"}`}>
-          <div className={`flex gap-0.5 rounded-lg bg-ink-950/90 p-0.5 ${compact ? "shadow-lg ring-1 ring-white/10" : ""}`}>
+        <div className="absolute top-full left-1/2 z-10 hidden -translate-x-1/2 pt-1 group-hover:flex">
+          <div className="flex gap-0.5 rounded-lg bg-ink-950/90 p-0.5 shadow-lg ring-1 ring-white/10">
             {imagesOn && (
               <button className="icon-btn size-6" title={image ? "Paint again" : "Paint"} onClick={onPaint}>
                 <Paintbrush size={12} />

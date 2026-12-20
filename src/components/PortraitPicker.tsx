@@ -1,12 +1,13 @@
 import { useMemo, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Sparkles, Upload, X } from "lucide-react";
-import type { CrowdMember, LibraryEntry } from "../types";
+import type { CrowdMember } from "../types";
 import { useStore } from "../store";
-import { saveImage, useImage } from "../lib/images";
+import { saveImage } from "../lib/images";
 import { LOOKS } from "../lib/library";
 import { newCrowdPortrait, setCrowdPortrait, usePictureBusy } from "../lib/pictures";
 import { Avatar } from "./Avatar";
+import { PortraitGrid } from "./PortraitGrid";
 
 /**
  * Choose a crowd figure's face: a portrait from the library (best matches for
@@ -49,7 +50,7 @@ export function PortraitPicker({ chatId, member, onClose }: { chatId: string; me
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
-            className="panel flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl"
+            className="panel flex h-[min(720px,100%)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl shadow-2xl"
             initial={{ opacity: 0, y: 20, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.97 }}
@@ -92,33 +93,10 @@ export function PortraitPicker({ chatId, member, onClose }: { chatId: string; me
               />
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              {ranked.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted">The library has no portraits yet. Fill it from the Portraits page.</p>
-              ) : (
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
-                  {ranked.map((e) => (
-                    <Choice key={e.id} entry={e} active={e.image === member.portrait} onPick={() => pick(e.image)} />
-                  ))}
-                </div>
-              )}
-            </div>
+            <PortraitGrid entries={ranked} selected={member.portrait} onPick={(e) => pick(e.image)} />
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
-  );
-}
-
-function Choice({ entry, active, onPick }: { entry: LibraryEntry; active: boolean; onPick: () => void }) {
-  const url = useImage(entry.image);
-  return (
-    <button
-      onClick={onPick}
-      title={entry.label}
-      className={`aspect-square overflow-hidden rounded-lg bg-ink-950 ring-2 transition hover:ring-ember/60 ${active ? "ring-ember" : "ring-transparent"}`}
-    >
-      {url && <img src={url} alt={entry.label} className="size-full object-cover" />}
-    </button>
   );
 }

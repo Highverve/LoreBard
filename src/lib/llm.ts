@@ -39,7 +39,7 @@ export async function listModels(baseUrl: string): Promise<string[]> {
  * grammar, so the output always parses). Used by the DM for decisions.
  */
 export function completeJSON<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
-  return withChatModel(() => rawCompleteJSON<T>(opts));
+  return withChatModel(() => rawCompleteJSON<T>(opts), opts.profile);
 }
 
 async function rawCompleteJSON<T>(opts: {
@@ -83,7 +83,7 @@ async function rawCompleteJSON<T>(opts: {
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */
 export function streamChat(opts: StreamOptions): Promise<string> {
-  return withChatModel(() => rawStreamChat(opts));
+  return withChatModel(() => rawStreamChat(opts), opts.profile);
 }
 
 async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {

@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Select portrait** for characters: clicking a character's portrait opens a picker with every library portrait (filter by name or tags, loads more as you scroll), plus upload your own, draw from the description, or no portrait. Replaces the old upload-only button.
 - **Style presets**: eight looks to pick from in Settings → Pictures (oil painting, watercolor storybook, ink & sepia, grimdark, anime, 70s paperback, illuminated manuscript, cinematic realism), each with a thumbnail. Picking one fills in the style and a new "Avoid" box (words kept out of every picture).
 - **Backdrop blur** slider in Settings. Backdrops are now stored sharp and blurred when shown, so the slider applies to pictures already made (places painted before this change stay extra soft until repainted).
 - **Pictures for worlds and locations** in the world editor: each location has a picture to the left of its details, with paint, upload and remove. A place without its own picture shows its parent's (or the world's), dimmed and labeled, and uses it as the chat backdrop.
@@ -24,8 +25,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Creating a picture on the Portraits page now shows the drawing in the dialog first: edit the description and paint again as often as you like, then Save (only the kept drawing is stored).
+- Picture buttons (paint, upload, remove) on worlds and locations sit in a row below the picture instead of over it, so small pictures no longer clip them. Portraits page tiles show their buttons in the name row on hover.
+- A world's picture is its icon in the Worlds list.
+- Deleting a library portrait keeps the picture file if a character or crowd figure still uses it.
 - Settings and the image library moved out of the sidebar header into a small card of their own below the sidebar.
 - The image library is now called Portraits.
+
+### Fixed
+- If LM Studio has no model loaded when the DM or a character speaks (for example, another window unloaded it to make a picture, or a window was closed mid-picture), the chat model is loaded back with its previous settings and the request tried again, instead of failing with "No models loaded".
+
 
 ## [0.1.0] - 2026-12-20
 

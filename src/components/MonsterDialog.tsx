@@ -1,0 +1,311 @@
+import { useEffect, useState } from "react";
+import { Clock, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
+import type { Ability, Monster, Threat } from "../types";
+import { useStore } from "../store";
+import { Modal } from "./PortraitGrid";
+import { ConfirmButton, Field, TextArea } from "./form";
+import { DiceInput } from "./CharacterEditor";
+import { MONSTER_TYPES, THREATS, attack, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
+import { ABILITIES } from "../lib/mechanics";
+import { runBatch, usePaintQueue } from "../lib/paintQueue";
+import { resizeImage, saveImage, useImage } from "../lib/images";
+
+/** Queues portraits for bestiary monsters. */
+export function drawPortraits(list: Monster[]) {
+  runBatch(list.map((m) => ({ kind: "portrait" as const, monsterId: m.id, tags: [], label: m.name, prompt: monsterPrompt(m) })));
+}
+
+export function usePortraitState(id: string): "painting" | "queued" | null {
+  return usePaintQueue((q) => (q.current?.monsterId === id ? "painting" : q.queue.some((s) => s.monsterId === id) ? "queued" : null));
+}
+
+/** A monster's portrait, or a skull while it has none. */
+export function MonsterPortrait({ image, size = 56, state, className = "" }: { image?: string; size?: number; state?: "painting" | "queued" | null; className?: string }) {
+  const url = useImage(image);
+  return (
+    <div className={`relative shrink-0 overflow-hidden rounded-xl bg-ink-950 ring-1 ring-white/8 ${className}`} style={{ width: size, height: size }}>
+      {url ? (
+        <img src={url} alt="" className={`size-full object-cover ${state ? "opacity-40" : ""}`} />
+      ) : (
+        <div className="flex size-full items-center justify-center text-muted/50">
+          <Skull size={size * 0.4} />
+        </div>
+      )}
+      {state && (
+        <div className="absolute inset-0 flex items-center justify-center text-parchment" title={state === "painting" ? "Drawing…" : "Waiting to be drawn"}>
+          {state === "painting" ? <Loader2 size={size * 0.35} className="animate-spin" /> : <Clock size={size * 0.3} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const ABILITY_SHORT: Record<Ability, string> = { str: "STR", dex: "DEX", con: "CON", int: "INT", wis: "WIS", cha: "CHA" };
+
+export function MonsterDialog({ monster, onClose }: { monster: Monster | null; onClose: () => void }) {
+  return (
+    <Modal open={!!monster} onClose={onClose} width="max-w-3xl">
+      {monster && <Editor key={monster.id} original={monster} onClose={onClose} />}
+    </Modal>
+  );
+}
+
+function Editor({ original, onClose }: { original: Monster; onClose: () => void }) {
+  const saved = useStore((s) => s.monsters[original.id]);
+  const worlds = useStore((s) => s.worlds);
+  const settings = useStore((s) => s.settings);
+  const saveMonster = useStore((s) => s.saveMonster);
+  const deleteMonster = useStore((s) => s.deleteMonster);
+  const [d, setD] = useState<Monster>(original);
+  const [error, setError] = useState<string | null>(null);
+  const state = usePortraitState(original.id);
+  const isNew = !saved;
+  const patch = (p: Partial<Monster>) => setD((x) => ({ ...x, ...p }));
+  const image = saved?.image ?? d.image;
+  useEffect(() => {
+    if (saved?.image !== undefined) setD((x) => ({ ...x, image: saved.image }));
+  }, [saved?.image]);
+
+  // Numbers left at their threat's usual values follow a new threat.
+  const setThreat = (threat: Threat) =>
+    setD((x) => {
+      const was = typicalStats(x.threat);
+      const now = typicalStats(threat);
+      return {
+        ...x,
+        threat,
+        level: x.level === was.level ? now.level : x.level,
+        hp: x.hp === was.hp ? now.hp : x.hp,
+        armorClass: x.armorClass === was.armorClass ? now.armorClass : x.armorClass,
+      };
+    });
+  const setAttack = (id: string, p: Partial<Monster["attacks"][number]>) => patch({ attacks: d.attacks.map((a) => (a.id === id ? { ...a, ...p } : a)) });
+
+  const clean = (): Monster => ({
+    ...d,
+    name: d.name.trim() || "Unnamed creature",
+    type: d.type.trim() || "Beast",
+    attacks: d.attacks.filter((a) => a.name.trim()).map((a) => ({ ...a, name: a.name.trim(), dice: a.dice?.trim() || undefined })),
+  });
+  const save = () => {
+    saveMonster(clean());
+    onClose();
+  };
+  const draw = () => {
+    const m = clean();
+    saveMonster(m);
+    drawPortraits([m]);
+  };
+  const upload = async (file: File) => {
+    setError(null);
+    try {
+      const size = settings.images.sizes.portrait;
+      const ref = await saveImage(await resizeImage(file, size.width, size.height));
+      const m = { ...clean(), image: ref };
+      setD(m);
+      saveMonster(m);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  const t = threatOf(d.threat);
+  const freeWorlds = Object.values(worlds)
+    .filter((w) => !d.worldIds.includes(w.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const num = (v: string, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(Number(v) || 0)));
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
+        <h2 className="font-display text-xl text-parchment">{isNew ? "Create a creature" : "Edit creature"}</h2>
+        <button className="icon-btn ml-auto" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex gap-4">
+          <div className="flex flex-col items-center gap-1.5">
+            <div className={`rounded-xl border-2 p-0.5 ${t.border}`}>
+              <MonsterPortrait image={image} size={120} state={state} />
+            </div>
+            <div className="flex gap-1">
+              {settings.images.enabled && (
+                <button className="icon-btn size-7" title={image ? "Draw a new portrait" : "Draw creature"} disabled={!!state || !d.name.trim()} onClick={draw}>
+                  <Paintbrush size={14} />
+                </button>
+              )}
+              <label className="icon-btn size-7 cursor-pointer" title="Upload a portrait">
+                <Upload size={14} />
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+              </label>
+              {image && (
+                <button
+                  className="icon-btn size-7"
+                  title="Remove the portrait"
+                  onClick={() => {
+                    const m = { ...clean(), image: undefined };
+                    setD(m);
+                    if (saved) saveMonster(m);
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
+            {settings.images.enabled && !image && !state && (
+              <button className="text-xs text-ember hover:underline disabled:opacity-40" disabled={!d.name.trim()} onClick={draw}>
+                Draw creature
+              </button>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-3">
+            <input
+              className="field font-display text-lg"
+              placeholder="Name, e.g. Ash Wraith"
+              value={d.name}
+              autoFocus={isNew}
+              onChange={(e) => patch({ name: e.target.value })}
+            />
+            <div className="grid grid-cols-4 gap-2">
+              <Field label="Type">
+                <input className="field" list="monster-types" value={d.type} onChange={(e) => patch({ type: e.target.value })} />
+                <datalist id="monster-types">
+                  {MONSTER_TYPES.map((x) => (
+                    <option key={x} value={x} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label="Threat">
+                <select className={`field ${t.text}`} value={d.threat} onChange={(e) => setThreat(e.target.value as Threat)}>
+                  {THREATS.map((x) => (
+                    <option key={x.key} value={x.key}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Level">
+                <input type="number" min={1} max={30} className="field tabular-nums" value={d.level} onChange={(e) => patch({ level: num(e.target.value, 1, 30) })} />
+              </Field>
+              <Field label="Speaks">
+                <label className="flex h-[34px] items-center gap-2 text-sm text-muted">
+                  <input type="checkbox" className="accent-amber-500" checked={d.speaks} onChange={(e) => patch({ speaks: e.target.checked })} /> Can talk
+                </label>
+              </Field>
+            </div>
+            <div className="grid grid-cols-[auto_auto_1fr] items-end gap-2">
+              <Field label="HP">
+                <label className="relative block w-24" title={`Usual for ${t.label}: ${t.hp.join("-")}`}>
+                  <Heart size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-rose-400/70" />
+                  <input type="number" min={1} className="field pl-7 tabular-nums" value={d.hp} onChange={(e) => patch({ hp: num(e.target.value, 1, 9999) })} />
+                </label>
+              </Field>
+              <Field label="AC">
+                <label className="relative block w-20" title={`Usual for ${t.label}: ${t.ac.join("-")}`}>
+                  <Shield size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-sky-300/70" />
+                  <input type="number" min={1} max={30} className="field pl-7 tabular-nums" value={d.armorClass} onChange={(e) => patch({ armorClass: num(e.target.value, 1, 30) })} />
+                </label>
+              </Field>
+              <div className="grid grid-cols-6 gap-1">
+                {ABILITIES.map((a) => (
+                  <label key={a} className="flex flex-col items-center gap-0.5">
+                    <span className="text-[10px] tracking-wider text-muted">{ABILITY_SHORT[a]}</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      className="field px-1 text-center tabular-nums"
+                      value={d.abilities[a]}
+                      onChange={(e) => patch({ abilities: { ...d.abilities, [a]: num(e.target.value, 1, 30) } })}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <Field label="Description" hint="What it looks like and what it is. The first sentence also guides its portrait.">
+          <TextArea serif minRows={2} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A hunched shape of grey ash with ember eyes…" />
+        </Field>
+        <Field label="Behavior" hint="How it acts and fights; the model plays it this way on its turns.">
+          <TextArea serif minRows={2} value={d.behavior} onChange={(v) => patch({ behavior: v })} placeholder="Hunts in packs, circles before striking, flees from fire." />
+        </Field>
+
+        <Field label="Attacks">
+          <div className="space-y-1.5">
+            {d.attacks.map((a) => (
+              <div key={a.id} className="grid grid-cols-12 gap-1.5">
+                <input className="field col-span-3 font-semibold" placeholder="Name" value={a.name} onChange={(e) => setAttack(a.id, { name: e.target.value })} />
+                <DiceInput className="col-span-2" value={a.dice ?? ""} onChange={(v) => setAttack(a.id, { dice: v })} />
+                <select className="field col-span-2" value={a.effect ?? "damage"} onChange={(e) => setAttack(a.id, { effect: e.target.value as "damage" | "healing" | "utility" })}>
+                  <option value="damage">Damage</option>
+                  <option value="healing">Healing</option>
+                  <option value="utility">Other</option>
+                </select>
+                <input className="field col-span-4" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
+                <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove" onClick={() => patch({ attacks: d.attacks.filter((x) => x.id !== a.id) })}>
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
+            <button className="btn-ghost py-1 text-xs" onClick={() => patch({ attacks: [...d.attacks, attack("", t.dice)] })}>
+              <Plus size={13} /> Add attack
+            </button>
+          </div>
+        </Field>
+
+        <Field label="Worlds" hint="Worlds whose DM can bring this creature in. None means any world.">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {d.worldIds.length === 0 && <span className="rounded-full border border-white/10 px-2.5 py-1 text-xs text-muted">Any world</span>}
+            {d.worldIds.map((id) => (
+              <span key={id} className="inline-flex items-center gap-1.5 rounded-full border border-arcane/30 bg-arcane/10 py-1 pr-1 pl-2.5 text-xs text-violet-100">
+                <Globe2 size={12} /> {worlds[id]?.name ?? "Deleted world"}
+                <button className="rounded-full p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100" title="Remove" onClick={() => patch({ worldIds: d.worldIds.filter((x) => x !== id) })}>
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {freeWorlds.length > 0 && (
+              <select
+                className="rounded-full border border-dashed border-white/15 bg-transparent px-2.5 py-1 text-xs text-muted outline-none hover:border-white/30"
+                value=""
+                onChange={(e) => e.target.value && patch({ worldIds: [...d.worldIds, e.target.value] })}
+              >
+                <option value="">+ Add a world…</option>
+                {freeWorlds.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </Field>
+        {error && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+      </div>
+
+      <footer className="flex items-center gap-2 border-t border-white/5 px-5 py-3">
+        {!isNew && (
+          <ConfirmButton
+            confirmLabel="Click again to delete this creature"
+            onConfirm={() => {
+              deleteMonster(original.id);
+              onClose();
+            }}
+          >
+            <Trash2 size={14} /> Delete
+          </ConfirmButton>
+        )}
+        <button className="btn-ghost ml-auto" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn-primary" onClick={save}>
+          {isNew ? "Create" : "Save"}
+        </button>
+      </footer>
+    </div>
+  );
+}

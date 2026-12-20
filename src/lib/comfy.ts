@@ -201,6 +201,20 @@ const NOT_LOADED = /no models loaded|model (?:is |was |has been )?unloaded|model
 let owner: "text" | "images" = "text";
 /** The chat models unloaded for pictures, and where ComfyUI is, to swap back. */
 let parked: { baseUrl: string; models: LoadedModel[]; comfyUrl: string } | null = null;
+/**
+ * Kept across reloads: a page reloaded while ComfyUI holds the GPU still
+ * takes it back before its first reply (the models come from REMEMBER).
+ */
+const PARKED = "lorebard.gpuParked";
+try {
+  const saved = JSON.parse(localStorage.getItem(PARKED) ?? "null") as { baseUrl: string; comfyUrl: string } | null;
+  if (saved?.baseUrl && saved.comfyUrl) {
+    parked = { ...saved, models: [] };
+    owner = "images";
+  }
+} catch {
+  localStorage.removeItem(PARKED);
+}
 /** A hand-over in progress. */
 let handing: Promise<void> | null = null;
 
@@ -364,6 +378,7 @@ async function parkChatModel(settings: Settings) {
     parked = { baseUrl, models: [], comfyUrl: settings.images.url };
   }
   owner = "images";
+  localStorage.setItem(PARKED, JSON.stringify({ baseUrl, comfyUrl: settings.images.url }));
   reportParked(!!settings.images.swapChatModel);
   void checkChatModel(baseUrl);
 }
@@ -384,6 +399,7 @@ async function restoreChatModel() {
   } finally {
     parked = null;
     owner = "text";
+    localStorage.removeItem(PARKED);
     reportParked(false);
   }
 }

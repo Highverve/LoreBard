@@ -2,7 +2,8 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
-import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, ParticipantState, Resource, Spell, World } from "../types";
+import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World } from "../types";
+import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
@@ -173,6 +174,8 @@ export type Action =
   | { kind: "crowd_add"; name: string; detail?: string; tags?: string[] }
   | { kind: "crowd_note"; name: string; detail: string }
   | { kind: "crowd_leave"; name: string }
+  /** Monsters appear: one from the world's bestiary by name, else an improvised one of that threat. */
+  | { kind: "monster_add"; name: string; count?: number; threat?: Threat; detail?: string }
   /** How `actor` feels about `target` (a character, or the player) changes by `amount`. */
   | { kind: "relationship"; actor: string; target: string; amount: number; reason: string };
 
@@ -184,6 +187,8 @@ export interface ResolveContext {
   states: States;
   /** The world's item catalog: an item gained by its name arrives as a copy of it. */
   catalog?: CatalogItem[];
+  /** The world's bestiary, for monsters the DM brings in. */
+  bestiary?: Monster[];
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -353,16 +358,71 @@ export function resolveActions(
   }
 
   // A non-player character brought to 0 HP here falls unconscious (dying takes the DM saying so).
+  // A monster at 0 HP is slain.
   const hurt = new Set(events.filter((e) => e.type === "hp" && e.delta < 0).map((e) => (e as { actorId: ID }).actorId));
   for (const id of hurt) {
     const c = ctx.characters[id];
     if (id === ctx.chat.playerCharacterId || !c || !isDown(c, ctx.states[id])) continue;
     if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
+    if (isMonsterCharacter(c)) {
+      if (!ctx.states[id].conditions.includes(DEAD)) push({ type: "scene", change: "die", characterId: id, reason: "slain" });
+      continue;
+    }
     if (ctx.states[id].conditions.some((x) => norm(x) === "unconscious")) continue;
     push({ type: "condition", actorId: id, condition: "unconscious", add: true });
   }
   return events;
 }
+
+/**
+ * An attack on someone whose HP is tracked: roll to hit against their armor,
+ * and on a hit the damage comes off their HP. Returns false when there's no
+ * such target (then only the dice are shown, as before).
+ */
+function strike(
+  attacker: Character,
+  target: Character | undefined,
+  bonus: number,
+  dice: string,
+  label: string,
+  push: (e: GameEvent) => void,
+  events: GameEvent[],
+): boolean {
+  if (!target || target.id === attacker.id || !resourceDef(target, HP)) return false;
+  const atk = roll(`1d20${fmtMod(bonus)}`);
+  const nat = atk.rolls[0];
+  const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
+  events.push({
+    type: "roll",
+    actorId: attacker.id,
+    label: `${label} vs ${target.name} (AC ${target.stats.armorClass}): ${nat === 20 ? "critical hit!" : hit ? "hit" : "miss"}`,
+    expression: atk.expression,
+    rolls: atk.rolls,
+    modifier: atk.modifier,
+    total: atk.total,
+  });
+  if (hit) {
+    const amt = amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events);
+    push({ type: "hp", actorId: target.id, delta: -Math.abs(amt), reason: label });
+  }
+  return true;
+}
+
+/**
+ * Who an attack with no target named is aimed at: for a monster, the
+ * player's character; for anyone else, the first monster still standing.
+ */
+function foeOf(ctx: ResolveContext, attacker: Character): Character | undefined {
+  if (isMonsterCharacter(attacker)) return ctx.chat.playerCharacterId ? ctx.characters[ctx.chat.playerCharacterId] : undefined;
+  const p = ctx.chat.participants.find((p) => p.monster && isPresent(p) && ctx.characters[p.characterId] && !isDown(ctx.characters[p.characterId], ctx.states[p.characterId]));
+  return p && ctx.characters[p.characterId];
+}
+
+/** "1d8+3" → "2d8+3", for a critical hit. */
+const doubleDice = (dice: string) => dice.replace(/(\d*)d(\d+)/g, (_, n, d) => `${(Number(n) || 1) * 2}d${d}`);
+
+/** Attack bonus for spells and techniques: proficiency plus the best mental or physical modifier. */
+const spellBonus = (c: Character) => 2 + Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a])));
 
 function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
   const who = (x?: string) => {
@@ -393,6 +453,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         }
         push(resourceEvent(caster.id, key, -spell.manaCost, spell.name));
       }
+      // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
+      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events)) return;
       if (spell.dice) {
         const r = roll(spell.dice);
         const label = `${spell.name} ${spell.effect === "healing" ? "healing" : spell.effect === "damage" ? "damage" : ""}`.trim();
@@ -422,6 +484,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       if (item.kind === "weapon") {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
+        if (item.dice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${item.dice}${fmtMod(mod)}`, item.name, push, events)) return;
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
         if (item.dice) amountOf(`${item.dice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
@@ -626,6 +689,19 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "crowd_leave":
       return push({ type: "crowd", change: "leave", name: a.name.trim() });
 
+    case "monster_add": {
+      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? improvisedMonster(a.name, a.threat, a.detail);
+      // Only the ones not already here: "three goblins" with two in the scene brings one more.
+      const spawned = events.flatMap((e) => (e.type === "monster" ? [e.instance] : []));
+      const alive = (ctx.chat.monsters ?? []).filter((i) => {
+        const p = ctx.chat.participants.find((x) => x.characterId === i.id);
+        return i.sheet.name === sheet.name && p && isPresent(p) && !ctx.states[i.id]?.conditions.includes(DEAD);
+      }).length + spawned.filter((i) => i.sheet.name === sheet.name).length;
+      const n = Math.min(8, Math.max(1, Math.round(a.count ?? 1))) - alive;
+      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned)) push({ type: "monster", change: "spawn", instance });
+      return;
+    }
+
     case "rest": {
       const actor = who(a.actor)!;
       const st = ctx.states[actor.id];
@@ -690,6 +766,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       }
       break;
     }
+    case "monster":
+      return `${e.instance.name} appears`;
     case "crowd":
       return e.change === "add"
         ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`

@@ -7,6 +7,8 @@ import { newId } from "../lib/defaults";
 import { ConfirmButton, Field, Section, TextArea } from "./form";
 import { Empty, SavedBadge, useAutosave } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
+import { GenerateLocationsDialog } from "./GenerateLocationsDialog";
+import type { LocationDraft } from "../lib/generate";
 import { PictureBox } from "./PictureBox";
 import { MapEditor } from "./MapEditor";
 import { paintLocation, paintWorld, placePictureFromFile } from "../lib/imagegen";
@@ -109,6 +111,14 @@ function Editor({ original }: { original: World }) {
   // Which map the Edit map dialog shows: a place's inside, undefined for the world map, null when closed.
   const [mapLevel, setMapLevel] = useState<ID | undefined | null>(null);
   const updateLoc = (id: ID, p: Partial<Location>) => setW((x) => ({ ...x, locations: x.locations.map((l) => (l.id === id ? { ...l, ...p } : l)) }));
+  // Where the Generate location dialog adds places: a place's inside, undefined for the top level, null when closed.
+  const [genIn, setGenIn] = useState<ID | undefined | null>(null);
+  const addGenerated = (drafts: LocationDraft[], parentId?: ID) => {
+    if (!drafts.length) return;
+    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, parentId }));
+    setW((x) => ({ ...x, locations: [...x.locations, ...locs], startingLocationId: x.startingLocationId ?? locs[0].id }));
+    if (parentId) setOpen((s) => new Set(s).add(parentId));
+  };
   const addLoc = (parentId?: ID) => {
     const loc: Location = { id: newId(), name: "New location", description: "", parentId };
     setW((x) => ({ ...x, locations: [...x.locations, loc], startingLocationId: x.startingLocationId ?? loc.id }));
@@ -187,6 +197,7 @@ function Editor({ original }: { original: World }) {
           <Wand2 size={15} /> Generate character
         </button>
         <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={w.id} />
+        <GenerateLocationsDialog world={w} open={genIn !== null} parentId={genIn ?? undefined} onClose={() => setGenIn(null)} onAdd={addGenerated} />
         <ConfirmButton
           confirmLabel="Click again to delete this world"
           onConfirm={() => {
@@ -221,6 +232,9 @@ function Editor({ original }: { original: World }) {
               <div className="flex gap-1">
                 <button className="btn-ghost" disabled={!w.locations.length} title="Arrange the world's top-level places" onClick={() => setMapLevel(undefined)}>
                   <MapIcon size={14} /> Edit map
+                </button>
+                <button className="btn-ghost border border-ember/25 text-ember" title="Have the model invent places for this world" onClick={() => setGenIn(undefined)}>
+                  <Wand2 size={14} /> Generate location
                 </button>
                 <button className="btn-ghost" onClick={() => addLoc()}>
                   <Plus size={14} /> Add location
@@ -312,6 +326,9 @@ function Editor({ original }: { original: World }) {
                               <MapIcon size={14} />
                             </button>
                           )}
+                          <button className="icon-btn" title={`Generate places inside ${loc.name}`} onClick={() => setGenIn(loc.id)}>
+                            <Wand2 size={14} />
+                          </button>
                           <button className="icon-btn" title="Add a location inside this one" onClick={() => addLoc(loc.id)}>
                             <Plus size={14} />
                           </button>

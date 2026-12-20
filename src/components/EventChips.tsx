@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Dices, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Sparkles, UserRound, UsersRound, X } from "lucide-react";
+import { AlertCircle, Backpack, Dices, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, UserRound, UsersRound, X } from "lucide-react";
+import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mechanics";
@@ -16,6 +17,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   equip: { icon: Shirt, cls: "border-sky-400/25 bg-sky-500/10 text-sky-200" },
   condition: { icon: Sparkles, cls: "border-amber-300/25 bg-amber-300/10 text-amber-100" },
   scene: { icon: UserRound, cls: "border-teal-300/25 bg-teal-400/10 text-teal-100" },
+  monster: { icon: Skull, cls: "border-rose-400/30 bg-rose-950/40 text-rose-200" },
   crowd: { icon: UsersRound, cls: "border-white/12 bg-white/5 text-zinc-300" },
   move: { icon: MapPin, cls: "border-emerald-400/25 bg-emerald-500/10 text-emerald-200" },
   relation: { icon: HeartHandshake, cls: "border-pink-300/25 bg-pink-400/10 text-pink-100" },
@@ -52,7 +54,7 @@ const isBig = (e: GameEvent): e is Extract<GameEvent, { type: "relation" }> => e
  */
 function useScoresBefore(chatId: ID | undefined, messageId: ID | undefined, events: GameEvent[]): Record<number, number> {
   const chat = useStore((s) => (chatId ? s.chats[chatId] : undefined));
-  const characters = useStore((s) => s.characters);
+  const characters = useChatCharacters(chatId);
   const big = events.some(isBig);
   return useMemo(() => {
     const at = chat?.messages.findIndex((m) => m.id === messageId) ?? -1;
@@ -81,7 +83,7 @@ export function EventChips({
   chatId?: ID;
   messageId?: ID;
 }) {
-  const characters = useStore((s) => s.characters);
+  const characters = useChatCharacters(chatId);
   const before = useScoresBefore(chatId, messageId, events);
   if (!events.length) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);

@@ -10,6 +10,7 @@ import { WorldEditor } from "./components/WorldEditor";
 import { LibraryView } from "./components/LibraryView";
 import { AmbiencesView } from "./components/AmbiencesView";
 import { ItemsView } from "./components/ItemsView";
+import { MonstersView } from "./components/MonstersView";
 import { NewChatDialog } from "./components/NewChatDialog";
 
 function Placeholder({ title, text }: { title: string; text: string }) {
@@ -47,7 +48,7 @@ export default function App() {
   }
 
   const key =
-    view.kind === "chat" ? `chat-${activeChatId}` : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" ? view.kind : `${view.kind}-${view.editingId ?? "none"}`;
+    view.kind === "chat" ? `chat-${activeChatId}` : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" ? view.kind : `${view.kind}-${view.editingId ?? "none"}`;
 
   let content;
   if (view.kind === "characters") {
@@ -62,6 +63,8 @@ export default function App() {
     ) : (
       <Placeholder title="Worlds" text="Pick a world to edit, or create a new one." />
     );
+  } else if (view.kind === "monsters") {
+    content = <MonstersView />;
   } else if (view.kind === "items") {
     content = <ItemsView />;
   } else if (view.kind === "library") {

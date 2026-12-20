@@ -43,7 +43,7 @@ export function memoriesForPrompt(chat: Chat, characterId: ID, recentText: strin
 /** Characters who can form memories now: present, not the one you play. */
 export function rememberers(chat: Chat, characters: Record<ID, Character>): Character[] {
   return chat.participants
-    .filter((p) => (p.status === "group" || p.status === "scene") && p.characterId !== chat.playerCharacterId)
+    .filter((p) => (p.status === "group" || p.status === "scene") && p.characterId !== chat.playerCharacterId && !p.monster)
     .map((p) => characters[p.characterId])
     .filter(Boolean);
 }

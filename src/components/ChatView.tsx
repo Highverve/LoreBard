@@ -11,10 +11,11 @@ import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
 import { sortedAmbiences } from "./AmbiencesView";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { MessageItem } from "./MessageItem";
+import { useChatCharacters } from "./useChatCharacters";
 
 export function ChatView({ chatId }: { chatId: string }) {
   const chat = useStore((s) => s.chats[chatId]);
-  const characters = useStore((s) => s.characters);
+  const characters = useChatCharacters(chatId);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const error = useStore((s) => s.error);
   const setError = useStore((s) => s.setError);
@@ -156,7 +157,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
   });
   const ref = useRef<HTMLTextAreaElement>(null);
   const chat = useStore((s) => s.chats[chatId]);
-  const characters = useStore((s) => s.characters);
+  const characters = useChatCharacters(chatId);
   const settings = useStore((s) => s.settings);
   // Highlighted suggestion, and whether Escape closed the menu (until the text changes).
   const [pick, setPick] = useState(0);

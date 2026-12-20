@@ -9,6 +9,7 @@ import { useStore } from "../store";
 import { deleteImage } from "./images";
 import { crowdPortrait, paintLocation, pictureMoment } from "./imagegen";
 import { placeOf } from "./scene";
+import { withMonsters } from "./monsters";
 
 export const usePictureBusy = create<Record<string, true>>(() => ({}));
 const busy = (key: string, on: boolean) =>
@@ -97,7 +98,7 @@ export function pictureMessage(chatId: ID, messageId: ID) {
     const place = placeOf(chat, world, chat.currentLocationId);
     const placeText = place ? `${place.name}. ${place.description}` : "unknown";
     const swipe = message.activeSwipe;
-    const image = await pictureMoment(s.settings, chat, message, s.characters, placeText);
+    const image = await pictureMoment(s.settings, chat, message, withMonsters(chat, s.characters), placeText);
     useStore.getState().updateChat(chatId, (c) => ({
       ...c,
       messages: c.messages.map((m) => {

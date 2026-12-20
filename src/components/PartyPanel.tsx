@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -15,6 +15,8 @@ import { MemoriesDialog } from "./MemoriesDialog";
 import { PLAYER, tierOf } from "../lib/relations";
 import { PortraitPicker } from "./PortraitPicker";
 import { ChatMap } from "./ChatMap";
+import { MonstersSection } from "./MonstersSection";
+import { useChatCharacters } from "./useChatCharacters";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
 import { ambienceFor, SILENT } from "../lib/ambience";
@@ -32,7 +34,9 @@ const ABILITY_LABEL: Record<Ability, string> = { str: "Strength", dex: "Dexterit
 /** The scene: you, your group, other characters present, and the crowd. */
 export function PartyPanel({ chatId }: { chatId: string }) {
   const chat = useStore((s) => s.chats[chatId]);
-  const characters = useStore((s) => s.characters);
+  const saved = useStore((s) => s.characters);
+  // Saved characters plus this chat's monsters.
+  const characters = useChatCharacters(chatId);
   const worlds = useStore((s) => s.worlds);
   const busy = useStore((s) => s.generating !== null);
   const [adding, setAdding] = useState(false);
@@ -53,13 +57,14 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   const playerId = present.some((p) => p.characterId === chat.playerCharacterId) ? chat.playerCharacterId : undefined;
   const player = present.find((p) => p.characterId === playerId);
   const group = present.filter((p) => p.status === "group" && p.characterId !== playerId);
-  const scene = present.filter((p) => p.status === "scene");
+  const scene = present.filter((p) => p.status === "scene" && !p.monster);
+  const monsters = present.filter((p) => p.monster).map((p) => characters[p.characterId]);
   const crowd = crowdHere(chat);
 
   // Who can be brought in: the world's cast first, then anyone else; never the dead or those already here.
   const gone = new Set(chat.participants.filter((p) => isPresent(p) || p.status === "dead").map((p) => p.characterId));
-  const cast = worldCast(characters, chat.worldId);
-  const available = [...cast, ...Object.values(characters).filter((c) => !cast.includes(c))].filter((c) => !gone.has(c.id));
+  const cast = worldCast(saved, chat.worldId);
+  const available = [...cast, ...Object.values(saved).filter((c) => !cast.includes(c))].filter((c) => !gone.has(c.id));
 
   const card = (p: (typeof present)[number]) => {
     const c = characters[p.characterId];
@@ -198,6 +203,21 @@ export function PartyPanel({ chatId }: { chatId: string }) {
           )}
         </div>
 
+        {/* Creatures (monsters) */}
+        <MonstersSection
+          chatId={chatId}
+          monsters={monsters}
+          states={states}
+          busy={busy}
+          title={
+            <div className="label mb-0 flex items-center gap-1.5">
+              <Skull size={12} />
+              Creatures
+              {monsters.length > 0 && <span className="text-[11px] font-normal tracking-normal text-muted/70 normal-case">Act after your group</span>}
+            </div>
+          }
+        />
+
         {/* Crowd */}
         <div>
           <SectionTitle icon={<UsersRound size={12} />} title="Crowd" hint="Background figures" />
@@ -276,6 +296,29 @@ function CrowdCard({ chatId, member: m, busy, onFace }: { chatId: string; member
 
 type Tab = "spells" | "items" | "checks";
 
+/** Party cards the user opened (by chat and character), kept across reloads. Cards start collapsed. */
+const OPEN_KEY = "lorebard.openCards";
+const openCards = new Set<string>((() => {
+  try {
+    return JSON.parse(localStorage.getItem(OPEN_KEY) ?? "[]") as string[];
+  } catch {
+    return [];
+  }
+})());
+
+function useCardOpen(key: string): [boolean, (open: boolean) => void] {
+  const [open, set] = useState(() => openCards.has(key));
+  return [
+    open,
+    (v) => {
+      if (v) openCards.add(key);
+      else openCards.delete(key);
+      localStorage.setItem(OPEN_KEY, JSON.stringify([...openCards]));
+      set(v);
+    },
+  ];
+}
+
 function MemberCard({
   chatId,
   character: c,
@@ -305,13 +348,14 @@ function MemberCard({
   // Only you and your group act on command; others act on their own turns.
   const canAct = isPlayer || status === "group";
   const playAnyone = useStore((s) => s.settings.playAnyone);
+  const [open, setOpen] = useCardOpen(`${chatId}:${c.id}`);
 
   return (
     <div
       className={`group relative rounded-xl border bg-ink-950/40 p-3 transition ${down ? "border-blood/40" : "border-white/5"}`}
       style={isPlayer && !down ? { borderColor: `${c.color}55`, boxShadow: `inset 0 0 0 1px ${c.color}22` } : undefined}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex cursor-pointer items-center gap-2.5" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)}>
         <div className={down ? "grayscale" : ""}>
           <Avatar name={c.name} color={c.color} src={c.avatar} size={38} />
         </div>
@@ -325,13 +369,14 @@ function MemberCard({
                 You
               </span>
             )}
+            <ChevronDown size={13} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
           </div>
           <div className="text-xs text-muted">
             Lv {c.stats.level} {c.stats.className} · AC {c.stats.armorClass}
           </div>
         </div>
         {!isPlayer && (
-          <div className="absolute top-1.5 right-1.5 flex items-center rounded-lg bg-ink-950/60">
+          <div className="absolute top-1.5 right-1.5 flex items-center rounded-lg bg-ink-950/60" onClick={(e) => e.stopPropagation()}>
             <button
               className="icon-btn p-1 opacity-0 group-hover:opacity-100"
               title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
@@ -352,10 +397,14 @@ function MemberCard({
         )}
       </div>
 
-      {bars.map((r) => (
+      {/* Collapsed: only the first bar (usually HP). */}
+      {(open ? bars : bars.slice(0, 1)).map((r) => (
         <Bar key={r.key} resource={r} value={st.resources[r.key] ?? barStart(r)} />
       ))}
 
+      <AnimatePresence initial={false}>
+      {open && (
+      <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
       {st.conditions.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {st.conditions.map((x) => (
@@ -544,6 +593,9 @@ function MemberCard({
           </motion.div>
         )}
       </AnimatePresence>
+      </motion.div>
+      )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -600,7 +652,7 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
   );
 }
 
-function Bar({ resource, value }: { resource: Resource; value: number }) {
+export function Bar({ resource, value }: { resource: Resource; value: number }) {
   const { name: label, max, color } = resource;
   const from = `${color}99`;
   const to = color;

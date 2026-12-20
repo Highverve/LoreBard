@@ -3,7 +3,8 @@
  * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
  * *who* acts and *what mechanically happened*.
  */
-import type { Ability, Character, Chat, ID, Settings, World } from "../types";
+import type { Ability, Character, Chat, ID, Monster, Settings, Threat, World } from "../types";
+import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
 import { activeText, authorName, playerOf, spellCost } from "./prompt";
 import { PLAYER, scoreOf, tierOf } from "./relations";
@@ -18,6 +19,8 @@ interface Ctx {
   characters: Record<ID, Character>;
   world?: World;
   settings: Settings;
+  /** The world's bestiary: monsters the DM can bring in. */
+  bestiary?: Monster[];
 }
 
 const nameOf = (ctx: Ctx, m: Chat["messages"][number]) => authorName(m, ctx.characters, ctx.settings);
@@ -44,7 +47,7 @@ function partySheet(ctx: Ctx, states: States): string {
       const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`).join(", ") || "none";
       const inv = s.inventory.map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`).join(", ") || "nothing";
       const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? r.max}/${r.max}`).join(", ") || "no tracked bars";
-      const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
+      const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.monster ? " [monster]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
       return `- ${c.name}${role}: ${bars}. Actions/spells: ${spells}. Inventory: ${inv}.${
         s.conditions.length ? ` Conditions: ${s.conditions.join(", ")}.` : ""
       }`;
@@ -172,7 +175,8 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
   const feelings = feelingsSheet(ctx, states, player);
   // Only a character's own message changes their feelings (where they show them).
-  const feeler = msg.role === "character" && msg.characterId && msg.characterId !== player.character?.id ? ctx.characters[msg.characterId] : undefined;
+  const feeler =
+    msg.role === "character" && msg.characterId && msg.characterId !== player.character?.id && !isMonsterCharacter(ctx.characters[msg.characterId]) ? ctx.characters[msg.characterId] : undefined;
   const others = feeler
     ? [player.name, ...names.filter((n) => n !== feeler.name && n !== player.name)]
     : [];
@@ -224,8 +228,8 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
         content: `You track game mechanics for a D&D-style roleplay. Read the LATEST message and list the mechanical actions that actually happen in it. A game engine will roll the dice and apply the results.
 
 Action kinds:
-- cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions.
-- use_item: the speaker uses/drinks/attacks with an item they hold. name = item name.
+- cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions; for damaging ones, who it's aimed at (a monster, or for a monster, who it attacks).
+- use_item: the speaker uses/drinks/attacks with an item they hold. name = item name. target = who they attack or use it on (always name the monster they attack; the engine rolls to hit).
 - check: an uncertain, risky attempt (sneaking, persuading, climbing, spotting). actor, ability (str/dex/con/int/wis/cha), name = short label like "Stealth", optional dc.
 - enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
 - damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = the cause, naming the injury (e.g. "sword cut", "burned by the torch", "punched in the jaw"). One entry per blow that lands, never the same blow twice.
@@ -257,7 +261,7 @@ Rules:
 - "Earlier context" is background only. Never list an action that happened in an earlier message, even if it was missed then; only actions written in the LATEST message count.
 - Do not repeat what already happened earlier (gaining an item they already have, moving where they already are).
 - Only things that DEFINITELY happen in the latest message. Not plans, offers, threats, or hypotheticals.
-- Enemies' HP is not tracked; never emit damage for non-party characters. Party members without an HP bar take no damage.
+- Only party members and monsters (marked [monster]) have HP. Never emit damage for anyone else. Attacks on monsters are cast or use_item with that monster as target (the engine rolls to hit and applies the damage); don't also emit damage for them.
 - Use names exactly as written in the party sheet.
 - When in doubt, return an empty list. Most messages contain no actions.
 
@@ -292,7 +296,7 @@ const norm = (s: string) => s.trim().toLowerCase();
 
 /** Current feelings of each present character toward the player and the others, for the DM. */
 function feelingsSheet(ctx: Ctx, states: States, player: { name: string; character?: Character }): string {
-  const present = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
+  const present = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
   const you = { id: player.character?.id ?? PLAYER, name: player.name };
   return present
     .filter((c) => c.id !== player.character?.id)
@@ -390,11 +394,12 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id) && !dead.has(c.id));
   const crowd = crowdHere(ctx.chat);
 
-  const result = await completeJSON<{ people: RawPerson[] }>({
+  const bestiary = ctx.bestiary ?? [];
+  const result = await completeJSON<{ people: RawPerson[]; creatures: { name: string; count: number; threat: Threat; looks: string }[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "people_in_scene",
-    maxTokens: 300,
+    maxTokens: 420,
     temperature: 0.1,
     schema: {
       type: "object",
@@ -416,8 +421,22 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
             required: ["name", "present", "new_fact", "gender", "age", "ancestry", "role"],
           },
         },
+        creatures: {
+          type: "array",
+          maxItems: 3,
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              count: { type: "integer" },
+              threat: { type: "string", enum: THREATS.map((t) => t.key) },
+              looks: { type: "string" },
+            },
+            required: ["name", "count", "threat", "looks"],
+          },
+        },
       },
-      required: ["people"],
+      required: ["people", "creatures"],
     },
     messages: [
       {
@@ -428,8 +447,12 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "if they match someone under KNOWN, use that exact name, even if the text now gives them a proper name (then put \"named <Name>\" in new_fact). new_fact = one short concrete fact the LATEST message reveals about them (look, job, attitude, history, their name), or \"\" if nothing new. " +
           "gender, age, ancestry and role describe how they look and what they do, as far as the story tells or implies it (a barmaid is a woman and a barkeep; guess human when unsaid). " +
           "Ignore animals and crowds without a single person singled out. Someone from a group under KNOWN (\"Guards\") uses that group's name rather than a new entry (\"a guard\", \"the guard's companion\"). Return an empty list if no one qualifies.\n\n" +
+          "creatures: monsters, hostile beasts or enemies who arrive ready to fight or threaten in the LATEST message (attacking, charging, emerging, surrounding), and are NOT already under IGNORE. Not people who are merely rude or armed. " +
+          "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (minion, standard, elite, boss, legendary); looks = a short description. " +
+          "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked): ${present.map((c) => c.name).join(", ") || "nobody"}\n` +
-          `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}`,
+          `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
+          `BESTIARY: ${bestiary.slice(0, 60).map(monsterLine).join("; ") || "empty"}`,
       },
       {
         role: "user",
@@ -453,6 +476,11 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     } else if (p.present) {
       actions.push({ kind: "crowd_add", name, detail: fact || undefined, tags: [p.gender, p.age, p.ancestry, p.role].filter((t) => t && t !== "unknown" && t !== "other") });
     }
+  }
+  for (const m of result.creatures ?? []) {
+    const name = m.name?.trim();
+    if (!name || presentNames.some((n) => n === name.toLowerCase() || n.replace(/ \d+$/, "") === name.toLowerCase())) continue;
+    actions.push({ kind: "monster_add", name, count: m.count, threat: m.threat, detail: m.looks?.trim() || undefined });
   }
   return actions;
 }

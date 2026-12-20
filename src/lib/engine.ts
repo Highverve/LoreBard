@@ -17,9 +17,12 @@ import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
 import { ABILITY_NAMES, ALIASES, findAbility, findByName, splitTarget, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
+import { monstersForWorld, newInstances, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
+/** The monsters a world uses. */
+const bestiaryFor = (worldId?: ID) => monstersForWorld(Object.values(useStore.getState().monsters), worldId);
 
 type SpeakerRef = { kind: "character"; id: ID } | { kind: "narrator" } | { kind: "crowd"; id: ID };
 
@@ -64,7 +67,7 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
  * replayed like HP), so apply them when they happen.
  */
 function applyMoves(chatId: ID, events: GameEvent[]) {
-  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd")) return;
+  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster")) return;
   update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
   queuePromotions(chatId);
 }
@@ -75,10 +78,11 @@ function reportError(err: unknown, what: string) {
   state().setError(`${msg} Is LM Studio's server running with a model loaded?`);
 }
 
+/** A chat with everything needed to run it. `characters` includes the chat's monsters. */
 function context(chatId: ID) {
   const { chats, characters, worlds, settings } = state();
   const chat = chats[chatId];
-  return { chat, characters, settings, world: chat?.worldId ? worlds[chat.worldId] : undefined };
+  return { chat, characters: withMonsters(chat, characters), settings, world: chat?.worldId ? worlds[chat.worldId] : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +171,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   if (idx < 0) return;
   try {
     const states = deriveStates(chat, characters, idx);
-    const dmCtx = { chat, characters, world, settings };
+    const dmCtx = { chat, characters, world, settings, bestiary: bestiaryFor(world?.id) };
     // Mechanics first, then who is here (LM Studio runs one request at a time anyway).
     const mechanics = await detectActions(dmCtx, idx, states, signal);
     const people = signal.aborted ? [] : await detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), []));
@@ -209,7 +213,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
-    const events = resolveActions(fresh, { chat, characters, world, states: structuredClone(states), catalog: catalogFor(world?.id) }, { ignoreOutsiders: true, speakerId });
+    const events = resolveActions(fresh, { chat, characters, world, states: structuredClone(states), catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id) }, { ignoreOutsiders: true, speakerId });
     if (events.length) {
       patchSwipe(chatId, messageId, swipeIndex, { events });
       applyMoves(chatId, events);
@@ -267,7 +271,8 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const npcs = chat.participants.filter(
     (p) => isPresent(p) && p.characterId !== chat.playerCharacterId && !(characters[p.characterId] && states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
   );
-  const always = npcs.filter((p) => p.turnMode === "always").map((p) => charRef(p.characterId));
+  // Monsters act after everyone else.
+  const always = [...npcs.filter((p) => p.turnMode === "always" && !p.monster), ...npcs.filter((p) => p.turnMode === "always" && p.monster)].map((p) => charRef(p.characterId));
   const contextual = npcs.filter((p) => p.turnMode === "contextual").map((p) => p.characterId);
   const crowd = crowdCandidates(chat);
   if (contextual.length === 0 && crowd.length === 0) return always;
@@ -282,8 +287,10 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const sameRef = (a: SpeakerRef, b: SpeakerRef) => a.kind === b.kind && "id" in a && "id" in b && a.id === b.id;
   const order = (refs: SpeakerRef[]) => {
     const crowdFirst = [...addressed, ...refs.filter((r) => r.kind === "crowd")];
+    const monster = new Set(npcs.filter((p) => p.monster).map((p) => p.characterId));
     const rest = [...always, ...refs.filter((r) => r.kind === "character")];
-    return [...crowdFirst, ...rest].filter((r, i, all) => all.findIndex((x) => sameRef(x, r)) === i);
+    const all = [...crowdFirst, ...rest].filter((r, i, list) => list.findIndex((x) => sameRef(x, r)) === i);
+    return [...all.filter((r) => !("id" in r) || !monster.has(r.id)), ...all.filter((r) => "id" in r && monster.has(r.id))];
   };
 
   if (settings.dmDecideTurns) {
@@ -443,6 +450,23 @@ export function performAction(chatId: ID, action: Action, description: string) {
   const states = deriveStates(chat, characters);
   const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
   appendMessage(chatId, "system", description, {}, events);
+}
+
+/** Brings monsters from the bestiary into the scene (the Monsters section's "Add"). */
+export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
+  if (isBusy()) return;
+  const { chat } = context(chatId);
+  const sheet = state().monsters[monsterId];
+  if (!chat || !sheet) return;
+  const instances = newInstances(chat, sheet, Math.max(1, Math.min(8, count)));
+  const names = instances.map((i) => i.name);
+  const text = names.length === 1 ? `${names[0]} appears.` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} appear.`;
+  appendMessage(chatId, "system", text, {}, instances.map((instance) => ({ type: "monster", change: "spawn", instance })));
+}
+
+/** A monster leaves the scene (fled, or cleared away once slain). */
+export function dismissMonster(chatId: ID, id: ID) {
+  update(chatId, (c) => ({ ...c, participants: c.participants.map((p) => (p.characterId === id && p.monster ? { ...p, status: "away" } : p)) }));
 }
 
 /** Manually prompt one character to take a turn (for "manual" characters, or anyone). */

@@ -44,6 +44,50 @@ export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
 
 export type Rarity = "common" | "uncommon" | "rare" | "very_rare" | "legendary" | "artifact";
 
+/** How dangerous a monster is, from fodder to world-ending. See lib/monsters.ts. */
+export type Threat = "minion" | "standard" | "elite" | "boss" | "legendary";
+
+/**
+ * A creature in the bestiary (the Monsters tab). In a chat, each one that
+ * appears is a MonsterInstance with its own copy of this sheet.
+ */
+export interface Monster {
+  id: ID;
+  name: string;
+  /** What it looks like and what it is. */
+  description: string;
+  /** How it acts and fights (and talks, if it can). */
+  behavior: string;
+  /** Beast, Undead, Humanoid, Dragon… */
+  type: string;
+  threat: Threat;
+  level: number;
+  armorClass: number;
+  hp: number;
+  abilities: AbilityScores;
+  /** Attacks and abilities (free to use). */
+  attacks: Spell[];
+  /** Can talk; otherwise it only acts and makes sounds. */
+  speaks: boolean;
+  /** Worlds that use it; empty = any world. */
+  worldIds: ID[];
+  /** Portrait (an image ref). */
+  image?: string;
+  color: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A monster that appeared in a chat: its own copy of the sheet, and a name ("Goblin 2"). */
+export interface MonsterInstance {
+  id: ID;
+  /** The bestiary entry it came from (unset: improvised by the DM). */
+  monsterId?: ID;
+  name: string;
+  sheet: Monster;
+  createdAt: number;
+}
+
 /**
  * An item in the catalog (the Items tab): a template. Characters carry copies
  * (Item, with catalogId), so a copy can be enchanted or broken on its own.
@@ -241,7 +285,10 @@ export interface ParticipantState {
 export type SceneStatus = "group" | "scene" | "away" | "dead";
 
 export interface Participant {
+  /** A character's id, or a MonsterInstance's id when `monster` is set. */
   characterId: ID;
+  /** A monster (see Chat.monsters), not a saved character. */
+  monster?: boolean;
   turnMode: TurnMode;
   status: SceneStatus;
   /** Status they had before the player took them over (restored when the player switches away). */
@@ -305,6 +352,8 @@ export type GameEvent =
   | { type: "equip"; actorId: ID; itemName: string; equipped: boolean }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string }
+  /** A monster appears in the scene. Applied to the chat directly. */
+  | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
   | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[] }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
@@ -397,6 +446,8 @@ export interface Chat {
   playerCharacterId?: ID;
   /** Where each world character currently is in this chat (set once at creation, then moved by the story). */
   whereabouts?: Record<ID, ID | undefined>;
+  /** Monsters that have appeared in this chat (their participants have `monster` set). */
+  monsters?: MonsterInstance[];
   /** Unnamed background figures the DM introduced (the bard, a guard). Not saved as characters. */
   crowd?: CrowdMember[];
   /** The opening situation the player described. */

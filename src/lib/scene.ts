@@ -9,6 +9,7 @@
  */
 import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, SceneStatus, World } from "../types";
 import { newId, participantFrom } from "./defaults";
+import { monsterCharacter } from "./monsters";
 
 export const isPresent = (p: Participant) => p.status === "group" || p.status === "scene";
 export const presentParticipants = (chat: Chat) => chat.participants.filter(isPresent);
@@ -182,6 +183,10 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
           // Not applied here: death is replayed from the messages (see applyEvent), so it can be undone.
           break;
       }
+    } else if (e.type === "monster") {
+      if ((c.monsters ?? []).some((i) => i.id === e.instance.id)) continue;
+      c.monsters = [...(c.monsters ?? []), e.instance];
+      c.participants.push({ ...participantFrom(monsterCharacter(e.instance), "always", "scene"), monster: true });
     } else if (e.type === "crowd") {
       const member = findCrowd(c.crowd!, e.name);
       if (e.change === "leave") {

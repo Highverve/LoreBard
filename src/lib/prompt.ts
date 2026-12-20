@@ -4,6 +4,7 @@
  */
 import type { CatalogItem, Character, Chat, CrowdMember, Message, Settings, World } from "../types";
 import { itemLine, mentionedItems } from "./items";
+import { isMonsterCharacter } from "./monsters";
 import type { ChatMessage } from "./llm";
 import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
@@ -169,7 +170,8 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
   const memories = memoriesForPrompt(chat, speaker.id, recent);
   if (memories.length)
     parts.push(`## What ${speaker.name} remembers from earlier\n${memories.map((m) => `- ${m.text}`).join("\n")}`);
-  const feelings = feelingsLines(states, speaker, [{ id: player.character?.id ?? PLAYER, name: player.name }, ...others]);
+  // Monsters have no feelings worth tracking, and nobody keeps scores about them.
+  const feelings = isMonsterCharacter(speaker) ? [] : feelingsLines(states, speaker, [{ id: player.character?.id ?? PLAYER, name: player.name }, ...others.filter((o) => !isMonsterCharacter(o))]);
   if (feelings.length)
     parts.push(
       `## How ${speaker.name} feels about the others\n${feelings.join("\n")}\n` +

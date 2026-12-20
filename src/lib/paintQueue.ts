@@ -6,13 +6,16 @@
 import { create } from "zustand";
 import type { ID } from "../types";
 import { useStore } from "../store";
-import { holdGpu } from "./comfy";
+import { generateImage, holdGpu } from "./comfy";
+import { saveImage } from "./images";
 import { makeLibraryEntry } from "./imagegen";
 
 export type Spec = {
   kind: "portrait" | "icon";
   /** A catalog item that gets this picture as its icon. */
   itemId?: ID;
+  /** A bestiary monster that gets this picture as its portrait (not kept in the Gallery). */
+  monsterId?: ID;
   tags: string[];
   label: string;
   prompt: string;
@@ -45,7 +48,7 @@ export const usePaintQueue = create<{
 /** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
 export function runBatch(specs: Spec[]) {
   const job = usePaintQueue.getState();
-  const keyOf = (s: Spec) => s.replaces ?? (s.itemId && `item:${s.itemId}`);
+  const keyOf = (s: Spec) => s.replaces ?? (s.itemId && `item:${s.itemId}`) ?? (s.monsterId && `monster:${s.monsterId}`);
   const waiting = new Set([job.current, ...job.queue].map((s) => s && keyOf(s)).filter(Boolean));
   const add = specs.filter((s) => !keyOf(s) || !waiting.has(keyOf(s)));
   if (!add.length) return;
@@ -68,6 +71,14 @@ async function work() {
       // Read settings each time, so a style changed mid-queue applies to what's left.
       const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
       try {
+        if (spec.monsterId) {
+          const { image } = await generateImage(settings, { kind: "portrait", prompt: spec.prompt, signal: abort.signal });
+          const ref = await saveImage(image);
+          const m = useStore.getState().monsters[spec.monsterId];
+          if (m) useStore.getState().saveMonster({ ...m, image: ref });
+          usePaintQueue.setState((s) => ({ done: s.done + 1 }));
+          continue;
+        }
         const entry = await makeLibraryEntry(settings, spec, abort.signal);
         saveLibraryEntry(entry);
         // A repainted Gallery icon also replaces the icon of catalog items that show it.

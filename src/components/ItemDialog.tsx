@@ -8,7 +8,8 @@ import { DiceInput } from "./CharacterEditor";
 import { ITEM_KINDS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
 import { resizeImage, saveImage, useImage } from "../lib/images";
-import { addToGallery } from "../lib/imagegen";
+import { deleteImage } from "../lib/images";
+import { pictureInUse } from "../store";
 
 /** Queues an icon for a catalog item (also kept in the Gallery's Items tab). */
 export function drawIcons(items: CatalogItem[]) {
@@ -90,10 +91,11 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
     try {
       const size = settings.images.sizes.icon;
       const ref = await saveImage(await resizeImage(file, size.width, size.height));
+      const old = d.icon;
       const it = { ...clean(), icon: ref };
       setD(it);
       saveItem(it);
-      addToGallery(ref, it.name, [it.name.toLowerCase()], undefined, "icon");
+      if (old && !pictureInUse(old)) deleteImage(old);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }

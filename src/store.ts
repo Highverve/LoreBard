@@ -21,7 +21,7 @@ export type View =
   | { kind: "worlds"; editingId: ID | null }
   | { kind: "library" }
   | { kind: "items" }
-  | { kind: "monsters" }
+  | { kind: "monsters"; editingId?: ID | null }
   | { kind: "ambiences" };
 
 interface AppState {
@@ -91,6 +91,17 @@ function scheduleChatSave(chat: Chat) {
       pendingChatSaves.delete(chat.id);
       storage.saveOne("chats", chat).catch((e) => console.error("Chat save failed", e));
     }, 400),
+  );
+}
+
+/** Whether anything still shows this picture: a Gallery entry, a catalog item, a creature, or a character, their gear, or a chat. */
+export function pictureInUse(ref: string, s: Pick<AppState, "library" | "items" | "characters" | "chats" | "monsters"> = useStore.getState()): boolean {
+  return (
+    Object.values(s.library).some((e) => e.image === ref) ||
+    Object.values(s.items).some((i) => i.icon === ref) ||
+    Object.values(s.monsters).some((m) => m.image === ref) ||
+    Object.values(s.characters).some((c) => c.avatar === ref || c.inventory.some((x) => x.icon === ref)) ||
+    Object.values(s.chats).some((c) => JSON.stringify(c).includes(ref))
   );
 }
 
@@ -246,14 +257,8 @@ export const useStore = create<AppState>((set, get) => ({
       return { library: rest };
     });
     storage.deleteOne("library", id);
-    // Characters and crowd figures may wear this picture; keep the file if so.
-    const s = get();
-    const inUse =
-      !!entry &&
-      (Object.values(s.characters).some((c) => c.avatar === entry.image) ||
-        Object.values(s.items).some((i) => i.icon === entry.image) ||
-        Object.values(s.chats).some((c) => (c.crowd ?? []).some((m) => m.portrait === entry.image)));
-    if (entry && !inUse) deleteImage(entry.image);
+    // Characters, their gear, items and chats may show this picture; keep the file if so.
+    if (entry && !pictureInUse(entry.image, get())) deleteImage(entry.image);
   },
 
   saveItem: (i) => {

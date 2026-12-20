@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Heart, Loader2, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
 import type { Monster, Threat } from "../types";
 import { useStore } from "../store";
@@ -13,6 +13,14 @@ export function MonstersView() {
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const job = usePaintQueue();
   const [editing, setEditing] = useState<Monster | null>(null);
+  // Opened from elsewhere (the Gallery): show that creature's editor.
+  const openId = useStore((s) => (s.view.kind === "monsters" ? s.view.editingId : null));
+  useEffect(() => {
+    if (!openId) return;
+    const m = useStore.getState().monsters[openId];
+    if (m) setEditing(m);
+    useStore.getState().setView({ kind: "monsters" });
+  }, [openId]);
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
   const [world, setWorld] = useState("");

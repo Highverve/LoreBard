@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ExternalLink, ImagePlus, Trash2, X } from "lucide-react";
 import type { Chat, World } from "../types";
-import { useStore } from "../store";
+import { pictureInUse, useStore } from "../store";
 import { deleteImage, useImage } from "../lib/images";
 import { ConfirmButton } from "./form";
 import { Modal } from "./PortraitGrid";
@@ -86,6 +86,34 @@ export function useLocationPictures(): PaintedPicture[] {
   }, [worlds, chats]);
 }
 
+/** Every creature's portrait, from the Creatures tab. */
+export function useCreaturePictures(): PaintedPicture[] {
+  const monsters = useStore((s) => s.monsters);
+  const worlds = useStore((s) => s.worlds);
+  return useMemo(
+    () =>
+      Object.values(monsters)
+        .filter((m) => m.image)
+        .map((m) => ({
+          key: `monster:${m.id}`,
+          image: m.image!,
+          label: m.name || "Unnamed creature",
+          from: [m.type, m.worldIds.map((id) => worlds[id]?.name).filter(Boolean).join(", ") || "Any world"].join(" · "),
+          createdAt: m.updatedAt,
+          open: () => useStore.getState().setView({ kind: "monsters", editingId: m.id }),
+          remove: () => {
+            const now = useStore.getState().monsters[m.id];
+            if (!now) return;
+            useStore.getState().saveMonster({ ...now, image: undefined });
+            // Creatures already in chats carry a copy of the portrait.
+            if (!pictureInUse(m.image!)) deleteImage(m.image);
+          },
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [monsters, worlds],
+  );
+}
+
 /** Every "Picture this moment" picture in every chat, newest first. */
 export function useScenePictures(): PaintedPicture[] {
   const chats = useStore((s) => s.chats);
@@ -118,7 +146,7 @@ export function useScenePictures(): PaintedPicture[] {
 }
 
 /** A grid of painted pictures; click one to see it large, open where it belongs, or delete it. */
-export function PictureGrid({ pictures, empty, openLabel }: { pictures: PaintedPicture[]; empty: string; openLabel: string }) {
+export function PictureGrid({ pictures, empty, openLabel, square }: { pictures: PaintedPicture[]; empty: string; openLabel: string; square?: boolean }) {
   const [viewing, setViewing] = useState<string | null>(null);
   const current = pictures.find((p) => p.key === viewing);
   if (!pictures.length)
@@ -130,9 +158,9 @@ export function PictureGrid({ pictures, empty, openLabel }: { pictures: PaintedP
     );
   return (
     <>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+      <div className={`grid gap-3 ${square ? "grid-cols-[repeat(auto-fill,minmax(150px,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(220px,1fr))]"}`}>
         {pictures.map((p) => (
-          <PictureTile key={p.key} picture={p} onClick={() => setViewing(p.key)} />
+          <PictureTile key={p.key} picture={p} square={square} onClick={() => setViewing(p.key)} />
         ))}
       </div>
       <Modal open={!!current} onClose={() => setViewing(null)} width="max-w-5xl">
@@ -142,11 +170,11 @@ export function PictureGrid({ pictures, empty, openLabel }: { pictures: PaintedP
   );
 }
 
-function PictureTile({ picture, onClick }: { picture: PaintedPicture; onClick: () => void }) {
+function PictureTile({ picture, onClick, square }: { picture: PaintedPicture; onClick: () => void; square?: boolean }) {
   const url = useImage(picture.image);
   return (
     <button onClick={onClick} className="group overflow-hidden rounded-xl bg-white/4 text-left ring-1 ring-white/6 transition hover:ring-ember/40">
-      <div className="aspect-video bg-ink-950">{url && <img src={url} alt={picture.label} className="size-full object-cover transition group-hover:scale-[1.03]" />}</div>
+      <div className={`${square ? "aspect-square" : "aspect-video"} bg-ink-950`}>{url && <img src={url} alt={picture.label} className="size-full object-cover transition group-hover:scale-[1.03]" />}</div>
       <div className="px-2 py-1.5">
         <div className="truncate text-sm text-parchment">{picture.label}</div>
         <div className="truncate text-[11px] text-muted">{picture.from}</div>

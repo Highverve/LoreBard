@@ -7,7 +7,8 @@ import { create } from "zustand";
 import type { ID } from "../types";
 import { useStore } from "../store";
 import { generateImage, holdGpu } from "./comfy";
-import { saveImage } from "./images";
+import { deleteImage, saveImage } from "./images";
+import { pictureInUse } from "../store";
 import { makeLibraryEntry } from "./imagegen";
 
 export type Spec = {
@@ -16,6 +17,8 @@ export type Spec = {
   itemId?: ID;
   /** A bestiary monster that gets this picture as its portrait (not kept in the Gallery). */
   monsterId?: ID;
+  /** For a monster: what to keep out of its picture. */
+  avoid?: string;
   tags: string[];
   label: string;
   prompt: string;
@@ -72,10 +75,23 @@ async function work() {
       const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
       try {
         if (spec.monsterId) {
-          const { image } = await generateImage(settings, { kind: "portrait", prompt: spec.prompt, signal: abort.signal });
+          const { image } = await generateImage(settings, { kind: "portrait", prompt: spec.prompt, signal: abort.signal, creature: { avoid: spec.avoid ?? "" } });
           const ref = await saveImage(image);
           const m = useStore.getState().monsters[spec.monsterId];
           if (m) useStore.getState().saveMonster({ ...m, image: ref });
+          usePaintQueue.setState((s) => ({ done: s.done + 1 }));
+          continue;
+        }
+        // A catalog item's icon goes on the item only (as creature portraits do); keeping every
+        // draw in the Gallery too piled up old icons. The one it replaces goes if nothing else shows it.
+        if (spec.itemId && !spec.replaces) {
+          const { image } = await generateImage(settings, { kind: "icon", prompt: spec.prompt, signal: abort.signal });
+          const ref = await saveImage(image);
+          const it = useStore.getState().items[spec.itemId];
+          if (it) {
+            useStore.getState().saveItem({ ...it, icon: ref });
+            if (it.icon && !pictureInUse(it.icon)) deleteImage(it.icon);
+          }
           usePaintQueue.setState((s) => ({ done: s.done + 1 }));
           continue;
         }

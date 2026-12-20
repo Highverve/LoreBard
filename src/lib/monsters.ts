@@ -177,7 +177,66 @@ export function withMonsters(chat: Chat | undefined, characters: Record<ID, Char
 export const monsterLine = (m: Monster) => `${m.name} (${threatOf(m.threat).label.toLowerCase()} ${m.type.toLowerCase()})${m.description ? `: ${m.description.split(/(?<=[.!?])\s/)[0]}` : ""}`;
 
 /** The prompt for a monster's portrait. */
-export function monsterPrompt(m: Pick<Monster, "name" | "description" | "threat" | "type">): string {
-  const first = (m.description.split(/(?<=[.!?])\s/)[0] ?? "").split(/\s+/).slice(0, 30).join(" ").replace(/[.!?]$/, "");
-  return [`portrait of a ${m.name.toLowerCase()}, a ${m.type.toLowerCase()} monster`, first, threatOf(m.threat).look, "facing the viewer, dark background"].filter(Boolean).join(", ");
+type Looks = Pick<Monster, "name" | "description" | "threat" | "type" | "picture">;
+
+/** What the picture model should take a creature of each type for. Humanoid kinds keep a portrait. */
+const KIND_OF: Record<string, string> = {
+  Beast: "an animal",
+  Fey: "a tiny magical animal",
+  Plant: "a plant",
+  Ooze: "a blob of slime",
+  Elemental: "a magical being of raw element",
+  Construct: "a constructed object, a magical automaton",
+  Dragon: "a dragon",
+  Monstrosity: "a monstrous beast",
+  Aberration: "an alien aberration",
+};
+// Not "human" or "man" alone: "no larger than a human thumb", "man-sized".
+const HUMANLIKE = /\b(humanoid|humanlike|woman|person|girl|boy|elf|dwarf|lady|maiden|skeleton|knight|warrior|human (figure|form|face|body|torso))\b/i;
+/** Sentences about where it lives or what it does, not how it looks. */
+const NOT_LOOKS = /\b(found|lives?|dwells?|wanders?|inhabits?|typically|feeds?|seeking|gathers|hunts?|despite)\b/i;
+const FUNGUS = /\b(mushroom|fungus|fungi|toadstool|mold|mould|lichen)\b/i;
+// Weighted: with a made-up creature and a storybook style the model falls back to a fairy girl.
+const NO_PERSON = "(human, person, woman, girl, child, fairy, pixie, elf:1.5), (humanoid, anthropomorphic, standing upright, clothes, dress, hair:1.3)";
+const NO_FACE = "face, eyes, mouth, arms, legs, hands, feet, cartoon character, mascot, creature";
+
+/** What it looks like, from the description: the first sentence and later ones about its looks, without "A Glowcap is…". */
+function looksOf(m: Looks): string {
+  if (m.picture?.trim()) return noSizes(m.picture.trim()).replace(/[.!?,]$/, "");
+  const opener = new RegExp(`^(an?|the)\\s+${m.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}s?\\s+(appears as|resembles|looks like|is)\\s+`, "i");
+  return noSizes(m.description)
+    .split(/(?<=[.!?])\s/)
+    .slice(0, 3)
+    .filter((s, i) => i === 0 || !NOT_LOOKS.test(s))
+    .join(" ")
+    .replace(opener, "")
+    .split(/\s+/)
+    .slice(0, 45)
+    .join(" ")
+    .replace(/[.!?]$/, "");
+}
+
+/** "rabbit-sized" draws a rabbit, "thumb-sized" a thumb. */
+const noSizes = (s: string) => s.replace(/\b(an?\s+)?[\w-]+-sized,?\s*/gi, "").replace(/,\s*,/g, ",");
+
+/** Whether the picture should be a creature in full (not a face to the viewer). */
+const nonhuman = (m: Looks) => !!KIND_OF[m.type] && !HUMANLIKE.test(m.description);
+
+/**
+ * The picture prompt for a creature. It leads with what it looks like (a
+ * made-up name means nothing to the picture model) and says what kind of thing
+ * it is; "portrait of a … monster" turned mushrooms and fey into people.
+ */
+export function monsterPrompt(m: Looks): string {
+  const looks = looksOf(m);
+  if (!nonhuman(m)) return [`portrait of a ${m.type.toLowerCase()} creature`, looks, threatOf(m.threat).look, "facing the viewer, dark background"].filter(Boolean).join(", ");
+  const kind = m.type === "Plant" && FUNGUS.test(m.description) ? "a mushroom, a real fungus" : KIND_OF[m.type];
+  return [looks, `(${kind}:1.3)`, threatOf(m.threat).look, "full body, the whole creature in view, dark background"].filter(Boolean).join(", ");
+}
+
+/** What to keep out of a creature's picture: people for animals, and faces and limbs for plants and slimes. */
+export function monsterAvoid(m: Looks): string {
+  if (!nonhuman(m)) return "";
+  const noFace = (m.type === "Plant" || m.type === "Ooze") && !/\b(eyes?|mouth|face|legs|arms|tendrils|limbs)\b/i.test(m.description);
+  return [NO_PERSON, noFace && NO_FACE, "(paper, pencil, desk, sketchbook, book, open book:1.4)"].filter(Boolean).join(", ");
 }

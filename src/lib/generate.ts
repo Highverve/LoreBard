@@ -587,10 +587,13 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
  * Second pass: the full stat block for one kept idea. Level, HP and AC are
  * kept within its threat's usual range.
  */
+const PICTURE_RULE = "picture: 12-25 words of comma-separated visual traits for the picture model: start with its body plan in plain words (four-legged, two wings, fish body, cap and stem, serpent, many legs), then its most unusual features (what makes it not an ordinary animal), then colours and texture. Never compare its size or body to a common animal (\"rabbit-sized\", \"like a squirrel\") unless it truly looks like that animal; describe the shape itself. No name, no lore, no behaviour.";
+
 export async function writeMonster(settings: Settings, idea: MonsterIdea, world?: World, signal?: AbortSignal): Promise<MonsterDraft> {
   const t = threatOf(idea.threat);
   const r = await completeJSON<{
     description: string;
+    picture: string;
     behavior: string;
     level: number;
     armorClass: number;
@@ -602,12 +605,13 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     profile: settings.chatModel,
     signal,
     schemaName: "monster",
-    maxTokens: 550,
+    maxTokens: 650,
     temperature: 0.8,
     schema: {
       type: "object",
       properties: {
         description: str,
+        picture: str,
         behavior: str,
         level: int,
         armorClass: int,
@@ -621,13 +625,14 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
           items: { type: "object", properties: { name: str, description: str, dice: str }, required: ["name", "description", "dice"] },
         },
       },
-      required: ["description", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "attacks"],
+      required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "attacks"],
     },
     messages: [
       {
         role: "system",
         content: `You write stat blocks for monsters in a tabletop-style fantasy roleplay game. Flesh out the monster below${world ? ", fitting the world's lore" : ""}.
-- description: 2-3 sentences. Start with what it looks like (this also guides its picture), then what it is and where it's found.
+- description: 2-3 sentences. Start with what it looks like, then what it is and where it's found.
+- ${PICTURE_RULE}
 - behavior: 1-2 sentences on how it acts and fights: ambush, swarm, flee when hurt, guard its lair, toy with prey.
 - A ${t.label.toLowerCase()} is usually level ${t.level.join("-")}, HP ${t.hp.join("-")}, AC ${t.ac.join("-")}, attacks around ${t.dice}.
 - abilities 1-30 (10 is an average person).
@@ -645,6 +650,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
   return {
     ...idea,
     description: r.description?.trim() || idea.description,
+    picture: r.picture?.trim() || undefined,
     behavior: r.behavior?.trim() ?? "",
     level: clampTo(r.level ?? 0, t.level),
     armorClass: clampTo(r.armorClass ?? 0, t.ac),
@@ -653,6 +659,23 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     speaks: !!r.speaks,
     attacks: attacks.length ? attacks : [attack("Attack", t.dice)],
   };
+}
+
+/** Picture traits for a creature that has none yet, from its description. */
+export async function writeMonsterPicture(settings: Settings, m: Pick<Monster, "name" | "type" | "description">, signal?: AbortSignal): Promise<string> {
+  const r = await completeJSON<{ picture: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "monster_picture",
+    maxTokens: 120,
+    temperature: 0.6,
+    schema: { type: "object", properties: { picture: str }, required: ["picture"] },
+    messages: [
+      { role: "system", content: `You describe fantasy creatures for a picture model.\n- ${PICTURE_RULE}` },
+      { role: "user", content: `${m.name} (${m.type}): ${m.description}` },
+    ],
+  });
+  return r.picture?.trim() ?? "";
 }
 
 // ---------------------------------------------------------------------------

@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
-import { Clock, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
+import { Clock, Wand2, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
 import type { Ability, Monster, Threat } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ConfirmButton, Field, TextArea } from "./form";
 import { DiceInput } from "./CharacterEditor";
-import { MONSTER_TYPES, THREATS, attack, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
+import { MONSTER_TYPES, THREATS, attack, monsterAvoid, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
 import { ABILITIES } from "../lib/mechanics";
+import { writeMonsterPicture } from "../lib/generate";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
 import { resizeImage, saveImage, useImage } from "../lib/images";
 
 /** Queues portraits for bestiary monsters. */
 export function drawPortraits(list: Monster[]) {
-  runBatch(list.map((m) => ({ kind: "portrait" as const, monsterId: m.id, tags: [], label: m.name, prompt: monsterPrompt(m) })));
+  runBatch(list.map((m) => ({ kind: "portrait" as const, monsterId: m.id, tags: [], label: m.name, prompt: monsterPrompt(m), avoid: monsterAvoid(m) })));
 }
 
 export function usePortraitState(id: string): "painting" | "queued" | null {
@@ -61,6 +62,18 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
   const state = usePortraitState(original.id);
   const isNew = !saved;
   const patch = (p: Partial<Monster>) => setD((x) => ({ ...x, ...p }));
+  const [writingPicture, setWritingPicture] = useState(false);
+  const writePicture = async () => {
+    setWritingPicture(true);
+    try {
+      const picture = await writeMonsterPicture(settings, d);
+      if (picture) patch({ picture });
+    } catch (e) {
+      console.warn("Couldn't write the picture traits", e);
+    } finally {
+      setWritingPicture(false);
+    }
+  };
   const image = saved?.image ?? d.image;
   useEffect(() => {
     if (saved?.image !== undefined) setD((x) => ({ ...x, image: saved.image }));
@@ -227,8 +240,16 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
           </div>
         </div>
 
-        <Field label="Description" hint="What it looks like and what it is. The first sentence also guides its portrait.">
+        <Field label="Description" hint="What it looks like and what it is.">
           <TextArea serif minRows={2} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A hunched shape of grey ash with ember eyes…" />
+        </Field>
+        <Field label="Picture" hint="What its portrait shows, as visual traits, most unusual first. Empty: the description is used.">
+          <div className="flex items-start gap-1.5">
+            <TextArea minRows={1} value={d.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="round body covered in green moss, no ears, glossy black eyes…" />
+            <button className="icon-btn mt-1 shrink-0" title="Write it from the description" disabled={writingPicture || !d.description.trim()} onClick={writePicture}>
+              {writingPicture ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
+            </button>
+          </div>
         </Field>
         <Field label="Behavior" hint="How it acts and fights; the model plays it this way on its turns.">
           <TextArea serif minRows={2} value={d.behavior} onChange={(v) => patch({ behavior: v })} placeholder="Hunts in packs, circles before striking, flees from fire." />

@@ -58,6 +58,8 @@ export interface Monster {
   description: string;
   /** How it acts and fights (and talks, if it can). */
   behavior: string;
+  /** What its portrait shows, as visual traits for the picture model; empty means the description. */
+  picture?: string;
   /** Beast, Undead, Humanoid, Dragon… */
   type: string;
   threat: Threat;

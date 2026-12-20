@@ -8,9 +8,10 @@ import { useImage } from "../lib/images";
 import { listCheckpoints } from "../lib/comfy";
 import { runBatch, usePaintQueue as useJob, type Spec } from "../lib/paintQueue";
 import { starterIcons, starterPortraits } from "../lib/library";
-import { PictureGrid, useLocationPictures, useScenePictures } from "./GalleryPictures";
+import { PictureGrid, useCreaturePictures, useLocationPictures, useScenePictures } from "./GalleryPictures";
+import { pictureInUse } from "../store";
 
-type GalleryTab = "portrait" | "icon" | "location" | "scene";
+type GalleryTab = "portrait" | "icon" | "creature" | "location" | "scene";
 
 /** A repaint of an entry, from its original prompt where known. */
 const repaintSpec = (entry: LibraryEntry): Spec => ({
@@ -29,6 +30,7 @@ export function LibraryView() {
   const [tab, setTab] = useState<GalleryTab>("portrait");
   const places = useLocationPictures();
   const scenes = useScenePictures();
+  const creatures = useCreaturePictures();
   const [comfy, setComfy] = useState<"checking" | "ok" | "down">("checking");
   const [dialog, setDialog] = useState<EntryDialogMode | null>(null);
 
@@ -42,6 +44,17 @@ export function LibraryView() {
   const entries = useMemo(() => Object.values(library).sort((a, b) => a.label.localeCompare(b.label)), [library]);
   const portraits = entries.filter((e) => e.kind === "portrait");
   const icons = entries.filter((e) => e.kind === "icon");
+  // Icons drawn for a catalog item (named and tagged after it) that no item, gear or chat shows any more:
+  // older redraws and icons of deleted items. Starters and icons made here are kept; items borrow them by name.
+  const items = useStore((s) => s.items);
+  const characters = useStore((s) => s.characters);
+  const chats = useStore((s) => s.chats);
+  const monsters = useStore((s) => s.monsters);
+  const unusedIcons = useMemo(() => {
+    const others = { library: {}, items, characters, chats, monsters };
+    return icons.filter((e) => !isStarter(e) && e.tags.length === 1 && e.tags[0] === e.label.toLowerCase() && !pictureInUse(e.image, others));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [library, items, characters, chats, monsters]);
   const have = new Set(entries.map((e) => `${e.kind}:${e.label}`));
   const missing: Spec[] = [
     ...starterPortraits().map((s) => ({ ...s, kind: "portrait" as const })),
@@ -61,10 +74,20 @@ export function LibraryView() {
         <div>
           <h1 className="font-display text-2xl text-parchment">Gallery</h1>
           <p className="text-sm text-muted">
-            Portraits for faces (the DM picks the closest match for each new one), item icons, and every place and scene painted in your worlds and chats.
+            Portraits for faces (the DM picks the closest match for each new one), item icons, creatures, and every place and scene painted in your worlds and chats.
           </p>
         </div>
-        <div className={`flex shrink-0 items-center gap-2 ${tab === "location" || tab === "scene" ? "hidden" : ""}`}>
+        <div className={`flex shrink-0 items-center gap-2 ${tab === "location" || tab === "scene" || tab === "creature" ? "hidden" : ""}`}>
+          {tab === "icon" && unusedIcons.length > 0 && !running && (
+            <span title="Delete old item icons that no item, inventory or chat uses (earlier redraws, deleted items). Starter icons and ones you made here stay.">
+            <ConfirmButton
+              confirmLabel={`Click again to delete ${unusedIcons.length}`}
+              onConfirm={() => unusedIcons.forEach((e) => useStore.getState().deleteLibraryEntry(e.id))}
+            >
+              <Trash2 size={14} /> Delete {unusedIcons.length} unused
+            </ConfirmButton>
+            </span>
+          )}
           <button className="btn-ghost" onClick={() => setDialog({ kind: "upload" })}>
             <Upload size={14} /> Upload
           </button>
@@ -138,6 +161,7 @@ export function LibraryView() {
           [
             ["portrait", "Portraits", portraits.length],
             ["icon", "Items", icons.length],
+            ["creature", "Creatures", creatures.length],
             ["location", "Locations", places.length],
             ["scene", "Scenes", scenes.length],
           ] as const
@@ -153,7 +177,9 @@ export function LibraryView() {
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        {tab === "location" ? (
+        {tab === "creature" ? (
+          <PictureGrid pictures={creatures} square openLabel="Open the creature" empty="No creature portraits yet. Draw them in the Creatures tab." />
+        ) : tab === "location" ? (
           <PictureGrid pictures={places} openLabel="Open the world" empty="No places painted yet. Paint one in a world's Locations, or a place gets painted when the group arrives." />
         ) : tab === "scene" ? (
           <PictureGrid pictures={scenes} openLabel="Open the chat" empty={'No scenes yet. Use "Picture this moment" on a message in a chat.'} />

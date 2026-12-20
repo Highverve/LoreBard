@@ -415,6 +415,8 @@ export interface ImageJob {
   /** Override the saved size for this kind. */
   size?: ImageSize;
   signal?: AbortSignal;
+  /** A creature, not a person: skip the face fixes (they block animal ears and horns) and add this to the negative. */
+  creature?: { avoid: string };
 }
 
 let tail: Promise<unknown> = Promise.resolve();
@@ -483,7 +485,7 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       // Faces: the model likes to add horns to elves and orcs (pointed ears, tusks becoming horns) and pointed
       // ears to dwarves, so keep those out unless the prompt asks for them.
       const faceFixes =
-        job.kind !== "portrait"
+        job.kind !== "portrait" || job.creature
           ? ""
           : [!/\bhorn/i.test(job.prompt) && (/\borc/i.test(job.prompt) ? "(horns:1.9), (horned helmet:1.3), animal ears" : "(horns:1.5), animal ears"), !/pointed|\belf|\belven|\borc/i.test(job.prompt) && "pointed ears"]
               .filter(Boolean)
@@ -491,7 +493,7 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       // Icons: no books unless the item is one.
       const icon = job.kind === "icon";
       const noBooks = icon && !PAPER_ITEM.test(job.prompt) ? "book, open book, pages, paper, text, writing" : "";
-      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks, job.creature?.avoid].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
       const style = icon && !PAPER_ITEM.test(job.prompt) ? iconStyle(img.style) : img.style;
       // The text encoder reads 77 tokens at a time and weighs the first window most, so a long
       // description (written by the DM) goes after the style, or the style is drawn weakly.

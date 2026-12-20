@@ -15,15 +15,17 @@ interface ModelStatus {
   loading?: string;
   /** Requests to the model in flight. */
   working: number;
-  /** The chat model is unloaded while a picture is drawn. */
+  /** Pictures are being drawn. */
   painting: boolean;
+  /** The chat model is unloaded so ComfyUI has the GPU; it's loaded back for the next reply. */
+  parked: boolean;
   /** Tokens per second of the last streamed reply. */
   speed?: number;
   /** Freeing video memory and reloading the model after a slow reply. */
   recovering: boolean;
 }
 
-export const useModelStatus = create<ModelStatus>(() => ({ offline: false, working: 0, painting: false, recovering: false }));
+export const useModelStatus = create<ModelStatus>(() => ({ offline: false, working: 0, painting: false, parked: false, recovering: false }));
 
 const set = (p: Partial<ModelStatus>) => useModelStatus.setState(p);
 
@@ -32,6 +34,7 @@ export const reportOffline = () => set({ offline: true });
 export const reportLoading = (model: string | undefined) => set({ loading: model });
 export const reportWorking = (n: number) => set({ working: n });
 export const reportPainting = (on: boolean) => set({ painting: on });
+export const reportParked = (on: boolean) => set({ parked: on });
 export const reportRecovering = (on: boolean) => set({ recovering: on });
 export const reportSpeed = (tokensPerSecond: number) => set({ speed: Math.round(tokensPerSecond * 10) / 10 });
 

@@ -1,0 +1,258 @@
+import { useEffect, useState } from "react";
+import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X } from "lucide-react";
+import type { CatalogItem, ItemKind, Rarity } from "../types";
+import { useStore } from "../store";
+import { Modal } from "./PortraitGrid";
+import { ConfirmButton, Field, TextArea } from "./form";
+import { DiceInput } from "./CharacterEditor";
+import { ITEM_KINDS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
+import { runBatch, usePaintQueue } from "../lib/paintQueue";
+import { resizeImage, saveImage, useImage } from "../lib/images";
+import { addToGallery } from "../lib/imagegen";
+
+/** Queues an icon for a catalog item (also kept in the Gallery's Items tab). */
+export function drawIcons(items: CatalogItem[]) {
+  runBatch(items.map((i) => ({ kind: "icon" as const, itemId: i.id, tags: [i.name.toLowerCase()], label: i.name, prompt: iconPrompt(i) })));
+}
+
+/** Where an item's icon is in the picture queue. */
+export function useIconState(id: string): "painting" | "queued" | null {
+  return usePaintQueue((q) => (q.current?.itemId === id ? "painting" : q.queue.some((s) => s.itemId === id) ? "queued" : null));
+}
+
+/** An item's icon, or a glyph while it has none. */
+export function ItemIconBox({ icon, size = 56, state }: { icon?: string; size?: number; state?: "painting" | "queued" | null }) {
+  const url = useImage(icon);
+  return (
+    <div className="relative shrink-0 overflow-hidden rounded-xl bg-ink-950 ring-1 ring-white/8" style={{ width: size, height: size }}>
+      {url ? (
+        <img src={url} alt="" className={`size-full object-cover ${state ? "opacity-40" : ""}`} />
+      ) : (
+        <div className="flex size-full items-center justify-center text-muted/50">
+          <Package size={size * 0.4} />
+        </div>
+      )}
+      {state && (
+        <div className="absolute inset-0 flex items-center justify-center text-parchment" title={state === "painting" ? "Drawing…" : "Waiting to be drawn"}>
+          {state === "painting" ? <Loader2 size={size * 0.35} className="animate-spin" /> : <Clock size={size * 0.3} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Create or edit a catalog item. */
+export function ItemDialog({ item, onClose }: { item: CatalogItem | null; onClose: () => void }) {
+  return (
+    <Modal open={!!item} onClose={onClose} width="max-w-2xl">
+      {item && <Editor key={item.id} original={item} onClose={onClose} />}
+    </Modal>
+  );
+}
+
+function Editor({ original, onClose }: { original: CatalogItem; onClose: () => void }) {
+  const saved = useStore((s) => s.items[original.id]);
+  const worlds = useStore((s) => s.worlds);
+  const settings = useStore((s) => s.settings);
+  const saveItem = useStore((s) => s.saveItem);
+  const deleteItem = useStore((s) => s.deleteItem);
+  const [d, setD] = useState<CatalogItem>(original);
+  const [error, setError] = useState<string | null>(null);
+  const state = useIconState(original.id);
+  const isNew = !saved;
+  const patch = (p: Partial<CatalogItem>) => setD((x) => ({ ...x, ...p }));
+  // The icon lives on the saved item (drawing finishes after this closes), so show that one.
+  const icon = saved?.icon ?? d.icon;
+  useEffect(() => {
+    if (saved?.icon !== undefined) setD((x) => ({ ...x, icon: saved.icon }));
+  }, [saved?.icon]);
+
+  const setRarity = (rarity: Rarity) =>
+    setD((x) => ({
+      ...x,
+      rarity,
+      // A value left at its rarity's usual worth follows the new rarity.
+      value: x.value === rarityOf(x.rarity).value ? rarityOf(rarity).value : x.value,
+    }));
+
+  const clean = (): CatalogItem => ({ ...d, name: d.name.trim() || "Unnamed item", dice: d.dice?.trim() || undefined, effect: d.effect?.trim() || undefined });
+  const save = () => {
+    saveItem(clean());
+    onClose();
+  };
+  const draw = () => {
+    const it = clean();
+    saveItem(it);
+    drawIcons([it]);
+  };
+  const upload = async (file: File) => {
+    setError(null);
+    try {
+      const size = settings.images.sizes.icon;
+      const ref = await saveImage(await resizeImage(file, size.width, size.height));
+      const it = { ...clean(), icon: ref };
+      setD(it);
+      saveItem(it);
+      addToGallery(ref, it.name, [it.name.toLowerCase()], undefined, "icon");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+  const r = rarityOf(d.rarity);
+  const freeWorlds = Object.values(worlds)
+    .filter((w) => !d.worldIds.includes(w.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
+        <h2 className="font-display text-xl text-parchment">{isNew ? "Create an item" : "Edit item"}</h2>
+        <button className="icon-btn ml-auto" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex gap-4">
+          <div className="flex flex-col items-center gap-1.5">
+            <div className={`rounded-xl border-2 p-0.5 ${r.border}`}>
+              <ItemIconBox icon={icon} size={104} state={state} />
+            </div>
+            <div className="flex gap-1">
+              {settings.images.enabled && (
+                <button className="icon-btn size-7" title={icon ? "Draw a new icon" : "Draw item"} disabled={!!state || !d.name.trim()} onClick={draw}>
+                  <Paintbrush size={14} />
+                </button>
+              )}
+              <label className="icon-btn size-7 cursor-pointer" title="Upload an icon">
+                <Upload size={14} />
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+              </label>
+              {icon && (
+                <button
+                  className="icon-btn size-7"
+                  title="Remove the icon (it stays in the Gallery)"
+                  onClick={() => {
+                    const it = { ...clean(), icon: undefined };
+                    setD(it);
+                    if (saved) saveItem(it);
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
+            </div>
+            {settings.images.enabled && !icon && !state && (
+              <button className="text-xs text-ember hover:underline disabled:opacity-40" disabled={!d.name.trim()} onClick={draw}>
+                Draw item
+              </button>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-3">
+            <input
+              className="field font-display text-lg"
+              placeholder="Name, e.g. Frostbite Dagger"
+              value={d.name}
+              autoFocus={isNew}
+              onChange={(e) => patch({ name: e.target.value })}
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Kind">
+                <select className="field capitalize" value={d.kind} onChange={(e) => patch({ kind: e.target.value as ItemKind })}>
+                  {ITEM_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Rarity">
+                <select className={`field ${r.text}`} value={d.rarity} onChange={(e) => setRarity(e.target.value as Rarity)}>
+                  {RARITIES.map((x) => (
+                    <option key={x.key} value={x.key}>
+                      {x.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Value">
+                <label className="relative block" title={`Usual worth for ${r.label}: ${coins(r.value)}`}>
+                  <Coins size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-amber-300/70" />
+                  <input
+                    type="number"
+                    min={0}
+                    className="field pl-7 tabular-nums"
+                    value={d.value}
+                    onChange={(e) => patch({ value: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                </label>
+              </Field>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <Field label="Dice">
+                <DiceInput value={d.dice ?? ""} onChange={(v) => patch({ dice: v })} />
+              </Field>
+              <Field label="Effect" className="col-span-2">
+                <input className="field" value={d.effect ?? ""} placeholder='e.g. "+1 AC", "Restores 10 mana"' onChange={(e) => patch({ effect: e.target.value })} />
+              </Field>
+            </div>
+          </div>
+        </div>
+
+        <Field label="Description" hint="What it looks like and what's special about it. The first sentence also guides its icon.">
+          <TextArea serif minRows={3} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A slim blade of blue-white steel, always cold to the touch…" />
+        </Field>
+
+        <Field label="Worlds" hint="Worlds whose DM can use this item, for loot, shops and rewards. None means any world.">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {d.worldIds.length === 0 && <span className="rounded-full border border-white/10 px-2.5 py-1 text-xs text-muted">Any world</span>}
+            {d.worldIds.map((id) => (
+              <span key={id} className="inline-flex items-center gap-1.5 rounded-full border border-arcane/30 bg-arcane/10 py-1 pr-1 pl-2.5 text-xs text-violet-100">
+                <Globe2 size={12} /> {worlds[id]?.name ?? "Deleted world"}
+                <button className="rounded-full p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100" title="Remove" onClick={() => patch({ worldIds: d.worldIds.filter((x) => x !== id) })}>
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            {freeWorlds.length > 0 && (
+              <select
+                className="rounded-full border border-dashed border-white/15 bg-transparent px-2.5 py-1 text-xs text-muted outline-none hover:border-white/30"
+                value=""
+                onChange={(e) => e.target.value && patch({ worldIds: [...d.worldIds, e.target.value] })}
+              >
+                <option value="">+ Add a world…</option>
+                {freeWorlds.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        </Field>
+        {error && <p className="rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+      </div>
+
+      <footer className="flex items-center gap-2 border-t border-white/5 px-5 py-3">
+        {!isNew && (
+          <ConfirmButton
+            confirmLabel="Click again to delete this item"
+            onConfirm={() => {
+              deleteItem(original.id);
+              onClose();
+            }}
+          >
+            <Trash2 size={14} /> Delete
+          </ConfirmButton>
+        )}
+        <button className="btn-ghost ml-auto" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn-primary" onClick={save}>
+          {isNew ? "Create" : "Save"}
+        </button>
+      </footer>
+    </div>
+  );
+}

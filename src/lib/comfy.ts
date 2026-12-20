@@ -2,16 +2,17 @@
  * Image generation through a local ComfyUI server.
  *
  * One queue runs every picture in turn. A 16 GB card can't hold the chat model
- * and an SDXL checkpoint at once, so (when swapChatModel is on) the queue first
- * asks LM Studio to unload the chat model, and once the queue is empty asks
- * ComfyUI to free its memory and LM Studio to load the chat model back with
- * the same settings. Chat requests wait for that (see chatReady).
+ * and an SDXL checkpoint at once, so the GPU belongs to one side at a time
+ * (see claim). A picture takes it by asking LM Studio to unload the chat model
+ * (when swapChatModel is on) and keeps it afterwards; the next request that
+ * needs text gives it back: ComfyUI is restarted to free its memory and LM
+ * Studio loads the chat model again with the same settings.
  */
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
 import { isDesktop } from "./storage";
 import { resizeImage } from "./images";
-import { reportLoaded, reportLoading, reportOffline, reportPainting, reportRecovering, reportWorking } from "./status";
+import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking } from "./status";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 const trim = (u: string) => u.replace(/\/+$/, "");
@@ -192,29 +193,64 @@ function reloadChatModel(profile: ChatProfile): Promise<void> {
 type ChatProfile = { baseUrl: string; model: string; contextSize?: number };
 const NOT_LOADED = /no models loaded|model (?:is |was |has been )?unloaded|model .*not loaded/i;
 
-let parked: { baseUrl: string; models: LoadedModel[] } | null = null;
-let chatGate: Promise<void> = Promise.resolve();
-let openGate: (() => void) | null = null;
+/**
+ * Who has the GPU: the chat model ("text") or ComfyUI ("images"). It changes
+ * hands only when the other side needs it, so pictures drawn one after another
+ * don't load the chat model back in between, and replies don't wait for it.
+ */
+let owner: "text" | "images" = "text";
+/** The chat models unloaded for pictures, and where ComfyUI is, to swap back. */
+let parked: { baseUrl: string; models: LoadedModel[]; comfyUrl: string } | null = null;
+/** A hand-over in progress. */
+let handing: Promise<void> | null = null;
 
 let inflight = 0;
 let idleWaiters: (() => void)[] = [];
+const textIdle = () => new Promise<void>((r) => idleWaiters.push(r));
+let imageWaiters: (() => void)[] = [];
+const imagesIdle = () => new Promise<void>((r) => imageWaiters.push(r));
 
-/** Chat requests await this, so they never hit LM Studio while its model is parked. */
-export const chatReady = () => chatGate;
+/**
+ * Waits until the GPU is the given side's, handing it over if needed (after
+ * the other side's work in progress is done). For text, also counts the
+ * request as in flight before returning, so a picture can't take the GPU
+ * between the hand-over and the request.
+ */
+async function claim(to: "text" | "images", settings?: Settings) {
+  for (;;) {
+    if (handing) {
+      await handing;
+      continue;
+    }
+    if (recovering) {
+      await recovering;
+      continue;
+    }
+    if (owner === to) {
+      if (to === "text") {
+        inflight++;
+        reportWorking(inflight);
+      }
+      return;
+    }
+    if (to === "images" && inflight > 0) {
+      await textIdle();
+      continue;
+    }
+    if (to === "text" && (pending > 0 || holds > 0)) {
+      await imagesIdle();
+      continue;
+    }
+    handing = (to === "images" ? parkChatModel(settings!) : restoreChatModel()).finally(() => (handing = null));
+  }
+}
 
 /**
  * Wraps one request to the chat model: waits until the model is loaded, and
  * keeps it from being parked until the request is done.
  */
 export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfile): Promise<T> {
-  // Loop: the gate can close again between waking up and starting.
-  for (;;) {
-    const gate = chatGate;
-    await gate;
-    if (gate === chatGate) break;
-  }
-  inflight++;
-  reportWorking(inflight);
+  await claim("text");
   try {
     try {
       return await fn();
@@ -291,15 +327,14 @@ export const SLOW = 8;
  * reloaded over and over.
  */
 export function recoverSpeed(): Promise<void> {
-  if (recovering || parked || Date.now() - lastRecovery < 5 * 60_000) return recovering ?? Promise.resolve();
+  if (recovering || owner !== "text" || handing || Date.now() - lastRecovery < 5 * 60_000) return recovering ?? Promise.resolve();
   lastRecovery = Date.now();
   recovering = (async () => {
     const { useStore } = await import("../store");
     const settings = useStore.getState().settings;
     const baseUrl = settings.chatModel.baseUrl;
     reportRecovering(true);
-    chatGate = new Promise((r) => (openGate = r));
-    if (inflight > 0) await new Promise<void>((r) => idleWaiters.push(r));
+    if (inflight > 0) await textIdle();
     try {
       const models = await loadedChatModels(baseUrl);
       await unloadModels(baseUrl, models);
@@ -308,8 +343,6 @@ export function recoverSpeed(): Promise<void> {
     } catch (err) {
       console.warn("Couldn't reload the chat model", err);
     } finally {
-      openGate?.();
-      openGate = null;
       reportRecovering(false);
       recovering = null;
     }
@@ -317,32 +350,30 @@ export function recoverSpeed(): Promise<void> {
   return recovering;
 }
 
+/** Gives the GPU to ComfyUI: unloads the chat model (unless Settings say to keep it). */
 async function parkChatModel(settings: Settings) {
-  if (recovering) await recovering;
-  if (!settings.images.swapChatModel || parked) return;
   const baseUrl = settings.chatModel.baseUrl;
-  chatGate = new Promise((r) => (openGate = r));
-  reportPainting(true);
-  // Let requests already talking to the model finish first.
-  if (inflight > 0) await new Promise<void>((r) => idleWaiters.push(r));
   try {
-    const models = await loadedChatModels(baseUrl);
+    const models = settings.images.swapChatModel ? await loadedChatModels(baseUrl) : [];
     await unloadModels(baseUrl, models);
-    parked = { baseUrl, models };
+    parked = { baseUrl, models, comfyUrl: settings.images.url };
     if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
   } catch (err) {
-    // Couldn't reach LM Studio's model API: generate anyway and hope it fits.
+    // Couldn't reach LM Studio's model API: draw anyway and hope it fits.
     console.warn("Couldn't unload the chat model", err);
-    parked = { baseUrl, models: [] };
+    parked = { baseUrl, models: [], comfyUrl: settings.images.url };
   }
+  owner = "images";
+  reportParked(!!settings.images.swapChatModel);
+  void checkChatModel(baseUrl);
 }
 
-async function restoreChatModel(img: ImageSettings) {
-  await releaseComfy(img.url);
+/** Gives the GPU back to the chat model: frees ComfyUI's memory, then loads the model again. */
+async function restoreChatModel() {
   const was = parked;
-  parked = null;
   try {
     if (was) {
+      await releaseComfy(was.comfyUrl);
       // Nothing was loaded when this page parked (another window had already unloaded it):
       // bring back the last known chat model, unless something is loaded by now.
       const models = was.models.length ? was.models : (await loadedChatModels(was.baseUrl)).length ? [] : remembered(was.baseUrl);
@@ -351,9 +382,9 @@ async function restoreChatModel(img: ImageSettings) {
   } catch (err) {
     console.error("Couldn't reload the chat model", err);
   } finally {
-    openGate?.();
-    openGate = null;
-    reportPainting(false);
+    parked = null;
+    owner = "text";
+    reportParked(false);
   }
 }
 
@@ -373,42 +404,46 @@ export interface ImageJob {
 let tail: Promise<unknown> = Promise.resolve();
 let pending = 0;
 let holds = 0;
-let lastImg: ImageSettings | null = null;
+/** Wakes text requests waiting for pictures to finish, and keeps the status line current. */
+function imagesChanged() {
+  reportPainting(pending > 0 || holds > 0);
+  if (pending === 0 && holds === 0) {
+    imageWaiters.forEach((w) => w());
+    imageWaiters = [];
+  }
+}
 
 /**
- * Keeps the GPU for image work until the returned release is called, so a
- * batch run one picture at a time doesn't hand the chat model back (and take
- * it away again) between pictures.
+ * Marks a batch of pictures as under way until the returned release is
+ * called: replies wait for the batch instead of taking the GPU back between
+ * its pictures.
  */
 export function holdGpu(): () => void {
   holds++;
+  imagesChanged();
   let released = false;
   return () => {
     if (released) return;
     released = true;
     holds--;
-    if (holds === 0 && pending === 0 && parked && lastImg) {
-      const img = lastImg;
-      tail = tail.then(() => (pending === 0 && holds === 0 && parked ? restoreChatModel(img) : undefined)).catch(() => {});
-    }
+    imagesChanged();
   };
 }
 const listeners = new Set<(n: number) => void>();
 /** Number of pictures waiting or being made, for a busy indicator. */
 export const onQueueChange = (fn: (n: number) => void) => (listeners.add(fn), () => void listeners.delete(fn));
-const setPending = (n: number) => ((pending = n), listeners.forEach((l) => l(n)));
+const setPending = (n: number) => ((pending = n), listeners.forEach((l) => l(n)), imagesChanged());
 
 /** Makes a picture and returns it at the saved size for its kind (WebP), plus the full-size original. */
 export function generateImage(settings: Settings, job: ImageJob): Promise<{ image: Blob; full: Blob }> {
   const img = settings.images;
   if (!img.enabled) return Promise.reject(new Error("Image generation is turned off in Settings."));
   const want = job.size ?? img.sizes[job.kind];
-  lastImg = img;
   setPending(pending + 1);
   const run = tail.then(async () => {
     try {
       job.signal?.throwIfAborted();
-      await parkChatModel(settings);
+      await claim("images", settings);
       // Faces: the model likes to add horns to elves and orcs (pointed ears, tusks becoming horns) and pointed
       // ears to dwarves, so keep those out unless the prompt asks for them.
       const faceFixes =
@@ -425,9 +460,8 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       const image = await resizeImage(full, want.width, want.height);
       return { image, full };
     } finally {
+      // The GPU stays ComfyUI's: the chat model comes back when a reply needs it.
       setPending(pending - 1);
-      // Give the chat model back once nothing else is queued.
-      if (pending === 0 && holds === 0 && parked) await restoreChatModel(img);
     }
   });
   tail = run.catch(() => {});

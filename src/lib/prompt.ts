@@ -2,7 +2,8 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
-import type { Character, Chat, CrowdMember, Message, Settings, World } from "../types";
+import type { CatalogItem, Character, Chat, CrowdMember, Message, Settings, World } from "../types";
+import { itemLine, mentionedItems } from "./items";
 import type { ChatMessage } from "./llm";
 import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
@@ -54,6 +55,8 @@ interface BuildArgs {
   states: States;
   /** "Regenerate with direction" instruction, or the narrator's instruction. */
   direction?: string;
+  /** The world's item catalog; only items the recent conversation names are shown. */
+  items?: CatalogItem[];
 }
 
 /** Who the player is in this chat: their persona, or the party member they play. */
@@ -112,7 +115,7 @@ function contentRules(settings: Settings): string {
     : "Keep content non-explicit; fade to black for sexual content.";
 }
 
-function sceneSections({ chat, world }: BuildArgs): string[] {
+function sceneSections({ chat, world, items, history }: BuildArgs): string[] {
   const out: string[] = [];
   const location = placeOf(chat, world, chat.currentLocationId);
   const parent = placeOf(chat, world, location?.parentId);
@@ -121,6 +124,8 @@ function sceneSections({ chat, world }: BuildArgs): string[] {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}`);
   }
   if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
+  const named = items?.length ? mentionedItems(items, history.slice(-6).map(activeText).join("\n")) : [];
+  if (named.length) out.push(`## Items mentioned (how they really are in this world)\n${named.map(itemLine).join("\n")}`);
   const crowd = crowdHere(chat);
   if (crowd.length) {
     out.push(

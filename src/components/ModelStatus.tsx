@@ -10,7 +10,7 @@ import { modelLabel, useModelStatus } from "../lib/status";
 export function ModelStatus() {
   const baseUrl = useStore((s) => s.settings.chatModel.baseUrl);
   const wanted = useStore((s) => s.settings.chatModel.model);
-  const { loaded, offline, loading, working, painting, speed, recovering } = useModelStatus();
+  const { loaded, offline, loading, working, painting, parked, speed, recovering } = useModelStatus();
   useEffect(() => watchChatModel(baseUrl), [baseUrl]);
 
   const name = modelLabel(loading ?? loaded?.[0] ?? wanted ?? "model");
@@ -22,7 +22,9 @@ export function ModelStatus() {
       : loading
       ? [`Loading ${name}…`, "text-amber-300", true, "LM Studio is loading the model into memory."]
       : painting
-        ? [`Drawing a picture (${name} set aside)`, "text-violet-300", true, "The chat model is unloaded while ComfyUI draws, and comes back after."]
+        ? [`Drawing${parked ? ` (${name} set aside)` : ""}…`, "text-violet-300", true, "ComfyUI is drawing. Replies wait until it's done."]
+        : parked
+          ? [`Pictures ready · ${name} loads on next reply`, "text-violet-300/80", false, "ComfyUI has the GPU, so more pictures start at once. The chat model is loaded back when something needs text (about 20 seconds)."]
         : loaded === undefined
           ? ["Checking the model…", "text-muted", true, ""]
           : !loaded.length

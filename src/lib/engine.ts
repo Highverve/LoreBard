@@ -16,6 +16,10 @@ import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
 import { ABILITY_NAMES, ALIASES, findAbility, findByName, splitTarget, targetsFor } from "./commands";
+import { itemsForWorld } from "./items";
+
+/** The item catalog a world uses. */
+const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
 
 type SpeakerRef = { kind: "character"; id: ID } | { kind: "narrator" } | { kind: "crowd"; id: ID };
 
@@ -105,7 +109,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   const idx = chat.messages.findIndex((m) => m.id === messageId);
   const history = chat.messages.slice(0, idx);
   const states = deriveStates(chat, characters, idx);
-  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction });
+  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction, items: catalogFor(world?.id) });
 
   const abort = new AbortController();
   state().setGenerating({ chatId, messageId, abort, phase: "writing" });
@@ -205,7 +209,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
-    const events = resolveActions(fresh, { chat, characters, world, states: structuredClone(states) }, { ignoreOutsiders: true, speakerId });
+    const events = resolveActions(fresh, { chat, characters, world, states: structuredClone(states), catalog: catalogFor(world?.id) }, { ignoreOutsiders: true, speakerId });
     if (events.length) {
       patchSwipe(chatId, messageId, swipeIndex, { events });
       applyMoves(chatId, events);
@@ -437,7 +441,7 @@ export function performAction(chatId: ID, action: Action, description: string) {
   const { chat, characters, world } = context(chatId);
   if (!chat) return;
   const states = deriveStates(chat, characters);
-  const events = resolveActions([action], { chat, characters, world, states });
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
   appendMessage(chatId, "system", description, {}, events);
 }
 

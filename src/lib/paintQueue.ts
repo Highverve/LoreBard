@@ -1,0 +1,92 @@
+/**
+ * The picture queue for library pictures (portraits and item icons) and
+ * catalog item icons. It lives outside any page, so it keeps going while you
+ * look elsewhere; anything added while it runs joins the end.
+ */
+import { create } from "zustand";
+import type { ID } from "../types";
+import { useStore } from "../store";
+import { holdGpu } from "./comfy";
+import { makeLibraryEntry } from "./imagegen";
+
+export type Spec = {
+  kind: "portrait" | "icon";
+  /** A catalog item that gets this picture as its icon. */
+  itemId?: ID;
+  tags: string[];
+  label: string;
+  prompt: string;
+  replaces?: string;
+};
+
+/**
+ * The picture queue lives outside the page, so it keeps going if you look
+ * elsewhere. Anything added while it runs joins the end of the queue.
+ */
+export const usePaintQueue = create<{
+  queue: Spec[];
+  total: number;
+  done: number;
+  /** The picture being made now. */
+  current: Spec | null;
+  failed: number;
+  abort: AbortController | null;
+  error: string | null;
+}>(() => ({
+  queue: [],
+  total: 0,
+  done: 0,
+  current: null,
+  failed: 0,
+  abort: null,
+  error: null,
+}));
+
+/** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
+export function runBatch(specs: Spec[]) {
+  const job = usePaintQueue.getState();
+  const keyOf = (s: Spec) => s.replaces ?? (s.itemId && `item:${s.itemId}`);
+  const waiting = new Set([job.current, ...job.queue].map((s) => s && keyOf(s)).filter(Boolean));
+  const add = specs.filter((s) => !keyOf(s) || !waiting.has(keyOf(s)));
+  if (!add.length) return;
+  if (job.abort) {
+    usePaintQueue.setState((j) => ({ queue: [...j.queue, ...add], total: j.total + add.length }));
+    return;
+  }
+  usePaintQueue.setState({ queue: add, total: add.length, done: 0, failed: 0, error: null, current: null, abort: new AbortController() });
+  void work();
+}
+
+async function work() {
+  const abort = usePaintQueue.getState().abort!;
+  const release = holdGpu();
+  try {
+    for (;;) {
+      const [spec, ...rest] = usePaintQueue.getState().queue;
+      if (!spec || abort.signal.aborted) break;
+      usePaintQueue.setState({ current: spec, queue: rest });
+      // Read settings each time, so a style changed mid-queue applies to what's left.
+      const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
+      try {
+        const entry = await makeLibraryEntry(settings, spec, abort.signal);
+        saveLibraryEntry(entry);
+        // A repainted Gallery icon also replaces the icon of catalog items that show it.
+        const old = spec.replaces && useStore.getState().library[spec.replaces]?.image;
+        const { items, saveItem } = useStore.getState();
+        for (const i of Object.values(items)) if (i.id === spec.itemId || (old && i.icon === old)) saveItem({ ...i, icon: entry.image });
+        if (spec.replaces) deleteLibraryEntry(spec.replaces);
+      } catch (err) {
+        if (abort.signal.aborted) break;
+        console.error(err);
+        usePaintQueue.setState((s) => ({ failed: s.failed + 1, error: err instanceof Error ? err.message : String(err) }));
+        // ComfyUI gone: stop rather than fail every remaining picture.
+        if (err instanceof TypeError) break;
+      }
+      usePaintQueue.setState((s) => ({ done: s.done + 1 }));
+    }
+  } finally {
+    release();
+    usePaintQueue.setState({ abort: null, current: null, queue: [] });
+  }
+}
+

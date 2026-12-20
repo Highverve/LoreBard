@@ -1,91 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { create } from "zustand";
 import { Clock, ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Upload, Wand2 } from "lucide-react";
 import { LibraryEntryDialog, type EntryDialogMode } from "./LibraryEntryDialog";
 import { ConfirmButton } from "./form";
 import { useStore } from "../store";
 import type { LibraryEntry } from "../types";
 import { useImage } from "../lib/images";
-import { holdGpu, listCheckpoints } from "../lib/comfy";
+import { listCheckpoints } from "../lib/comfy";
+import { runBatch, usePaintQueue as useJob, type Spec } from "../lib/paintQueue";
 import { starterIcons, starterPortraits } from "../lib/library";
-import { makeLibraryEntry } from "../lib/imagegen";
 import { PictureGrid, useLocationPictures, useScenePictures } from "./GalleryPictures";
 
 type GalleryTab = "portrait" | "icon" | "location" | "scene";
-
-type Spec = {
-  kind: "portrait" | "icon";
-  tags: string[];
-  label: string;
-  prompt: string;
-  replaces?: string;
-};
-
-/**
- * The picture queue lives outside the page, so it keeps going if you look
- * elsewhere. Anything added while it runs joins the end of the queue.
- */
-const useJob = create<{
-  queue: Spec[];
-  total: number;
-  done: number;
-  /** The picture being made now. */
-  current: Spec | null;
-  failed: number;
-  abort: AbortController | null;
-  error: string | null;
-}>(() => ({
-  queue: [],
-  total: 0,
-  done: 0,
-  current: null,
-  failed: 0,
-  abort: null,
-  error: null,
-}));
-
-/** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
-function runBatch(specs: Spec[]) {
-  const job = useJob.getState();
-  const waiting = new Set([job.current?.replaces, ...job.queue.map((s) => s.replaces)].filter(Boolean));
-  const add = specs.filter((s) => !s.replaces || !waiting.has(s.replaces));
-  if (!add.length) return;
-  if (job.abort) {
-    useJob.setState((j) => ({ queue: [...j.queue, ...add], total: j.total + add.length }));
-    return;
-  }
-  useJob.setState({ queue: add, total: add.length, done: 0, failed: 0, error: null, current: null, abort: new AbortController() });
-  void work();
-}
-
-async function work() {
-  const abort = useJob.getState().abort!;
-  const release = holdGpu();
-  try {
-    for (;;) {
-      const [spec, ...rest] = useJob.getState().queue;
-      if (!spec || abort.signal.aborted) break;
-      useJob.setState({ current: spec, queue: rest });
-      // Read settings each time, so a style changed mid-queue applies to what's left.
-      const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
-      try {
-        const entry = await makeLibraryEntry(settings, spec, abort.signal);
-        saveLibraryEntry(entry);
-        if (spec.replaces) deleteLibraryEntry(spec.replaces);
-      } catch (err) {
-        if (abort.signal.aborted) break;
-        console.error(err);
-        useJob.setState((s) => ({ failed: s.failed + 1, error: err instanceof Error ? err.message : String(err) }));
-        // ComfyUI gone: stop rather than fail every remaining picture.
-        if (err instanceof TypeError) break;
-      }
-      useJob.setState((s) => ({ done: s.done + 1 }));
-    }
-  } finally {
-    release();
-    useJob.setState({ abort: null, current: null, queue: [] });
-  }
-}
 
 /** A repaint of an entry, from its original prompt where known. */
 const repaintSpec = (entry: LibraryEntry): Spec => ({

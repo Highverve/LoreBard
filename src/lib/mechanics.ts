@@ -2,7 +2,8 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
-import type { Ability, Character, Chat, GameEvent, ID, Item, ParticipantState, Resource, Spell, World } from "../types";
+import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, ParticipantState, Resource, Spell, World } from "../types";
+import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
@@ -181,6 +182,8 @@ export interface ResolveContext {
   world?: World;
   /** State before these actions; mutated as actions resolve so later actions see earlier ones. */
   states: States;
+  /** The world's item catalog: an item gained by its name arrives as a copy of it. */
+  catalog?: CatalogItem[];
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -514,7 +517,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "gain_item": {
       const actor = who(a.actor)!;
       const known = fuzzyFind(ctx.states[actor.id].inventory, a.item);
-      const name = known && norm(known.name) === norm(a.item) ? known.name : itemName(a.item);
+      const listed = !known || norm(known.name) !== norm(a.item) ? catalogMatch(ctx.catalog ?? [], a.item) : undefined;
+      const name = listed ? listed.name : known && norm(known.name) === norm(a.item) ? known.name : itemName(a.item);
       const guess = guessItem(name);
       push({
         type: "item",
@@ -522,7 +526,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         itemName: name,
         delta: Math.max(1, a.quantity ?? 1),
         reason: "gained",
-        item: { name, description: a.description ?? "", kind: a.itemKind ?? guess.kind, dice: guess.dice },
+        item: listed ? copyFields(listed) : { name, description: a.description ?? "", kind: a.itemKind ?? guess.kind, dice: guess.dice },
       });
       return;
     }

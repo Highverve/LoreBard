@@ -501,7 +501,7 @@ function MemberCard({
                       }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
                     >
-                      <ItemIcon name={i.name} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
+                      <ItemIcon name={i.name} icon={i.icon} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
                       <span className={`flex-1 truncate ${gear && !i.equipped ? "text-parchment/60" : "text-parchment"}`}>{i.name}</span>
                       {gear && (
                         <span className={`shrink-0 rounded px-1 text-[10px] ${i.equipped ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-muted"}`}>
@@ -628,9 +628,9 @@ function Bar({ resource, value }: { resource: Resource; value: number }) {
 }
 
 /** An item's library icon, or a plain glyph when the library has none for it. */
-function ItemIcon({ name, fallback }: { name: string; fallback: React.ReactNode }) {
+function ItemIcon({ name, icon, fallback }: { name: string; icon?: string; fallback: React.ReactNode }) {
   const library = useStore((s) => s.library);
-  const entry = useMemo(() => iconFor(Object.values(library), name), [library, name]);
-  const url = useImage(entry?.image);
+  const entry = useMemo(() => (icon ? null : iconFor(Object.values(library), name)), [library, name, icon]);
+  const url = useImage(icon ?? entry?.image);
   return url ? <img src={url} alt="" className="size-6 shrink-0 rounded object-cover ring-1 ring-white/10" /> : <>{fallback}</>;
 }

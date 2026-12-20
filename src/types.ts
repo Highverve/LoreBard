@@ -42,6 +42,30 @@ export interface Spell {
 
 export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
 
+export type Rarity = "common" | "uncommon" | "rare" | "very_rare" | "legendary" | "artifact";
+
+/**
+ * An item in the catalog (the Items tab): a template. Characters carry copies
+ * (Item, with catalogId), so a copy can be enchanted or broken on its own.
+ */
+export interface CatalogItem {
+  id: ID;
+  name: string;
+  description: string;
+  kind: ItemKind;
+  rarity: Rarity;
+  /** Worth in coins. */
+  value: number;
+  dice?: string;
+  effect?: string;
+  /** Worlds that use it; empty = any world. */
+  worldIds: ID[];
+  /** Icon (an image ref). */
+  icon?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Item {
   id: ID;
   name: string;
@@ -53,6 +77,12 @@ export interface Item {
   /** Free-form mechanical notes shown to the DM, e.g. "+1 AC", "restores 10 mana". */
   effect?: string;
   equipped?: boolean;
+  /** The catalog item this is a copy of. */
+  catalogId?: ID;
+  rarity?: Rarity;
+  value?: number;
+  /** Icon (an image ref), copied from the catalog. */
+  icon?: string;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AmbienceDef, Character, Chat, ID, LibraryEntry, Settings, World } from "./types";
+import type { AmbienceDef, CatalogItem, Character, Chat, ID, LibraryEntry, Settings, World } from "./types";
 import { BUILT_IN } from "./lib/ambience";
 import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
@@ -20,6 +20,7 @@ export type View =
   | { kind: "characters"; editingId: ID | null }
   | { kind: "worlds"; editingId: ID | null }
   | { kind: "library" }
+  | { kind: "items" }
   | { kind: "ambiences" };
 
 interface AppState {
@@ -31,6 +32,11 @@ interface AppState {
   library: Record<ID, LibraryEntry>;
   saveLibraryEntry: (e: LibraryEntry) => void;
   deleteLibraryEntry: (id: ID) => void;
+  /** The item catalog (Items tab). */
+  items: Record<ID, CatalogItem>;
+  saveItem: (i: CatalogItem) => void;
+  saveItems: (items: CatalogItem[]) => void;
+  deleteItem: (id: ID) => void;
   /** Background sounds, in matching order. */
   ambiences: Record<ID, AmbienceDef>;
   saveAmbience: (a: AmbienceDef) => void;
@@ -88,6 +94,7 @@ export const useStore = create<AppState>((set, get) => ({
   worlds: {},
   chats: {},
   library: {},
+  items: {},
   ambiences: {},
   settings: defaultSettings(),
   activeChatId: null,
@@ -100,13 +107,14 @@ export const useStore = create<AppState>((set, get) => ({
   // Runs once even if called twice (React StrictMode double-invokes effects in dev),
   // so first-launch seeding can't happen twice.
   init: () => (initPromise ??= (async () => {
-    const [rawCharacters, worlds, rawChats, saved, library, ambiences] = await Promise.all([
+    const [rawCharacters, worlds, rawChats, saved, library, ambiences, items] = await Promise.all([
       storage.listAll<Character>("characters"),
       storage.listAll<World>("worlds"),
       storage.listAll<Chat>("chats"),
       storage.loadSettings<Settings>(),
       storage.listAll<LibraryEntry>("library"),
       storage.listAll<AmbienceDef>("ambiences"),
+      storage.listAll<CatalogItem>("items"),
     ]);
     // Upgrade data saved before custom resource bars; changed files are re-saved.
     const characters = rawCharacters.map(migrateCharacter);
@@ -159,6 +167,7 @@ export const useStore = create<AppState>((set, get) => ({
       chats: byId(chats),
       library: byId(library),
       ambiences: byId(ambiences),
+      items: byId(items),
       settings,
       activeChatId: latest?.id ?? null,
     });
@@ -233,8 +242,38 @@ export const useStore = create<AppState>((set, get) => ({
     const inUse =
       !!entry &&
       (Object.values(s.characters).some((c) => c.avatar === entry.image) ||
+        Object.values(s.items).some((i) => i.icon === entry.image) ||
         Object.values(s.chats).some((c) => (c.crowd ?? []).some((m) => m.portrait === entry.image)));
     if (entry && !inUse) deleteImage(entry.image);
+  },
+
+  saveItem: (i) => {
+    const updated = { ...i, updatedAt: Date.now() };
+    set((s) => ({ items: { ...s.items, [i.id]: updated } }));
+    storage.saveOne("items", updated);
+  },
+  saveItems: (list) => {
+    const now = Date.now();
+    const updated = list.map((i) => ({ ...i, updatedAt: now }));
+    set((s) => ({ items: { ...s.items, ...byId(updated) } }));
+    updated.forEach((i) => storage.saveOne("items", i));
+  },
+  deleteItem: (id) => {
+    const item = get().items[id];
+    set((s) => {
+      const { [id]: _, ...rest } = s.items;
+      return { items: rest };
+    });
+    storage.deleteOne("items", id);
+    // The icon stays if the Gallery or a carried copy still shows it.
+    const s = get();
+    const ref = item?.icon;
+    const inUse =
+      !!ref &&
+      (Object.values(s.library).some((e) => e.image === ref) ||
+        Object.values(s.characters).some((c) => c.inventory.some((x) => x.icon === ref)) ||
+        Object.values(s.chats).some((c) => JSON.stringify(c.messages).includes(ref)));
+    if (ref && !inUse) deleteImage(ref);
   },
 
   saveAmbience: (a) => {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, Globe2, Images, MessagesSquare, Plus, Search, Settings, Trash2, Users, Wand2 } from "lucide-react";
+import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Search, Settings, Skull, Trash2, Users, Wand2 } from "lucide-react";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
@@ -11,11 +11,24 @@ import { ModelStatus } from "./ModelStatus";
 
 type Tab = View["kind"];
 
-const TABS: { kind: Exclude<Tab, "library" | "ambiences">; label: string; icon: typeof Users }[] = [
-  { kind: "chat", label: "Chats", icon: MessagesSquare },
-  { kind: "characters", label: "Characters", icon: Users },
-  { kind: "worlds", label: "Worlds", icon: Globe2 },
+type NavTab = { kind: Exclude<Tab, "library" | "ambiences"> | "monsters" | "quests"; label: string; icon: typeof Users; soon?: boolean };
+
+/** Two rows of three. Monsters and Quests are still to come. */
+const TAB_ROWS: NavTab[][] = [
+  [
+    { kind: "chat", label: "Chats", icon: MessagesSquare },
+    { kind: "worlds", label: "Worlds", icon: Globe2 },
+    { kind: "characters", label: "Characters", icon: Users },
+  ],
+  [
+    { kind: "monsters", label: "Monsters", icon: Skull, soon: true },
+    { kind: "items", label: "Items", icon: Gem },
+    { kind: "quests", label: "Quests", icon: ScrollText, soon: true },
+  ],
 ];
+
+const openTab = (kind: NavTab["kind"]): View | null =>
+  kind === "chat" ? { kind: "chat" } : kind === "items" ? { kind: "items" } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const view = useStore((s) => s.view);
@@ -34,15 +47,18 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         </div>
       </div>
 
-      <nav className="mx-3 mb-3 flex rounded-xl bg-ink-950/60 p-1">
-        {TABS.map((t) => {
+      <nav className="mx-3 mb-3 grid grid-cols-3 gap-0.5 rounded-xl bg-ink-950/60 p-1">
+        {TAB_ROWS.flat().map((t) => {
           const active = view.kind === t.kind;
+          const target = openTab(t.kind);
           return (
             <button
               key={t.kind}
-              onClick={() => setView(t.kind === "chat" ? { kind: "chat" } : { kind: t.kind, editingId: null })}
-              className={`relative flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs transition ${
-                active ? "text-parchment" : "text-muted hover:text-parchment"
+              disabled={!target}
+              title={t.soon ? `${t.label}: coming soon` : undefined}
+              onClick={() => target && setView(target)}
+              className={`relative flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs transition disabled:cursor-default disabled:opacity-35 ${
+                active ? "text-parchment" : "text-muted enabled:hover:text-parchment"
               }`}
             >
               {active && (
@@ -64,7 +80,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items") && <ChatList />}
           {view.kind === "characters" && <CharacterList editingId={view.editingId} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>

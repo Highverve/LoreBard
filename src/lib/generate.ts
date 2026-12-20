@@ -3,7 +3,8 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
-import type { Ability, Character, ItemKind, Resource, Settings, Spell, World } from "../types";
+import type { Ability, Character, ItemKind, Rarity, Resource, Settings, Spell, World } from "../types";
+import { RARITIES, rarityOf } from "./items";
 import { completeJSON } from "./llm";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
@@ -195,4 +196,131 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
     createdAt: now,
     updatedAt: now,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Items
+// ---------------------------------------------------------------------------
+
+const ITEM_BATCH = 5;
+
+export interface ItemDraft {
+  name: string;
+  description: string;
+  kind: ItemKind;
+  rarity: Rarity;
+  value: number;
+  dice?: string;
+  effect?: string;
+}
+
+export interface GenerateItemsArgs {
+  settings: Settings;
+  /** What to make, e.g. "common daggers". */
+  direction: string;
+  count: number;
+  world?: World;
+  /** Pinned instead of left to the direction. */
+  rarity?: Rarity;
+  kind?: ItemKind;
+  /** Names already in the catalog, so the model doesn't repeat them. */
+  existingNames: string[];
+  signal?: AbortSignal;
+  /** Called with each finished batch. */
+  onBatch?: (items: ItemDraft[]) => void;
+}
+
+/**
+ * "Generate items": text only, in batches of five (larger batches repeat
+ * names or break the JSON). Values are kept within half to double of the
+ * rarity's usual worth.
+ */
+export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[]> {
+  const { settings, direction, count, world, rarity, kind, signal } = args;
+  const out: ItemDraft[] = [];
+  const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
+  const rarityGuide = RARITIES.map((r) => `${r.label} ~${r.value} coins`).join(", ");
+  let failures = 0;
+  while (out.length < count && !signal?.aborted) {
+    const n = Math.min(ITEM_BATCH, count - out.length);
+    const avoid = [...taken].slice(-80);
+    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string })[] }>({
+      profile: settings.chatModel,
+      signal,
+      schemaName: "items",
+      maxTokens: 260 * n + 200,
+      temperature: 0.9,
+      schema: {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            minItems: n,
+            maxItems: n,
+            items: {
+              type: "object",
+              properties: {
+                name: str,
+                description: str,
+                kind: { type: "string", enum: KINDS },
+                rarity: { type: "string", enum: RARITIES.map((r) => r.key) },
+                value: int,
+                dice: str,
+                effect: str,
+              },
+              required: ["name", "description", "kind", "rarity", "value", "dice", "effect"],
+            },
+          },
+        },
+        required: ["items"],
+      },
+      messages: [
+        {
+          role: "system",
+          content: `You design items for a tabletop-style fantasy roleplay game. Invent ${n} distinct items that match the request${world ? " and belong in the world below: names, materials, makers and uses should come from its lore and tone" : ""}.
+
+Field guide:
+- name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place ("Cinderhold Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
+- description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
+- kind: weapon, armor (anything worn: clothing, armor, jewelry worn for protection), consumable (used up: potions, food, scrolls), quest (story items) or misc.
+- rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
+- value in coins, near the usual worth for its rarity: ${rarityGuide}.
+- dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
+- effect: a short mechanical note like "+1 AC", "Restores 10 mana", "Advantage on stealth"; "" if none. Common items rarely have one.
+${kind ? `- kind: always ${kind}.` : ""}
+${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
+        },
+        {
+          role: "user",
+          content:
+            (world ? `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}\n\n` : "") +
+            `## Request\n${direction.trim() || "A varied handful of items an adventurer might find."}`,
+        },
+      ],
+    });
+    const fresh: ItemDraft[] = [];
+    for (const r of res.items ?? []) {
+      const name = r.name?.trim();
+      if (!name || taken.has(name.toLowerCase())) continue;
+      taken.add(name.toLowerCase());
+      const rar = rarity ?? (RARITIES.some((x) => x.key === r.rarity) ? (r.rarity as Rarity) : "common");
+      const base = rarityOf(rar).value;
+      const value = Number.isFinite(r.value) && r.value > 0 ? Math.min(base * 2, Math.max(Math.round(base / 2), Math.round(r.value))) : base;
+      fresh.push({
+        name,
+        description: r.description?.trim() ?? "",
+        kind: kind ?? (KINDS.includes(r.kind) ? r.kind : "misc"),
+        rarity: rar,
+        value,
+        dice: r.dice?.trim() && isDiceExpression(r.dice.trim()) ? r.dice.trim() : undefined,
+        effect: r.effect?.trim() || undefined,
+      });
+    }
+    // A batch of only repeats twice running: the model has run out of ideas.
+    if (!fresh.length && ++failures >= 2) break;
+    const keep = fresh.slice(0, count - out.length);
+    out.push(...keep);
+    if (keep.length) args.onBatch?.(keep);
+  }
+  return out;
 }

@@ -470,7 +470,7 @@ function Editor({ original }: { original: Character }) {
   );
 }
 
-function DiceInput({ value, onChange, className = "" }: { value: string; onChange: (v: string) => void; className?: string }) {
+export function DiceInput({ value, onChange, className = "" }: { value: string; onChange: (v: string) => void; className?: string }) {
   const invalid = value.trim() !== "" && !isDiceExpression(value);
   return (
     <input

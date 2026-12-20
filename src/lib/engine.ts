@@ -13,6 +13,8 @@ import { assignPortraits } from "./library";
 import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
+import { PLAYER } from "./relations";
+import { ABILITY_NAMES, ALIASES, findAbility, findByName, splitTarget, targetsFor } from "./commands";
 
 type SpeakerRef = { kind: "character"; id: ID } | { kind: "narrator" } | { kind: "crowd"; id: ID };
 
@@ -176,7 +178,17 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
         .flatMap((e) => (e.type === "item" && e.delta > 0 ? [`${e.actorId}|${e.itemName.toLowerCase()}`] : [])),
     );
+    // Drop a feeling change the DM already recorded for this pair in the last few messages (it re-reads them).
+    const recentFeelings = chat.messages
+      .slice(Math.max(0, idx - 4), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => (e.type === "relation" ? [`${e.actorId}|${e.targetId}|${Math.sign(e.delta)}`] : []));
     const fresh = actions.filter((a) => {
+      if (a.kind === "relationship") {
+        const from = findParticipant({ chat, characters }, a.actor)?.id;
+        const to = a.target === PLAYER ? PLAYER : findParticipant({ chat, characters }, a.target)?.id;
+        return !recentFeelings.includes(`${from}|${to}|${Math.sign(a.amount)}`);
+      }
       if (a.kind !== "gain_item") return true;
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
@@ -285,11 +297,6 @@ async function crowdReaction(chatId: ID): Promise<SpeakerRef | null> {
 // Public actions
 // ---------------------------------------------------------------------------
 
-export const COMMANDS = [
-  { cmd: "/roll", args: "<dice> [label]", hint: "Roll dice, e.g. /roll 1d20+3 Perception" },
-  { cmd: "/narrate", args: "[instruction]", hint: "Ask the narrator to describe what happens (blank = continue the scene)" },
-  { cmd: "/describe", args: "<thing>", hint: "Narrator describes a place, item, creature or person" },
-] as const;
 
 export async function sendMessage(chatId: ID, text: string) {
   if (isBusy() || !state().chats[chatId]) return;
@@ -299,16 +306,18 @@ export async function sendMessage(chatId: ID, text: string) {
   // Slash commands
   const cmd = trimmed.match(/^\/(\w+)\s*([\s\S]*)$/);
   if (cmd) {
-    const [, name, rest] = cmd;
-    switch (name.toLowerCase()) {
+    const [, typed, rest] = cmd;
+    const name = ALIASES[typed.toLowerCase()] ?? typed.toLowerCase();
+    switch (name) {
+      case "action":
+      case "item":
+      case "check":
+        return characterCommand(chatId, name, rest);
       case "roll":
-      case "r":
         return playerRoll(chatId, rest);
       case "narrate":
-      case "n":
         return newTurn(chatId, { kind: "narrator" }, rest.trim() || undefined);
       case "describe":
-      case "d":
         if (!rest.trim()) return state().setError("Usage: /describe <thing>");
         return newTurn(chatId, { kind: "narrator" }, `Describe ${rest.trim()} in vivid, sensory detail.`);
     }
@@ -337,6 +346,51 @@ export async function sendMessage(chatId: ID, text: string) {
   if (!stopRequested && responders.some((r) => r.kind === "character") && !responders.some((r) => r.kind === "crowd")) {
     const ref = await crowdReaction(chatId);
     if (ref && !stopRequested) await newTurn(chatId, ref);
+  }
+}
+
+/**
+ * /action, /item and /check: what the party panel's buttons do, for the
+ * character you play. Afterwards the party reacts as if you'd spoken.
+ */
+async function characterCommand(chatId: ID, name: "action" | "item" | "check", rest: string) {
+  const { chat, characters, settings } = context(chatId);
+  const c = playerOf(chat, characters, settings).character;
+  if (!c) return state().setError("You aren't playing a character in this chat. Pick one in the party panel.");
+  const states = deriveStates(chat, characters);
+  const st = states[c.id];
+  const { what, who } = splitTarget(rest);
+  const present = targetsFor(chat, characters);
+  const target = who ? findByName(present, who) : c;
+  if (who && !target) return state().setError(`No one called "${who}" is here.`);
+  const on = target && target.id !== c.id ? ` on ${target.name}` : "";
+
+  if (name === "check") {
+    const ability = findAbility(what);
+    if (!ability) return state().setError("Usage: /check <ability>, e.g. /check dex or /check wisdom");
+    performAction(chatId, { kind: "check", actor: c.id, ability, label: `${ABILITY_NAMES[ability]} check` }, `${c.name} makes a ${ABILITY_NAMES[ability]} check.`);
+  } else if (name === "action") {
+    const spell = findByName(c.spells, what);
+    if (!spell) return state().setError(what ? `${c.name} has no action called "${what}".` : "Usage: /action <action>. Type /action and a space to see the list.");
+    performAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id }, `${c.name} casts ${spell.name}${on}.`);
+  } else {
+    const item = findByName(st?.inventory ?? [], what);
+    if (!item) return state().setError(what ? `${c.name} isn't carrying "${what}".` : "Usage: /item <item>. Type /item and a space to see the list.");
+    if (item.kind === "armor") {
+      performAction(chatId, { kind: "equip", actor: c.id, item: item.name, equipped: !item.equipped }, `${c.name} ${item.equipped ? "takes off" : "puts on"} the ${item.name}.`);
+    } else {
+      performAction(
+        chatId,
+        { kind: "use_item", actor: c.id, item: item.name, target: target!.id },
+        item.kind === "weapon" ? `${c.name} attacks with the ${item.name}${on}.` : `${c.name} uses ${item.name}${on}.`,
+      );
+    }
+  }
+  // Let the scene answer, as after anything else you do.
+  const responders = await pickResponders(chatId);
+  for (const ref of responders) {
+    if (stopRequested) break;
+    await newTurn(chatId, ref);
   }
 }
 

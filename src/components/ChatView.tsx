@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
-import { COMMANDS, narrate, sendMessage, stopGeneration } from "../lib/engine";
+import { narrate, sendMessage, stopGeneration } from "../lib/engine";
+import { suggest } from "../lib/commands";
+import { deriveStates } from "../lib/mechanics";
 import { chatPlaces, placeOf } from "../lib/scene";
 import { useImage } from "../lib/images";
 import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
@@ -153,6 +155,24 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
     return id && s.chats[chatId]?.participants.some((p) => p.characterId === id) ? s.characters[id]?.name : undefined;
   });
   const ref = useRef<HTMLTextAreaElement>(null);
+  const chat = useStore((s) => s.chats[chatId]);
+  const characters = useStore((s) => s.characters);
+  const settings = useStore((s) => s.settings);
+  // Highlighted suggestion, and whether Escape closed the menu (until the text changes).
+  const [pick, setPick] = useState(0);
+  const [closed, setClosed] = useState(false);
+  const suggestions = useMemo(
+    () => (chat && text.startsWith("/") && !closed ? (suggest(text, { chat, characters, settings, states: deriveStates(chat, characters) }) ?? []) : []),
+    [text, chat, characters, settings, closed],
+  );
+  useEffect(() => {
+    setPick(0);
+    setClosed(false);
+  }, [text]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLElement>(`[data-i="${pick}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [pick]);
 
   useEffect(() => {
     const el = ref.current;
@@ -180,9 +200,10 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
     });
   };
 
-  // Slash-command suggestions while typing the command word.
-  const cmdWord = /^\/\w*$/.test(text) ? text.toLowerCase() : null;
-  const suggestions = cmdWord ? COMMANDS.filter((c) => c.cmd.startsWith(cmdWord)) : [];
+  const choose = (i: number) => {
+    const s = suggestions[i];
+    if (s && !s.disabled) fill(s.fill);
+  };
 
   return (
     <div className="relative px-6 pt-1 pb-5">
@@ -193,15 +214,26 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 6 }}
-              className="absolute right-0 bottom-full left-0 mb-2 overflow-hidden rounded-xl border border-white/8 bg-ink-850/95 p-1 shadow-2xl "
+              ref={menuRef}
+              className="absolute right-0 bottom-full left-0 mb-2 max-h-72 overflow-y-auto rounded-xl border border-white/8 bg-ink-850/95 p-1 shadow-2xl"
             >
-              {suggestions.map((c) => (
-                <button key={c.cmd} className="flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left hover:bg-white/5" onClick={() => fill(`${c.cmd} `)}>
-                  <span className="font-mono text-sm text-ember">{c.cmd}</span>
-                  <span className="font-mono text-xs text-muted">{c.args}</span>
-                  <span className="ml-auto text-xs text-muted">{c.hint}</span>
+              {suggestions.map((s, i) => (
+                <button
+                  key={s.fill + s.label}
+                  data-i={i}
+                  disabled={!!s.disabled}
+                  title={s.disabled ?? s.hint}
+                  onMouseEnter={() => setPick(i)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(i)}
+                  className={`flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left disabled:opacity-45 ${i === pick ? "bg-white/8" : ""}`}
+                >
+                  <span className={`shrink-0 text-sm ${s.label.startsWith("/") ? "font-mono text-ember" : "text-parchment"}`}>{s.label}</span>
+                  {s.detail && <span className="shrink-0 font-mono text-xs text-muted">{s.detail}</span>}
+                  <span className="ml-auto truncate text-xs text-muted">{s.disabled ?? s.hint}</span>
                 </button>
               ))}
+              <div className="px-3 pt-1 pb-0.5 text-[10px] text-muted/70">↑ ↓ to choose · Tab to complete · Enter to send · Esc to close</div>
             </motion.div>
           )}
           {decidingTurns && (
@@ -227,9 +259,21 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Tab" && suggestions.length > 0) {
+                const open = suggestions.length > 0;
+                if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
                   e.preventDefault();
-                  fill(`${suggestions[0].cmd} `);
+                  const n = suggestions.length;
+                  setPick((p) => (p + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                } else if (open && e.key === "Tab") {
+                  e.preventDefault();
+                  choose(pick);
+                } else if (open && e.key === "Escape") {
+                  e.preventDefault();
+                  setClosed(true);
+                } else if (open && e.key === "Enter" && !e.shiftKey && suggestions[pick] && !suggestions[pick].disabled && suggestions[pick].fill.trim() !== text.trim()) {
+                  // Enter on a highlighted suggestion completes it first; a second Enter sends.
+                  e.preventDefault();
+                  choose(pick);
                 } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   submit();

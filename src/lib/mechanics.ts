@@ -6,6 +6,7 @@ import type { Ability, Character, Chat, GameEvent, ID, Item, ParticipantState, R
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
+import { clampScore, MAX_STEP, PLAYER } from "./relations";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
@@ -86,6 +87,9 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped } : i));
       break;
     }
+    case "relation":
+      s.relations = { ...s.relations, [e.targetId]: clampScore((s.relations?.[e.targetId] ?? 0) + e.delta) };
+      break;
     case "condition":
       s.conditions = e.add
         ? [...new Set([...s.conditions, e.condition])]
@@ -150,7 +154,9 @@ export type Action =
   // Background figures
   | { kind: "crowd_add"; name: string; detail?: string; tags?: string[] }
   | { kind: "crowd_note"; name: string; detail: string }
-  | { kind: "crowd_leave"; name: string };
+  | { kind: "crowd_leave"; name: string }
+  /** How `actor` feels about `target` (a character, or the player) changes by `amount`. */
+  | { kind: "relationship"; actor: string; target: string; amount: number; reason: string };
 
 export interface ResolveContext {
   chat: Chat;
@@ -288,6 +294,8 @@ export function resolveActions(
   if (opts.speakerId !== undefined) {
     actions = actions.filter((a) => {
       // A character's message holds only their own checks (others roll on their turn; the narrator may call for anyone's).
+      // Feelings change only in the feeler's own message, where they show them (not the narrator's, the crowd's or yours).
+      if (a.kind === "relationship") return !!opts.speakerId && findParticipant(ctx, a.actor)?.id === opts.speakerId;
       if (a.kind === "check") return !opts.speakerId || !a.actor || !findParticipant(ctx, a.actor) || findParticipant(ctx, a.actor)?.id === opts.speakerId;
       if (a.kind !== "cast" && a.kind !== "use_item") return true;
       if (opts.speakerId === null) return false;
@@ -506,6 +514,19 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "relationship": {
+      const actor = who(a.actor)!;
+      // Your own character's feelings are yours to play.
+      if (actor.id === ctx.chat.playerCharacterId) return;
+      const targetId = a.target === PLAYER ? PLAYER : findParticipant(ctx, a.target)?.id;
+      if (!targetId || targetId === actor.id) return;
+      const before = ctx.states[actor.id].relations?.[targetId] ?? 0;
+      const step = Math.max(-MAX_STEP, Math.min(MAX_STEP, Math.round(Number(a.amount) || 0)));
+      const delta = clampScore(before + step) - before;
+      if (delta) push({ type: "relation", actorId: actor.id, targetId, delta, reason: a.reason });
+      return;
+    }
+
     case "condition": {
       const actor = who(a.actor)!;
       const condition = conditionWord(a.condition);
@@ -610,6 +631,10 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
     case "condition":
       return `${name} ${e.add ? "is now" : "is no longer"} ${conditionWord(e.condition)}`;
+    case "relation": {
+      const whom = e.targetId === PLAYER ? "you" : characters[e.targetId]?.name ?? "someone";
+      return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;
+    }
     case "move":
       return e.discovered ? `The group finds ${e.locationName}` : `The group moves to ${e.locationName}`;
     case "scene": {

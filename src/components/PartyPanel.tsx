@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, ChevronDown, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -11,6 +11,7 @@ import {
 import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
+import { PLAYER, tierOf } from "../lib/relations";
 import { PortraitPicker } from "./PortraitPicker";
 import { ChatMap } from "./ChatMap";
 import { iconFor } from "../lib/library";
@@ -364,6 +365,8 @@ function MemberCard({
         </div>
       )}
 
+      {!isPlayer && <Feelings chatId={chatId} c={c} st={st} party={party} />}
+
       {/* Turn mode (not for the character the player plays: they speak through the composer) */}
       {isPlayer ? (
         <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-ink-950/70 px-2 py-1.5 text-[11px] text-muted">
@@ -537,6 +540,39 @@ function MemberCard({
   );
 }
 
+
+/** How this character feels about you and the others here, as small chips (neutral ones hidden, except toward you). */
+function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: ParticipantState; party: Character[] }) {
+  const playerId = useStore((s) => s.chats[chatId]?.playerCharacterId);
+  const personaName = useStore((s) => s.settings.persona?.name);
+  const playing = party.some((p) => p.id === playerId);
+  const youId = playing && playerId ? playerId : PLAYER;
+  const rows = [
+    { id: youId, name: "you" },
+    ...party.filter((p) => p.id !== c.id && p.id !== youId).map((p) => ({ id: p.id, name: p.name.split(/\s+/)[0] })),
+  ]
+    .map((o, i) => ({ ...o, score: st.relations?.[o.id] ?? 0, you: i === 0 }))
+    .filter((o) => o.you || tierOf(o.score).label !== "Neutral");
+  return (
+    <div className="mt-2 flex flex-wrap gap-1">
+      {rows.map((o) => {
+        const tier = tierOf(o.score);
+        return (
+          <span
+            key={o.id}
+            title={`${c.name} → ${o.you ? (playing ? party.find((p) => p.id === youId)?.name : personaName || "you") : o.name}: ${o.score} of -100 to 100`}
+            className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+            style={{ borderColor: `${tier.color}40`, background: `${tier.color}14`, color: tier.color }}
+          >
+            <HeartHandshake size={11} />
+            {tier.label} {o.you ? "to you" : `to ${o.name}`}
+            <span className="tabular-nums opacity-70">{o.score > 0 ? `+${o.score}` : o.score}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 function Bar({ resource, value }: { resource: Resource; value: number }) {
   const { name: label, max, color } = resource;

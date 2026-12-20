@@ -192,6 +192,8 @@ export interface ParticipantState {
   resources: Record<string, number>;
   inventory: Item[];
   conditions: string[];
+  /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
+  relations?: Record<ID, number>;
 }
 
 /**
@@ -270,6 +272,8 @@ export type GameEvent =
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string }
   /** A background figure appears, is described further, or leaves. */
   | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[] }
+  /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
+  | { type: "relation"; actorId: ID; targetId: ID; delta: number; reason: string }
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string };
 

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Dices, Droplet, Gauge, Heart, MapPin, Shirt, Sparkles, UserRound, UsersRound, X } from "lucide-react";
-import type { GameEvent } from "../types";
+import { AlertCircle, Backpack, Dices, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Sparkles, UserRound, UsersRound, X } from "lucide-react";
+import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
-import { describeEvent, resourceDef } from "../lib/mechanics";
+import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mechanics";
+import { BIG_CHANGE, scoreOf } from "../lib/relations";
+import { RelationCard } from "./RelationCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   roll: { icon: Dices, cls: "border-ember/30 bg-ember/10 text-amber-200" },
@@ -16,6 +18,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   scene: { icon: UserRound, cls: "border-teal-300/25 bg-teal-400/10 text-teal-100" },
   crowd: { icon: UsersRound, cls: "border-white/12 bg-white/5 text-zinc-300" },
   move: { icon: MapPin, cls: "border-emerald-400/25 bg-emerald-500/10 text-emerald-200" },
+  relation: { icon: HeartHandshake, cls: "border-pink-300/25 bg-pink-400/10 text-pink-100" },
   note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
 };
 
@@ -41,12 +44,52 @@ function RollingNumber({ value, max, animate }: { value: number; max: number; an
   );
 }
 
-export function EventChips({ events, fresh, onRemove }: { events: GameEvent[]; fresh: boolean; onRemove?: (index: number) => void }) {
+const isBig = (e: GameEvent): e is Extract<GameEvent, { type: "relation" }> => e.type === "relation" && Math.abs(e.delta) >= BIG_CHANGE;
+
+/**
+ * Scores right before each big relationship change in this message, so its
+ * card can show "before → after". Replays the chat up to here.
+ */
+function useScoresBefore(chatId: ID | undefined, messageId: ID | undefined, events: GameEvent[]): Record<number, number> {
+  const chat = useStore((s) => (chatId ? s.chats[chatId] : undefined));
   const characters = useStore((s) => s.characters);
+  const big = events.some(isBig);
+  return useMemo(() => {
+    const at = chat?.messages.findIndex((m) => m.id === messageId) ?? -1;
+    if (!chat || at < 0 || !big) return {};
+    const states = deriveStates(chat, characters, at);
+    const out: Record<number, number> = {};
+    events.forEach((e, i) => {
+      if (isBig(e)) out[i] = scoreOf(states, e.actorId, e.targetId);
+      applyEvent(states, e, characters);
+    });
+    return out;
+  }, [chat, characters, messageId, events, big]);
+}
+
+export function EventChips({
+  events,
+  fresh,
+  onRemove,
+  chatId,
+  messageId,
+}: {
+  events: GameEvent[];
+  fresh: boolean;
+  onRemove?: (index: number) => void;
+  /** Needed to show big relationship changes as cards with before/after scores. */
+  chatId?: ID;
+  messageId?: ID;
+}) {
+  const characters = useStore((s) => s.characters);
+  const before = useScoresBefore(chatId, messageId, events);
   if (!events.length) return null;
+  const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
   return (
+    <>
     <div className="mt-2 flex flex-wrap gap-1.5">
       {events.map((e, i) => {
+        if (isBig(e) && chatId) return null;
         const { icon: Icon, cls } = STYLE[e.type];
         const text = describeEvent(e, characters);
         // Custom bars use their own color.
@@ -84,5 +127,16 @@ export function EventChips({ events, fresh, onRemove }: { events: GameEvent[]; f
         );
       })}
     </div>
+    {cards.map(([e, i]) => (
+      <RelationCard
+        key={`card-${i}`}
+        event={e as Extract<GameEvent, { type: "relation" }>}
+        before={before[i] ?? 0}
+        fresh={fresh}
+        delay={fresh ? i * 0.12 : 0}
+        onRemove={onRemove ? () => onRemove(i) : undefined}
+      />
+    ))}
+    </>
   );
 }

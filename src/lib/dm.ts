@@ -5,7 +5,8 @@
  */
 import type { Ability, Character, Chat, ID, Settings, World } from "../types";
 import { completeJSON } from "./llm";
-import { activeText, authorName, spellCost } from "./prompt";
+import { activeText, authorName, playerOf, spellCost } from "./prompt";
+import { PLAYER, scoreOf, tierOf } from "./relations";
 import { ABILITIES, type Action, type States, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
@@ -133,6 +134,13 @@ const ACTION_KINDS = [
   "crowd_leave",
 ] as const;
 
+/** A change in how the speaker feels about someone, asked for separately so the DM always weighs it. */
+interface RawFeeling {
+  toward: string;
+  change: number;
+  why: string;
+}
+
 interface RawAction {
   kind: (typeof ACTION_KINDS)[number];
   actor?: string;
@@ -161,8 +169,15 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   const customBars = [...new Set(ctx.chat.participants.flatMap((p) => resourceDefs(ctx.characters[p.characterId] ?? { stats: {} } as never).filter((r) => r.key !== HP).map((r) => r.name)))];
   const names = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.name).filter(Boolean) as string[];
   const locations = chatPlaces(ctx.chat, ctx.world).map((l) => l.name);
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
+  const feelings = feelingsSheet(ctx, states, player);
+  // Only a character's own message changes their feelings (where they show them).
+  const feeler = msg.role === "character" && msg.characterId && msg.characterId !== player.character?.id ? ctx.characters[msg.characterId] : undefined;
+  const others = feeler
+    ? [player.name, ...names.filter((n) => n !== feeler.name && n !== player.name)]
+    : [];
 
-  const result = await completeJSON<{ actions: RawAction[] }>({
+  const result = await completeJSON<{ actions: RawAction[]; feelings?: RawFeeling[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "game_actions",
@@ -189,8 +204,19 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
             required: ["kind"],
           },
         },
+        ...(feeler && {
+          feelings: {
+            type: "array",
+            maxItems: 2,
+            items: {
+              type: "object",
+              properties: { toward: { type: "string", enum: others }, change: { type: "integer" }, why: { type: "string" } },
+              required: ["toward", "change", "why"],
+            },
+          },
+        }),
       },
-      required: ["actions"],
+      required: feeler ? ["actions", "feelings"] : ["actions"],
     },
     messages: [
       {
@@ -218,6 +244,15 @@ Who is in the scene (only when the latest message makes it clear):
 - dies: a present non-player character is killed. name = them, detail = how.
 - crowd_leave: a background figure listed below walks out of the scene. name = them.
 
+${
+  feeler
+    ? `Feelings (the "feelings" list, separate from actions; scores run from -100 to 100, current ones under "Feelings" below):
+- List how ${feeler.name}'s feelings toward ${others.join(" or ")} change in the latest message, judging by how ${feeler.name} reacts: warmed by a kindness, a rescue, a gift, flattery, a promise kept; hurt or angered by an insult, a threat, a lie found out, a betrayal, harm done. Anger, hurt or gratitude aimed at someone is a feeling change, not just a condition. toward = who it's about (${player.name} for the player), change = signed whole number, why = one sentence from ${feeler.name}'s point of view (e.g. "${feeler.name} is grateful that ${player.name} shared a last ration.").
+  Size: 1 to 5 for small warmth or friction, 6 to 15 for something that matters to them, 16 to 30 only for life-changing acts (saving their life, a betrayal, an assault). Fit it to their personality and what they already feel. The scores under "Feelings" already include everything before the latest message: score only a NEW change shown in the latest message, never one for something that happened earlier. Ordinary chat changes nothing. Background figures have no scores.
+  Most messages change nothing: then return an empty feelings list.\n`
+    : ""
+}
+
 Rules:
 - "Earlier context" is background only. Never list an action that happened in an earlier message, even if it was missed then; only actions written in the LATEST message count.
 - Do not repeat what already happened earlier (gaining an item they already have, moving where they already are).
@@ -231,6 +266,7 @@ ${partySheet(ctx, states)}
 ${here ? `\nThe player is at: ${locName(here)}` : ""}
 ${locations.length ? `Known locations: ${locations.join(", ")}` : ""}
 ${castLines.length ? `\nWorld cast not in the scene (can enter):\n${castLines.join("\n")}` : ""}
+${feelings ? `\nFeelings:\n${feelings}` : ""}
 ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m.details.length ? `: ${m.details.join("; ")}` : ""}`).join("\n")}` : ""}`,
       },
       {
@@ -242,7 +278,29 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     ],
   });
 
-  return (result.actions ?? []).map(toAction).filter((a): a is Action => a !== null);
+  const actions = (result.actions ?? []).map(toAction).filter((a): a is Action => a !== null);
+  for (const f of feeler ? (result.feelings ?? []) : []) {
+    const amount = Math.round(Number(f.change));
+    if (!amount || !f.toward) continue;
+    const target = norm(f.toward) === norm(player.name) ? (player.character?.name ?? PLAYER) : f.toward;
+    actions.push({ kind: "relationship", actor: feeler!.name, target, amount, reason: f.why?.trim() || "" });
+  }
+  return actions;
+}
+
+const norm = (s: string) => s.trim().toLowerCase();
+
+/** Current feelings of each present character toward the player and the others, for the DM. */
+function feelingsSheet(ctx: Ctx, states: States, player: { name: string; character?: Character }): string {
+  const present = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
+  const you = { id: player.character?.id ?? PLAYER, name: player.name };
+  return present
+    .filter((c) => c.id !== player.character?.id)
+    .map((c) => {
+      const others = [you, ...present.filter((o) => o.id !== c.id && o.id !== you.id)];
+      return `- ${c.name}: ${others.map((o) => `${o.name} ${scoreOf(states, c.id, o.id)} (${tierOf(scoreOf(states, c.id, o.id)).label})`).join(", ")}`;
+    })
+    .join("\n");
 }
 
 function toAction(r: RawAction): Action | null {

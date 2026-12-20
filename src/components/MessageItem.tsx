@@ -78,7 +78,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
           <div className="flex items-center gap-2 text-sm italic text-muted">
             <Dices size={14} className="text-ember" /> {text}
           </div>
-          <EventChips events={events} fresh={fresh} onRemove={(i) => removeEvent(chatId, message.id, i)} />
+          <EventChips events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
         </div>
         <button
           className="icon-btn absolute top-2 right-6 opacity-0 group-hover:opacity-100"
@@ -234,7 +234,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         {/* Mechanics resolved by the DM / engine */}
         {!editing && (
           <div className={isNarrator ? "flex justify-center" : ""}>
-            <EventChips key={message.activeSwipe} events={events} fresh={fresh} onRemove={(i) => removeEvent(chatId, message.id, i)} />
+            <EventChips key={message.activeSwipe} events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
           </div>
         )}
         <AnimatePresence>

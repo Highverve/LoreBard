@@ -7,6 +7,7 @@ import type { ChatMessage } from "./llm";
 import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
 import { crowdHere, isPresent, placeOf } from "./scene";
+import { feelingsLines, PLAYER } from "./relations";
 
 /** Length preset (instruction + token cap) for a speaker. */
 export function replyLength(settings: Settings, speaker: { kind: "character" | "narrator" | "crowd" }) {
@@ -143,6 +144,12 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
   ];
   if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
+  const feelings = feelingsLines(states, speaker, [{ id: player.character?.id ?? PLAYER, name: player.name }, ...others]);
+  if (feelings.length)
+    parts.push(
+      `## How ${speaker.name} feels about the others\n${feelings.join("\n")}\n` +
+        `Let this color their tone, trust and choices; it shifts as the story gives them reason, not on its own.`,
+    );
   for (const o of others) parts.push(`## Also present: ${o.name}\n${o.description}\n${characterSheet(o, states)}`);
   parts.push(...playerSection(player, settings, states));
   return parts.join("\n\n");

@@ -13,6 +13,10 @@ Tauri 2, React + TypeScript + Vite, Tailwind CSS v4, Motion, Zustand. Data is st
 
 ## Running
 
+**Quick start (Windows):** double-click `launch.bat`. It starts LM Studio's server with CORS enabled, loads the chat model, starts LoreBard and opens it in your browser. The model it loads is set at the top of the file.
+
+**By hand:**
+
 1. Start [LM Studio](https://lmstudio.ai/), load a chat model, and start its local server with CORS enabled (`lms server start --cors`).
 2. `npm install`
 3. Desktop app: `npm run tauri dev` (needs [Rust](https://rustup.rs/)). Browser only: `npm run dev`, then open http://localhost:1420 (data is kept in the browser's localStorage).

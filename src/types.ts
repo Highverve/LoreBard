@@ -1,0 +1,332 @@
+/**
+ * LoreBard data model.
+ *
+ * Everything persists as plain JSON, one file per entity:
+ *   <AppData>/characters/<id>.json
+ *   <AppData>/worlds/<id>.json
+ *   <AppData>/chats/<id>.json
+ *   <AppData>/settings.json
+ *
+ * Game state (HP, mana, inventory, dice) is owned by code, never by the LLM.
+ * The model narrates; the engine decides.
+ */
+
+export type ID = string;
+
+// ---------------------------------------------------------------------------
+// D&D mechanics
+// ---------------------------------------------------------------------------
+
+export type Ability = "str" | "dex" | "con" | "int" | "wis" | "cha";
+
+export type AbilityScores = Record<Ability, number>;
+
+export interface Spell {
+  id: ID;
+  name: string;
+  description: string;
+  /** Cost paid from the resource named by costKey (default "mana"). The field name predates custom resources. */
+  manaCost: number;
+  /** Which resource the spell spends, e.g. "mana", "stamina". */
+  costKey?: string;
+  /** Free-form grouping shown in the UI, e.g. "Spellbook", "Martial", "Prayers". Spells are "Actions" in the UI. */
+  group?: string;
+  /** Dice expression for damage/healing, e.g. "8d6" or "1d8+3". Optional. */
+  dice?: string;
+  /** What the dice represent. */
+  effect?: "damage" | "healing" | "utility";
+  /** Ability used for spell attack / save DC. */
+  ability?: Ability;
+  range?: string;
+}
+
+export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
+
+export interface Item {
+  id: ID;
+  name: string;
+  description: string;
+  kind: ItemKind;
+  quantity: number;
+  /** Dice expression for weapons/consumables, e.g. "1d8" or "2d4+2". */
+  dice?: string;
+  /** Free-form mechanical notes shown to the DM, e.g. "+1 AC", "restores 10 mana". */
+  effect?: string;
+  equipped?: boolean;
+}
+
+/**
+ * A tracked bar such as HP, Mana, Stamina or Resistance. The key "hp" is
+ * special: damage, healing and enemy attacks act on it, and 0 means "down".
+ */
+export interface Resource {
+  /** Stable id used by events and spell costs: "hp", "mana", "stamina"... */
+  key: string;
+  name: string;
+  max: number;
+  /** Floor of the bar (default 0). Negative allows e.g. Sanity below zero. */
+  min?: number;
+  /** Value when the character joins a chat or rests (default: max). */
+  start?: number;
+  color: string;
+}
+
+export interface CharacterStats {
+  className: string;
+  level: number;
+  abilities: AbilityScores;
+  armorClass: number;
+  resources: Resource[];
+  /** @deprecated Pre-resources format; migrated on load. */
+  maxHp?: number;
+  /** @deprecated Pre-resources format; migrated on load. */
+  maxMana?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Characters
+// ---------------------------------------------------------------------------
+
+export interface Character {
+  id: ID;
+  name: string;
+  /** Data URL or file path. Thumbnail generation comes later. */
+  avatar?: string;
+  /** Accent color used for the character's name and bubble glow. */
+  color: string;
+  /** Who they are: appearance, background. */
+  description: string;
+  /** How they behave and speak. */
+  personality: string;
+  /** Example lines in the character's voice. Helps the model nail the tone. */
+  exampleDialogue: string;
+  /** Opening message when a new chat starts with this character. */
+  greeting: string;
+  tags: string[];
+  stats: CharacterStats;
+  spells: Spell[];
+  inventory: Item[];
+  /**
+   * Worlds this character lives in, and where in each they are usually found.
+   * A character is part of a world's cast (and can be brought into scenes by the DM) only when listed here.
+   */
+  homes?: Home[];
+  /** @deprecated Single world from before homes existed; migrated on load. */
+  worldId?: ID;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Home {
+  worldId: ID;
+  /** Places they're often found. Empty = anywhere in the world. */
+  locationIds: ID[];
+}
+
+// ---------------------------------------------------------------------------
+// Worlds & locations
+// ---------------------------------------------------------------------------
+
+export interface Location {
+  id: ID;
+  name: string;
+  description: string;
+  /** For nesting: a tavern inside a city inside a region. */
+  parentId?: ID;
+  image?: string;
+}
+
+export interface World {
+  id: ID;
+  name: string;
+  /** The short pitch: tone, genre, era. */
+  description: string;
+  /** Deeper lore the DM can draw on: factions, history, magic rules. */
+  lore: string;
+  locations: Location[];
+  startingLocationId?: ID;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Chats
+// ---------------------------------------------------------------------------
+
+/**
+ * How a character decides to speak in a group chat.
+ * - always:     takes a turn after every player message
+ * - contextual: the DM decides whether they'd react
+ * - manual:     only speaks when the player prompts them
+ */
+export type TurnMode = "always" | "contextual" | "manual";
+
+/** Per-chat copy of a character's mutable state, so one chat can't corrupt another. */
+export interface ParticipantState {
+  /** Current value of each resource, by key. */
+  resources: Record<string, number>;
+  inventory: Item[];
+  conditions: string[];
+}
+
+/**
+ * Where a participant stands in the story.
+ * - group: travels with the player (the party). The player's own character is always here.
+ * - scene: present right now, but stays behind when the player moves on.
+ * - away:  left the scene; their state is kept in case they return.
+ * - dead:  gone for good.
+ */
+export type SceneStatus = "group" | "scene" | "away" | "dead";
+
+export interface Participant {
+  characterId: ID;
+  turnMode: TurnMode;
+  status: SceneStatus;
+  /** Status they had before the player took them over (restored when the player switches away). */
+  borrowedFrom?: SceneStatus;
+  /**
+   * State when the character joined the chat. The *current* state is derived
+   * by replaying the GameEvents on every message's active swipe (see
+   * mechanics.deriveStates), so editing, deleting or swiping a message
+   * automatically keeps HP/mana/inventory consistent.
+   */
+  state: ParticipantState;
+}
+
+export type MessageRole = "user" | "character" | "narrator" | "system";
+
+/** One alternative version of a message (regenerate creates new swipes). */
+export interface Swipe {
+  content: string;
+  createdAt: number;
+  /** The "regenerate with direction" instruction that produced this swipe, if any. */
+  direction?: string;
+  /** Game events resolved for this swipe (dice, mana spent, items used). */
+  events?: GameEvent[];
+}
+
+export interface Message {
+  id: ID;
+  role: MessageRole;
+  /** Set when role === "character", or on a "user" message written while the player played that character. */
+  characterId?: ID;
+  /** A background figure's line (role "character", no characterId). */
+  crowdId?: ID;
+  /** Name shown for a crowd line, kept even after the figure leaves. */
+  speakerName?: string;
+  /** For narrator messages: what the player asked the narrator to do (reused on regenerate). */
+  instruction?: string;
+  swipes: Swipe[];
+  activeSwipe: number;
+  createdAt: number;
+}
+
+/**
+ * Mechanical results attached to a message swipe. Produced by code (dice, the
+ * mechanics engine) from player actions or DM-detected actions; never written
+ * by the LLM directly.
+ */
+export type GameEvent =
+  | { type: "roll"; actorId?: ID; label: string; expression: string; rolls: number[]; modifier: number; total: number }
+  | { type: "hp"; actorId: ID; delta: number; reason: string }
+  /** Any non-HP resource (mana, stamina...). Older chats also contain { type: "mana" }. */
+  | { type: "resource"; actorId: ID; key: string; delta: number; reason: string }
+  | { type: "mana"; actorId: ID; delta: number; reason: string }
+  /** delta > 0 adds (creating the item from `item` if new), delta < 0 removes. */
+  | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity"> }
+  | { type: "condition"; actorId: ID; condition: string; add: boolean }
+  /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */
+  | { type: "move"; locationId: ID; locationName: string; discovered?: Location }
+  /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */
+  | { type: "equip"; actorId: ID; itemName: string; equipped: boolean }
+  /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
+  | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string }
+  /** A background figure appears, is described further, or leaves. */
+  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string }
+  /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
+  | { type: "note"; text: string };
+
+export interface CrowdMember {
+  id: ID;
+  /** Short label as the story calls them: "the bard", "a Lantern Guild patrolman". */
+  name: string;
+  /** What we know about them, one detail per entry. Enough details promote them to a real character. */
+  details: string[];
+  locationId?: ID;
+  createdAt: number;
+}
+
+export interface Chat {
+  id: ID;
+  title: string;
+  worldId?: ID;
+  currentLocationId?: ID;
+  participants: Participant[];
+  /** The participant the player plays. */
+  playerCharacterId?: ID;
+  /** Where each world character currently is in this chat (set once at creation, then moved by the story). */
+  whereabouts?: Record<ID, ID | undefined>;
+  /** Unnamed background figures the DM introduced (the bard, a guard). Not saved as characters. */
+  crowd?: CrowdMember[];
+  /** The opening situation the player described. */
+  scenario?: string;
+  /** Places discovered in this chat that aren't on the world map (yet). Same shape as world locations. */
+  places?: Location[];
+  messages: Message[];
+  /** Free-form notes for the player; also usable as long-term memory later. */
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+export interface ModelProfile {
+  /** LM Studio's OpenAI-compatible server, e.g. http://localhost:1234/v1 */
+  baseUrl: string;
+  /** Model identifier as LM Studio reports it. Empty = whatever is loaded. */
+  model: string;
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+  /** Rough context budget in tokens, used to trim old history. */
+  contextSize: number;
+}
+
+export interface Persona {
+  name: string;
+  description: string;
+  /** Portrait thumbnail (data URL). */
+  avatar?: string;
+  /** Accent color for your messages. */
+  color?: string;
+}
+
+export type ResponseLength = "brief" | "moderate" | "long";
+
+export interface Settings {
+  /** How long character replies should be. Sets both the prompt instruction and the token cap. */
+  characterLength: ResponseLength;
+  /** How long narrator passages should be. */
+  narratorLength: ResponseLength;
+  /** The roleplay model (e.g. a Cydonia / Mistral Small 24B fine-tune). */
+  chatModel: ModelProfile;
+  /** Optional separate DM model (e.g. Mistral Nemo 12B). Null = reuse chatModel. */
+  dmModel: ModelProfile | null;
+  /** @deprecated The player now always plays a character. Kept only so old settings files still load. */
+  persona?: Persona;
+  /** Allows explicit content in the system prompt. */
+  allowNsfw: boolean;
+  /** After each reply, the DM detects spells cast, items used, damage etc. and applies them. */
+  dmResolveActions: boolean;
+  /** The DM decides which "contextual" characters reply (otherwise: a name-mention heuristic). */
+  dmDecideTurns: boolean;
+  /** Crowd members the story has fleshed out become saved characters of the world. */
+  promoteCrowd: boolean;
+  /** How many known details trigger automatic promotion. */
+  promoteAt: number;
+  /** Allow "Play as" on characters outside your group. */
+  playAnyone: boolean;
+}

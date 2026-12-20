@@ -1,0 +1,558 @@
+import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  BookmarkPlus, ChevronDown, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
+} from "lucide-react";
+import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
+import { useStore } from "../store";
+import {
+  bringIn, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode, travelTo,
+} from "../lib/engine";
+import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
+import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
+import { Avatar } from "./Avatar";
+
+const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
+  { value: "always", label: "Always", hint: "Replies after every message you send" },
+  { value: "contextual", label: "Context", hint: "Replies when it makes sense (the DM decides)" },
+  { value: "manual", label: "Manual", hint: "Only speaks when you press Speak" },
+];
+
+const ABILITY_LABEL: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+
+/** The scene: you, your group, other characters present, and the crowd. */
+export function PartyPanel({ chatId }: { chatId: string }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const characters = useStore((s) => s.characters);
+  const worlds = useStore((s) => s.worlds);
+  const busy = useStore((s) => s.generating !== null);
+  const [adding, setAdding] = useState(false);
+
+  const states = useMemo(() => (chat ? deriveStates(chat, characters) : {}), [chat, characters]);
+
+  if (!chat) return null;
+  const world = chat.worldId ? worlds[chat.worldId] : undefined;
+  const locName = (id?: string) => placeOf(chat, world, id)?.name;
+  const discovered = chat.places ?? [];
+  const here = placeOf(chat, world, chat.currentLocationId);
+  const hereIsNew = isDiscovered(chat, chat.currentLocationId);
+  const present = chat.participants.filter(isPresent).filter((p) => characters[p.characterId] && states[p.characterId]);
+  const everyoneHere = present.map((p) => characters[p.characterId]);
+  const playerId = present.some((p) => p.characterId === chat.playerCharacterId) ? chat.playerCharacterId : undefined;
+  const player = present.find((p) => p.characterId === playerId);
+  const group = present.filter((p) => p.status === "group" && p.characterId !== playerId);
+  const scene = present.filter((p) => p.status === "scene");
+  const crowd = crowdHere(chat);
+
+  // Who can be brought in: the world's cast first, then anyone else; never the dead or those already here.
+  const gone = new Set(chat.participants.filter((p) => isPresent(p) || p.status === "dead").map((p) => p.characterId));
+  const cast = worldCast(characters, chat.worldId);
+  const available = [...cast, ...Object.values(characters).filter((c) => !cast.includes(c))].filter((c) => !gone.has(c.id));
+
+  const card = (p: (typeof present)[number]) => {
+    const c = characters[p.characterId];
+    return (
+      <motion.div key={p.characterId} initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
+        <MemberCard
+          chatId={chatId}
+          character={c}
+          state={states[p.characterId]}
+          turnMode={p.turnMode}
+          status={p.status}
+          party={everyoneHere}
+          isPlayer={p.characterId === playerId}
+          busy={busy}
+        />
+      </motion.div>
+    );
+  };
+
+  return (
+    <aside className="panel flex w-80 shrink-0 flex-col overflow-hidden rounded-2xl">
+      {/* Where */}
+      <section className="border-b border-white/5 p-4">
+        <div className="flex items-center gap-1.5 text-xs text-muted" title="A chat stays in the world it started in">
+          <Globe2 size={12} />
+          <span className="truncate">{world?.name ?? "No world"}</span>
+        </div>
+        {world && world.locations.length + discovered.length > 0 && (
+          <>
+            <div className="label mt-3">Location</div>
+            <select
+              className="field"
+              value={chat.currentLocationId ?? ""}
+              disabled={busy}
+              title="Travel: your group comes along, everyone else stays"
+              onChange={(e) => e.target.value && travelTo(chatId, e.target.value)}
+            >
+              {!chat.currentLocationId && <option value="">Unspecified</option>}
+              {world.locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+              {discovered.length > 0 && (
+                <optgroup label="Found in this story">
+                  {discovered.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            </select>
+            {hereIsNew && here && (
+              <div className="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-white/10 px-2.5 py-1.5 text-[11px] text-muted">
+                <span className="min-w-0 flex-1">
+                  Found in this story{here.parentId && locName(here.parentId) ? `, inside ${locName(here.parentId)}` : ""}.
+                </span>
+                <button className="flex shrink-0 items-center gap-1 text-ember hover:text-amber-300" title={`Add ${here.name} to ${world.name} as a permanent place`} onClick={() => keepPlace(chatId, here.id)}>
+                  <BookmarkPlus size={12} /> Add to world
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="flex-1 space-y-5 overflow-y-auto p-4">
+        {/* You */}
+        <div>
+          <div className="label">You</div>
+          {player ? (
+            <AnimatePresence mode="popLayout" initial={false}>
+              {card(player)}
+            </AnimatePresence>
+          ) : (
+            <p className="rounded-xl border border-dashed border-white/10 p-3 text-xs text-muted">
+              Pick who you play with the <Crown size={11} className="inline text-ember" /> on a character below.
+            </p>
+          )}
+        </div>
+
+        {/* Group */}
+        <div>
+          <SectionTitle icon={<Users size={12} />} title="Group" hint="Travel with you" />
+          {group.length === 0 ? (
+            <p className="text-xs text-muted/70">Nobody travels with you yet.</p>
+          ) : (
+            <div className="space-y-3">
+              <AnimatePresence initial={false}>{group.map(card)}</AnimatePresence>
+            </div>
+          )}
+        </div>
+
+        {/* Characters present */}
+        <div>
+          <SectionTitle
+            title="Characters"
+            hint={locName(chat.currentLocationId) ? `At ${locName(chat.currentLocationId)}` : "Here for now"}
+            action={
+              <button className="icon-btn" title="Bring a character into the scene" disabled={available.length === 0 || busy} onClick={() => setAdding((a) => !a)}>
+                <UserPlus size={15} />
+              </button>
+            }
+          />
+          <AnimatePresence>
+            {adding && available.length > 0 && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mb-3 overflow-hidden">
+                <div className="max-h-60 space-y-0.5 overflow-y-auto rounded-xl border border-white/5 bg-ink-950/50 p-1.5">
+                  {available.map((c) => {
+                    const at = chat.whereabouts?.[c.id];
+                    return (
+                      <button
+                        key={c.id}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5"
+                        onClick={() => {
+                          bringIn(chatId, c.id);
+                          setAdding(false);
+                        }}
+                      >
+                        <Avatar name={c.name} color={c.color} src={c.avatar} size={24} />
+                        <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                        <span className="shrink-0 text-[11px] text-muted">
+                          {cast.includes(c) ? (at === chat.currentLocationId ? "here" : locName(at) ?? "") : "not in this world"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+          {scene.length === 0 ? (
+            <p className="text-xs text-muted/70">No one else here. The DM brings people in as the story calls for them.</p>
+          ) : (
+            <div className="space-y-3">
+              <AnimatePresence initial={false}>{scene.map(card)}</AnimatePresence>
+            </div>
+          )}
+        </div>
+
+        {/* Crowd */}
+        <div>
+          <SectionTitle icon={<UsersRound size={12} />} title="Crowd" hint="Background figures" />
+          {crowd.length === 0 ? (
+            <p className="text-xs text-muted/70">The DM adds passers-by, staff and onlookers as they come up.</p>
+          ) : (
+            <div className="space-y-1">
+              <AnimatePresence initial={false}>
+                {crowd.map((m) => (
+                  <CrowdCard key={m.id} chatId={chatId} member={m} busy={busy} />
+                ))}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
+      </section>
+    </aside>
+  );
+}
+
+function SectionTitle({ title, hint, icon, action }: { title: string; hint?: string; icon?: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="mb-2 flex items-center gap-2">
+      <div className="label mb-0 flex items-center gap-1.5">
+        {icon}
+        {title}
+      </div>
+      {hint && <span className="truncate text-[11px] text-muted/70">{hint}</span>}
+      <div className="ml-auto">{action}</div>
+    </div>
+  );
+}
+
+const CROWD_GRAY = "#71717a";
+
+/** A background figure: gray, just a blank portrait and a name. Voiced by the narrator. */
+function CrowdCard({ chatId, member: m, busy }: { chatId: string; member: CrowdMember; busy: boolean }) {
+  const promoting = useStore((s) => s.promoting.includes(m.id));
+  const name = m.name.charAt(0).toUpperCase() + m.name.slice(1);
+  return (
+    <motion.div
+      initial={{ opacity: 0, x: 8 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, height: 0 }}
+      className="group flex items-center gap-2 rounded-lg border border-white/5 bg-ink-950/30 px-2 py-1.5"
+      title={m.details.length ? m.details.join("\n") : "Nothing known yet"}
+    >
+      <div className="opacity-70 grayscale">
+        <Avatar name="?" color={CROWD_GRAY} size={26} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm text-zinc-300">{name}</div>
+        {promoting ? (
+          <div className="flex items-center gap-1 text-[10px] text-ember">
+            <Loader2 size={10} className="animate-spin" /> Becoming a character…
+          </div>
+        ) : (
+          m.details.length > 0 && <div className="truncate text-[10px] text-muted">{m.details[m.details.length - 1]}</div>
+        )}
+      </div>
+      <div className="flex opacity-0 transition group-hover:opacity-100">
+        <button className="icon-btn p-1" title={`Hear from ${m.name}`} disabled={busy} onClick={() => crowdSpeaks(chatId, m.id)}>
+          <MessageCircle size={13} />
+        </button>
+        <button className="icon-btn p-1" title="Make them a full character of this world" disabled={promoting} onClick={() => promoteCrowd(chatId, m.id)}>
+          <Sparkles size={13} />
+        </button>
+        <button className="icon-btn p-1" title="They slip away" disabled={busy} onClick={() => dismissCrowd(chatId, m.name)}>
+          <X size={13} />
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
+type Tab = "spells" | "items" | "checks";
+
+function MemberCard({
+  chatId,
+  character: c,
+  state: st,
+  turnMode,
+  status,
+  party,
+  isPlayer,
+  busy,
+}: {
+  chatId: string;
+  character: Character;
+  state: ParticipantState;
+  turnMode: TurnMode;
+  status: SceneStatus;
+  party: Character[];
+  isPlayer: boolean;
+  busy: boolean;
+}) {
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [targetId, setTargetId] = useState(c.id);
+  const target = party.find((x) => x.id === targetId) ?? c;
+  const down = isDown(c, st);
+  const bars = resourceDefs(c);
+
+  const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
+  // Only you and your group act on command; others act on their own turns.
+  const canAct = isPlayer || status === "group";
+  const playAnyone = useStore((s) => s.settings.playAnyone);
+
+  return (
+    <div
+      className={`group relative rounded-xl border bg-ink-950/40 p-3 transition ${down ? "border-blood/40" : "border-white/5"}`}
+      style={isPlayer && !down ? { borderColor: `${c.color}55`, boxShadow: `inset 0 0 0 1px ${c.color}22` } : undefined}
+    >
+      <div className="flex items-center gap-2.5">
+        <div className={down ? "grayscale" : ""}>
+          <Avatar name={c.name} color={c.color} src={c.avatar} size={38} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-display font-semibold" style={{ color: c.color }}>
+              {c.name}
+            </span>
+            {isPlayer && (
+              <span className="shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wider text-ink-950" style={{ background: c.color }}>
+                You
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-muted">
+            Lv {c.stats.level} {c.stats.className} · AC {c.stats.armorClass}
+          </div>
+        </div>
+        {!isPlayer && (
+          <div className="absolute top-1.5 right-1.5 flex items-center rounded-lg bg-ink-950/60">
+            <button
+              className="icon-btn p-1 opacity-0 group-hover:opacity-100"
+              title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
+              disabled={busy}
+              onClick={() => setInGroup(chatId, c.id, status !== "group")}
+            >
+              {status === "group" ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
+            </button>
+            <button className="icon-btn p-1 opacity-0 group-hover:opacity-100" title="Leave the scene" disabled={busy} onClick={() => sendAway(chatId, c.id)}>
+              <LogOut size={14} />
+            </button>
+            {(playAnyone || status === "group") && (
+              <button className="icon-btn p-1" title={`Play as ${c.name}`} disabled={busy} onClick={() => setPlayerRole(chatId, c.id)}>
+                <Crown size={14} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {bars.map((r) => (
+        <Bar key={r.key} resource={r} value={st.resources[r.key] ?? barStart(r)} />
+      ))}
+
+      {st.conditions.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {st.conditions.map((x) => (
+            <span key={x} className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[11px] capitalize text-amber-200">
+              {x}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Turn mode (not for the character the player plays: they speak through the composer) */}
+      {isPlayer ? (
+        <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-ink-950/70 px-2 py-1.5 text-[11px] text-muted">
+          <Drama size={12} style={{ color: c.color }} /> You speak and act as {c.name.split(/\s+/)[0]}.
+        </div>
+      ) : (
+      <div className="mt-3 flex items-center gap-2">
+        <div className="flex flex-1 rounded-lg bg-ink-950/70 p-0.5 text-[11px]">
+          {TURN_MODES.map((m) => (
+            <button
+              key={m.value}
+              title={m.hint}
+              onClick={() => setTurnMode(chatId, c.id, m.value)}
+              className={`relative flex-1 rounded-md px-1.5 py-1 transition ${turnMode === m.value ? "text-ink-950" : "text-muted hover:text-parchment"}`}
+            >
+              {turnMode === m.value && (
+                <motion.span layoutId={`turnmode-${c.id}`} className="absolute inset-0 rounded-md bg-ember" transition={{ type: "spring", stiffness: 500, damping: 35 }} />
+              )}
+              <span className="relative">{m.label}</span>
+            </button>
+          ))}
+        </div>
+        <button className="btn-ghost px-2 py-1 text-xs" title={`Prompt ${c.name} to take a turn`} disabled={busy} onClick={() => promptCharacter(chatId, c.id)}>
+          <MessageCircle size={13} /> Speak
+        </button>
+      </div>
+      )}
+
+      {/* Action tabs */}
+      <div className="mt-2 flex gap-1 text-xs">
+        {(
+          [
+            ["spells", Flame, `Actions (${c.spells.length})`],
+            ["items", Package, `Items (${st.inventory.length})`],
+            ["checks", Dices, "Checks"],
+          ] as const
+        )
+          .filter(([key]) => key !== "spells" || c.spells.length > 0)
+          .map(([key, Icon, label]) => (
+          <button
+            key={key}
+            onClick={() => setTab(tab === key ? null : key)}
+            className={`flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md py-1 transition ${tab === key ? "bg-white/8 text-parchment" : "text-muted hover:bg-white/4 hover:text-parchment"}`}
+          >
+            <Icon size={12} /> {label}
+            <ChevronDown size={11} className={`transition ${tab === key ? "rotate-180" : ""}`} />
+          </button>
+        ))}
+      </div>
+
+      <AnimatePresence initial={false}>
+        {tab && (
+          <motion.div key="tab" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="mt-2 space-y-1">
+              {tab !== "checks" && party.length > 1 && (
+                <label className="mb-1 flex items-center gap-2 text-[11px] text-muted">
+                  Target
+                  <select className="field py-1 text-xs" value={target.id} onChange={(e) => setTargetId(e.target.value)}>
+                    {party.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.id === c.id ? `${p.name} (self)` : p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {!canAct && <div className="px-1 pb-1 text-[10px] text-muted">Not in your group: they act on their own turns.</div>}
+              {tab === "spells" &&
+                (c.spells.length === 0 ? (
+                  <div className="px-1 py-2 text-xs text-muted">No actions.</div>
+                ) : (
+                  c.spells.map((s, i) => {
+                    const group = s.group?.trim() || "Actions";
+                    const showGroup = new Set(c.spells.map((x) => x.group?.trim() || "Actions")).size > 1 && (i === 0 || (c.spells[i - 1].group?.trim() || "Actions") !== group);
+                    const cost = resourceDef(c, spellCostKey(s));
+                    const short = s.manaCost > 0 && (st.resources[spellCostKey(s)] ?? 0) < s.manaCost;
+                    return (
+                      <div key={s.id}>
+                      {showGroup && <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted/70">{group}</div>}
+                      <button
+                        disabled={busy || short || down || !canAct}
+                        title={short ? `Needs ${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : s.description}
+                        onClick={() =>
+                          act(
+                            { kind: "cast", actor: c.id, spell: s.name, target: target.id },
+                            `${c.name} casts ${s.name}${s.effect === "healing" && target.id !== c.id ? ` on ${target.name}` : ""}.`,
+                          )
+                        }
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
+                      >
+                        <Flame size={12} className={s.effect === "healing" ? "text-emerald-400" : "text-ember"} />
+                        <span className="flex-1 truncate text-parchment">{s.name}</span>
+                        {s.dice && <span className="font-mono text-muted">{s.dice}</span>}
+                        <span className="w-16 truncate text-right tabular-nums" style={{ color: cost?.color ?? "#9d93a8" }}>
+                          {s.manaCost ? `${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : "free"}
+                        </span>
+                      </button>
+                      </div>
+                    );
+                  })
+                ))}
+
+              {tab === "items" &&
+                (st.inventory.length === 0 ? (
+                  <div className="px-1 py-2 text-xs text-muted">Empty pockets.</div>
+                ) : (
+                  st.inventory.map((i) => {
+                    // Clothing and armor: clicking puts it on or takes it off.
+                    const wearable = i.kind === "armor";
+                    const gear = wearable || i.kind === "weapon";
+                    return (
+                    <button
+                      key={i.id}
+                      disabled={busy || down || !canAct}
+                      title={[wearable ? (i.equipped ? "Click to take off" : "Click to put on") : "", i.effect, i.description].filter(Boolean).join(" — ")}
+                      onClick={() =>
+                        wearable
+                          ? act({ kind: "equip", actor: c.id, item: i.name, equipped: !i.equipped }, `${c.name} ${i.equipped ? "takes off" : "puts on"} the ${i.name}.`)
+                          : act(
+                              { kind: "use_item", actor: c.id, item: i.name, target: target.id },
+                              i.kind === "weapon" ? `${c.name} attacks with the ${i.name}.` : `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}.`,
+                            )
+                      }
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
+                    >
+                      {wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />}
+                      <span className={`flex-1 truncate ${gear && !i.equipped ? "text-parchment/60" : "text-parchment"}`}>{i.name}</span>
+                      {gear && (
+                        <span className={`shrink-0 rounded px-1 text-[10px] ${i.equipped ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-muted"}`}>
+                          {i.equipped ? "equipped" : "unequipped"}
+                        </span>
+                      )}
+                      {i.dice && <span className="font-mono text-muted">{i.dice}</span>}
+                      <span className="w-8 text-right tabular-nums text-muted">×{i.quantity}</span>
+                    </button>
+                    );
+                  })
+                ))}
+
+              {tab === "checks" && (
+                <>
+                  <div className="grid grid-cols-3 gap-1">
+                    {ABILITIES.map((a) => (
+                      <button
+                        key={a}
+                        disabled={busy || !canAct}
+                        title={`${ABILITY_LABEL[a]} check`}
+                        onClick={() => act({ kind: "check", actor: c.id, ability: a, label: `${ABILITY_LABEL[a]} check` }, `${c.name} makes a ${ABILITY_LABEL[a]} check.`)}
+                        className="rounded-lg border border-white/5 bg-ink-950/50 py-1.5 text-xs transition hover:border-ember/30 hover:bg-ember/5 disabled:opacity-40"
+                      >
+                        <div className="font-semibold uppercase text-muted">{a}</div>
+                        <div className="text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    disabled={busy || !canAct || bars.every((r) => (st.resources[r.key] ?? barStart(r)) === barStart(r))}
+                    onClick={() => act({ kind: "rest", actor: c.id }, `${c.name} takes a long rest.`)}
+                    className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
+                  >
+                    <Moon size={12} /> Long rest (refill all bars)
+                  </button>
+                </>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+
+function Bar({ resource, value }: { resource: Resource; value: number }) {
+  const { name: label, max, color } = resource;
+  const from = `${color}99`;
+  const to = color;
+  const min = Math.min(resource.min ?? 0, max);
+  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  return (
+    <div className="mt-2.5">
+      <div className="mb-1 flex justify-between text-[11px] text-muted">
+        <span className="uppercase tracking-wider">{label}</span>
+        <motion.span key={value} initial={{ scale: 1.35, color: to }} animate={{ scale: 1, color: "#9d93a8" }} transition={{ duration: 0.6 }} className="tabular-nums">
+          {value}/{max}
+        </motion.span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-ink-950">
+        <motion.div
+          className="h-full rounded-full"
+          style={{ background: `linear-gradient(90deg, ${from}, ${to})`, boxShadow: `0 0 10px ${to}88` }}
+          initial={false}
+          animate={{ width: `${pct}%` }}
+          transition={{ type: "spring", stiffness: 120, damping: 20 }}
+        />
+      </div>
+    </div>
+  );
+}

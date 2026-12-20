@@ -1,0 +1,20 @@
+# LoreBard
+
+A local roleplay chat with light RPG mechanics, powered by a model you run yourself.
+
+- **Characters and worlds**: characters with portraits, stats, custom bars (HP, Mana, Stamina, anything) and actions; worlds with nested locations.
+- **Living scenes**: play as any character in your group; others come and go, travel with you, or stay behind. Background figures appear as the story mentions them and can be promoted to full characters.
+- **A DM that keeps the books**: after each message, the DM model spots spells, items, damage, checks and scene changes; the game engine rolls the dice and applies the results. The language model never owns the numbers.
+- **Message tools**: regenerate, regenerate with direction, swipes, edit, delete, delete-from-here.
+
+## Stack
+
+Tauri 2, React + TypeScript + Vite, Tailwind CSS v4, Motion, Zustand. Data is stored as JSON files in the app-data folder (`%APPDATA%\com.lorebard.app` on Windows).
+
+## Running
+
+1. Start [LM Studio](https://lmstudio.ai/), load a chat model, and start its local server with CORS enabled (`lms server start --cors`).
+2. `npm install`
+3. Desktop app: `npm run tauri dev` (needs [Rust](https://rustup.rs/)). Browser only: `npm run dev`, then open http://localhost:1420 (data is kept in the browser's localStorage).
+
+Point LoreBard at your model under Settings.

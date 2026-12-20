@@ -1,0 +1,385 @@
+/**
+ * The DM brain: small JSON-constrained calls that make game decisions.
+ * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
+ * *who* acts and *what mechanically happened*.
+ */
+import type { Ability, Character, Chat, ID, Settings, World } from "../types";
+import { completeJSON } from "./llm";
+import { activeText, authorName, spellCost } from "./prompt";
+import { ABILITIES, type Action, type States, describeEvent, resourceDefs, HP } from "./mechanics";
+import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
+
+export const dmProfile = (settings: Settings) => settings.dmModel ?? settings.chatModel;
+
+interface Ctx {
+  chat: Chat;
+  characters: Record<ID, Character>;
+  world?: World;
+  settings: Settings;
+}
+
+const nameOf = (ctx: Ctx, m: Chat["messages"][number]) => authorName(m, ctx.characters, ctx.settings);
+
+/** Plain-text transcript of the last `count` messages before `upto`. */
+function transcript(ctx: Ctx, upto: number, count: number): string {
+  return ctx.chat.messages
+    .slice(Math.max(0, upto - count), upto)
+    .map((m) => {
+      const events = m.swipes[m.activeSwipe]?.events ?? [];
+      const ev = events.length ? `\n  [${events.map((e) => describeEvent(e, ctx.characters)).join("; ")}]` : "";
+      return `${nameOf(ctx, m)}: ${activeText(m)}${ev}`;
+    })
+    .join("\n\n");
+}
+
+function partySheet(ctx: Ctx, states: States): string {
+  return ctx.chat.participants
+    .filter(isPresent)
+    .map((p) => {
+      const c = ctx.characters[p.characterId];
+      const s = states[p.characterId];
+      if (!c || !s) return "";
+      const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`).join(", ") || "none";
+      const inv = s.inventory.map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`).join(", ") || "nothing";
+      const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? r.max}/${r.max}`).join(", ") || "no tracked bars";
+      const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
+      return `- ${c.name}${role}: ${bars}. Actions/spells: ${spells}. Inventory: ${inv}.${
+        s.conditions.length ? ` Conditions: ${s.conditions.join(", ")}.` : ""
+      }`;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Who speaks next
+// ---------------------------------------------------------------------------
+
+/** Someone who might speak: a character (key = their id) or a background figure (key = "crowd:<id>"). */
+export interface Candidate {
+  key: string;
+  name: string;
+  about: string;
+}
+
+/**
+ * Picks who reacts to the latest message. `followUp`: the round already
+ * happened, so only pick someone who would clearly chime in (usually no one).
+ */
+export async function decideResponders(ctx: Ctx, candidates: Candidate[], signal?: AbortSignal, followUp = false): Promise<string[]> {
+  if (candidates.length === 0) return [];
+
+  const result = await completeJSON<{ responders: string[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "turn_decision",
+    maxTokens: 120,
+    temperature: 0.1,
+    schema: {
+      type: "object",
+      properties: {
+        responders: { type: "array", items: { type: "string", enum: candidates.map((c) => c.name) } },
+      },
+      required: ["responders"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: followUp
+          ? "You are the game master of a group roleplay. The latest message was between other characters. Would any of the listed background figures naturally speak up right now, " +
+            "because they were addressed, the talk concerns their job or business, or it would be odd for them to stay silent? Usually the answer is nobody. Pick at most one."
+          : "You are the game master of a group roleplay. Decide which of the listed characters would naturally react to the latest message. " +
+            "Pick a character if they are addressed, if the message concerns them, or if their personality would make them chime in. " +
+            "Background figures speak only when addressed or directly involved. Pick nobody if no one would plausibly react. Order them by who reacts first.",
+      },
+      {
+        role: "user",
+        content:
+          `Who may respond:\n${candidates.map((c) => `- ${c.name}: ${c.about}`).join("\n")}\n\n` +
+          `Recent conversation:\n${transcript(ctx, ctx.chat.messages.length, 8)}\n\nWho responds?`,
+      },
+    ],
+  });
+
+  const byName = new Map(candidates.map((c) => [c.name.toLowerCase(), c.key]));
+  const picked = [...new Set(result.responders.map((n) => byName.get(n.toLowerCase())).filter((x): x is string => !!x))];
+  return followUp ? picked.slice(0, 1) : picked;
+}
+
+// ---------------------------------------------------------------------------
+// What mechanically happened
+// ---------------------------------------------------------------------------
+
+const ACTION_KINDS = [
+  "cast",
+  "use_item",
+  "check",
+  "enemy_attack",
+  "damage",
+  "heal",
+  "gain_item",
+  "lose_item",
+  "equip_item",
+  "unequip_item",
+  "add_condition",
+  "remove_condition",
+  "resource",
+  "move",
+  "leave",
+  "join_group",
+  "leave_group",
+  "dies",
+  "crowd_leave",
+] as const;
+
+interface RawAction {
+  kind: (typeof ACTION_KINDS)[number];
+  actor?: string;
+  target?: string;
+  name?: string;
+  amount?: string;
+  quantity?: number;
+  ability?: Ability;
+  dc?: number;
+  detail?: string;
+}
+
+export async function detectActions(ctx: Ctx, messageIndex: number, states: States, signal?: AbortSignal): Promise<Action[]> {
+  const msg = ctx.chat.messages[messageIndex];
+  if (!msg) return [];
+  const speaker = nameOf(ctx, msg);
+  const locName = (id?: string) => placeOf(ctx.chat, ctx.world, id)?.name;
+  const here = ctx.chat.currentLocationId;
+  const presentIds = new Set(ctx.chat.participants.filter((p) => isPresent(p) || p.status === "dead").map((p) => p.characterId));
+  const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id));
+  const castLines = cast.map((c) => {
+    const at = ctx.chat.whereabouts?.[c.id];
+    return `- ${c.name} (${c.stats.className}), ${at ? (at === here ? "HERE, not yet noticed" : `at ${locName(at) ?? "somewhere"}`) : "whereabouts unknown"}`;
+  });
+  const crowd = crowdHere(ctx.chat);
+  const customBars = [...new Set(ctx.chat.participants.flatMap((p) => resourceDefs(ctx.characters[p.characterId] ?? { stats: {} } as never).filter((r) => r.key !== HP).map((r) => r.name)))];
+  const names = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.name).filter(Boolean) as string[];
+  const locations = chatPlaces(ctx.chat, ctx.world).map((l) => l.name);
+
+  const result = await completeJSON<{ actions: RawAction[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "game_actions",
+    maxTokens: 600,
+    schema: {
+      type: "object",
+      properties: {
+        actions: {
+          type: "array",
+          maxItems: 8,
+          items: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: [...ACTION_KINDS] },
+              actor: { type: "string", enum: names.length ? names : undefined },
+              target: { type: "string" },
+              name: { type: "string" },
+              amount: { type: "string" },
+              quantity: { type: "integer" },
+              ability: { type: "string", enum: ABILITIES },
+              dc: { type: "integer" },
+              detail: { type: "string" },
+            },
+            required: ["kind"],
+          },
+        },
+      },
+      required: ["actions"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You track game mechanics for a D&D-style roleplay. Read the LATEST message and list the mechanical actions that actually happen in it. A game engine will roll the dice and apply the results.
+
+Action kinds:
+- cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions.
+- use_item: the speaker uses/drinks/attacks with an item they hold. name = item name.
+- check: an uncertain, risky attempt (sneaking, persuading, climbing, spotting). actor, ability (str/dex/con/int/wis/cha), name = short label like "Stealth", optional dc.
+- enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
+- damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = cause.
+  Only real bodily injury (cuts, burns, blows that land). Torn clothing, fear, shame, being winded or shoved are NOT damage. amount must be dice or a number.
+  A party member who attacks, parries, dodges or blocks is NOT damaged. Attacks that miss or are deflected deal no damage. If unsure whether an attack lands, use enemy_attack instead of damage.
+- gain_item: actor clearly receives, buys, takes or picks up an item. name = item (short noun, e.g. "Dagger"), quantity.
+- lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
+- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
+- add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
+- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
+- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.
+
+Who is in the scene (only when the latest message makes it clear):
+- leave: a present non-player character leaves, e.g. says they are heading somewhere and goes. name = them, target = destination if known.
+- join_group / leave_group: a present character agrees to travel with the player, or parts ways while staying here. name = them.
+- dies: a present non-player character is killed. name = them, detail = how.
+- crowd_leave: a background figure listed below walks out of the scene. name = them.
+
+Rules:
+- "Earlier context" is background only. Never list an action that happened in an earlier message, even if it was missed then; only actions written in the LATEST message count.
+- Do not repeat what already happened earlier (gaining an item they already have, moving where they already are).
+- Only things that DEFINITELY happen in the latest message. Not plans, offers, threats, or hypotheticals.
+- Enemies' HP is not tracked; never emit damage for non-party characters. Party members without an HP bar take no damage.
+- Use names exactly as written in the party sheet.
+- When in doubt, return an empty list. Most messages contain no actions.
+
+Present (the player, their group, and others here):
+${partySheet(ctx, states)}
+${here ? `\nThe player is at: ${locName(here)}` : ""}
+${locations.length ? `Known locations: ${locations.join(", ")}` : ""}
+${castLines.length ? `\nWorld cast not in the scene (can enter):\n${castLines.join("\n")}` : ""}
+${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m.details.length ? `: ${m.details.join("; ")}` : ""}`).join("\n")}` : ""}`,
+      },
+      {
+        role: "user",
+        content:
+          `Earlier context:\n${transcript(ctx, messageIndex, 4) || "(none)"}\n\n` +
+          `LATEST MESSAGE (${speaker}):\n${activeText(msg)}\n\nList the actions.`,
+      },
+    ],
+  });
+
+  return (result.actions ?? []).map(toAction).filter((a): a is Action => a !== null);
+}
+
+function toAction(r: RawAction): Action | null {
+  const name = r.name?.trim() ?? "";
+  const actor = r.actor?.trim() ?? "";
+  switch (r.kind) {
+    case "cast":
+      return actor && name ? { kind: "cast", actor, spell: name, target: r.target || undefined } : null;
+    case "use_item":
+      return actor && name ? { kind: "use_item", actor, item: name, target: r.target || undefined } : null;
+    case "check":
+      return { kind: "check", actor: actor || undefined, ability: r.ability, label: name || "Check", dc: r.dc };
+    case "enemy_attack": {
+      const target = r.target || actor;
+      return target ? { kind: "enemy_attack", attacker: name || "An enemy", target, damage: r.amount || "1d6" } : null;
+    }
+    case "damage":
+    case "heal": {
+      const target = r.target || actor;
+      return target && r.amount ? { kind: r.kind, target, amount: r.amount, reason: name || r.kind } : null;
+    }
+    case "gain_item":
+      return actor && name ? { kind: "gain_item", actor, item: name, quantity: r.quantity } : null;
+    case "lose_item":
+      return actor && name ? { kind: "lose_item", actor, item: name, quantity: r.quantity, reason: r.detail?.trim() || undefined } : null;
+    case "equip_item":
+    case "unequip_item":
+      return actor && name ? { kind: "equip", actor, item: name, equipped: r.kind === "equip_item" } : null;
+    case "add_condition":
+    case "remove_condition":
+      return actor && name ? { kind: "condition", actor, condition: name, add: r.kind === "add_condition" } : null;
+    case "resource": {
+      const target = r.target || actor;
+      return target && name && r.amount ? { kind: "resource", target, resource: name, amount: r.amount, reason: "the scene" } : null;
+    }
+    case "move":
+      return name ? { kind: "move", location: name, detail: r.detail } : null;
+    case "join_group":
+    case "leave_group": {
+      const who = name || actor || r.target || "";
+      return who ? { kind: r.kind, who } : null;
+    }
+    case "leave": {
+      const who = name || actor;
+      return who ? { kind: "leave", who, destination: r.target || undefined } : null;
+    }
+    case "dies": {
+      const who = name || actor || r.target || "";
+      return who ? { kind: "dies", who, reason: r.detail || undefined } : null;
+    }
+    case "crowd_leave":
+      return name ? { kind: "crowd_leave", name } : null;
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Who is in the scene
+// ---------------------------------------------------------------------------
+
+interface RawPerson {
+  name: string;
+  /** Physically here in the latest message (not only talked about). */
+  present: boolean;
+  /** One new concrete fact the latest message reveals about them, or "". */
+  new_fact: string;
+}
+
+/**
+ * A small, focused pass: everyone who appears in the latest message. Known
+ * world characters who show up enter the scene; anyone else becomes (or adds
+ * a detail to) a background figure. Kept apart from the mechanics pass, which
+ * missed people when asked to track both.
+ */
+export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: AbortSignal): Promise<Action[]> {
+  const msg = ctx.chat.messages[messageIndex];
+  if (!msg || msg.role === "system") return [];
+  const present = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]).filter(Boolean);
+  const presentIds = new Set(present.map((c) => c.id));
+  const dead = new Set(ctx.chat.participants.filter((p) => p.status === "dead").map((p) => p.characterId));
+  const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id) && !dead.has(c.id));
+  const crowd = crowdHere(ctx.chat);
+
+  const result = await completeJSON<{ people: RawPerson[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "people_in_scene",
+    maxTokens: 300,
+    temperature: 0.1,
+    schema: {
+      type: "object",
+      properties: {
+        people: {
+          type: "array",
+          maxItems: 6,
+          items: {
+            type: "object",
+            properties: { name: { type: "string" }, present: { type: "boolean" }, new_fact: { type: "string" } },
+            required: ["name", "present", "new_fact"],
+          },
+        },
+      },
+      required: ["people"],
+    },
+    messages: [
+      {
+        role: "system",
+        content:
+          "You keep track of who is in a roleplay scene. List every person, other than the ones in IGNORE, who speaks, acts, or is described as being present in the LATEST message. " +
+          "Also list people only talked about, with present=false. name = their name if the text gives one, else a short label as the text calls them (\"the serving woman\", \"a guard\"); " +
+          "if they match someone under KNOWN, use that exact name, even if the text now gives them a proper name (then put \"named <Name>\" in new_fact). new_fact = one short concrete fact the LATEST message reveals about them (look, job, attitude, history, their name), or \"\" if nothing new. " +
+          "Ignore animals and crowds without a single person singled out. Return an empty list if no one qualifies.\n\n" +
+          `IGNORE (already tracked): ${present.map((c) => c.name).join(", ") || "nobody"}\n` +
+          `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}`,
+      },
+      {
+        role: "user",
+        content: `Earlier context:\n${transcript(ctx, messageIndex, 2) || "(none)"}\n\nLATEST MESSAGE (${nameOf(ctx, msg)}):\n${activeText(msg)}\n\nWho appears?`,
+      },
+    ],
+  });
+
+  const actions: Action[] = [];
+  const presentNames = present.map((c) => c.name.toLowerCase());
+  for (const p of result.people ?? []) {
+    const name = p.name?.trim();
+    if (!name || presentNames.some((n) => n === name.toLowerCase() || n.split(/\s+/)[0] === name.toLowerCase())) continue;
+    const fact = p.new_fact?.trim();
+    const member = findCrowd(crowd, name);
+    const known = cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || c.name.split(/\s+/)[0].toLowerCase() === name.toLowerCase());
+    if (known) {
+      if (p.present) actions.push({ kind: "enter", who: known.name });
+    } else if (member) {
+      if (fact) actions.push({ kind: "crowd_note", name: member.name, detail: fact });
+    } else if (p.present) {
+      actions.push({ kind: "crowd_add", name, detail: fact || undefined });
+    }
+  }
+  return actions;
+}

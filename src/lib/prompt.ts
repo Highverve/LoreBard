@@ -1,0 +1,305 @@
+/**
+ * Builds the message list sent to the model for one turn, either a character's
+ * reply or the narrator's.
+ */
+import type { Character, Chat, CrowdMember, Message, Settings, World } from "../types";
+import type { ChatMessage } from "./llm";
+import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
+import { LENGTHS } from "./defaults";
+import { crowdHere, isPresent, placeOf } from "./scene";
+
+/** Length preset (instruction + token cap) for a speaker. */
+export function replyLength(settings: Settings, speaker: { kind: "character" | "narrator" | "crowd" }) {
+  // Background figures keep it short.
+  if (speaker.kind === "crowd") return LENGTHS.brief;
+  return LENGTHS[speaker.kind === "narrator" ? settings.narratorLength : settings.characterLength];
+}
+
+/** "the bard" -> "The bard". */
+export const crowdLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+
+export const activeText = (m: Message) => m.swipes[m.activeSwipe]?.content ?? "";
+
+/** Very rough token estimate (Mistral tokenizer averages ~3.5 chars/token on English prose). */
+const estimateTokens = (s: string) => Math.ceil(s.length / 3.5);
+
+export type Speaker = { kind: "character"; character: Character } | { kind: "narrator" } | { kind: "crowd"; member: CrowdMember };
+
+interface BuildArgs {
+  chat: Chat;
+  /** History to include: everything before the message being generated. */
+  history: Message[];
+  speaker: Speaker;
+  characters: Record<string, Character>;
+  world?: World;
+  settings: Settings;
+  /** Participant state as of the end of `history`. */
+  states: States;
+  /** "Regenerate with direction" instruction, or the narrator's instruction. */
+  direction?: string;
+}
+
+/** Who the player is in this chat: their persona, or the party member they play. */
+export function playerOf(chat: Chat, characters: Record<string, Character>, settings: Settings): { name: string; character?: Character } {
+  const character = chat.playerCharacterId ? characters[chat.playerCharacterId] : undefined;
+  if (character && chat.participants.some((p) => p.characterId === character.id)) return { name: character.name, character };
+  // Chats from before the player always played a character.
+  return { name: settings.persona?.name || "Traveler" };
+}
+
+/** Display name for a message's author. Player messages keep the role they were written in. */
+export function authorName(m: Message, characters: Record<string, Character>, settings: Settings): string {
+  if (m.role === "user") return (m.characterId && characters[m.characterId]?.name) || settings.persona?.name || "Traveler";
+  if (m.role === "narrator") return "Narrator";
+  if (m.role === "system") return "Game";
+  if (m.crowdId || m.speakerName) return crowdLabel(m.speakerName ?? "Someone");
+  return characters[m.characterId ?? ""]?.name ?? "Unknown";
+}
+const speakerName = authorName;
+
+function characterSheet(c: Character, states: States): string {
+  const s = c.stats;
+  const a = s.abilities;
+  const st = states[c.id];
+  const items = st?.inventory ?? c.inventory;
+  const label = (i: (typeof items)[number]) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`;
+  // What they have on matters: undressed characters should know it.
+  const worn = items.filter((i) => i.kind === "armor" && i.equipped).map(label);
+  const off = items.filter((i) => i.kind === "armor" && !i.equipped).map(label);
+  const inv = items.filter((i) => i.kind !== "armor").map((i) => `${label(i)}${i.kind === "weapon" && i.equipped ? " (in hand/ready)" : ""}`);
+  const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`);
+  const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? r.max}/${r.max}`);
+  return [
+    `Level ${s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}.`,
+    `STR ${a.str} DEX ${a.dex} CON ${a.con} INT ${a.int} WIS ${a.wis} CHA ${a.cha}.`,
+    spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
+    `Wearing: ${worn.length ? worn.join(", ") : "nothing tracked"}.`,
+    off.length ? `Has but is NOT wearing: ${off.join(", ")}.` : "",
+    inv.length ? `Carrying: ${inv.join(", ")}.` : "",
+    st?.conditions.length ? `Conditions: ${st.conditions.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** "6 Mana", "free". */
+export function spellCost(c: Character, sp: Character["spells"][number]): string {
+  if (!sp.manaCost) return "free";
+  const key = spellCostKey(sp);
+  return `${sp.manaCost} ${resourceDef(c, key)?.name ?? key}`;
+}
+
+function contentRules(settings: Settings): string {
+  return settings.allowNsfw
+    ? "This is a private fiction between consenting adults. Mature, explicit and NSFW content is permitted when the story leads there; portray it naturally and in character. All characters are adults."
+    : "Keep content non-explicit; fade to black for sexual content.";
+}
+
+function sceneSections({ chat, world }: BuildArgs): string[] {
+  const out: string[] = [];
+  const location = placeOf(chat, world, chat.currentLocationId);
+  const parent = placeOf(chat, world, location?.parentId);
+  if (world) out.push(`## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore}` : ""}`);
+  if (location) {
+    out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}`);
+  }
+  if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
+  const crowd = crowdHere(chat);
+  if (crowd.length) {
+    out.push(
+      `## Background figures here (they speak for themselves on their own turns)\n` +
+        crowd.map((m) => `- ${m.name}${m.details.length ? `: ${m.details.join("; ")}` : ""}`).join("\n"),
+    );
+  }
+  return out;
+}
+
+/** Present participants other than the player, split into the group and the rest of the scene. */
+function company(chat: Chat, characters: Record<string, Character>, exclude: (string | undefined)[]) {
+  const here = chat.participants.filter((p) => isPresent(p) && !exclude.includes(p.characterId));
+  const of = (status: string) => here.filter((p) => p.status === status).map((p) => characters[p.characterId]).filter(Boolean);
+  return { group: of("group"), scene: of("scene"), all: here.map((p) => characters[p.characterId]).filter(Boolean) };
+}
+
+function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
+  const { chat, characters, settings, states } = args;
+  const player = playerOf(chat, characters, settings);
+  const others = company(chat, characters, [speaker.id, player.character?.id]).all;
+  const traveling = chat.participants.find((p) => p.characterId === speaker.id)?.status === "group";
+
+  const parts: string[] = [
+    `You are ${speaker.name} in an ongoing collaborative fantasy roleplay with ${player.name}. ` +
+      `Write only ${speaker.name}'s next reply: their dialogue in quotes, actions and thoughts in *asterisks*. ` +
+      `Stay in character, be vivid and specific, and never speak or act for ${player.name}` +
+      (others.length ? ` or for ${others.map((o) => o.name).join(", ")}` : "") +
+      (crowdHere(chat).length ? `, and never write lines for the background figures (${crowdHere(chat).map((m) => m.name).join(", ")}): they answer for themselves` : "") +
+      `. ${LENGTHS[settings.characterLength].instruction}`,
+    contentRules(settings),
+    `Game mechanics (HP and other bars, dice, inventory) are tracked by the game engine and shown as [Game: ...] notes. ` +
+      `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
+      `only use items ${speaker.name} is actually carrying.`,
+    ...sceneSections(args),
+    `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states)}` +
+      (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
+  ];
+  if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
+  for (const o of others) parts.push(`## Also present: ${o.name}\n${o.description}\n${characterSheet(o, states)}`);
+  parts.push(...playerSection(player, settings, states));
+  return parts.join("\n\n");
+}
+
+/** The player's own section: their character sheet when playing a character, else the persona. */
+function playerSection(player: ReturnType<typeof playerOf>, settings: Settings, states: States): string[] {
+  if (player.character) {
+    const c = player.character;
+    return [`## ${c.name} (played by the player)\n${c.description}\n\nPersonality: ${c.personality}\n\n${characterSheet(c, states)}`];
+  }
+  const legacy = settings.persona?.description?.trim();
+  return legacy ? [`## ${player.name} (the player)\n${legacy}`] : [];
+}
+
+function crowdSystemPrompt(args: BuildArgs, member: CrowdMember): string {
+  const { chat, characters, settings, states } = args;
+  const player = playerOf(chat, characters, settings);
+  const { all } = company(chat, characters, [player.character?.id]);
+  const name = crowdLabel(member.name);
+  const others = crowdHere(chat).filter((m) => m.id !== member.id);
+  const parts: string[] = [
+    `You play ${name}, a minor figure in an ongoing fantasy roleplay with ${player.name}. ` +
+      `Write only ${name}'s next reply: dialogue in quotes, actions in *asterisks*. Stay grounded and true to their place in the world; ` +
+      `they are not the hero of this story. Never speak or act for ${[player.name, ...all.map((c) => c.name), ...others.map((m) => m.name)].join(", ")}. ` +
+      `If the story never named ${name}, they may introduce themselves when it fits. ${LENGTHS.brief.instruction}`,
+    contentRules(settings),
+    ...sceneSections(args),
+    `## ${name}\n${member.details.length ? member.details.map((d) => `- ${d}`).join("\n") : "Nothing is known about them yet; invent sparingly and stay consistent."}`,
+  ];
+  for (const c of all) parts.push(`## Present: ${c.name}\n${c.description}`);
+  parts.push(...playerSection(player, settings, states));
+  return parts.join("\n\n");
+}
+
+function narratorSystemPrompt(args: BuildArgs): string {
+  const { chat, characters, settings, states } = args;
+  const player = playerOf(chat, characters, settings);
+  const { group, scene } = company(chat, characters, [player.character?.id]);
+  const party = [...group, ...scene];
+  const parts: string[] = [
+    `You are the Narrator and Dungeon Master of a collaborative fantasy roleplay. ` +
+      `Describe the world, places, objects, creatures and NPCs; narrate consequences and set up what happens next. ` +
+      `Write vivid prose in present tense, addressing ${player.name} (the player) as "you". ` +
+      `You may voice NPCs and monsters. ${LENGTHS[settings.narratorLength].instruction}`,
+    `HARD RULE: ${party.length ? `${party.map((c) => c.name).join(", ")} and ` : ""}the player are not yours to control. ` +
+      `Never write what they do, say, think or feel, not even small reactions like dodging, parrying, shouting or reaching for an item. ` +
+      `They act on their own turns. Describe only the world and its NPCs, then stop at a moment where the party must react.`,
+    contentRules(settings),
+    `Dice results and resource changes appear as [Game: ...] notes and are final: narrate outcomes that match them.`,
+    ...sceneSections(args),
+  ];
+  const sheet = (c: Character) => `### ${c.name}\n${c.description}\n${characterSheet(c, states)}`;
+  if (group.length) parts.push(`## Traveling with ${player.name}\n${group.map(sheet).join("\n\n")}`);
+  if (scene.length) parts.push(`## Also here\n${scene.map(sheet).join("\n\n")}`);
+  parts.push(...playerSection(player, settings, states));
+  return parts.join("\n\n");
+}
+
+/**
+ * Chat templates for Mistral models in LM Studio require strictly alternating
+ * user/assistant turns after the system message. The speaker's own messages
+ * become "assistant"; everyone else's (player, narrator, other characters,
+ * game notes) become "user", prefixed with a name. Consecutive same-side turns
+ * are merged.
+ */
+export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: string[] } {
+  const { speaker, characters, settings, history, direction } = args;
+  const system =
+    speaker.kind === "character"
+      ? characterSystemPrompt(args, speaker.character)
+      : speaker.kind === "crowd"
+        ? crowdSystemPrompt(args, speaker.member)
+        : narratorSystemPrompt(args);
+  const speakerLabel = speaker.kind === "character" ? speaker.character.name : speaker.kind === "crowd" ? crowdLabel(speaker.member.name) : "the Narrator";
+
+  const isMine = (m: Message) =>
+    speaker.kind === "character"
+      ? m.role === "character" && m.characterId === speaker.character.id
+      : speaker.kind === "crowd"
+        ? m.crowdId === speaker.member.id
+        : m.role === "narrator";
+
+  const turns: ChatMessage[] = [];
+  for (const m of history) {
+    const text = activeText(m).trim();
+    if (text) {
+      if (isMine(m)) turns.push({ role: "assistant", content: text });
+      else if (m.role === "system") turns.push({ role: "user", content: `[Game: ${text}]` });
+      else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}: ${text}` });
+    }
+    const events = m.swipes[m.activeSwipe]?.events ?? [];
+    if (events.length && m.role !== "system") {
+      turns.push({ role: "user", content: `[Game: ${events.map((e) => describeEvent(e, characters)).join("; ")}]` });
+    }
+  }
+
+  // Ask for the speaker's turn. Key rules are repeated here, at the very end,
+  // because mid-size models follow the most recent instruction most reliably.
+  const length = replyLength(settings, speaker).instruction;
+  let ask: string | null;
+  let crowdReminder = "";
+  const player = playerOf(args.chat, characters, settings);
+  if (speaker.kind === "narrator") {
+    const party = company(args.chat, characters, [player.character?.id]).all.map((c) => c.name);
+    ask =
+      `[Narrator: ${direction?.trim() || "continue the scene: describe what happens next."} ` +
+      (crowdHere(args.chat).length ? `Background figures may act, but keep their spoken lines to a few words; they speak for themselves. ` : "") +
+      `Do not write any actions, dialogue or thoughts for ${[...party, player.character ? `${player.name} (the player)` : "the player"].join(" or ")}. ${length}]`;
+  } else {
+    ask = direction?.trim()
+      ? `[OOC: Write ${speakerLabel}'s next reply. Direction for this reply: ${direction.trim()} ${length}]`
+      : `[OOC: ${length}]`;
+    const quiet = crowdHere(args.chat).filter((m) => !(speaker.kind === "crowd" && m.id === speaker.member.id)).map((m) => crowdLabel(m.name));
+    if (quiet.length) crowdReminder = ` Write only ${speakerLabel}: no dialogue for ${quiet.join(", ")}; they speak for themselves.`;
+    ask = ask.replace(/\]$/, `${crowdReminder}]`);
+  }
+  if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
+    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
+  } else {
+    turns.push({ role: "user", content: ask });
+  }
+
+  // Merge consecutive same-role turns.
+  const merged: ChatMessage[] = [];
+  for (const t of turns) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === t.role) last.content += `\n\n${t.content}`;
+    else merged.push({ ...t });
+  }
+  if (merged[0]?.role === "assistant") merged.unshift({ role: "user", content: "[The scene begins.]" });
+
+  // Trim oldest turns to fit the context budget (in pairs, so roles still alternate).
+  const budget = settings.chatModel.contextSize - replyLength(settings, speaker).maxTokens - estimateTokens(system) - 200;
+  let total = merged.reduce((n, m) => n + estimateTokens(m.content), 0);
+  while (total > budget && merged.length > 2) {
+    const removed = merged.splice(0, 2);
+    total -= removed.reduce((n, m) => n + estimateTokens(m.content), 0);
+  }
+  if (merged[0]?.role === "assistant") merged.unshift({ role: "user", content: "[The story continues.]" });
+
+  // Stop the model from writing other people's lines.
+  const names = new Set<string>([player.name, "Narrator", "[Game"]);
+  for (const p of args.chat.participants.filter(isPresent)) {
+    const c = characters[p.characterId];
+    if (c && !(speaker.kind === "character" && c.id === speaker.character.id)) names.add(c.name);
+  }
+  for (const m of crowdHere(args.chat)) {
+    if (!(speaker.kind === "crowd" && m.id === speaker.member.id)) names.add(crowdLabel(m.name));
+  }
+  if (speaker.kind === "narrator") names.delete("Narrator");
+  const stop = [...names].map((n) => (n === "[Game" ? "\n[Game" : `\n${n}:`));
+
+  return { messages: [{ role: "system", content: system }, ...merged], stop };
+}
+
+/** Strips a leading "Name:" the model sometimes echoes, plus trailing whitespace. */
+export function cleanReply(text: string, speakerName: string): string {
+  return text.replace(new RegExp(`^\\s*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "").trimEnd();
+}

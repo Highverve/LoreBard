@@ -1,0 +1,198 @@
+/**
+ * Who is where. A chat's scene is made of:
+ *   - the player's character (always in the group),
+ *   - the group: companions who travel with the player,
+ *   - characters present in the scene who stay behind when the player moves,
+ *   - the crowd: unnamed background figures, not saved as characters.
+ * Characters of a world (its "cast") each have whereabouts in the chat, set once
+ * at creation from their usual haunts and then moved by the story.
+ */
+import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, SceneStatus, World } from "../types";
+import { newId, participantFrom } from "./defaults";
+
+export const isPresent = (p: Participant) => p.status === "group" || p.status === "scene";
+export const presentParticipants = (chat: Chat) => chat.participants.filter(isPresent);
+export const participant = (chat: Chat, id: ID) => chat.participants.find((p) => p.characterId === id);
+
+/** Every place in this chat: the world map plus places discovered in play. */
+export const chatPlaces = (chat: Chat, world?: World): Location[] => [...(world?.locations ?? []), ...(chat.places ?? [])];
+export const placeOf = (chat: Chat, world: World | undefined, id?: ID) => (id ? chatPlaces(chat, world).find((l) => l.id === id) : undefined);
+/** True for a place found in play that hasn't been added to the world map. */
+export const isDiscovered = (chat: Chat, id?: ID) => !!id && (chat.places ?? []).some((l) => l.id === id);
+
+const titleCase = (s: string) => s.replace(/\b([a-z])([a-z']*)/g, (w, a: string, b: string) => (/^(of|the|a|an|in|on|at|to|and)$/.test(w) ? w : a.toUpperCase() + b));
+
+/**
+ * A readable name for a newly discovered place. Bare directions become places
+ * ("upstairs" -> "Upstairs Room", "outside" -> "Outside the Gilded Wyrm").
+ */
+export function placeName(raw: string, from?: Location): string {
+  let s = raw.trim().replace(/^(to|into|towards?|inside|onto)\s+/i, "").replace(/[.!]+$/, "");
+  const bare = s.toLowerCase().replace(/^the\s+/, "");
+  const fromName = from?.name.replace(/^the\s+/i, "the ") ?? "";
+  const directions: Record<string, string> = {
+    upstairs: "Upstairs Room",
+    "up stairs": "Upstairs Room",
+    downstairs: "Downstairs Room",
+    below: "Lower Level",
+    "back room": "Back Room",
+    back: "Back Room",
+    outside: fromName ? `Outside ${fromName}` : "Outside",
+    outdoors: fromName ? `Outside ${fromName}` : "Outside",
+    street: "The Street",
+    "the street": "The Street",
+    roof: fromName ? `Roof of ${fromName}` : "Rooftop",
+    rooftop: fromName ? `Roof of ${fromName}` : "Rooftop",
+  };
+  if (directions[bare]) s = directions[bare];
+  s = titleCase(s);
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Characters who live in a world (listed in their homes). */
+export function worldCast(characters: Record<ID, Character>, worldId: ID | undefined): Character[] {
+  if (!worldId) return [];
+  return Object.values(characters).filter((c) => c.homes?.some((h) => h.worldId === worldId));
+}
+
+const pick = <T,>(xs: T[]): T | undefined => xs[Math.floor(Math.random() * xs.length)];
+
+/** Where a character is likely to be in a world: one of their haunts, else anywhere in it. */
+function initialWhereabouts(c: Character, world: World): ID | undefined {
+  const haunts = (c.homes?.find((h) => h.worldId === world.id)?.locationIds ?? []).filter((id) => world.locations.some((l) => l.id === id));
+  return pick(haunts) ?? pick(world.locations)?.id;
+}
+
+export interface NewStory {
+  world?: World;
+  locationId?: ID;
+  /** Who the player plays. Unset = picked at random from the world's cast. */
+  playerId?: ID;
+  /** Characters with the player at the start (they join the group). */
+  companionIds: ID[];
+  scenario?: string;
+}
+
+/**
+ * Builds a new chat. Every character in the world's cast gets whereabouts
+ * once, here; the player and chosen companions start together.
+ */
+export function buildChat(opts: NewStory, characters: Record<ID, Character>): Chat {
+  const { world } = opts;
+  const cast = world ? worldCast(characters, world.id) : [];
+  const pool = cast.length ? cast : Object.values(characters);
+  const companions = opts.companionIds.map((id) => characters[id]).filter(Boolean);
+  const player =
+    (opts.playerId && characters[opts.playerId]) ||
+    pick(pool.filter((c) => !opts.companionIds.includes(c.id))) ||
+    pick(pool);
+  if (!player) throw new Error("There are no characters to play. Create one first.");
+
+  const whereabouts: Record<ID, ID | undefined> = {};
+  if (world) for (const c of cast) whereabouts[c.id] = initialWhereabouts(c, world);
+
+  // Start where the player chose, else where the player character usually is, else the world's start.
+  const locationId = opts.locationId || (world ? whereabouts[player.id] : undefined) || world?.startingLocationId || world?.locations[0]?.id;
+  const together = [player, ...companions.filter((c) => c.id !== player.id)];
+  for (const c of together) whereabouts[c.id] = locationId;
+
+  const now = Date.now();
+  return {
+    id: newId(),
+    title: world ? `${player.name} · ${world.name}` : player.name,
+    worldId: world?.id,
+    currentLocationId: locationId,
+    playerCharacterId: player.id,
+    participants: together.map((c) => participantFrom(c, companions.length === 1 ? "always" : "contextual", "group")),
+    whereabouts,
+    crowd: [],
+    scenario: opts.scenario?.trim() || undefined,
+    messages: [],
+    notes: "",
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+const norm = (s: string) => s.trim().toLowerCase().replace(/^(the|a|an)\s+/, "");
+export const findCrowd = (crowd: CrowdMember[], name: string) => {
+  const q = norm(name);
+  return crowd.find((m) => norm(m.name) === q) ?? crowd.find((m) => norm(m.name).includes(q) || q.includes(norm(m.name)));
+};
+
+/** Crowd members at the player's location (crowd from places the player left stays there). */
+export const crowdHere = (chat: Chat) => (chat.crowd ?? []).filter((m) => !m.locationId || m.locationId === chat.currentLocationId);
+
+/**
+ * Applies location, scene and crowd events to a chat. These describe who is
+ * where, so they live on the chat itself rather than being replayed.
+ */
+export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Record<ID, Character>): Chat {
+  let c: Chat = { ...chat, participants: [...chat.participants], whereabouts: { ...(chat.whereabouts ?? {}) }, crowd: [...(chat.crowd ?? [])] };
+  const setStatus = (id: ID, status: SceneStatus) => {
+    c.participants = c.participants.map((p) => (p.characterId === id ? { ...p, status } : p));
+  };
+
+  for (const e of events) {
+    if (e.type === "move") {
+      const from = c.currentLocationId;
+      if (from === e.locationId) continue;
+      if (e.discovered && !(c.places ?? []).some((l) => l.id === e.discovered!.id)) c.places = [...(c.places ?? []), e.discovered];
+      c.currentLocationId = e.locationId;
+      for (const p of c.participants) {
+        // The group travels with the player; everyone else present stays where they were.
+        if (p.status === "group") c.whereabouts![p.characterId] = e.locationId;
+        else if (p.status === "scene") {
+          c.whereabouts![p.characterId] = from;
+          setStatus(p.characterId, "away");
+        }
+      }
+    } else if (e.type === "scene") {
+      if (e.characterId === c.playerCharacterId) continue;
+      const existing = participant(c, e.characterId);
+      switch (e.change) {
+        case "enter":
+          if (existing) {
+            if (existing.status === "away") setStatus(e.characterId, "scene");
+          } else if (characters[e.characterId]) {
+            c.participants.push(participantFrom(characters[e.characterId], "contextual", "scene"));
+          }
+          c.whereabouts![e.characterId] = c.currentLocationId;
+          break;
+        case "leave":
+          if (existing) setStatus(e.characterId, "away");
+          c.whereabouts![e.characterId] = e.locationId;
+          break;
+        case "join":
+          if (existing && existing.status !== "dead") setStatus(e.characterId, "group");
+          break;
+        case "part":
+          if (existing?.status === "group") setStatus(e.characterId, "scene");
+          break;
+        case "die":
+          if (existing) setStatus(e.characterId, "dead");
+          break;
+      }
+    } else if (e.type === "crowd") {
+      const member = findCrowd(c.crowd!, e.name);
+      if (e.change === "leave") {
+        if (member) c.crowd = c.crowd!.filter((m) => m !== member);
+      } else if (member) {
+        // "add" for someone already here, or a new detail about them.
+        // "named Mara": the serving woman now goes by her name (the old label stays as a detail).
+        const named = e.detail?.match(/^(?:named|name is|called|goes by)\s+([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})\.?$/i)?.[1];
+        if (named && norm(named) !== norm(member.name)) {
+          c.crowd = c.crowd!.map((m) => (m === member ? { ...m, name: named, details: [...m.details, `known before as "${m.name}"`] } : m));
+        } else if (e.detail && !member.details.includes(e.detail)) {
+          c.crowd = c.crowd!.map((m) => (m === member ? { ...m, details: [...m.details, e.detail!] } : m));
+        }
+      } else {
+        c.crowd!.push({ id: newId(), name: e.name, details: e.detail ? [e.detail] : [], locationId: c.currentLocationId, createdAt: Date.now() });
+      }
+    }
+  }
+  return c;
+}
+
+/** Default for Settings.promoteAt: how many details make a crowd member worth saving as a character. */
+export const PROMOTE_AT = 5;

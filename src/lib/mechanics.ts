@@ -1,0 +1,642 @@
+/**
+ * The rules engine. Everything numeric happens here, in code:
+ * the LLM (player or DM) only *requests* actions; this validates and resolves them.
+ */
+import type { Ability, Character, Chat, GameEvent, ID, Item, ParticipantState, Resource, Spell, World } from "../types";
+import { isDiceExpression, roll } from "./dice";
+import { newId } from "./defaults";
+import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
+
+export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
+export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
+export const fmtMod = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+
+// ---------------------------------------------------------------------------
+// Resources (HP, Mana, Stamina, anything the player defines)
+// ---------------------------------------------------------------------------
+
+export const HP = "hp";
+export const resourceDefs = (c: Character): Resource[] => c.stats.resources ?? [];
+export const resourceDef = (c: Character, key: string) => resourceDefs(c).find((r) => r.key === key);
+export const barMin = (r: Resource) => Math.min(r.min ?? 0, r.max);
+/** Where a bar sits when a character joins a chat, and where rest returns it. */
+export const barStart = (r: Resource) => Math.max(barMin(r), Math.min(r.max, r.start ?? r.max));
+/** The resource a spell spends. */
+export const spellCostKey = (s: Spell) => s.costKey || "mana";
+/** A character with an HP bar at 0 is down. Characters without HP can't go down. */
+export const isDown = (c: Character, st: ParticipantState) => !!resourceDef(c, HP) && (st.resources[HP] ?? 1) <= 0;
+/** Turns a display name into a resource key: "Stamina" -> "stamina". */
+export const toKey = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "bar";
+
+/** The event that changes a resource: HP keeps its own event type for clarity in chips and prompts. */
+export const resourceEvent = (actorId: ID, key: string, delta: number, reason: string): GameEvent =>
+  key === HP ? { type: "hp", actorId, delta, reason } : { type: "resource", actorId, key, delta, reason };
+
+const eventKey = (e: GameEvent) => (e.type === "hp" ? HP : e.type === "mana" ? "mana" : e.type === "resource" ? e.key : null);
+
+/** Fills in resources added to a character after it joined a chat (they start full). */
+export function withAllResources(st: ParticipantState, c: Character | undefined): ParticipantState {
+  if (!c) return st;
+  for (const r of resourceDefs(c)) if (st.resources[r.key] === undefined) st.resources[r.key] = barStart(r);
+  return st;
+}
+
+// ---------------------------------------------------------------------------
+// Derived state
+// ---------------------------------------------------------------------------
+
+export type States = Record<ID, ParticipantState>;
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+/** Applies one event to a states map in place. */
+export function applyEvent(states: States, e: GameEvent, characters: Record<ID, Character>) {
+  if (!("actorId" in e) || !e.actorId) return;
+  const s = states[e.actorId];
+  const c = characters[e.actorId];
+  if (!s || !c) return;
+  switch (e.type) {
+    case "hp":
+    case "mana":
+    case "resource": {
+      const key = eventKey(e)!;
+      const def = resourceDef(c, key);
+      if (def) s.resources[key] = clamp((s.resources[key] ?? barStart(def)) + e.delta, barMin(def), def.max);
+      break;
+    }
+    case "item": {
+      const existing = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
+      if (existing) {
+        existing.quantity += e.delta;
+        if (existing.quantity <= 0) s.inventory = s.inventory.filter((i) => i !== existing);
+      } else if (e.delta > 0) {
+        s.inventory.push({
+          id: newId(),
+          kind: "misc",
+          description: "",
+          ...e.item,
+          name: e.itemName,
+          quantity: e.delta,
+        });
+      }
+      break;
+    }
+    case "equip": {
+      const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
+      if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped } : i));
+      break;
+    }
+    case "condition":
+      s.conditions = e.add
+        ? [...new Set([...s.conditions, e.condition])]
+        : s.conditions.filter((x) => x.toLowerCase() !== e.condition.toLowerCase());
+      break;
+  }
+}
+
+/**
+ * Current HP/mana/inventory of every participant, from their joining state plus
+ * the events on the active swipe of each message before `upto` (default: all).
+ */
+export function deriveStates(chat: Chat, characters: Record<ID, Character>, upto = chat.messages.length): States {
+  const states: States = {};
+  for (const p of chat.participants) {
+    const c = characters[p.characterId];
+    const st = structuredClone(p.state);
+    // Inventory starts from the character as they are now, so editor changes reach chats already
+    // running; what happened in the story (gains, losses, equipping) replays on top.
+    if (c) st.inventory = structuredClone(c.inventory);
+    states[p.characterId] = withAllResources(st, c);
+  }
+  for (const m of chat.messages.slice(0, upto)) {
+    for (const e of m.swipes[m.activeSwipe]?.events ?? []) applyEvent(states, e, characters);
+  }
+  return states;
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+/**
+ * An action requested by the player (via UI) or by the DM model.
+ * Actor/target fields accept a character id or name.
+ */
+export type Action =
+  | { kind: "cast"; actor: string; spell: string; target?: string }
+  | { kind: "use_item"; actor: string; item: string; target?: string }
+  | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
+  | { kind: "roll"; actor?: string; expression: string; label: string }
+  | { kind: "damage"; target: string; amount: string | number; reason: string }
+  /** An NPC/monster attacks a party member: attack roll vs AC, damage only on a hit. */
+  | { kind: "enemy_attack"; attacker: string; target: string; damage: string; bonus?: number }
+  | { kind: "heal"; target: string; amount: string | number; reason: string }
+  /** Changes any resource by key or name, e.g. Stamina -5. Amount may be dice; a leading "-" spends. */
+  | { kind: "resource"; target: string; resource: string; amount: string | number; reason: string }
+  | { kind: "gain_item"; actor: string; item: string; quantity?: number; description?: string; itemKind?: Item["kind"] }
+  | { kind: "lose_item"; actor: string; item: string; quantity?: number; reason?: string }
+  /** Puts on / takes off clothing or armor, readies / stows a weapon. */
+  | { kind: "equip"; actor: string; item: string; equipped: boolean }
+  | { kind: "condition"; actor: string; condition: string; add: boolean }
+  /** detail: a one-line description, used when the place is new. */
+  | { kind: "move"; location: string; detail?: string }
+  | { kind: "rest"; actor: string }
+  // Who is in the scene
+  | { kind: "enter"; who: string }
+  | { kind: "leave"; who: string; destination?: string }
+  | { kind: "join_group"; who: string }
+  | { kind: "leave_group"; who: string }
+  | { kind: "dies"; who: string; reason?: string }
+  // Background figures
+  | { kind: "crowd_add"; name: string; detail?: string }
+  | { kind: "crowd_note"; name: string; detail: string }
+  | { kind: "crowd_leave"; name: string };
+
+export interface ResolveContext {
+  chat: Chat;
+  characters: Record<ID, Character>;
+  world?: World;
+  /** State before these actions; mutated as actions resolve so later actions see earlier ones. */
+  states: States;
+}
+
+const norm = (s: string) => s.trim().toLowerCase();
+
+/** Finds a character by id, full name, first name, or partial match. */
+export function findByName(chars: Character[], who?: string): Character | undefined {
+  if (!who) return undefined;
+  const q = norm(who);
+  return (
+    chars.find((c) => c.id === who) ??
+    chars.find((c) => norm(c.name) === q) ??
+    chars.find((c) => norm(c.name.split(/\s+/)[0]) === q) ??
+    chars.find((c) => norm(c.name).includes(q) || q.includes(norm(c.name.split(/\s+/)[0])))
+  );
+}
+
+/** Finds someone present in the scene (the player, the group, or characters here). */
+export function findParticipant(ctx: Pick<ResolveContext, "chat" | "characters">, who?: string): Character | undefined {
+  const chars = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]).filter(Boolean);
+  return findByName(chars, who);
+}
+
+const fuzzyFind = <T extends { name: string }>(list: T[], name: string) => {
+  const q = norm(name);
+  return list.find((x) => norm(x.name) === q) ?? list.find((x) => norm(x.name).includes(q) || q.includes(norm(x.name)));
+};
+
+/**
+ * Pulls a number or dice expression out of what the DM wrote: "2d6", "-5",
+ * "0 (knocked the breath out)", "1d4 fire". Null when there is none
+ * ("psychological trauma (no HP change)").
+ */
+export function parseAmount(amount: string | number): string | null {
+  if (typeof amount === "number") return Number.isFinite(amount) ? String(Math.round(amount)) : null;
+  const s = amount.replace(/\([^)]*\)/g, " ").toLowerCase();
+  const m = s.match(/[-+]?\s*(?:\d*d\d+(?:\s*[-+]\s*\d+(?!\s*d))?|\d+)/);
+  if (!m) return null;
+  const expr = m[0].replace(/\s+/g, "");
+  return /^[-+]?\d+$/.test(expr) || isDiceExpression(expr.replace(/^[-+]/, "")) ? expr : null;
+}
+
+/** Rolls/reads an amount. Unreadable or zero amounts are skipped quietly (nothing happened). */
+function amountOf(amount: string | number, label: string, actorId: ID | undefined, events: GameEvent[]): number {
+  const expr = parseAmount(amount);
+  if (expr === null) throw new NotInPartyError(`No amount in "${amount}"`);
+  if (/^[-+]?\d+$/.test(expr)) {
+    if (Number(expr) === 0) throw new NotInPartyError("Zero amount");
+    return Number(expr);
+  }
+  const sign = expr.startsWith("-") ? -1 : 1;
+  const r = roll(expr.replace(/^[-+]/, ""));
+  events.push({ type: "roll", actorId, label, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+  return sign * r.total;
+}
+
+/** Torn clothes, fear, shame: not bodily harm, so no HP loss. */
+const NOT_INJURY = /\b(cloth|clothing|clothes|garment|dress|shirt|blouse|skirt|robe|cloak|corset|bodice|torn away|ripped (off|away)|tears? (off|away)|no hp|trauma|psycholog|emotion|embarrass|humiliat|shame|fear|fright|shock|winded|breath)/i;
+const INJURY = /\b(wound|cut|slash|stab|burn|bleed|bruis|bite|claw|struck|punch|kick|blow|arrow|bolt|crush|fall|scorch|pierc)/i;
+
+/** "trauma" -> "traumatized": conditions read as states. */
+const CONDITION_WORDS: Record<string, string> = {
+  trauma: "traumatized", fear: "frightened", terror: "terrified", poison: "poisoned", exhaustion: "exhausted", fatigue: "fatigued",
+  paralysis: "paralyzed", blindness: "blinded", deafness: "deafened", unconsciousness: "unconscious", confusion: "confused",
+  sleep: "asleep", shock: "in shock", charm: "charmed", stun: "stunned", intoxication: "intoxicated", drunkenness: "drunk",
+  arousal: "aroused", nausea: "nauseated", panic: "panicked", grief: "grieving", injury: "injured", bleed: "bleeding",
+  restraint: "restrained", invisibility: "invisible", hunger: "hungry", embarrassment: "embarrassed", humiliation: "humiliated",
+};
+export const conditionWord = (c: string) => {
+  const s = c.trim().replace(/\.$/, "");
+  return CONDITION_WORDS[s.toLowerCase()] ?? s;
+};
+
+/** "a rusty dagger" -> "Rusty Dagger". */
+const itemName = (s: string) => placeName(s.replace(/^(a|an|the|some|her|his|their|my|your)\s+/i, ""));
+
+/** Guesses what a found item is, so a picked-up dagger can be fought with. */
+const WEAPON_DICE: [RegExp, string][] = [
+  [/great ?(sword|axe)|maul|halberd/, "2d6"],
+  [/longsword|battleaxe|warhammer|longbow|rapier/, "1d8"],
+  [/sword|axe|hammer|mace|spear|staff|club|cudgel|shortbow|bow|scimitar|sabre|saber|trident|flail/, "1d6"],
+  [/dagger|knife|dirk|stiletto|shiv|sling|whip|blade/, "1d4"],
+];
+const WEARABLE = /\b(shirt|blouse|dress|gown|cloak|robe|boots?|gloves?|hat|coat|tunic|trousers|pants|breeches|skirt|corset|bodice|stockings|belt|hood|scarf|jacket|vest|leathers|armou?r|mail|helm|helmet|bracers|gauntlets|shield|mask|veil|sash|lingerie|chemise|smallclothes|underclothes|sandals|shoes)\b/i;
+export function guessItem(name: string): { kind: Item["kind"]; dice?: string } {
+  const n = name.toLowerCase();
+  for (const [re, dice] of WEAPON_DICE) if (re.test(n)) return { kind: "weapon", dice };
+  if (WEARABLE.test(n)) return { kind: "armor" };
+  if (/potion|elixir|draught|tonic|salve|ration|bread|wine|ale|scroll/.test(n)) return { kind: "consumable" };
+  return { kind: "misc" };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Thrown when an action names someone outside the party (e.g. an NPC or monster), or a bar they don't have. */
+class NotInPartyError extends Error {}
+
+/**
+ * Resolves actions into events, validating against current state. Never throws.
+ * `ignoreOutsiders`: silently skip actions aimed at non-party characters (the DM
+ * often tries to damage monsters, whose HP isn't tracked) instead of noting them.
+ */
+export function resolveActions(
+  actions: Action[],
+  ctx: ResolveContext,
+  opts: {
+    ignoreOutsiders?: boolean;
+    /**
+     * Whose message this is. Characters cast spells and use items only on their
+     * own turn, so cast/use_item for anyone else is dropped. null = narrator or
+     * a background figure: no one's actions.
+     */
+    speakerId?: ID | null;
+  } = {},
+): GameEvent[] {
+  const events: GameEvent[] = [];
+  // Pick-ups first, so "grabs the dagger and stabs" works in either order,
+  // and drop a "lose" that just mirrors a "gain" of the same thing (the DM
+  // often attributes the giver's loss to the receiver).
+  const gained = actions.filter((a): a is Extract<Action, { kind: "gain_item" }> => a.kind === "gain_item");
+  actions = [
+    ...gained,
+    ...actions.filter(
+      (a) =>
+        a.kind !== "gain_item" &&
+        !(a.kind === "lose_item" && gained.some((g) => norm(g.actor) === norm(a.actor) && (norm(g.item).includes(norm(a.item)) || norm(a.item).includes(norm(g.item))))),
+    ),
+  ];
+  if (opts.speakerId !== undefined) {
+    actions = actions.filter((a) => {
+      // A character's message holds only their own checks (others roll on their turn; the narrator may call for anyone's).
+      if (a.kind === "check") return !opts.speakerId || !a.actor || !findParticipant(ctx, a.actor) || findParticipant(ctx, a.actor)?.id === opts.speakerId;
+      if (a.kind !== "cast" && a.kind !== "use_item") return true;
+      if (opts.speakerId === null) return false;
+      return findParticipant(ctx, a.actor)?.id === opts.speakerId;
+    });
+  }
+  const push = (e: GameEvent) => {
+    events.push(e);
+    applyEvent(ctx.states, e, ctx.characters);
+  };
+
+  for (const a of actions) {
+    const before = events.length;
+    const snapshot = structuredClone(ctx.states);
+    try {
+      resolveOne(a, ctx, push, events);
+    } catch (err) {
+      // Roll back partial results (e.g. mana spent on a heal aimed at an NPC).
+      events.length = before;
+      for (const id of Object.keys(ctx.states)) ctx.states[id] = snapshot[id];
+      if (err instanceof NotInPartyError && opts.ignoreOutsiders) continue;
+      push({ type: "note", text: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  // A non-player character brought to 0 HP here dies and leaves the story.
+  const hurt = new Set(events.filter((e) => e.type === "hp" && e.delta < 0).map((e) => (e as { actorId: ID }).actorId));
+  for (const id of hurt) {
+    const c = ctx.characters[id];
+    if (id === ctx.chat.playerCharacterId || !c || !isDown(c, ctx.states[id])) continue;
+    if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
+    events.push({ type: "scene", change: "die", characterId: id, reason: "fell at 0 HP" });
+  }
+  return events;
+}
+
+function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const who = (x?: string) => {
+    const c = findParticipant(ctx, x);
+    if (x && !c) throw new NotInPartyError(`"${x}" isn't in this scene`);
+    return c;
+  };
+  /** Party member with an HP bar (damage to someone without one isn't tracked). */
+  const withHp = (x: string) => {
+    const c = who(x)!;
+    if (!resourceDef(c, HP)) throw new NotInPartyError(`${c.name} has no HP bar`);
+    return c;
+  };
+
+  switch (a.kind) {
+    case "cast": {
+      const caster = who(a.actor)!;
+      const spell = fuzzyFind(caster.spells, a.spell);
+      if (!spell) return push({ type: "note", text: `${caster.name} doesn't know "${a.spell}"` });
+      const st = ctx.states[caster.id];
+      if (spell.manaCost > 0) {
+        const key = spellCostKey(spell);
+        const def = resourceDef(caster, key);
+        if (!def) return push({ type: "note", text: `${caster.name} has no ${key} to pay for ${spell.name}` });
+        const have = st.resources[key] ?? 0;
+        if (have < spell.manaCost) {
+          return push({ type: "note", text: `${caster.name} lacks the ${def.name} for ${spell.name} (needs ${spell.manaCost}, has ${have})` });
+        }
+        push(resourceEvent(caster.id, key, -spell.manaCost, spell.name));
+      }
+      if (spell.dice) {
+        const r = roll(spell.dice);
+        const label = `${spell.name} ${spell.effect === "healing" ? "healing" : spell.effect === "damage" ? "damage" : ""}`.trim();
+        events.push({ type: "roll", actorId: caster.id, label, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+        if (spell.effect === "healing") {
+          const target = who(a.target) ?? caster;
+          if (resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: r.total, reason: spell.name });
+        }
+      }
+      return;
+    }
+
+    case "use_item": {
+      const user = who(a.actor)!;
+      const st = ctx.states[user.id];
+      let item = fuzzyFind(st.inventory, a.item);
+      if (!item) {
+        // "Uses" one of their actions: that's a cast.
+        if (fuzzyFind(user.spells, a.item)) return resolveOne({ kind: "cast", actor: a.actor, spell: a.item, target: a.target }, ctx, push, events);
+        // The story has them holding it, so they picked it up somewhere.
+        const guess = guessItem(a.item);
+        push({ type: "item", actorId: user.id, itemName: itemName(a.item), delta: 1, reason: "picked up", item: { name: itemName(a.item), description: "", ...guess } });
+        item = fuzzyFind(ctx.states[user.id].inventory, a.item)!;
+      }
+      const target = who(a.target) ?? user;
+      const text = `${item.effect ?? ""} ${item.description}`.toLowerCase();
+
+      if (item.kind === "weapon") {
+        const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
+        const atk = roll(`1d20${fmtMod(mod)}`);
+        events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
+        if (item.dice) amountOf(`${item.dice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
+        return;
+      }
+
+      if (item.kind === "consumable") push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
+      // "Restores 10 mana", "+5 stamina": any non-HP bar the target has, by name or key.
+      let restoredOther = false;
+      for (const r of resourceDefs(target)) {
+        if (r.key === HP) continue;
+        const m = text.match(new RegExp(`(\\d+)\\s*(?:${escapeRe(r.name.toLowerCase())}|${escapeRe(r.key)})`));
+        if (m) {
+          push(resourceEvent(target.id, r.key, Number(m[1]), item.name));
+          restoredOther = true;
+        }
+      }
+      if (item.dice && /(hp|heal|health|restore)/.test(text) && !restoredOther && resourceDef(target, HP)) {
+        const amt = amountOf(item.dice, `${item.name} healing`, target.id, events);
+        push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
+      }
+      return;
+    }
+
+    case "check": {
+      const actor = who(a.actor);
+      const mod = actor && a.ability ? abilityMod(actor.stats.abilities[a.ability]) : 0;
+      const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
+      const verdict = a.dc !== undefined ? ` vs DC ${a.dc}: ${r.total >= a.dc ? "success" : "failure"}` : "";
+      const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
+      events.push({
+        type: "roll",
+        actorId: actor?.id,
+        label: `${a.label}${a.ability ? ` (${a.ability.toUpperCase()})` : ""}${verdict}${nat}`,
+        expression: r.expression,
+        rolls: r.rolls,
+        modifier: r.modifier,
+        total: r.total,
+      });
+      return;
+    }
+
+    case "roll": {
+      const actor = who(a.actor);
+      const r = roll(a.expression);
+      events.push({ type: "roll", actorId: actor?.id, label: a.label, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+      return;
+    }
+
+    case "damage":
+    case "heal": {
+      if (a.kind === "damage" && NOT_INJURY.test(a.reason) && !INJURY.test(a.reason)) throw new NotInPartyError(`Not an injury: ${a.reason}`);
+      const target = withHp(a.target);
+      const amt = amountOf(a.amount, a.reason, target.id, events);
+      push({ type: "hp", actorId: target.id, delta: a.kind === "damage" ? -Math.abs(amt) : Math.abs(amt), reason: a.reason });
+      return;
+    }
+
+    case "enemy_attack": {
+      const target = withHp(a.target);
+      const bonus = a.bonus ?? 4;
+      const atk = roll(`1d20${fmtMod(bonus)}`);
+      const nat = atk.rolls[0];
+      const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
+      events.push({
+        type: "roll",
+        label: `${a.attacker} attacks ${target.name} (AC ${target.stats.armorClass}): ${nat === 20 ? "critical hit!" : hit ? "hit" : "miss"}`,
+        expression: atk.expression,
+        rolls: atk.rolls,
+        modifier: atk.modifier,
+        total: atk.total,
+      });
+      if (hit) {
+        // Critical hits double the dice, per D&D rules.
+        const dmgExpr = nat === 20 ? a.damage.replace(/(\d*)d(\d+)/gi, (_, n, s) => `${(Number(n) || 1) * 2}d${s}`) : a.damage;
+        const amt = amountOf(dmgExpr, `${a.attacker} damage`, target.id, events);
+        push({ type: "hp", actorId: target.id, delta: -Math.abs(amt), reason: a.attacker });
+      }
+      return;
+    }
+
+    case "resource": {
+      const target = who(a.target)!;
+      const q = norm(a.resource);
+      const def = resourceDefs(target).find((r) => r.key === q || norm(r.name) === q) ?? resourceDefs(target).find((r) => norm(r.name).includes(q));
+      if (!def) throw new NotInPartyError(`${target.name} has no "${a.resource}" bar`);
+      const amt = amountOf(a.amount, `${def.name} (${a.reason})`, target.id, events);
+      if (amt) push(resourceEvent(target.id, def.key, amt, a.reason));
+      return;
+    }
+
+    case "gain_item": {
+      const actor = who(a.actor)!;
+      const known = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+      const name = known && norm(known.name) === norm(a.item) ? known.name : itemName(a.item);
+      const guess = guessItem(name);
+      push({
+        type: "item",
+        actorId: actor.id,
+        itemName: name,
+        delta: Math.max(1, a.quantity ?? 1),
+        reason: "gained",
+        item: { name, description: a.description ?? "", kind: a.itemKind ?? guess.kind, dice: guess.dice },
+      });
+      return;
+    }
+
+    case "lose_item": {
+      const actor = who(a.actor)!;
+      const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+      if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}" to lose`);
+      push({ type: "item", actorId: actor.id, itemName: item.name, delta: -Math.max(1, a.quantity ?? 1), reason: a.reason?.trim() || "lost" });
+      return;
+    }
+
+    case "equip": {
+      const actor = who(a.actor)!;
+      const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+      if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
+      if (!!item.equipped === a.equipped) return;
+      push({ type: "equip", actorId: actor.id, itemName: item.name, equipped: a.equipped });
+      return;
+    }
+
+    case "condition": {
+      const actor = who(a.actor)!;
+      const condition = conditionWord(a.condition);
+      const has = ctx.states[actor.id].conditions.some((x) => norm(x) === norm(condition));
+      if (has === a.add) return;
+      push({ type: "condition", actorId: actor.id, condition, add: a.add });
+      return;
+    }
+
+    case "move": {
+      const places = chatPlaces(ctx.chat, ctx.world);
+      const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
+      const loc = fuzzyFind(places, a.location) ?? fuzzyFind(places, placeName(a.location, here));
+      if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
+      if (loc) return push({ type: "move", locationId: loc.id, locationName: loc.name });
+      if (!ctx.world) throw new NotInPartyError("No world to explore");
+      // A place the map doesn't have yet: discovered, inside the current one.
+      const name = placeName(a.location, here);
+      if (here && norm(name) === norm(here.name)) throw new NotInPartyError("Already here");
+      const discovered = { id: newId(), name, description: a.detail?.trim() ?? "", parentId: here?.id };
+      push({ type: "move", locationId: discovered.id, locationName: name, discovered });
+      // Later actions in this batch see the new place.
+      ctx.chat = { ...ctx.chat, currentLocationId: discovered.id, places: [...(ctx.chat.places ?? []), discovered] };
+      return;
+    }
+
+    case "enter": {
+      // Someone from the world's cast who isn't here yet (or left and comes back).
+      const cast = worldCast(ctx.characters, ctx.chat.worldId);
+      const dead = new Set(ctx.chat.participants.filter((p) => p.status === "dead").map((p) => p.characterId));
+      const candidates = cast.filter((c) => !dead.has(c.id) && !ctx.chat.participants.some((p) => p.characterId === c.id && isPresent(p)));
+      const c = findByName(candidates, a.who);
+      if (!c) throw new NotInPartyError(`"${a.who}" isn't someone who can enter`);
+      push({ type: "scene", change: "enter", characterId: c.id });
+      return;
+    }
+
+    case "leave":
+    case "join_group":
+    case "leave_group":
+    case "dies": {
+      const c = who(a.who)!;
+      if (c.id === ctx.chat.playerCharacterId) throw new NotInPartyError("The player decides for themselves");
+      const p = ctx.chat.participants.find((x) => x.characterId === c.id)!;
+      if (a.kind === "leave") {
+        const loc = a.destination ? fuzzyFind(chatPlaces(ctx.chat, ctx.world), a.destination) : undefined;
+        return push({ type: "scene", change: "leave", characterId: c.id, locationId: loc?.id, reason: loc ? `for ${loc.name}` : a.destination });
+      }
+      if (a.kind === "join_group") return p.status === "group" ? undefined : push({ type: "scene", change: "join", characterId: c.id });
+      if (a.kind === "leave_group") return p.status !== "group" ? undefined : push({ type: "scene", change: "part", characterId: c.id });
+      return push({ type: "scene", change: "die", characterId: c.id, reason: a.reason });
+    }
+
+    case "crowd_add":
+      // A named cast member is not a crowd extra.
+      if (findByName(worldCast(ctx.characters, ctx.chat.worldId), a.name)) throw new NotInPartyError(`${a.name} is a known character`);
+      return push({ type: "crowd", change: "add", name: a.name.trim(), detail: a.detail?.trim() || undefined });
+    case "crowd_note":
+      return push({ type: "crowd", change: "note", name: a.name.trim(), detail: a.detail.trim() });
+    case "crowd_leave":
+      return push({ type: "crowd", change: "leave", name: a.name.trim() });
+
+    case "rest": {
+      const actor = who(a.actor)!;
+      const st = ctx.states[actor.id];
+      for (const r of resourceDefs(actor)) {
+        // Rest returns every bar to where it starts (full HP, calm Arousal...).
+        const cur = st.resources[r.key] ?? barStart(r);
+        if (cur !== barStart(r)) push(resourceEvent(actor.id, r.key, barStart(r) - cur, "long rest"));
+      }
+      return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Text
+// ---------------------------------------------------------------------------
+
+/** One-line description, used in event chips and in the prompt so the model knows what happened. */
+export function describeEvent(e: GameEvent, characters: Record<ID, Character>): string {
+  const name = "actorId" in e && e.actorId ? characters[e.actorId]?.name ?? "Someone" : "";
+  switch (e.type) {
+    case "roll":
+      return `${name ? `${name}: ` : ""}${e.label} — ${e.expression} = ${e.total}`;
+    case "hp":
+      return `${name} ${e.delta >= 0 ? "regains" : "loses"} ${Math.abs(e.delta)} HP (${e.reason})`;
+    case "mana":
+    case "resource": {
+      const key = e.type === "mana" ? "mana" : e.key;
+      const c = characters[e.actorId];
+      const bar = (c && resourceDef(c, key)?.name) ?? key;
+      return `${name} ${e.delta >= 0 ? "regains" : "spends"} ${Math.abs(e.delta)} ${bar} (${e.reason})`;
+    }
+    case "item":
+      return e.delta > 0
+        ? `${name} gains ${e.itemName}${e.delta > 1 ? ` ×${e.delta}` : ""}`
+        : e.reason === "used"
+          ? `${name} uses ${e.itemName}`
+          : `${name} loses ${e.itemName}${e.delta < -1 ? ` ×${-e.delta}` : ""}${e.reason && e.reason !== "lost" ? ` (${e.reason})` : ""}`;
+    case "equip":
+      return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
+    case "condition":
+      return `${name} ${e.add ? "is now" : "is no longer"} ${conditionWord(e.condition)}`;
+    case "move":
+      return e.discovered ? `The group finds ${e.locationName}` : `The group moves to ${e.locationName}`;
+    case "scene": {
+      const who = characters[e.characterId]?.name ?? "Someone";
+      switch (e.change) {
+        case "enter":
+          return `${who} enters the scene`;
+        case "leave":
+          return `${who} leaves${e.reason ? ` ${e.reason}` : ""}`;
+        case "join":
+          return `${who} joins the group`;
+        case "part":
+          return `${who} parts from the group`;
+        case "die":
+          return `${who} dies${e.reason ? ` (${e.reason})` : ""}`;
+      }
+      break;
+    }
+    case "crowd":
+      return e.change === "add"
+        ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`
+        : e.change === "note"
+          ? `${cap(e.name)}: ${e.detail}`
+          : `${cap(e.name)} leaves`;
+    case "note":
+      return e.text;
+  }
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

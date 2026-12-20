@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%">
+      <stop offset="0" stop-color="#2a2436"/>
+      <stop offset="0.6" stop-color="#17141f"/>
+      <stop offset="1" stop-color="#0b0a0f"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset="0.45" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Tile -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="none" stroke="#f59e0b" stroke-opacity="0.22" stroke-width="8"/>
+  <circle cx="512" cy="470" r="360" fill="url(#glow)"/>
+
+  <g transform="translate(512 490) scale(1.12) translate(-512 -490)">
+  <!-- Strings -->
+  <g stroke="#ece4d6" stroke-opacity="0.9" stroke-width="14" stroke-linecap="round">
+    <line x1="452" y1="338" x2="452" y2="684"/>
+    <line x1="492" y1="334" x2="492" y2="690"/>
+    <line x1="532" y1="334" x2="532" y2="690"/>
+    <line x1="572" y1="338" x2="572" y2="684"/>
+  </g>
+
+  <!-- Lyre arms: rise from the book, swell outward, curl in at the horns -->
+  <g fill="none" stroke="url(#gold)" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M412 700 C 300 640, 268 520, 318 420 C 352 352, 352 292, 300 250"/>
+    <path d="M612 700 C 724 640, 756 520, 706 420 C 672 352, 672 292, 724 250"/>
+    <!-- Yoke -->
+    <path d="M346 340 Q 512 300 678 340"/>
+  </g>
+  <!-- Horn tips -->
+  <circle cx="290" cy="242" r="36" fill="#fde68a"/>
+  <circle cx="734" cy="242" r="36" fill="#fde68a"/>
+
+  <!-- Open book -->
+  <path d="M512 708 C 430 668, 320 664, 214 690 L 214 812 C 320 786, 430 790, 512 830 Z" fill="url(#page)"/>
+  <path d="M512 708 C 594 668, 704 664, 810 690 L 810 812 C 704 786, 594 790, 512 830 Z" fill="url(#page)"/>
+  <!-- Page lines -->
+  <g stroke="#0b0a0f" stroke-opacity="0.35" stroke-width="10" stroke-linecap="round" fill="none">
+    <path d="M262 724 C 330 712, 400 714, 462 734"/>
+    <path d="M262 762 C 330 750, 400 752, 462 772"/>
+    <path d="M762 724 C 694 712, 624 714, 562 734"/>
+    <path d="M762 762 C 694 750, 624 752, 562 772"/>
+  </g>
+  <!-- Spine -->
+  <path d="M512 708 L 512 830" stroke="#0b0a0f" stroke-opacity="0.55" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- Spark of lore above the yoke -->
+  <path d="M512 150 C 520 198, 530 208, 578 216 C 530 224, 520 234, 512 282 C 504 234, 494 224, 446 216 C 494 208, 504 198, 512 150 Z" fill="#fde68a"/>
+  </g>
+</svg>

@@ -1,0 +1,192 @@
+import { create } from "zustand";
+import type { Character, Chat, ID, Settings, World } from "./types";
+import * as storage from "./lib/storage";
+import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
+
+interface Generating {
+  chatId: ID;
+  /** Message being written or resolved; empty while the DM decides turns. */
+  messageId: ID;
+  abort: AbortController;
+  /** writing = streaming prose; dm = the DM is making a decision. */
+  phase: "writing" | "dm";
+}
+
+export type View =
+  | { kind: "chat" }
+  | { kind: "characters"; editingId: ID | null }
+  | { kind: "worlds"; editingId: ID | null };
+
+interface AppState {
+  loaded: boolean;
+  characters: Record<ID, Character>;
+  worlds: Record<ID, World>;
+  chats: Record<ID, Chat>;
+  settings: Settings;
+  activeChatId: ID | null;
+  generating: Generating | null;
+  error: string | null;
+  view: View;
+
+  init: () => Promise<void>;
+  setView: (view: View) => void;
+  setActiveChat: (id: ID | null) => void;
+  setSettings: (patch: Partial<Settings>) => void;
+  setError: (msg: string | null) => void;
+  setGenerating: (g: Generating | null) => void;
+
+  saveCharacter: (c: Character) => void;
+  deleteCharacter: (id: ID) => void;
+  saveWorld: (w: World) => void;
+  deleteWorld: (id: ID) => void;
+  /** Mutate a chat in place via an updater; persists (debounced) afterwards. */
+  updateChat: (id: ID, fn: (chat: Chat) => Chat) => void;
+  /** Adds a finished chat (see scene.buildChat) and opens it. */
+  addChat: (chat: Chat) => void;
+  /** The New chat dialog: null = closed; presets fill its fields. */
+  newChatDialog: { worldId?: ID; companionId?: ID; playerId?: ID } | null;
+  openNewChat: (preset?: { worldId?: ID; companionId?: ID; playerId?: ID } | null) => void;
+  /** Crowd members being turned into full characters. */
+  promoting: ID[];
+  setPromoting: (fn: (ids: ID[]) => ID[]) => void;
+  deleteChat: (id: ID) => void;
+}
+
+let initPromise: Promise<void> | null = null;
+
+const byId =<T extends { id: ID }>(items: T[]) => Object.fromEntries(items.map((i) => [i.id, i]));
+
+// Streaming updates a chat many times per second; batch disk writes.
+const pendingChatSaves = new Map<ID, ReturnType<typeof setTimeout>>();
+function scheduleChatSave(chat: Chat) {
+  clearTimeout(pendingChatSaves.get(chat.id));
+  pendingChatSaves.set(
+    chat.id,
+    setTimeout(() => {
+      pendingChatSaves.delete(chat.id);
+      storage.saveOne("chats", chat).catch((e) => console.error("Chat save failed", e));
+    }, 400),
+  );
+}
+
+export const useStore = create<AppState>((set, get) => ({
+  loaded: false,
+  characters: {},
+  worlds: {},
+  chats: {},
+  settings: defaultSettings(),
+  activeChatId: null,
+  generating: null,
+  error: null,
+  view: { kind: "chat" },
+
+  setView: (view) => set({ view }),
+
+  // Runs once even if called twice (React StrictMode double-invokes effects in dev),
+  // so first-launch seeding can't happen twice.
+  init: () => (initPromise ??= (async () => {
+    const [rawCharacters, worlds, rawChats, saved] = await Promise.all([
+      storage.listAll<Character>("characters"),
+      storage.listAll<World>("worlds"),
+      storage.listAll<Chat>("chats"),
+      storage.loadSettings<Settings>(),
+    ]);
+    // Upgrade data saved before custom resource bars; changed files are re-saved.
+    const characters = rawCharacters.map(migrateCharacter);
+    const chats = rawChats.map(migrateChat);
+    characters.forEach((c, i) => c !== rawCharacters[i] && storage.saveOne("characters", c));
+    chats.forEach((c, i) => c !== rawChats[i] && storage.saveOne("chats", c));
+    const settings = { ...defaultSettings(), ...(saved ?? {}) };
+
+    // First launch: seed a sample world, character and chat.
+    if (characters.length === 0 && worlds.length === 0 && chats.length === 0) {
+      const world = sampleWorld();
+      const character = sampleCharacter(world);
+      const player = samplePlayer(world);
+      const chat = seedChat(player, character, world);
+      characters.push(character, player);
+      worlds.push(world);
+      chats.push(chat);
+      await Promise.all([
+        storage.saveOne("worlds", world),
+        storage.saveOne("characters", character),
+        storage.saveOne("characters", player),
+        storage.saveOne("chats", chat),
+        storage.saveSettings(settings),
+      ]);
+    }
+
+    const latest = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    set({
+      loaded: true,
+      characters: byId(characters),
+      worlds: byId(worlds),
+      chats: byId(chats),
+      settings,
+      activeChatId: latest?.id ?? null,
+    });
+  })()),
+
+  setActiveChat: (id) => set({ activeChatId: id, view: { kind: "chat" } }),
+  setError: (error) => set({ error }),
+  setGenerating: (generating) => set({ generating }),
+
+  setSettings: (patch) => {
+    const settings = { ...get().settings, ...patch };
+    set({ settings });
+    storage.saveSettings(settings);
+  },
+
+  saveCharacter: (c) => {
+    const updated = { ...c, updatedAt: Date.now() };
+    set((s) => ({ characters: { ...s.characters, [c.id]: updated } }));
+    storage.saveOne("characters", updated);
+  },
+  deleteCharacter: (id) => {
+    set((s) => {
+      const { [id]: _, ...rest } = s.characters;
+      return { characters: rest };
+    });
+    storage.deleteOne("characters", id);
+  },
+
+  saveWorld: (w) => {
+    const updated = { ...w, updatedAt: Date.now() };
+    set((s) => ({ worlds: { ...s.worlds, [w.id]: updated } }));
+    storage.saveOne("worlds", updated);
+  },
+  deleteWorld: (id) => {
+    set((s) => {
+      const { [id]: _, ...rest } = s.worlds;
+      return { worlds: rest };
+    });
+    storage.deleteOne("worlds", id);
+  },
+
+  updateChat: (id, fn) => {
+    const chat = get().chats[id];
+    if (!chat) return;
+    const updated = { ...fn(chat), updatedAt: Date.now() };
+    set((s) => ({ chats: { ...s.chats, [id]: updated } }));
+    scheduleChatSave(updated);
+  },
+
+  addChat: (chat) => {
+    set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, activeChatId: chat.id, view: { kind: "chat" } }));
+    storage.saveOne("chats", chat);
+  },
+  newChatDialog: null,
+  openNewChat: (preset = {}) => set({ newChatDialog: preset }),
+  promoting: [],
+  setPromoting: (fn) => set((s) => ({ promoting: fn(s.promoting) })),
+
+  deleteChat: (id) => {
+    clearTimeout(pendingChatSaves.get(id));
+    pendingChatSaves.delete(id);
+    set((s) => {
+      const { [id]: _, ...rest } = s.chats;
+      return { chats: rest, activeChatId: s.activeChatId === id ? null : s.activeChatId };
+    });
+    storage.deleteOne("chats", id);
+  },
+}));

@@ -1,0 +1,265 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { AlertTriangle, Dices, Eye, MapPin, ScrollText, SendHorizontal, Square, X } from "lucide-react";
+import { useStore } from "../store";
+import { COMMANDS, narrate, sendMessage, stopGeneration } from "../lib/engine";
+import { placeOf } from "../lib/scene";
+import { MessageItem } from "./MessageItem";
+
+export function ChatView({ chatId }: { chatId: string }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const characters = useStore((s) => s.characters);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const error = useStore((s) => s.error);
+  const setError = useStore((s) => s.setError);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const pinnedToBottom = useRef(true);
+
+  const lastMessage = chat?.messages[chat.messages.length - 1];
+  const lastText = lastMessage?.swipes.map((s) => s.content.length).join();
+
+  // Follow the stream, unless the user scrolled up to read.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [chat?.messages.length, lastText]);
+
+  if (!chat) return null;
+  const location = placeOf(chat, world, chat.currentLocationId);
+
+  return (
+    <>
+      <header className="flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
+        <div className="min-w-0">
+          <EditableTitle chatId={chatId} title={chat.title} />
+          {location && (
+            <div className="flex items-center gap-1 text-xs text-muted">
+              <MapPin size={12} /> {location.name}
+              {world && <span className="opacity-60">· {world.name}</span>}
+            </div>
+          )}
+        </div>
+      </header>
+
+      <div
+        ref={scrollRef}
+        className="flex-1 overflow-y-auto py-4"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
+      >
+        <div className="mx-auto max-w-4xl">
+          <AnimatePresence initial={false}>
+            {chat.messages.map((m, i) => (
+              <MessageItem
+                key={m.id}
+                chatId={chatId}
+                message={m}
+                isLast={i === chat.messages.length - 1}
+                character={m.characterId ? characters[m.characterId] : undefined}
+              />
+            ))}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {error && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 10 }}
+            className="mx-6 mb-2 flex items-start gap-2 rounded-xl border border-blood/30 bg-blood/10 px-3 py-2 text-sm text-rose-200"
+          >
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+            <span className="flex-1">{error}</span>
+            <button className="icon-btn size-6" onClick={() => setError(null)}>
+              <X size={14} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <Composer chatId={chatId} onSend={() => (pinnedToBottom.current = true)} />
+    </>
+  );
+}
+
+function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
+  const [text, setText] = useState("");
+  const generating = useStore((s) => s.generating !== null);
+  const decidingTurns = useStore((s) => s.generating?.phase === "dm" && s.generating.messageId === "");
+  const playingAs = useStore((s) => {
+    const id = s.chats[chatId]?.playerCharacterId;
+    return id && s.chats[chatId]?.participants.some((p) => p.characterId === id) ? s.characters[id]?.name : undefined;
+  });
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (el) {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    }
+  }, [text]);
+
+  const submit = () => {
+    if (generating) return;
+    onSend();
+    void sendMessage(chatId, text);
+    setText("");
+  };
+
+  const fill = (value: string) => {
+    setText(value);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(value.length, value.length);
+      }
+    });
+  };
+
+  // Slash-command suggestions while typing the command word.
+  const cmdWord = /^\/\w*$/.test(text) ? text.toLowerCase() : null;
+  const suggestions = cmdWord ? COMMANDS.filter((c) => c.cmd.startsWith(cmdWord)) : [];
+
+  return (
+    <div className="px-6 pt-1 pb-5">
+      <div className="relative mx-auto max-w-4xl">
+        <AnimatePresence>
+          {suggestions.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              className="absolute right-0 bottom-full left-0 mb-2 overflow-hidden rounded-xl border border-white/8 bg-ink-850/95 p-1 shadow-2xl "
+            >
+              {suggestions.map((c) => (
+                <button key={c.cmd} className="flex w-full items-baseline gap-3 rounded-lg px-3 py-2 text-left hover:bg-white/5" onClick={() => fill(`${c.cmd} `)}>
+                  <span className="font-mono text-sm text-ember">{c.cmd}</span>
+                  <span className="font-mono text-xs text-muted">{c.args}</span>
+                  <span className="ml-auto text-xs text-muted">{c.hint}</span>
+                </button>
+              ))}
+            </motion.div>
+          )}
+          {decidingTurns && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="absolute bottom-full left-2 mb-2 flex items-center gap-2 text-xs text-muted"
+            >
+              <motion.span animate={{ rotate: 360 }} transition={{ duration: 1.4, repeat: Infinity, ease: "linear" }} className="inline-flex">
+                <Dices size={13} className="text-ember" />
+              </motion.span>
+              The DM is deciding who speaks…
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div className="rounded-2xl border border-white/8 bg-ink-950/70 p-2 shadow-[0_8px_40px_-12px_rgba(0,0,0,0.8)] transition focus-within:border-ember/40 focus-within:shadow-ember/10">
+          <div className="flex items-end gap-2">
+            <textarea
+              ref={ref}
+              rows={1}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Tab" && suggestions.length > 0) {
+                  e.preventDefault();
+                  fill(`${suggestions[0].cmd} `);
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  submit();
+                }
+              }}
+              placeholder={`${playingAs ? `Speak or act as ${playingAs}…` : "Speak or act…"}  "dialogue" and *actions*   ·   / for commands   ·   Enter on empty lets the party continue`}
+              className="max-h-56 flex-1 resize-none bg-transparent px-2 py-1.5 font-serif text-[16px] leading-relaxed text-parchment outline-none placeholder:font-sans placeholder:text-sm placeholder:text-muted/60"
+            />
+            {generating ? (
+              <motion.button initial={{ scale: 0.8 }} animate={{ scale: 1 }} className="btn shrink-0 bg-blood/20 text-rose-200 hover:bg-blood/30" onClick={stopGeneration} title="Stop">
+                <Square size={14} fill="currentColor" /> Stop
+              </motion.button>
+            ) : (
+              <motion.button whileTap={{ scale: 0.92 }} className="btn-primary shrink-0" onClick={submit} title="Send">
+                <SendHorizontal size={16} />
+              </motion.button>
+            )}
+          </div>
+          <div className="mt-1 flex items-center gap-1 border-t border-white/5 px-1 pt-1.5">
+            <button
+              className="btn-ghost px-2 py-1 text-xs"
+              disabled={generating}
+              title="Narrator continues the scene, or follows what you typed as an instruction"
+              onClick={() => {
+                onSend();
+                void narrate(chatId, text.trim() || undefined);
+                setText("");
+              }}
+            >
+              <ScrollText size={13} /> Narrate
+            </button>
+            <button className="btn-ghost px-2 py-1 text-xs" disabled={generating} title="Ask the narrator to describe something" onClick={() => fill("/describe ")}>
+              <Eye size={13} /> Describe
+            </button>
+            <div className="mx-1 h-4 w-px bg-white/8" />
+            {["1d20", "1d6", "2d6", "1d100"].map((d) => (
+              <button
+                key={d}
+                className="btn-ghost px-2 py-1 font-mono text-xs"
+                disabled={generating}
+                title={`Roll ${d}`}
+                onClick={() => {
+                  onSend();
+                  void sendMessage(chatId, `/roll ${d}`);
+                }}
+              >
+                {d === "1d20" && <Dices size={13} />} {d}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The chat's name, edited in place: click to type, Enter or click away saves, Escape cancels. */
+function EditableTitle({ chatId, title }: { chatId: string; title: string }) {
+  const updateChat = useStore((s) => s.updateChat);
+  const ref = useRef<HTMLDivElement>(null);
+  const save = () => {
+    const next = ref.current?.innerText.replace(/\s+/g, " ").trim();
+    if (next && next !== title) updateChat(chatId, (c) => ({ ...c, title: next }));
+    else if (ref.current) ref.current.innerText = title;
+  };
+  return (
+    <div
+      ref={ref}
+      // Keyed on the title so outside changes replace the edited text.
+      key={title}
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      spellCheck={false}
+      title="Click to rename"
+      className="cursor-text truncate rounded-md px-1 -mx-1 font-display text-lg outline-none transition hover:bg-white/5 focus:bg-white/5 focus:text-clip focus:ring-1 focus:ring-ember/40"
+      onBlur={save}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          e.currentTarget.innerText = title;
+          e.currentTarget.blur();
+        }
+      }}
+    >
+      {title}
+    </div>
+  );
+}

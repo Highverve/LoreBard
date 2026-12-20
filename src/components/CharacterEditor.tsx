@@ -1,0 +1,613 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Camera, Check, Gauge, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
+import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
+import { useStore } from "../store";
+import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
+import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey } from "../lib/mechanics";
+import { isDiceExpression } from "../lib/dice";
+import { Avatar } from "./Avatar";
+import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput, fileToThumbnail } from "./form";
+
+const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+const ITEM_KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
+
+/** Debounced autosave of a draft object. Pending changes are flushed on unmount. */
+export function useAutosave<T>(draft: T, save: (v: T) => void, delay = 500) {
+  const [saved, setSaved] = useState(true);
+  const first = useRef(true);
+  const pending = useRef<T | null>(null);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  const flush = () => {
+    if (pending.current !== null) {
+      saveRef.current(pending.current);
+      pending.current = null;
+      setSaved(true);
+    }
+  };
+
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    pending.current = draft;
+    setSaved(false);
+    const t = setTimeout(flush, delay);
+    return () => clearTimeout(t);
+  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => () => flush(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Drop unsaved changes (e.g. before deleting the entity). */
+  const cancel = () => {
+    pending.current = null;
+  };
+
+  return { saved, flush, cancel };
+}
+
+export function SavedBadge({ saved }: { saved: boolean }) {
+  return (
+    <AnimatePresence mode="wait">
+      <motion.span
+        key={saved ? "saved" : "saving"}
+        initial={{ opacity: 0, y: -4 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 4 }}
+        className="flex items-center gap-1 text-xs text-muted"
+      >
+        {saved ? (
+          <>
+            <Check size={12} className="text-emerald-400" /> Saved
+          </>
+        ) : (
+          "Saving…"
+        )}
+      </motion.span>
+    </AnimatePresence>
+  );
+}
+
+export function CharacterEditor({ characterId }: { characterId: string }) {
+  const original = useStore((s) => s.characters[characterId]);
+  if (!original) return <div className="flex flex-1 items-center justify-center text-muted">Character not found.</div>;
+  return <Editor key={characterId} original={original} />;
+}
+
+function Editor({ original }: { original: Character }) {
+  const saveCharacter = useStore((s) => s.saveCharacter);
+  const deleteCharacter = useStore((s) => s.deleteCharacter);
+  const setView = useStore((s) => s.setView);
+  const openNewChat = useStore((s) => s.openNewChat);
+  const [c, setC] = useState<Character>(original);
+  const { saved, flush, cancel } = useAutosave(c, saveCharacter);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const patch = (p: Partial<Character>) => setC((x) => ({ ...x, ...p }));
+  const patchStats = (p: Partial<Character["stats"]>) => setC((x) => ({ ...x, stats: { ...x.stats, ...p } }));
+  const setAbility = (a: Ability, v: number) => setC((x) => ({ ...x, stats: { ...x.stats, abilities: { ...x.stats.abilities, [a]: v } } }));
+
+  const resources = c.stats.resources ?? [];
+  const setResources = (r: Resource[]) => patchStats({ resources: r });
+  const updateResource = (key: string, p: Partial<Resource>) => setResources(resources.map((r) => (r.key === key ? { ...r, ...p } : r)));
+  const addResource = (r: Resource) => {
+    let key = r.key;
+    for (let n = 2; resources.some((x) => x.key === key); n++) key = `${r.key}_${n}`;
+    setResources([...resources, { ...r, key }]);
+  };
+  const addAction = () =>
+    setC((x) => {
+      const bars = x.stats.resources ?? [];
+      // A caster needs something to pay with: give them Mana if they have no bar besides HP.
+      const payBar = bars.find((r) => r.key === "mana") ?? bars.find((r) => r.key !== HP);
+      const nextBars = payBar ? bars : [...bars, preset("mana")];
+      const costKey = payBar?.key ?? "mana";
+      const group = x.spells[x.spells.length - 1]?.group ?? "Spellbook";
+      return {
+        ...x,
+        stats: { ...x.stats, resources: nextBars },
+        spells: [...x.spells, { id: newId(), name: "New action", description: "", manaCost: 5, costKey, group, effect: "damage", dice: "1d8", ability: "int" }],
+      };
+    });
+  const updateSpell = (id: string, p: Partial<Spell>) => setC((x) => ({ ...x, spells: x.spells.map((s) => (s.id === id ? { ...s, ...p } : s)) }));
+  const updateItem = (id: string, p: Partial<Item>) => setC((x) => ({ ...x, inventory: x.inventory.map((i) => (i.id === id ? { ...i, ...p } : i)) }));
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Header */}
+      <header className="flex items-center gap-4 border-b border-white/5 px-6 py-4">
+        <button className="group relative" title="Change portrait" onClick={() => fileRef.current?.click()}>
+          <Avatar name={c.name} color={c.color} src={c.avatar} size={56} />
+          <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 opacity-0 transition group-hover:opacity-100">
+            <Camera size={18} />
+          </span>
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (f) patch({ avatar: await fileToThumbnail(f) });
+            e.target.value = "";
+          }}
+        />
+        <div className="min-w-0 flex-1">
+          <input
+            className="w-full bg-transparent font-display text-2xl outline-none"
+            style={{ color: c.color }}
+            value={c.name}
+            onChange={(e) => patch({ name: e.target.value })}
+          />
+          <div className="flex items-center gap-3 text-xs text-muted">
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input type="color" value={c.color} onChange={(e) => patch({ color: e.target.value })} className="size-4 cursor-pointer rounded border-0 bg-transparent p-0" />
+              Accent color
+            </label>
+            {c.avatar && (
+              <button className="hover:text-parchment" onClick={() => patch({ avatar: undefined })}>
+                Remove portrait
+              </button>
+            )}
+            <SavedBadge saved={saved} />
+          </div>
+        </div>
+        <button
+          className="btn-primary"
+          onClick={() => {
+            flush();
+            openNewChat({ playerId: c.id, worldId: c.homes?.[0]?.worldId });
+          }}
+        >
+          Start chat
+        </button>
+        <ConfirmButton
+          confirmLabel="Click again to delete this character"
+          onConfirm={() => {
+            cancel();
+            deleteCharacter(c.id);
+            setView({ kind: "characters", editingId: null });
+          }}
+        >
+          <Trash2 size={15} />
+        </ConfirmButton>
+      </header>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl space-y-5 p-6">
+          <Section title="Identity">
+            <Field label="Description" hint="Appearance, background, history. Who they are.">
+              <TextArea serif value={c.description} onChange={(v) => patch({ description: v })} placeholder="A half-elf sorceress with copper hair…" />
+            </Field>
+            <Field label="Personality" hint="How they think, talk and behave.">
+              <TextArea serif value={c.personality} onChange={(v) => patch({ personality: v })} placeholder="Sharp-tongued, curious, loyal once trust is earned…" />
+            </Field>
+            <Field label="Greeting" hint="Their opening message when a new chat starts.">
+              <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />
+            </Field>
+            <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
+              <TextArea serif minRows={2} value={c.exampleDialogue} onChange={(v) => patch({ exampleDialogue: v })} />
+            </Field>
+            <Field label="Tags" hint="Comma-separated.">
+              <TextInput
+                value={c.tags.join(", ")}
+                onChange={(v) => patch({ tags: v.split(",").map((t) => t.trim()).filter(Boolean) })}
+              />
+            </Field>
+          </Section>
+
+          <Section title="Worlds">
+            <HomesEditor homes={c.homes ?? []} onChange={(homes) => patch({ homes })} />
+          </Section>
+
+          <Section title="Stats">
+            <div className="grid grid-cols-5 gap-3">
+              <Field label="Class" className="col-span-2">
+                <TextInput value={c.stats.className} onChange={(v) => patchStats({ className: v })} />
+              </Field>
+              <Field label="Level">
+                <NumberInput min={1} max={20} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
+              </Field>
+              <Field label="Armor class">
+                <NumberInput min={0} value={c.stats.armorClass} onChange={(v) => patchStats({ armorClass: v })} />
+              </Field>
+            </div>
+            <div className="grid grid-cols-6 gap-2">
+              {ABILITIES.map((a) => (
+                <div key={a} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={ABILITY_NAMES[a]}>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{a}</div>
+                  <input
+                    type="number"
+                    className="w-full bg-transparent text-center font-display text-2xl outline-none"
+                    value={c.stats.abilities[a]}
+                    min={1}
+                    max={30}
+                    onChange={(e) => setAbility(a, Number(e.target.value) || 0)}
+                  />
+                  <div className="text-xs text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-muted/80">Bars and items apply to chats right away. Current bar values (damage, spent mana) and what happened to items in a story stay with that chat.</p>
+          </Section>
+
+          <Section
+            title="Bars"
+            action={<AddBarMenu existing={resources} onAdd={addResource} />}
+          >
+            {resources.length === 0 && <Empty icon={<Gauge size={18} />} text="No bars. Nothing about this character is tracked." />}
+            <AnimatePresence initial={false}>
+              {resources.map((r) => (
+                <motion.div
+                  key={r.key}
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="flex items-center gap-3 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2"
+                >
+                  <input
+                    type="color"
+                    value={r.color}
+                    title="Bar color"
+                    onChange={(e) => updateResource(r.key, { color: e.target.value })}
+                    className="size-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0"
+                  />
+                  <input className="field flex-1 font-semibold" value={r.name} onChange={(e) => updateResource(r.key, { name: e.target.value })} placeholder="Name" />
+                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Lowest the bar can go. Below 0 is allowed (e.g. Sanity).">
+                    Min
+                    <input
+                      type="number"
+                      className="field w-16 px-2 tabular-nums"
+                      value={r.min ?? 0}
+                      onChange={(e) => updateResource(r.key, { min: Math.min(Number(e.target.value) || 0, r.max - 1) })}
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-muted">
+                    Max
+                    <input
+                      type="number"
+                      className="field w-16 px-2 tabular-nums"
+                      value={r.max}
+                      onChange={(e) => updateResource(r.key, { max: Math.max((r.min ?? 0) + 1, Number(e.target.value) || 1) })}
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Where the bar sits when joining a chat and after resting. Empty = full.">
+                    Start
+                    <input
+                      type="number"
+                      className="field w-16 px-2 tabular-nums"
+                      placeholder="full"
+                      value={r.start ?? ""}
+                      onChange={(e) =>
+                        updateResource(r.key, {
+                          start: e.target.value === "" ? undefined : Math.max(r.min ?? 0, Math.min(r.max, Number(e.target.value) || 0)),
+                        })
+                      }
+                    />
+                  </label>
+                  <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-ink-950" title="How the bar starts">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${r.max > (r.min ?? 0) ? Math.round(((barStart(r) - Math.min(r.min ?? 0, r.max)) / (r.max - Math.min(r.min ?? 0, r.max))) * 100) : 0}%`,
+                        background: `linear-gradient(90deg, ${r.color}99, ${r.color})`,
+                      }}
+                    />
+                  </div>
+                  <span className="w-24 shrink-0 text-[11px] text-muted">
+                    {r.key === HP ? "Damage & healing" : c.spells.some((s) => s.manaCost > 0 && spellCostKey(s) === r.key) ? "Pays for actions" : ""}
+                  </span>
+                  <button className="icon-btn" title="Remove bar" onClick={() => setResources(resources.filter((x) => x.key !== r.key))}>
+                    <X size={14} />
+                  </button>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </Section>
+
+          <Section
+            title="Actions"
+            action={
+              <button className="btn-ghost" onClick={addAction}>
+                <Plus size={14} /> Add action
+              </button>
+            }
+          >
+            {c.spells.length === 0 && <Empty icon={<Swords size={18} />} text="No actions. Spells, techniques, prayers: anything with a cost or dice." />}
+            <datalist id="action-groups">
+              {[...new Set(["Spellbook", "Martial", "Prayers", "Techniques", ...c.spells.map((s) => s.group).filter(Boolean)])].map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+            <AnimatePresence initial={false}>
+              {c.spells.map((s) => (
+                <motion.div key={s.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
+                  <div className="grid grid-cols-12 gap-2">
+                    <input className="field col-span-3 font-semibold" value={s.name} onChange={(e) => updateSpell(s.id, { name: e.target.value })} placeholder="Name" />
+                    <div className="col-span-4 flex items-center gap-1.5" title="What it costs, and which bar pays">
+                      <span className="text-xs text-muted">Cost</span>
+                      <input
+                        type="number"
+                        min={0}
+                        className="field w-16 shrink-0 tabular-nums"
+                        value={s.manaCost}
+                        onChange={(e) => {
+                          const manaCost = Number(e.target.value) || 0;
+                          // Becoming costly: make sure it's paid from a bar that exists (prefer a non-HP one).
+                          const valid = resources.some((r) => r.key === spellCostKey(s));
+                          const fallback = resources.find((r) => r.key !== HP) ?? resources[0];
+                          updateSpell(s.id, { manaCost, ...(manaCost > 0 && !valid && fallback ? { costKey: fallback.key } : {}) });
+                        }}
+                      />
+                      <select
+                        className="field min-w-0 flex-1"
+                        value={s.manaCost === 0 ? "" : spellCostKey(s)}
+                        disabled={s.manaCost === 0}
+                        onChange={(e) => updateSpell(s.id, { costKey: e.target.value })}
+                      >
+                        {s.manaCost === 0 && <option value="">Free</option>}
+                        {resources.map((r) => (
+                          <option key={r.key} value={r.key}>
+                            {r.name}
+                          </option>
+                        ))}
+                        {s.manaCost > 0 && !resources.some((r) => r.key === spellCostKey(s)) && <option value={spellCostKey(s)}>{spellCostKey(s)} (no such bar)</option>}
+                      </select>
+                    </div>
+                    <DiceInput className="col-span-2" value={s.dice ?? ""} onChange={(v) => updateSpell(s.id, { dice: v || undefined })} />
+                    <select className="field col-span-2" value={s.effect ?? "utility"} onChange={(e) => updateSpell(s.id, { effect: e.target.value as Spell["effect"] })}>
+                      <option value="damage">Damage</option>
+                      <option value="healing">Healing</option>
+                      <option value="utility">Utility</option>
+                    </select>
+                    <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove action" onClick={() => patch({ spells: c.spells.filter((x) => x.id !== s.id) })}>
+                      <X size={14} />
+                    </button>
+                    <input className="field col-span-3" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
+                    <input className="field col-span-2" value={s.range ?? ""} onChange={(e) => updateSpell(s.id, { range: e.target.value })} placeholder="Range, e.g. 60 ft" />
+                    <input className="field col-span-7" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </Section>
+
+          <Section
+            title="Inventory"
+            action={
+              <button
+                className="btn-ghost"
+                onClick={() => patch({ inventory: [...c.inventory, { id: newId(), name: "New item", description: "", kind: "misc", quantity: 1 }] })}
+              >
+                <Plus size={14} /> Add item
+              </button>
+            }
+          >
+            {c.inventory.length === 0 && <Empty icon={<Package size={18} />} text="Empty pockets." />}
+            <AnimatePresence initial={false}>
+              {c.inventory.map((i) => (
+                <motion.div key={i.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
+                  <div className="grid grid-cols-12 gap-2">
+                    <input className="field col-span-4 font-semibold" value={i.name} onChange={(e) => updateItem(i.id, { name: e.target.value })} placeholder="Name" />
+                    <select className="field col-span-2 capitalize" value={i.kind} onChange={(e) => updateItem(i.id, { kind: e.target.value as ItemKind })}>
+                      {ITEM_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {k}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="col-span-2 flex items-center gap-1.5">
+                      <span className="text-xs text-muted">×</span>
+                      <input type="number" min={0} className="field tabular-nums" value={i.quantity} onChange={(e) => updateItem(i.id, { quantity: Number(e.target.value) || 0 })} />
+                    </label>
+                    <DiceInput className="col-span-2" value={i.dice ?? ""} onChange={(v) => updateItem(i.id, { dice: v || undefined })} />
+                    <label className="col-span-1 flex items-center justify-center gap-1 text-xs text-muted" title="Equipped">
+                      <input type="checkbox" checked={!!i.equipped} onChange={(e) => updateItem(i.id, { equipped: e.target.checked })} className="accent-amber-500" /> Eq
+                    </label>
+                    <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove item" onClick={() => patch({ inventory: c.inventory.filter((x) => x.id !== i.id) })}>
+                      <X size={14} />
+                    </button>
+                    <input className="field col-span-6" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
+                    <input className="field col-span-6" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
+                  </div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+            <p className="text-xs text-muted/80">
+              Consumables are used up. An effect mentioning “N mana” restores mana; dice plus “HP/heal/restore” heals. Weapons roll attack + damage.
+            </p>
+          </Section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DiceInput({ value, onChange, className = "" }: { value: string; onChange: (v: string) => void; className?: string }) {
+  const invalid = value.trim() !== "" && !isDiceExpression(value);
+  return (
+    <input
+      className={`field font-mono text-xs ${invalid ? "!border-blood/60" : ""} ${className}`}
+      value={value}
+      placeholder="Dice"
+      title={invalid ? "Not a valid dice expression (e.g. 2d6+3)" : "Dice, e.g. 2d6+3"}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+export function Empty({ icon, text }: { icon: ReactNode; text: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-dashed border-white/8 px-4 py-3 text-sm text-muted">
+      {icon} {text}
+    </div>
+  );
+}
+
+/** "Add bar" menu: presets the character doesn't have yet, plus a custom bar. */
+function AddBarMenu({ existing, onAdd }: { existing: Resource[]; onAdd: (r: Resource) => void }) {
+  const [open, setOpen] = useState(false);
+  const available = RESOURCE_PRESETS.filter((p) => !existing.some((r) => r.key === p.key));
+  return (
+    <div className="relative" onMouseLeave={() => setOpen(false)}>
+      <button className="btn-ghost" onClick={() => setOpen((o) => !o)}>
+        <Plus size={14} /> Add bar
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            className="absolute top-full right-0 z-20 mt-1 w-48 rounded-xl border border-white/8 bg-ink-850 p-1 shadow-2xl"
+          >
+            {available.map((p) => (
+              <button
+                key={p.key}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-white/5"
+                onClick={() => {
+                  onAdd({ ...p });
+                  setOpen(false);
+                }}
+              >
+                <span className="size-2.5 rounded-full" style={{ background: p.color }} /> {p.name}
+              </button>
+            ))}
+            <button
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm text-muted hover:bg-white/5 hover:text-parchment"
+              onClick={() => {
+                onAdd({ key: toKey("custom"), name: "Custom", max: 10, color: "#f59e0b" });
+                setOpen(false);
+              }}
+            >
+              <Plus size={12} /> Custom bar
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/**
+ * Worlds this character lives in (pills, added by search) and, per world, the
+ * places they're often found. Being listed makes them part of that world's cast.
+ */
+function HomesEditor({ homes, onChange }: { homes: Home[]; onChange: (h: Home[]) => void }) {
+  const worlds = useStore((s) => s.worlds);
+  const [query, setQuery] = useState("");
+  const [focused, setFocused] = useState(false);
+  const q = query.trim().toLowerCase();
+  const matches = Object.values(worlds)
+    .filter((w) => !homes.some((h) => h.worldId === w.id) && (!q || w.name.toLowerCase().includes(q)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const setHome = (worldId: string, locationIds: string[]) => onChange(homes.map((h) => (h.worldId === worldId ? { ...h, locationIds } : h)));
+
+  return (
+    <div className="space-y-3">
+      <div className="relative">
+        <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+        <input
+          className="field pl-8"
+          placeholder={homes.length ? "Add another world…" : "Search worlds to make this character part of one…"}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setTimeout(() => setFocused(false), 150)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && matches[0]) {
+              onChange([...homes, { worldId: matches[0].id, locationIds: [] }]);
+              setQuery("");
+            }
+          }}
+        />
+        <AnimatePresence>
+          {focused && matches.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              className="absolute top-full right-0 left-0 z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-white/8 bg-ink-850 p-1 shadow-2xl"
+            >
+              {matches.map((w) => (
+                <button
+                  key={w.id}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-white/5"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onChange([...homes, { worldId: w.id, locationIds: [] }]);
+                    setQuery("");
+                  }}
+                >
+                  <Globe2 size={13} className="text-arcane" /> {w.name}
+                  <span className="ml-auto text-[11px] text-muted">{w.locations.length} places</span>
+                </button>
+              ))}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {homes.length === 0 && <p className="text-xs text-muted">Not part of any world yet. The DM can only bring characters into scenes in worlds they belong to.</p>}
+
+      <div className="space-y-2">
+        {homes.map((h) => {
+          const w = worlds[h.worldId];
+          if (!w) return null;
+          const free = w.locations.filter((l) => !h.locationIds.includes(l.id));
+          return (
+            <div key={h.worldId} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-arcane/30 bg-arcane/10 px-2.5 py-1 text-sm text-violet-100">
+                  <Globe2 size={13} /> {w.name}
+                </span>
+                <span className="text-[11px] text-muted">often found at</span>
+                <button className="icon-btn ml-auto" title={`Remove from ${w.name}`} onClick={() => onChange(homes.filter((x) => x.worldId !== h.worldId))}>
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {h.locationIds.map((id) => {
+                  const l = w.locations.find((x) => x.id === id);
+                  if (!l) return null;
+                  return (
+                    <span key={id} className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-500/10 py-0.5 pr-1 pl-2 text-xs text-emerald-100">
+                      <MapPin size={11} /> {l.name}
+                      <button
+                        className="rounded-full p-0.5 opacity-60 hover:bg-white/10 hover:opacity-100"
+                        title="Remove"
+                        onClick={() => setHome(h.worldId, h.locationIds.filter((x) => x !== id))}
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  );
+                })}
+                {h.locationIds.length === 0 && <span className="text-xs text-muted">Anywhere</span>}
+                {free.length > 0 && (
+                  <select
+                    className="rounded-full border border-dashed border-white/15 bg-transparent px-2 py-0.5 text-xs text-muted outline-none hover:border-white/30"
+                    value=""
+                    onChange={(e) => e.target.value && setHome(h.worldId, [...h.locationIds, e.target.value])}
+                  >
+                    <option value="">+ Add place</option>
+                    {free.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

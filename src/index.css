@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink-950: #0b0a0f;
+  --color-ink-900: #121018;
+  --color-ink-850: #17141f;
+  --color-ink-800: #1d1927;
+  --color-ink-700: #2a2436;
+  --color-ink-600: #3a3248;
+  --color-parchment: #ece4d6;
+  --color-muted: #9d93a8;
+  --color-ember: #f59e0b;
+  --color-ember-soft: #fbbf24;
+  --color-blood: #e11d48;
+  --color-arcane: #8b5cf6;
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-display: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-ink-950 text-parchment font-sans antialiased;
+    background-image:
+      radial-gradient(1200px 600px at 75% -10%, rgb(245 158 11 / 0.07), transparent 60%),
+      radial-gradient(900px 600px at -10% 110%, rgb(139 92 246 / 0.08), transparent 60%);
+    overflow: hidden;
+  }
+  ::selection {
+    background: rgb(245 158 11 / 0.35);
+  }
+  /* Slim scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-600) transparent;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+}
+
+@utility panel {
+  @apply bg-ink-900/85 border border-white/5;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition disabled:opacity-40;
+}
+@utility btn-primary {
+  @apply btn bg-ember text-ink-950 hover:bg-ember-soft shadow-[0_0_24px_-6px] shadow-ember/60;
+}
+@utility btn-ghost {
+  @apply btn text-muted hover:text-parchment hover:bg-white/5;
+}
+@utility icon-btn {
+  @apply inline-flex size-7 items-center justify-center rounded-md text-muted transition hover:bg-white/8 hover:text-parchment disabled:opacity-40;
+}
+@utility field {
+  @apply w-full rounded-lg border border-white/8 bg-ink-950/60 px-3 py-2 text-sm text-parchment outline-none transition placeholder:text-muted/60 focus:border-ember/50 focus:ring-2 focus:ring-ember/15;
+}
+@utility label {
+  @apply mb-1 block text-xs font-medium uppercase tracking-wider text-muted;
+}

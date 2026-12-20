@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- LoreBard icon, flat: same palette as the main icon, no gradients or glow. -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="#17141f"/>
+
+  <g transform="translate(512 490) scale(1.12) translate(-512 -490)">
+    <!-- Strings -->
+    <g stroke="#ece4d6" stroke-width="14" stroke-linecap="round">
+      <line x1="452" y1="338" x2="452" y2="684"/>
+      <line x1="492" y1="334" x2="492" y2="690"/>
+      <line x1="532" y1="334" x2="532" y2="690"/>
+      <line x1="572" y1="338" x2="572" y2="684"/>
+    </g>
+
+    <!-- Lyre arms and yoke -->
+    <g fill="none" stroke="#f59e0b" stroke-width="58" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M412 700 C 300 640, 268 520, 318 420 C 352 352, 352 292, 300 250"/>
+      <path d="M612 700 C 724 640, 756 520, 706 420 C 672 352, 672 292, 724 250"/>
+      <path d="M346 340 Q 512 300 678 340"/>
+    </g>
+    <circle cx="290" cy="242" r="36" fill="#f59e0b"/>
+    <circle cx="734" cy="242" r="36" fill="#f59e0b"/>
+
+    <!-- Open book -->
+    <path d="M512 708 C 430 668, 320 664, 214 690 L 214 812 C 320 786, 430 790, 512 830 Z" fill="#f59e0b"/>
+    <path d="M512 708 C 594 668, 704 664, 810 690 L 810 812 C 704 786, 594 790, 512 830 Z" fill="#f59e0b"/>
+    <g stroke="#17141f" stroke-width="12" stroke-linecap="round" fill="none">
+      <path d="M262 724 C 330 712, 400 714, 462 734"/>
+      <path d="M262 762 C 330 750, 400 752, 462 772"/>
+      <path d="M762 724 C 694 712, 624 714, 562 734"/>
+      <path d="M762 762 C 694 750, 624 752, 562 772"/>
+      <path d="M512 708 L 512 830"/>
+    </g>
+
+    <!-- Spark -->
+    <path d="M512 150 C 520 198, 530 208, 578 216 C 530 224, 520 234, 512 282 C 504 234, 494 224, 446 216 C 494 208, 504 198, 512 150 Z" fill="#fbbf24"/>
+  </g>
+</svg>

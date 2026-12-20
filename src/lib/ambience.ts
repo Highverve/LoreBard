@@ -1,47 +1,43 @@
 /**
- * Looping background sound for the current place. Each place either names its
- * ambience or gets one guessed from its name and description. Web Audio loops
- * the decoded sound with no gap (an <audio loop> stutters on MP3s) and
- * crossfades when the place changes.
+ * Looping background sound for the current place. Ambiences are saved
+ * entries (managed on the Ambiences page): a name, keywords that pick it for
+ * a place by its name or description, a sound file and a loudness level. A
+ * place can also name one directly. Web Audio loops the decoded sound with no
+ * gap (an <audio loop> stutters on MP3s) and crossfades when the place changes.
  */
-import type { Location } from "../types";
+import type { AmbienceDef, Location } from "../types";
+import { imageUrl } from "./images";
 
-export const SOUNDS = {
-  tavern: { label: "Tavern", file: "/ambience/tavern.ogg" },
-  forest: { label: "Forest", file: "/ambience/forest.mp3" },
-  night: { label: "Night", file: "/ambience/night.mp3" },
-  cave: { label: "Cave / dungeon", file: "/ambience/cave.ogg" },
-  city: { label: "City / market", file: "/ambience/city.ogg" },
-  rain: { label: "Rain", file: "/ambience/rain.ogg" },
-  sea: { label: "Sea / harbor", file: "/ambience/sea.ogg" },
-  wind: { label: "Wind", file: "/ambience/wind.ogg" },
-  fire: { label: "Fireside", file: "/ambience/fire.ogg" },
-} as const;
-export type Ambience = keyof typeof SOUNDS;
 /** Stored on a place to mean "no sound here". */
 export const SILENT = "none";
 
-/** Words that point at each sound, most specific first. */
-const HINTS: [Ambience, RegExp][] = [
-  ["tavern", /\b(tavern|inn|alehouse|taproom|pub|common room|brothel|hall|feast|kitchen|bar)\b/],
-  ["sea", /\b(sea|ocean|harbou?r|port|dock|docks|pier|beach|shore|coast|wharf|ship|boat|lake)\b/],
-  ["cave", /\b(cave|cavern|dungeon|crypt|tomb|catacomb|mine|tunnel|sewer|cellar|vault|underground|grotto|undercroft)\b/],
-  ["rain", /\b(rain|rainy|storm|stormy|marsh|swamp|bog)\b/],
-  ["fire", /\b(campfire|camp|hearth|fireside|fireplace|forge|smithy|cottage|hut|cabin|bedroom|room|chamber|study|library|lodge)\b/],
-  ["forest", /\b(forest|wood|woods|woodland|grove|glade|jungle|garden|meadow|orchard|farm|field|clearing|thicket|valley|river|road|trail)\b/],
-  ["city", /\b(city|town|market|bazaar|square|street|streets|alley|plaza|village|district|quarter|capital|gate)\b/],
-  ["wind", /\b(mountain|peak|cliff|pass|plains|steppe|desert|tundra|tower|rooftop|ridge|highland|moor|hill|ruins|wasteland)\b/],
-  ["night", /\b(night|graveyard|cemetery|midnight)\b/],
+/** The sounds that ship with LoreBard, added once as ordinary (editable) entries. */
+export const BUILT_IN: Omit<AmbienceDef, "createdAt">[] = [
+  { id: "tavern", name: "Tavern", src: "/ambience/tavern.ogg", level: 1, keywords: ["tavern", "inn", "alehouse", "taproom", "pub", "common room", "brothel", "hall", "feast", "kitchen", "bar"] },
+  { id: "sea", name: "Sea / harbor", src: "/ambience/sea.ogg", level: 1, keywords: ["sea", "ocean", "harbor", "harbour", "port", "dock", "docks", "pier", "beach", "shore", "coast", "wharf", "ship", "boat", "lake"] },
+  { id: "cave", name: "Cave / dungeon", src: "/ambience/cave.ogg", level: 1, keywords: ["cave", "cavern", "dungeon", "crypt", "tomb", "catacomb", "mine", "tunnel", "sewer", "cellar", "vault", "underground", "grotto", "undercroft"] },
+  { id: "rain", name: "Rain", src: "/ambience/rain.ogg", level: 1, keywords: ["rain", "rainy", "storm", "stormy", "marsh", "swamp", "bog"] },
+  { id: "fire", name: "Fireside", src: "/ambience/fire.ogg", level: 1, keywords: ["campfire", "camp", "hearth", "fireside", "fireplace", "forge", "smithy", "cottage", "hut", "cabin", "bedroom", "room", "chamber", "study", "library", "lodge"] },
+  { id: "forest", name: "Forest", src: "/ambience/forest.mp3", level: 1, keywords: ["forest", "wood", "woods", "woodland", "grove", "glade", "jungle", "garden", "meadow", "orchard", "farm", "field", "clearing", "thicket", "valley", "river", "road", "trail"] },
+  { id: "city", name: "City / market", src: "/ambience/city.ogg", level: 1, keywords: ["city", "town", "market", "bazaar", "square", "street", "streets", "alley", "plaza", "village", "district", "quarter", "capital", "gate"] },
+  { id: "wind", name: "Wind", src: "/ambience/wind.ogg", level: 1, keywords: ["mountain", "peak", "cliff", "pass", "plains", "steppe", "desert", "tundra", "tower", "rooftop", "ridge", "highland", "moor", "hill", "ruins", "wasteland"] },
+  { id: "night", name: "Night", src: "/ambience/night.mp3", level: 1, keywords: ["night", "graveyard", "cemetery", "midnight"] },
 ];
 
-/** The sound for a place: its own pick, else a guess from its name, then its description. */
-export function ambienceFor(place?: Pick<Location, "name" | "description" | "ambience">): Ambience | null {
-  if (!place) return null;
-  if (place.ambience === SILENT) return null;
-  if (place.ambience && place.ambience in SOUNDS) return place.ambience as Ambience;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The ambience for a place: its own pick, else the first whose keywords appear in its name, then its description. */
+export function ambienceFor(place: Pick<Location, "name" | "description" | "ambience"> | undefined, defs: AmbienceDef[]): AmbienceDef | null {
+  if (!place || place.ambience === SILENT) return null;
+  if (place.ambience) {
+    const own = defs.find((d) => d.id === place.ambience);
+    if (own) return own;
+  }
   for (const text of [place.name, place.description]) {
     const t = (text ?? "").toLowerCase();
-    for (const [sound, re] of HINTS) if (re.test(t)) return sound;
+    for (const d of defs) {
+      if (d.keywords.some((k) => k.trim() && new RegExp(`\\b${escape(k.trim().toLowerCase())}\\b`).test(t))) return d;
+    }
   }
   return null;
 }
@@ -53,10 +49,12 @@ export function ambienceFor(place?: Pick<Location, "name" | "description" | "amb
 const FADE = 2.5;
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
-let playing: { sound: Ambience; src: AudioBufferSourceNode; gain: GainNode } | null = null;
-let wanted: Ambience | null = null;
+type Playing = { key: string; src: AudioBufferSourceNode; gain: GainNode };
+let playing: Playing | null = null;
+let wanted: AmbienceDef | null = null;
 let volume = 0;
-const buffers = new Map<Ambience, Promise<AudioBuffer>>();
+const buffers = new Map<string, Promise<AudioBuffer>>();
+const keyOf = (d: AmbienceDef) => `${d.id}|${d.src}`;
 
 function audio(): AudioContext {
   if (!ctx) {
@@ -72,22 +70,27 @@ function audio(): AudioContext {
   return ctx;
 }
 
-function load(sound: Ambience): Promise<AudioBuffer> {
-  let p = buffers.get(sound);
+/** Decodes a sound (bundled file or uploaded ref), cached. */
+export function loadSound(src: string): Promise<AudioBuffer> {
+  let p = buffers.get(src);
   if (!p) {
-    p = fetch(SOUNDS[sound].file)
+    p = imageUrl(src)
+      .then((url) => {
+        if (!url) throw new Error(`Sound not found: ${src}`);
+        return fetch(url);
+      })
       .then((r) => {
-        if (!r.ok) throw new Error(`${SOUNDS[sound].file}: ${r.status}`);
+        if (!r.ok) throw new Error(`${src}: ${r.status}`);
         return r.arrayBuffer();
       })
       .then((b) => audio().decodeAudioData(b));
-    p.catch(() => buffers.delete(sound));
-    buffers.set(sound, p);
+    p.catch(() => buffers.delete(src));
+    buffers.set(src, p);
   }
   return p;
 }
 
-function fadeOut(node: { src: AudioBufferSourceNode; gain: GainNode }) {
+function fadeOut(node: Playing) {
   const c = audio();
   node.gain.gain.cancelScheduledValues(c.currentTime);
   node.gain.gain.setValueAtTime(node.gain.gain.value, c.currentTime);
@@ -95,24 +98,27 @@ function fadeOut(node: { src: AudioBufferSourceNode; gain: GainNode }) {
   node.src.stop(c.currentTime + FADE + 0.1);
 }
 
-/** Plays this sound (or silence), crossfading from whatever is playing. */
-export async function setAmbience(sound: Ambience | null) {
-  wanted = sound;
-  if (playing?.sound === sound) return;
-  if (!sound || volume <= 0) {
+/** Plays this ambience (or silence), crossfading from whatever is playing. */
+export async function setAmbience(def: AmbienceDef | null) {
+  wanted = def;
+  if (def && playing?.key === keyOf(def)) {
+    playing.gain.gain.setTargetAtTime(def.level, audio().currentTime, 0.3);
+    return;
+  }
+  if (!def || volume <= 0) {
     if (playing) fadeOut(playing);
     playing = null;
     return;
   }
   let buffer: AudioBuffer;
   try {
-    buffer = await load(sound);
+    buffer = await loadSound(def.src);
   } catch (err) {
     console.warn("Couldn't load ambience", err);
     return;
   }
   // The place changed again while this loaded.
-  if (wanted !== sound || playing?.sound === sound) return;
+  if (wanted !== def || playing?.key === keyOf(def)) return;
   const c = audio();
   if (playing) fadeOut(playing);
   const src = c.createBufferSource();
@@ -120,11 +126,11 @@ export async function setAmbience(sound: Ambience | null) {
   src.loop = true;
   const gain = c.createGain();
   gain.gain.setValueAtTime(0, c.currentTime);
-  gain.gain.linearRampToValueAtTime(1, c.currentTime + FADE);
+  gain.gain.linearRampToValueAtTime(def.level, c.currentTime + FADE);
   src.connect(gain).connect(master!);
   // Start somewhere in the loop, so revisiting a place doesn't always replay the same opening.
   src.start(0, Math.random() * buffer.duration);
-  playing = { sound, src, gain };
+  playing = { key: keyOf(def), src, gain };
 }
 
 export function setAmbienceVolume(v: number) {
@@ -137,4 +143,37 @@ export function setAmbienceVolume(v: number) {
     setAmbience(null);
     wanted = w;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Preview (Ambiences page): one sound at a time, apart from the place's.
+// ---------------------------------------------------------------------------
+
+let preview: { id: string; src: AudioBufferSourceNode; gain: GainNode } | null = null;
+
+export async function previewSound(def: AmbienceDef | null, onEnd?: () => void): Promise<void> {
+  if (preview) {
+    preview.src.stop();
+    preview = null;
+  }
+  if (!def) return;
+  const c = audio();
+  if (c.state === "suspended") await c.resume();
+  const buffer = await loadSound(def.src);
+  const src = c.createBufferSource();
+  src.buffer = buffer;
+  const gain = c.createGain();
+  gain.gain.value = def.level;
+  // Previews play at full app volume, so they can be heard with ambience muted.
+  src.connect(gain).connect(c.destination);
+  src.onended = () => {
+    if (preview?.src === src) preview = null;
+    onEnd?.();
+  };
+  src.start(0, 0, Math.min(buffer.duration, 20));
+  preview = { id: def.id, src, gain };
+}
+
+export function setPreviewLevel(level: number) {
+  preview?.gain.gain.setTargetAtTime(level, audio().currentTime, 0.05);
 }

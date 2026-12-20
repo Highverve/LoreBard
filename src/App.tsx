@@ -8,6 +8,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { CharacterEditor } from "./components/CharacterEditor";
 import { WorldEditor } from "./components/WorldEditor";
 import { LibraryView } from "./components/LibraryView";
+import { AmbiencesView } from "./components/AmbiencesView";
 import { NewChatDialog } from "./components/NewChatDialog";
 
 function Placeholder({ title, text }: { title: string; text: string }) {
@@ -45,7 +46,7 @@ export default function App() {
   }
 
   const key =
-    view.kind === "chat" ? `chat-${activeChatId}` : view.kind === "library" ? "library" : `${view.kind}-${view.editingId ?? "none"}`;
+    view.kind === "chat" ? `chat-${activeChatId}` : view.kind === "library" || view.kind === "ambiences" ? view.kind : `${view.kind}-${view.editingId ?? "none"}`;
 
   let content;
   if (view.kind === "characters") {
@@ -62,6 +63,8 @@ export default function App() {
     );
   } else if (view.kind === "library") {
     content = <LibraryView />;
+  } else if (view.kind === "ambiences") {
+    content = <AmbiencesView />;
   } else {
     content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new chat from the sidebar." />;
   }

@@ -14,7 +14,8 @@ import { Avatar } from "./Avatar";
 import { PortraitPicker } from "./PortraitPicker";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
-import { ambienceFor, SILENT, SOUNDS } from "../lib/ambience";
+import { ambienceFor, SILENT } from "../lib/ambience";
+import { sortedAmbiences } from "./AmbiencesView";
 import { setPlaceAmbience } from "../lib/pictures";
 
 const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
@@ -33,6 +34,8 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   const busy = useStore((s) => s.generating !== null);
   const [adding, setAdding] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
+  const ambienceMap = useStore((s) => s.ambiences);
+  const ambiences = useMemo(() => sortedAmbiences(ambienceMap), [ambienceMap]);
 
   const states = useMemo(() => (chat ? deriveStates(chat, characters) : {}), [chat, characters]);
 
@@ -115,10 +118,10 @@ export function PartyPanel({ chatId }: { chatId: string }) {
                   value={here.ambience ?? ""}
                   onChange={(e) => setPlaceAmbience(chatId, here.id, e.target.value || undefined)}
                 >
-                  <option value="">Auto{(() => { const a = ambienceFor({ ...here, ambience: undefined }); return a ? ` (${SOUNDS[a].label})` : " (none fits)"; })()}</option>
-                  {Object.entries(SOUNDS).map(([k, s]) => (
-                    <option key={k} value={k}>
-                      {s.label}
+                  <option value="">Auto{(() => { const a = ambienceFor({ ...here, ambience: undefined }, ambiences); return a ? ` (${a.name})` : " (none fits)"; })()}</option>
+                  {ambiences.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
                     </option>
                   ))}
                   <option value={SILENT}>Silent</option>

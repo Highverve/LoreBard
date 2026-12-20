@@ -12,7 +12,16 @@ import { newId } from "./defaults";
 
 const baseDir = BaseDirectory.AppData;
 const PREFIX = "img:";
-export const isImageRef = (ref?: string) => !!ref?.startsWith(PREFIX);
+const SOUND = "snd:";
+/** True for a stored picture or sound (as opposed to a URL). */
+export const isImageRef = (ref?: string) => !!ref && (ref.startsWith(PREFIX) || ref.startsWith(SOUND));
+
+/** Where a stored ref lives: IndexedDB key, or file path in the app's data folder. */
+function locate(ref: string) {
+  const sound = ref.startsWith(SOUND);
+  const id = ref.slice(4);
+  return { key: sound ? ref : id, path: sound ? `sounds/${id}.bin` : `images/${id}.webp`, dir: sound ? "sounds" : "images", type: sound ? "" : "image/webp" };
+}
 
 // ---------------------------------------------------------------------------
 // Browser store (IndexedDB)
@@ -41,27 +50,31 @@ async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 // ---------------------------------------------------------------------------
 
 /** Stores a picture and returns its ref. */
-export async function saveImage(blob: Blob): Promise<string> {
-  const id = newId();
+async function store(ref: string, blob: Blob): Promise<string> {
+  const at = locate(ref);
   if (isDesktop) {
-    if (!(await exists("images", { baseDir }))) await mkdir("images", { baseDir, recursive: true });
-    await writeFile(`images/${id}.webp`, new Uint8Array(await blob.arrayBuffer()), { baseDir });
+    if (!(await exists(at.dir, { baseDir }))) await mkdir(at.dir, { baseDir, recursive: true });
+    await writeFile(at.path, new Uint8Array(await blob.arrayBuffer()), { baseDir });
   } else {
-    await idb("readwrite", (s) => s.put(blob, id));
+    await idb("readwrite", (s) => s.put(blob, at.key));
   }
-  return PREFIX + id;
+  return ref;
 }
+
+/** Stores a picture and returns its ref. */
+export const saveImage = (blob: Blob) => store(PREFIX + newId(), blob);
+/** Stores a sound file (any format the browser decodes) and returns its ref. */
+export const saveSound = (blob: Blob) => store(SOUND + newId(), blob);
 
 export async function deleteImage(ref?: string): Promise<void> {
   if (!isImageRef(ref)) return;
-  const id = ref!.slice(PREFIX.length);
+  const at = locate(ref!);
   urls.delete(ref!);
   try {
     if (isDesktop) {
-      const path = `images/${id}.webp`;
-      if (await exists(path, { baseDir })) await remove(path, { baseDir });
+      if (await exists(at.path, { baseDir })) await remove(at.path, { baseDir });
     } else {
-      await idb("readwrite", (s) => s.delete(id));
+      await idb("readwrite", (s) => s.delete(at.key));
     }
   } catch (err) {
     console.error("Couldn't delete image", err);
@@ -76,12 +89,12 @@ export function imageUrl(ref?: string): Promise<string | undefined> {
   if (!isImageRef(ref)) return Promise.resolve(ref);
   let p = urls.get(ref);
   if (!p) {
-    const id = ref.slice(PREFIX.length);
+    const at = locate(ref);
     p = (async () => {
       try {
         const blob = isDesktop
-          ? new Blob([await readFile(`images/${id}.webp`, { baseDir })], { type: "image/webp" })
-          : await idb<Blob | undefined>("readonly", (s) => s.get(id));
+          ? new Blob([await readFile(at.path, { baseDir })], { type: at.type })
+          : await idb<Blob | undefined>("readonly", (s) => s.get(at.key));
         return blob ? URL.createObjectURL(blob) : undefined;
       } catch {
         return undefined;
@@ -140,7 +153,7 @@ export async function resizeImage(src: Blob, width: number, height: number, opts
   );
 }
 
-/** A dim, blurred backdrop made from a picture, small because it's blurred anyway. */
+/** A backdrop made from a picture: wide, modest size, slightly dimmed. The blur is applied when shown. */
 export function makeBackdrop(src: Blob): Promise<Blob> {
-  return resizeImage(src, 640, 400, { blur: 10, dim: 0.55, quality: 0.8 });
+  return resizeImage(src, 1024, 640, { dim: 0.35, quality: 0.82 });
 }

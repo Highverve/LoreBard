@@ -94,7 +94,7 @@ export function PortraitPicker({ chatId, member, onClose }: { chatId: string; me
 
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               {ranked.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted">The library has no portraits yet. Fill it from the Image library page.</p>
+                <p className="py-8 text-center text-sm text-muted">The library has no portraits yet. Fill it from the Portraits page.</p>
               ) : (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2">
                   {ranked.map((e) => (

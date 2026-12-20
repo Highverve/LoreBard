@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeftRight, CheckCircle2, Loader2, PlugZap, X, XCircle } from "lucide-react";
 import type { ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
 import { generationSize, listCheckpoints } from "../lib/comfy";
+import { STYLE_PRESETS } from "../lib/styles";
 import { LENGTHS } from "../lib/defaults";
 import { useStore } from "../store";
 import { listModels } from "../lib/llm";
@@ -373,8 +374,28 @@ function ImageSection({ draft, onChange }: { draft: ImageSettings; onChange: (v:
               )}
             </div>
             <div>
-              <label className="label">Style, added to every picture</label>
+              <label className="label">Style</label>
+              <div className="mb-2 grid grid-cols-4 gap-2">
+                {STYLE_PRESETS.map((p) => {
+                  const active = draft.style.trim() === p.style;
+                  return (
+                    <button
+                      key={p.id}
+                      title={p.style}
+                      onClick={() => set({ style: p.style, avoid: p.avoid })}
+                      className={`overflow-hidden rounded-xl bg-ink-950/60 text-left ring-2 transition ${active ? "ring-ember" : "ring-transparent hover:ring-white/15"}`}
+                    >
+                      <img src={`/styles/${p.id}.webp`} alt="" className="aspect-square w-full object-cover" />
+                      <div className={`truncate px-1.5 py-1 text-center text-[11px] ${active ? "text-ember" : "text-muted"}`}>{p.title}</div>
+                    </button>
+                  );
+                })}
+              </div>
               <textarea className="field min-h-16" value={draft.style} onChange={(e) => set({ style: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Avoid</label>
+              <textarea className="field min-h-12" value={draft.avoid} onChange={(e) => set({ avoid: e.target.value })} />
             </div>
             <div className="grid grid-cols-4 gap-2">
               <NumberField label="Steps" value={draft.steps} step={1} onChange={(v) => set({ steps: Math.max(1, Math.round(v)) })} />
@@ -410,6 +431,25 @@ function ImageSection({ draft, onChange }: { draft: ImageSettings; onChange: (v:
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+              <div>
+                <div className="text-sm">Backdrop blur</div>
+                <div className="text-xs text-muted">How soft the place's picture is behind the chat. 0 = sharp.</div>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={1}
+                  className="w-32 accent-amber-500"
+                  value={draft.backdropBlur}
+                  onChange={(e) => set({ backdropBlur: Number(e.target.value) })}
+                />
+                <span className="w-9 text-right text-xs text-muted tabular-nums">{draft.backdropBlur}px</span>
               </div>
             </div>
 

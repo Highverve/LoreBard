@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Flag, Globe2, MapPin, Plus, Trash2, Wand2, X } from "lucide-react";
+import { Flag, Globe2, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import { ConfirmButton, Field, Section, TextArea } from "./form";
 import { Empty, SavedBadge, useAutosave } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
+import { PictureBox } from "./PictureBox";
+import { paintLocation, paintWorld, placePictureFromFile } from "../lib/imagegen";
+import { deleteImage } from "../lib/images";
+import { pictureOf, track, usePictureBusy } from "../lib/pictures";
 
 export function WorldEditor({ worldId }: { worldId: string }) {
   const original = useStore((s) => s.worlds[worldId]);
@@ -17,8 +21,7 @@ export function WorldEditor({ worldId }: { worldId: string }) {
 /** Locations ordered as a tree (parents before children) with their depth. */
 function tree(locations: Location[]): { loc: Location; depth: number }[] {
   const ids = new Set(locations.map((l) => l.id));
-  const children = (parent?: ID) =>
-    locations.filter((l) => (parent ? l.parentId === parent : !l.parentId || !ids.has(l.parentId)));
+  const children = (parent?: ID) => locations.filter((l) => (parent ? l.parentId === parent : !l.parentId || !ids.has(l.parentId)));
   const out: { loc: Location; depth: number }[] = [];
   const walk = (parent: ID | undefined, depth: number) => {
     for (const l of children(parent)) {
@@ -52,6 +55,53 @@ function Editor({ original }: { original: World }) {
   const [w, setW] = useState<World>(original);
   const { saved, cancel, flush } = useAutosave(w, saveWorld);
   const [generating, setGenerating] = useState(false);
+  const busy = usePictureBusy();
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+
+  /**
+   * Applies a finished picture. Painting takes a while: if the editor was
+   * closed meanwhile, write it straight to the saved world instead.
+   */
+  const applyPicture = (locId: ID | null, pic: { image?: string; backdrop?: string }) => {
+    const put = (x: World): World => {
+      if (!locId) {
+        if (x.image !== pic.image) deleteImage(x.image);
+        if (x.backdrop !== pic.backdrop) deleteImage(x.backdrop);
+        return { ...x, ...pic };
+      }
+      return {
+        ...x,
+        locations: x.locations.map((l) => {
+          if (l.id !== locId) return l;
+          if (l.image !== pic.image) deleteImage(l.image);
+          if (l.backdrop !== pic.backdrop) deleteImage(l.backdrop);
+          return { ...l, ...pic };
+        }),
+      };
+    };
+    if (mounted.current) setW(put);
+    else {
+      const saved = useStore.getState().worlds[w.id];
+      if (saved) useStore.getState().saveWorld(put(saved));
+    }
+  };
+  const worldText = () => [w.description, w.lore].filter(Boolean).join("\n");
+  const paint = (locId: ID | null) =>
+    track(locId ? `place:${locId}` : `world:${w.id}`, async () => {
+      const settings = useStore.getState().settings;
+      const loc = locId ? w.locations.find((l) => l.id === locId) : undefined;
+      const parent = loc?.parentId ? w.locations.find((l) => l.id === loc.parentId) : undefined;
+      const context = [parent && `${parent.name}: ${parent.description}`, worldText()].filter(Boolean).join("\n");
+      applyPicture(locId, loc ? await paintLocation(settings, loc, context) : await paintWorld(settings, w));
+    });
+  const upload = (locId: ID | null, file: File) =>
+    track(locId ? `place:${locId}` : `world:${w.id}`, async () =>
+      applyPicture(locId, await placePictureFromFile(useStore.getState().settings, file)),
+    );
 
   const patch = (p: Partial<World>) => setW((x) => ({ ...x, ...p }));
   const updateLoc = (id: ID, p: Partial<Location>) => setW((x) => ({ ...x, locations: x.locations.map((l) => (l.id === id ? { ...l, ...p } : l)) }));
@@ -69,11 +119,24 @@ function Editor({ original }: { original: World }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-4 border-b border-white/5 px-6 py-4">
-        <div className="flex size-14 items-center justify-center rounded-2xl bg-arcane/15 text-arcane shadow-[0_0_24px_-8px] shadow-arcane">
-          <Globe2 size={26} />
-        </div>
+        {w.image || busy[`world:${w.id}`] ? (
+          <PictureBox
+            size={56}
+            image={w.image}
+            busy={!!busy[`world:${w.id}`]}
+            onPaint={() => paint(null)}
+            onUpload={(f) => upload(null, f)}
+            onRemove={() => applyPicture(null, { image: undefined, backdrop: undefined })}
+          />
+        ) : (
+          <WorldBadge onPaint={() => paint(null)} onUpload={(f) => upload(null, f)} />
+        )}
         <div className="min-w-0 flex-1">
-          <input className="w-full bg-transparent font-display text-2xl outline-none" value={w.name} onChange={(e) => patch({ name: e.target.value })} />
+          <input
+            className="w-full bg-transparent font-display text-2xl outline-none"
+            value={w.name}
+            onChange={(e) => patch({ name: e.target.value })}
+          />
           <SavedBadge saved={saved} />
         </div>
         <button className="btn-ghost" title="Draft a new character who lives in this world" onClick={() => (flush(), setGenerating(true))}>
@@ -96,7 +159,12 @@ function Editor({ original }: { original: World }) {
         <div className="mx-auto max-w-4xl space-y-5 p-6">
           <Section title="The world">
             <Field label="Description" hint="The pitch: genre, tone, era. Sent with every message.">
-              <TextArea serif value={w.description} onChange={(v) => patch({ description: v })} placeholder="A frontier of ash-forests and old dragon bones…" />
+              <TextArea
+                serif
+                value={w.description}
+                onChange={(v) => patch({ description: v })}
+                placeholder="A frontier of ash-forests and old dragon bones…"
+              />
             </Field>
             <Field label="Lore" hint="Factions, history, how magic works, what's taboo. The narrator and characters draw on this.">
               <TextArea serif minRows={5} value={w.lore} onChange={(v) => patch({ lore: v })} />
@@ -126,47 +194,64 @@ function Editor({ original }: { original: World }) {
                     style={{ marginLeft: Math.min(depth, 4) * 28 }}
                     className={`relative rounded-xl border bg-ink-950/40 p-3 ${isStart ? "border-ember/30" : "border-white/5"}`}
                   >
-                    {depth > 0 && <span className="absolute top-6 -left-4 h-px w-3 bg-white/15" />}
-                    <div className="flex items-center gap-2">
-                      <MapPin size={15} className={isStart ? "text-ember" : "text-muted"} />
-                      <input className="field flex-1 font-semibold" value={loc.name} onChange={(e) => updateLoc(loc.id, { name: e.target.value })} />
-                      <select
-                        className="field w-44"
-                        title="Inside of…"
-                        value={loc.parentId ?? ""}
-                        onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined })}
-                      >
-                        <option value="">Top level</option>
-                        {w.locations
-                          .filter((l) => !blocked.has(l.id))
-                          .map((l) => (
-                            <option key={l.id} value={l.id}>
-                              in {l.name}
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        className={`icon-btn ${isStart ? "!text-ember" : ""}`}
-                        title={isStart ? "Starting location" : "Make this the starting location"}
-                        onClick={() => patch({ startingLocationId: loc.id })}
-                      >
-                        <Flag size={14} />
-                      </button>
-                      <button className="icon-btn" title="Add a location inside this one" onClick={() => addLoc(loc.id)}>
-                        <Plus size={14} />
-                      </button>
-                      <button className="icon-btn" title="Remove location" onClick={() => removeLoc(loc.id)}>
-                        <X size={14} />
-                      </button>
-                    </div>
-                    <div className="mt-2">
-                      <TextArea
-                        serif
-                        minRows={2}
-                        value={loc.description}
-                        onChange={(v) => updateLoc(loc.id, { description: v })}
-                        placeholder="What it looks, sounds and smells like; who's here."
+                    {depth > 0 && <span className="absolute top-14 -left-4 h-px w-3 bg-white/15" />}
+                    <div className="flex gap-3">
+                      <PictureBox
+                        image={loc.image}
+                        inherited={pictureOf(w.locations, loc, w).image}
+                        inheritedFrom={pictureOf(w.locations, loc, w).from}
+                        busy={!!busy[`place:${loc.id}`]}
+                        onPaint={() => paint(loc.id)}
+                        onUpload={(f) => upload(loc.id, f)}
+                        onRemove={() => applyPicture(loc.id, { image: undefined, backdrop: undefined })}
                       />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <MapPin size={15} className={isStart ? "text-ember" : "text-muted"} />
+                          <input
+                            className="field flex-1 font-semibold"
+                            value={loc.name}
+                            onChange={(e) => updateLoc(loc.id, { name: e.target.value })}
+                          />
+                          <select
+                            className="field w-44"
+                            title="Inside of…"
+                            value={loc.parentId ?? ""}
+                            onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined })}
+                          >
+                            <option value="">Top level</option>
+                            {w.locations
+                              .filter((l) => !blocked.has(l.id))
+                              .map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  in {l.name}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            className={`icon-btn ${isStart ? "!text-ember" : ""}`}
+                            title={isStart ? "Starting location" : "Make this the starting location"}
+                            onClick={() => patch({ startingLocationId: loc.id })}
+                          >
+                            <Flag size={14} />
+                          </button>
+                          <button className="icon-btn" title="Add a location inside this one" onClick={() => addLoc(loc.id)}>
+                            <Plus size={14} />
+                          </button>
+                          <button className="icon-btn" title="Remove location" onClick={() => removeLoc(loc.id)}>
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <div className="mt-2">
+                          <TextArea
+                            serif
+                            minRows={2}
+                            value={loc.description}
+                            onChange={(v) => updateLoc(loc.id, { description: v })}
+                            placeholder="What it looks, sounds and smells like; who's here."
+                          />
+                        </div>
+                      </div>
                     </div>
                   </motion.div>
                 );
@@ -174,6 +259,27 @@ function Editor({ original }: { original: World }) {
             </AnimatePresence>
           </Section>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** The world's header badge when it has no picture yet: paint or upload one. */
+function WorldBadge({ onPaint, onUpload }: { onPaint: () => void; onUpload: (f: File) => void }) {
+  const imagesOn = useStore((s) => s.settings.images.enabled);
+  return (
+    <div className="group relative flex size-14 shrink-0 items-center justify-center rounded-2xl bg-arcane/15 text-arcane shadow-[0_0_24px_-8px] shadow-arcane">
+      <Globe2 size={26} className="group-hover:opacity-0" />
+      <div className="absolute inset-0 hidden items-center justify-center gap-0.5 group-hover:flex">
+        {imagesOn && (
+          <button className="icon-btn size-6" title="Paint the world" onClick={onPaint}>
+            <Paintbrush size={13} />
+          </button>
+        )}
+        <label className="icon-btn size-6 cursor-pointer" title="Upload a picture">
+          <Upload size={13} />
+          <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && onUpload(e.target.files[0])} />
+        </label>
       </div>
     </div>
   );

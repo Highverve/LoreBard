@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
 import { COMMANDS, narrate, sendMessage, stopGeneration } from "../lib/engine";
 import { chatPlaces, placeOf } from "../lib/scene";
 import { useImage } from "../lib/images";
-import { ambienceFor, setAmbience, setAmbienceVolume, SOUNDS } from "../lib/ambience";
+import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
+import { sortedAmbiences } from "./AmbiencesView";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { MessageItem } from "./MessageItem";
 
@@ -29,13 +30,15 @@ export function ChatView({ chatId }: { chatId: string }) {
   }, [chat?.messages.length, lastText]);
 
   const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
-  const backdrop = useImage(chat ? backdropOf(chatPlaces(chat, world), location) : undefined);
-  const sound = ambienceFor(location);
+  const backdrop = useImage(chat ? backdropOf(chatPlaces(chat, world), location, world) : undefined);
+  const ambiences = useStore((s) => s.ambiences);
+  const sound = useMemo(() => ambienceFor(location, sortedAmbiences(ambiences)), [location, ambiences]);
   const volume = useStore((s) => s.settings.ambienceVolume);
   const lastVolume = useRef(volume || 0.4);
   if (volume > 0) lastVolume.current = volume;
   const setSettings = useStore((s) => s.setSettings);
   const imagesOn = useStore((s) => s.settings.images.enabled);
+  const blur = useStore((s) => s.settings.images.backdropBlur ?? 4);
   const painting = usePictureBusy((b) => !!(location && b[`place:${location.id}`]));
 
   useEffect(() => setAmbienceVolume(volume), [volume]);
@@ -53,13 +56,18 @@ export function ChatView({ chatId }: { chatId: string }) {
         {backdrop && (
           <motion.div
             key={backdrop}
-            className="pointer-events-none absolute inset-0 bg-cover bg-center"
-            style={{ backgroundImage: `url(${backdrop})` }}
+            className="pointer-events-none absolute inset-0 overflow-hidden"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 0.55 }}
+            animate={{ opacity: 0.6 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 1.2 }}
-          />
+          >
+            {/* Blurred once into its own layer; it doesn't re-blur while the chat scrolls. */}
+            <div
+              className="absolute -inset-8 bg-cover bg-center"
+              style={{ backgroundImage: `url(${backdrop})`, filter: blur > 0 ? `blur(${blur}px)` : undefined, willChange: "transform" }}
+            />
+          </motion.div>
         )}
       </AnimatePresence>
       <header className="relative flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
@@ -84,7 +92,7 @@ export function ChatView({ chatId }: { chatId: string }) {
         )}
         <button
           className="icon-btn"
-          title={volume > 0 ? `Sound: ${sound ? SOUNDS[sound].label : "none for this place"}. Click to mute.` : "Sound off. Click to turn on."}
+          title={volume > 0 ? `Sound: ${sound ? sound.name : "none for this place"}. Click to mute.` : "Sound off. Click to turn on."}
           onClick={() => setSettings({ ambienceVolume: volume > 0 ? 0 : lastVolume.current })}
         >
           {volume > 0 ? <Volume2 size={16} className={sound ? "" : "opacity-40"} /> : <VolumeX size={16} />}

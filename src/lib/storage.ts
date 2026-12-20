@@ -16,7 +16,7 @@ import {
   writeTextFile,
 } from "@tauri-apps/plugin-fs";
 
-export type Collection = "characters" | "worlds" | "chats" | "library";
+export type Collection = "characters" | "worlds" | "chats" | "library" | "ambiences";
 
 const baseDir = BaseDirectory.AppData;
 const LS_PREFIX = "lorebard:";

@@ -1,4 +1,5 @@
 import type { Character, Chat, ModelProfile, Participant, Resource, ResponseLength, SceneStatus, Settings, TurnMode, World } from "../types";
+import { STYLE_PRESETS } from "./styles";
 
 export const newId = () => crypto.randomUUID();
 
@@ -33,7 +34,9 @@ export const defaultSettings = (): Settings => ({
     enabled: true,
     url: "http://127.0.0.1:8188",
     checkpoint: "DreamShaperXL_Lightning.safetensors",
-    style: "oil painting, visible brushstrokes, fantasy concept art, medieval, warm muted earthy palette",
+    style: STYLE_PRESETS[0].style,
+    avoid: STYLE_PRESETS[0].avoid,
+    backdropBlur: 4,
     steps: 6,
     cfg: 2,
     sampler: "dpmpp_sde",

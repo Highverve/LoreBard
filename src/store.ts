@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { Character, Chat, ID, LibraryEntry, Settings, World } from "./types";
+import type { AmbienceDef, Character, Chat, ID, LibraryEntry, Settings, World } from "./types";
+import { BUILT_IN } from "./lib/ambience";
 import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
@@ -17,7 +18,8 @@ export type View =
   | { kind: "chat" }
   | { kind: "characters"; editingId: ID | null }
   | { kind: "worlds"; editingId: ID | null }
-  | { kind: "library" };
+  | { kind: "library" }
+  | { kind: "ambiences" };
 
 interface AppState {
   loaded: boolean;
@@ -28,6 +30,10 @@ interface AppState {
   library: Record<ID, LibraryEntry>;
   saveLibraryEntry: (e: LibraryEntry) => void;
   deleteLibraryEntry: (id: ID) => void;
+  /** Background sounds, in matching order. */
+  ambiences: Record<ID, AmbienceDef>;
+  saveAmbience: (a: AmbienceDef) => void;
+  deleteAmbience: (id: ID) => void;
   settings: Settings;
   activeChatId: ID | null;
   generating: Generating | null;
@@ -81,6 +87,7 @@ export const useStore = create<AppState>((set, get) => ({
   worlds: {},
   chats: {},
   library: {},
+  ambiences: {},
   settings: defaultSettings(),
   activeChatId: null,
   generating: null,
@@ -92,12 +99,13 @@ export const useStore = create<AppState>((set, get) => ({
   // Runs once even if called twice (React StrictMode double-invokes effects in dev),
   // so first-launch seeding can't happen twice.
   init: () => (initPromise ??= (async () => {
-    const [rawCharacters, worlds, rawChats, saved, library] = await Promise.all([
+    const [rawCharacters, worlds, rawChats, saved, library, ambiences] = await Promise.all([
       storage.listAll<Character>("characters"),
       storage.listAll<World>("worlds"),
       storage.listAll<Chat>("chats"),
       storage.loadSettings<Settings>(),
       storage.listAll<LibraryEntry>("library"),
+      storage.listAll<AmbienceDef>("ambiences"),
     ]);
     // Upgrade data saved before custom resource bars; changed files are re-saved.
     const characters = rawCharacters.map(migrateCharacter);
@@ -108,6 +116,18 @@ export const useStore = create<AppState>((set, get) => ({
     const settings: Settings = { ...base, ...(saved ?? {}) };
     // Settings saved before a nested section existed get its defaults, key by key.
     settings.images = { ...base.images, ...(saved?.images ?? {}), sizes: { ...base.images.sizes, ...(saved?.images?.sizes ?? {}) } };
+    // The bundled ambiences, added once; afterwards they're ordinary entries the user can edit or delete.
+    if (!settings.ambiencesSeeded) {
+      const now = Date.now();
+      BUILT_IN.forEach((a, i) => {
+        if (ambiences.some((x) => x.id === a.id)) return;
+        const def = { ...a, createdAt: now + i };
+        ambiences.push(def);
+        storage.saveOne("ambiences", def);
+      });
+      settings.ambiencesSeeded = true;
+      storage.saveSettings(settings);
+    }
 
     // First launch: seed a sample world, character and chat.
     if (characters.length === 0 && worlds.length === 0 && chats.length === 0) {
@@ -134,6 +154,7 @@ export const useStore = create<AppState>((set, get) => ({
       worlds: byId(worlds),
       chats: byId(chats),
       library: byId(library),
+      ambiences: byId(ambiences),
       settings,
       activeChatId: latest?.id ?? null,
     });
@@ -204,6 +225,20 @@ export const useStore = create<AppState>((set, get) => ({
     });
     storage.deleteOne("library", id);
     if (entry) deleteImage(entry.image);
+  },
+
+  saveAmbience: (a) => {
+    set((s) => ({ ambiences: { ...s.ambiences, [a.id]: a } }));
+    storage.saveOne("ambiences", a);
+  },
+  deleteAmbience: (id) => {
+    const a = get().ambiences[id];
+    set((s) => {
+      const { [id]: _, ...rest } = s.ambiences;
+      return { ambiences: rest };
+    });
+    storage.deleteOne("ambiences", id);
+    if (a) deleteImage(a.src);
   },
 
   deleteChat: (id) => {

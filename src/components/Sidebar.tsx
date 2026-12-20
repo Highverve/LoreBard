@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Globe2, Images, MessagesSquare, Plus, Search, Settings, Trash2, Users, Wand2 } from "lucide-react";
+import { AudioLines, Globe2, Images, MessagesSquare, Plus, Search, Settings, Trash2, Users, Wand2 } from "lucide-react";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
@@ -9,7 +9,7 @@ import { blankCharacter, blankWorld } from "../lib/defaults";
 
 type Tab = View["kind"];
 
-const TABS: { kind: Exclude<Tab, "library">; label: string; icon: typeof Users }[] = [
+const TABS: { kind: Exclude<Tab, "library" | "ambiences">; label: string; icon: typeof Users }[] = [
   { kind: "chat", label: "Chats", icon: MessagesSquare },
   { kind: "characters", label: "Characters", icon: Users },
   { kind: "worlds", label: "Worlds", icon: Globe2 },
@@ -62,7 +62,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences") && <ChatList />}
           {view.kind === "characters" && <CharacterList editingId={view.editingId} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -72,13 +72,22 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
       {/* Tools: library and settings */}
       <div className="panel flex shrink-0 gap-1.5 rounded-2xl p-1.5">
         <button
-          title="Image library"
+          title="Portraits"
           onClick={() => setView({ kind: "library" })}
           className={`flex flex-1 items-center justify-center rounded-xl py-2 transition ${
             view.kind === "library" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"
           }`}
         >
           <Images size={17} />
+        </button>
+        <button
+          title="Ambiences"
+          onClick={() => setView({ kind: "ambiences" })}
+          className={`flex flex-1 items-center justify-center rounded-xl py-2 transition ${
+            view.kind === "ambiences" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"
+          }`}
+        >
+          <AudioLines size={17} />
         </button>
         <button
           title="Settings"

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Style presets**: eight looks to pick from in Settings → Pictures (oil painting, watercolor storybook, ink & sepia, grimdark, anime, 70s paperback, illuminated manuscript, cinematic realism), each with a thumbnail. Picking one fills in the style and a new "Avoid" box (words kept out of every picture).
+- **Backdrop blur** slider in Settings. Backdrops are now stored sharp and blurred when shown, so the slider applies to pictures already made (places painted before this change stay extra soft until repainted).
+- **Pictures for worlds and locations** in the world editor: each location has a picture to the left of its details, with paint, upload and remove. A place without its own picture shows its parent's (or the world's), dimmed and labeled, and uses it as the chat backdrop.
+- **Upload and Create on the Portraits page**: add your own picture, or describe one to draw, as a portrait or an item icon, with tags (suggested tags for portraits). Existing entries' names and tags can be edited.
+- **Ambiences page** (new button below the sidebar): add, rename, delete and reorder ambiences, set their keywords and loudness, replace their sound with your own file, and preview them. The bundled sounds are added once as ordinary entries.
 - **Pictures, drawn locally with ComfyUI.** Settings has a new Pictures section: the ComfyUI address, image model, a style added to every picture, sampler settings, and a width × height for each kind of picture with a landscape/portrait swap. Pictures are drawn at about 1024 px in the same shape (what SDXL models need to draw cleanly) and shrunk to your size.
 - **Image library** (new button below the sidebar): makes a starter set of 72 portraits for background figures and 42 item icons in one batch, about 10 seconds each. Entries can be redrawn or deleted.
 - **Faces for the crowd.** The DM now notes each new figure's look (gender, age, ancestry, role) and they get the closest library portrait, different from the others in the scene. Click a crowd figure's face to pick another, use your own picture, or draw a new one from what the story has said about them.
@@ -20,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Settings and the image library moved out of the sidebar header into a small card of their own below the sidebar.
+- The image library is now called Portraits.
 
 ## [0.1.0] - 2026-12-20
 

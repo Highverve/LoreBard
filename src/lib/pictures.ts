@@ -19,7 +19,7 @@ const busy = (key: string, on: boolean) =>
     return next;
   }, true);
 
-async function track<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> {
+export async function track<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> {
   if (usePictureBusy.getState()[key]) return;
   busy(key, true);
   try {
@@ -32,13 +32,25 @@ async function track<T>(key: string, fn: () => Promise<T>): Promise<T | undefine
   }
 }
 
-/** The place itself, or the nearest parent that has a backdrop. */
-export function backdropOf(places: Location[], place?: Location): string | undefined {
-  for (let p = place, hops = 0; p && hops < 6; p = places.find((l) => l.id === p!.parentId), hops++) {
-    if (p.backdrop) return p.backdrop;
+/**
+ * The picture a place shows: its own, else its nearest parent's, else the
+ * world's. `from` names where an inherited one came from.
+ */
+export function pictureOf(
+  places: Location[],
+  place: Location | undefined,
+  world?: { name: string; image?: string; backdrop?: string },
+): { image?: string; backdrop?: string; from?: string } {
+  for (let p = place, hops = 0; p && hops < 8; p = places.find((l) => l.id === p!.parentId), hops++) {
+    if (p.image || p.backdrop) return { image: p.image, backdrop: p.backdrop, from: p === place ? undefined : p.name };
   }
-  return undefined;
+  if (world?.image || world?.backdrop) return { image: world.image, backdrop: world.backdrop, from: world.name };
+  return {};
 }
+
+/** The backdrop to show behind a chat at this place. */
+export const backdropOf = (places: Location[], place?: Location, world?: { name: string; image?: string; backdrop?: string }) =>
+  pictureOf(places, place, world).backdrop;
 
 /** Paints a place of a chat's world (or a place found in the story) and saves it where the place lives. */
 export function paintPlace(chatId: ID, locationId: ID) {

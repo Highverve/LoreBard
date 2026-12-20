@@ -150,6 +150,9 @@ export interface World {
   lore: string;
   locations: Location[];
   startingLocationId?: ID;
+  /** Picture of the world (an image ref); places without their own use it. */
+  image?: string;
+  backdrop?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -267,6 +270,19 @@ export interface CrowdMember {
   createdAt: number;
 }
 
+/** A looping background sound, picked for places by keyword or by name. */
+export interface AmbienceDef {
+  id: ID;
+  name: string;
+  /** Words in a place's name or description that pick this sound, e.g. "tavern", "inn". */
+  keywords: string[];
+  /** A bundled file ("/ambience/tavern.ogg") or an uploaded sound ref ("snd:..."). */
+  src: string;
+  /** Loudness relative to the others, 0-1.5. */
+  level: number;
+  createdAt: number;
+}
+
 /** A pre-made image in the library: a portrait for background figures, or an item icon. */
 export interface LibraryEntry {
   id: ID;
@@ -289,6 +305,10 @@ export interface ImageSettings {
   checkpoint: string;
   /** Added to every prompt so all images share one look. */
   style: string;
+  /** Added to the negative prompt: what the style should never show. */
+  avoid: string;
+  /** Blur of the place backdrop behind the chat, in px. */
+  backdropBlur: number;
   /** Sampler settings for the checkpoint (Lightning models want few steps and low CFG). */
   steps: number;
   cfg: number;
@@ -385,4 +405,6 @@ export interface Settings {
   images: ImageSettings;
   /** Ambience volume 0-1; 0 = off. */
   ambienceVolume: number;
+  /** The bundled ambiences were added once; deleting them shouldn't bring them back. */
+  ambiencesSeeded?: boolean;
 }

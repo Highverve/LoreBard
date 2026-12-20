@@ -22,7 +22,7 @@ export function generationSize(size: ImageSize): ImageSize {
   return { width: r64(Math.sqrt(1024 * 1024 * aspect)), height: r64(Math.sqrt((1024 * 1024) / aspect)) };
 }
 
-const NEGATIVE = "photograph, photo, photorealistic, 3d render, light bulb, electric light, modern clothing, glasses, text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, jpeg artifacts, deformed, disfigured, extra fingers, extra limbs, bad anatomy, cropped head";
+const NEGATIVE = "text, words, letters, watermark, signature, logo, frame, border, blurry, lowres, jpeg artifacts, deformed, disfigured, extra fingers, extra limbs, bad anatomy, cropped head";
 
 function workflow(img: ImageSettings, prompt: string, negative: string, size: ImageSize, seed: number) {
   return {
@@ -248,7 +248,7 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
     try {
       job.signal?.throwIfAborted();
       await parkChatModel(settings);
-      const negative = NEGATIVE + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      const negative = [img.avoid, NEGATIVE].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
       const full = await render(img, `${job.prompt}, ${img.style}`, negative, generationSize(want), job.signal);
       const image = await resizeImage(full, want.width, want.height);
       return { image, full };

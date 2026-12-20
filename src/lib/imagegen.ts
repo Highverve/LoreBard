@@ -5,7 +5,7 @@
  */
 import type { Character, Chat, CrowdMember, ID, LibraryEntry, Location, Message, Settings } from "../types";
 import { generateImage } from "./comfy";
-import { makeBackdrop, saveImage } from "./images";
+import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
 import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
@@ -110,4 +110,24 @@ export async function pictureMoment(
   );
   const { image } = await generateImage(settings, { kind: "scene", prompt: `illustration of a scene, ${looks}`, signal });
   return saveImage(image);
+}
+
+/** A picture of a whole world (a wide vista), plus its backdrop. Places without a picture of their own fall back to it. */
+export async function paintWorld(settings: Settings, world: { name: string; description: string; lore: string }, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
+  const looks = await visualize(
+    settings,
+    "a sweeping landscape that captures this world, no people in focus",
+    `${world.name}: ${world.description}\n${world.lore.slice(0, 600)}`,
+    signal,
+  );
+  const { image, full } = await generateImage(settings, { kind: "location", prompt: `epic wide landscape vista, ${looks}, no people`, signal });
+  const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
+  return { image: img, backdrop: bd };
+}
+
+/** Your own picture for a place or world: stored at the place size, plus a backdrop from the full file. */
+export async function placePictureFromFile(settings: Settings, file: Blob): Promise<{ image: string; backdrop: string }> {
+  const size = settings.images.sizes.location;
+  const [img, bd] = await Promise.all([resizeImage(file, size.width, size.height).then(saveImage), makeBackdrop(file).then(saveImage)]);
+  return { image: img, backdrop: bd };
 }

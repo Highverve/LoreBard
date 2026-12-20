@@ -7,6 +7,7 @@ import { deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, swipe 
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
+import { stripOOC } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { pictureMessage, removeMessagePicture, usePictureBusy } from "../lib/pictures";
 
@@ -214,7 +215,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
                 isNarrator ? "italic text-muted" : "text-parchment/85"
               }`}
             >
-              {text ? <RichText text={text} /> : isStreaming ? <TypingDots color={color} /> : null}
+              {text ? <RichText text={isUser ? text : stripOOC(text)} /> : isStreaming ? <TypingDots color={color} /> : null}
               {isStreaming && text && (
                 <motion.span
                   className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[3px] rounded"

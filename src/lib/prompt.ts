@@ -8,6 +8,7 @@ import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } f
 import { LENGTHS } from "./defaults";
 import { crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
+import { memoriesForPrompt } from "./memory";
 
 /** Length preset (instruction + token cap) for a speaker. */
 export function replyLength(settings: Settings, speaker: { kind: "character" | "narrator" | "crowd" }) {
@@ -19,7 +20,22 @@ export function replyLength(settings: Settings, speaker: { kind: "character" | "
 /** "the bard" -> "The bard". */
 export const crowdLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 
-export const activeText = (m: Message) => m.swipes[m.activeSwipe]?.content ?? "";
+export const activeText = (m: Message) => {
+  const text = m.swipes[m.activeSwipe]?.content ?? "";
+  return m.role === "user" ? text : stripOOC(text);
+};
+
+/**
+ * Removes out-of-character asides the model sometimes writes ("[OOC: …]",
+ * "(OOC: …)"), including one still being streamed. Your own messages keep theirs.
+ */
+export function stripOOC(text: string): string {
+  return text
+    .replace(/\s*[[(]\s*OOC\b[^\])]*([\])]|$)/gi, "")
+    .replace(/^\s*OOC:.*$/gim, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 /** Very rough token estimate (Mistral tokenizer averages ~3.5 chars/token on English prose). */
 const estimateTokens = (s: string) => Math.ceil(s.length / 3.5);
@@ -144,6 +160,10 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
   ];
   if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
+  const recent = args.history.slice(-6).map(activeText).join("\n");
+  const memories = memoriesForPrompt(chat, speaker.id, recent);
+  if (memories.length)
+    parts.push(`## What ${speaker.name} remembers from earlier\n${memories.map((m) => `- ${m.text}`).join("\n")}`);
   const feelings = feelingsLines(states, speaker, [{ id: player.character?.id ?? PLAYER, name: player.name }, ...others]);
   if (feelings.length)
     parts.push(
@@ -308,5 +328,5 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
 
 /** Strips a leading "Name:" the model sometimes echoes, plus trailing whitespace. */
 export function cleanReply(text: string, speakerName: string): string {
-  return text.replace(new RegExp(`^\\s*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "").trimEnd();
+  return stripOOC(text.replace(new RegExp(`^\\s*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "")).trimEnd();
 }

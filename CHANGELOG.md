@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Memories**: every 8 messages the DM writes down what each character present will remember (one sentence each, at most two per character): events, promises, secrets, what others did to them. They belong to that character in that chat and go into their prompt: the most recent ones plus those that match what's being talked about, so the story survives old messages scrolling out of the model's context. The 🧠 button on a party card lists them, with search, add, edit and delete.
+- **Relationship sensitivity** per character (character editor, ×0 to ×2, default ×0.5): multiplies every change in how they feel about someone.
+- **Slow replies fix themselves**: a reply under 8 tokens per second means the chat model spilled out of video memory, so LoreBard frees ComfyUI's memory and loads the model back (status line: "Speeding up…"; at most once every 5 minutes). After drawing pictures, LoreBard now restarts ComfyUI instead of only asking it to free memory, because on AMD/ROCm ComfyUI kept 3–4 GB after /free and made text 3–4 times slower. The restart uses a small ComfyUI extension in `tools/comfyui`, which launch.bat copies into ComfyUI (without it, LoreBard falls back to /free).
+- launch.bat starts ComfyUI without opening its page in the browser.
+- **Model status** above the sidebar buttons: Loading, Ready, Thinking, Drawing a picture (model set aside), No model loaded or LM Studio offline, with the speed of the last reply in tokens per second (well under 10 usually means the model spilled out of VRAM).
+- Portraits drawn from a character's description, and portraits you upload for a character, are also added to the Portraits gallery.
 - **Relationships**: every character has a score from -100 (Nemesis) to 100 (Devoted) for how they feel about you and about the other characters (background figures have none). After a character's own reply, the DM judges whether their feelings changed and why. A change of 6 or more adds a card to the chat with both faces, the new standing, the score before and after, and the reason; smaller ones show as a chip. Party cards show how each character feels about you (and anyone they don't feel neutral about), and characters get their feelings in their prompt. Like HP, scores come from the chat's events, so deleting or regenerating a message undoes its change.
 - **/action, /item and /check** in the chat box use your character's actions, items and ability checks, just like the party panel's buttons; add "on Lyra" to aim one. Typing `/action ` (or `/actions`, `/item`, `/items`, `/check`) lists what your character has, filtered as you type, with costs and quantities.
 - **Command menu keys**: ↑/↓ pick a suggestion, Tab or Enter completes it (Enter again sends), Esc closes the menu.
@@ -32,6 +38,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Death can be undone**: a character who dies stays in the world and the scene at their lowest HP, marked dead, instead of being removed. Death is replayed from the messages like HP, so deleting or regenerating the message that killed them brings them back, and healing them above 0 HP revives them. Characters marked dead in older chats come back as away.
+- A non-player character brought to 0 HP falls unconscious instead of dying; only the story saying they die kills them. The unconscious and the dead no longer take turns.
+- Long picture descriptions written by the DM put the style first, and the DM no longer adds words like "photorealistic", so drawn portraits follow the style in Settings.
 - **Starter portraits look like different people**: each has its own skin tone, age, face shape, hair colour and style natural to its people (silver or pale gold for elves, rust red or copper for dwarves, grey or white when old), facial hair for men, and an expression (smiling, laughing, scowling, sad, tired, wary…). Skin, age and expression are emphasised so the painting style doesn't wash them out. Crowd faces drawn during a story get the same variety, picked at random.
 - The starter set is now 90 portraits: three humans and two of the other peoples per role, with men and women of every people (there were no dwarf men, elf women, halfling women or orc men before).
 - Orcs get green skin, tusks and a heavy brow, and dwarves a stocky build. Portraits keep horns out unless the description asks for them, and pointed ears out unless the face is an elf or an orc.
@@ -44,6 +53,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Damage the story doesn't show (insults, a slap, a stumble) no longer costs HP: damage needs a named injury, one blow per person per message, and a blow already counted in the last few messages isn't counted again when the DM rereads them.
+- Background figures from the same group ("Guard (at gate)", "a guard", "the guard's companion") are matched to the group already in the scene ("Guards") instead of being added again.
+- "[OOC: …]" asides the model writes are hidden from replies (your own messages keep theirs) and no longer read back to the model.
 - If LM Studio has no model loaded when the DM or a character speaks (for example, another window unloaded it to make a picture, or a window was closed mid-picture), the chat model is loaded back with its previous settings and the request tried again, instead of failing with "No models loaded".
 
 

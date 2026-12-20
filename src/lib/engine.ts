@@ -7,8 +7,9 @@ import type { Chat, GameEvent, ID, Message, MessageRole, TurnMode } from "../typ
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { deriveStates, findParticipant, resolveActions, type Action } from "./mechanics";
-import { decideResponders, detectActions, detectPeople, type Candidate } from "./dm";
+import { deriveStates, findParticipant, isDown, resolveActions, type Action } from "./mechanics";
+import { decideResponders, detectActions, detectPeople, extractMemories, type Candidate } from "./dm";
+import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
@@ -183,7 +184,18 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       .slice(Math.max(0, idx - 4), idx)
       .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
       .flatMap((e) => (e.type === "relation" ? [`${e.actorId}|${e.targetId}|${Math.sign(e.delta)}`] : []));
+    // Drop a blow that was already counted a moment ago: same person, same cause (the DM re-reading context).
+    const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+    const recentHurts = chat.messages
+      .slice(Math.max(0, idx - 3), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => (e.type === "hp" && e.delta < 0 ? [{ id: e.actorId, words: words(e.reason) }] : []));
     const fresh = actions.filter((a) => {
+      if (a.kind === "damage") {
+        const id = findParticipant({ chat, characters }, a.target)?.id;
+        const w = words(a.reason);
+        return !recentHurts.some((h) => h.id === id && [...w].some((x) => h.words.has(x)));
+      }
       if (a.kind === "relationship") {
         const from = findParticipant({ chat, characters }, a.actor)?.id;
         const to = a.target === PLAYER ? PLAYER : findParticipant({ chat, characters }, a.target)?.id;
@@ -246,7 +258,11 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const { chat, characters, settings } = context(chatId);
   if (!chat) return [];
   // Only those present take turns, and never the character the player plays.
-  const npcs = chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId);
+  // The unconscious and the dead don't answer.
+  const states = deriveStates(chat, characters);
+  const npcs = chat.participants.filter(
+    (p) => isPresent(p) && p.characterId !== chat.playerCharacterId && !(characters[p.characterId] && states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
+  );
   const always = npcs.filter((p) => p.turnMode === "always").map((p) => charRef(p.characterId));
   const contextual = npcs.filter((p) => p.turnMode === "contextual").map((p) => p.characterId);
   const crowd = crowdCandidates(chat);
@@ -300,6 +316,11 @@ async function crowdReaction(chatId: ID): Promise<SpeakerRef | null> {
 
 export async function sendMessage(chatId: ID, text: string) {
   if (isBusy() || !state().chats[chatId]) return;
+  await exchange(chatId, text);
+  void rememberSoon(chatId);
+}
+
+async function exchange(chatId: ID, text: string) {
   const trimmed = text.trim();
   stopRequested = false;
 
@@ -425,12 +446,48 @@ export async function promptCharacter(chatId: ID, characterId: ID) {
   if (isBusy()) return;
   stopRequested = false;
   await newTurn(chatId, { kind: "character", id: characterId });
+  void rememberSoon(chatId);
 }
 
 export async function narrate(chatId: ID, instruction?: string) {
   if (isBusy()) return;
   stopRequested = false;
   await newTurn(chatId, { kind: "narrator" }, instruction);
+  void rememberSoon(chatId);
+}
+
+const remembering = new Set<ID>();
+/**
+ * Every few messages, has the DM write down what the characters present will
+ * remember (see lib/memory.ts). Runs after an exchange, not between speakers.
+ */
+async function rememberSoon(chatId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat || remembering.has(chatId) || stopRequested) return;
+  const mark = chat.memoriesUpto ? chat.messages.findIndex((m) => m.id === chat.memoriesUpto) + 1 : 0;
+  const upto = chat.messages.length;
+  if (upto - mark < MEMORY_EVERY) return;
+  const from = Math.max(mark, upto - 2 * MEMORY_EVERY);
+  const who = rememberers(chat, characters);
+  remembering.add(chatId);
+  try {
+    const ids = new Set(who.map((c) => c.id));
+    const existing = (chat.memories ?? [])
+      .filter((m) => ids.has(m.characterId))
+      .slice(-30)
+      .map((m) => ({ name: characters[m.characterId]?.name ?? "", text: m.text }));
+    const found = await extractMemories({ chat, characters, world, settings }, from, upto, who, existing);
+    const lastId = chat.messages[upto - 1].id;
+    const added = found.flatMap((f) => {
+      const c = who.find((w) => w.name === f.name);
+      return c ? [newMemory(c.id, f.text)] : [];
+    });
+    state().updateChat(chatId, (c) => ({ ...c, memoriesUpto: lastId, memories: [...(c.memories ?? []), ...added] }));
+  } catch (err) {
+    console.warn("Memory pass failed", err);
+  } finally {
+    remembering.delete(chatId);
+  }
 }
 
 /** Adds a new swipe to a character or narrator message, optionally steered by a direction. */

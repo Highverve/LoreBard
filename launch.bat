@@ -96,11 +96,13 @@ rem ---------------------------------------------------------------------------
 :comfyui
 if "%COMFY%"=="" exit /b 0
 if not exist "%COMFY%\python_embeded\python.exe" exit /b 0
+rem LoreBard's helper (tools\comfyui): lets LoreBard restart ComfyUI so it gives back all its video memory.
+xcopy /e /i /y /q "%~dp0tools\comfyui\lorebard_helper" "%COMFY%\ComfyUI\custom_nodes\lorebard_helper" >nul
 curl.exe -s -o nul "%COMFY_URL%/system_stats" >nul 2>nul
 if not errorlevel 1 (
   echo ComfyUI is already running.
   exit /b 0
 )
 echo Starting ComfyUI in its own window...
-start "ComfyUI" /min /d "%COMFY%" cmd /k python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --listen 127.0.0.1 --port 8188 --enable-cors-header "*"
+start "ComfyUI" /min /d "%COMFY%" cmd /k python_embeded\python.exe -s ComfyUI\main.py --windows-standalone-build --listen 127.0.0.1 --port 8188 --enable-cors-header "*" --disable-auto-launch
 exit /b 0

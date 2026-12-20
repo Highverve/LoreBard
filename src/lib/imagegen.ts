@@ -11,6 +11,7 @@ import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
 import { portraitPrompt } from "./library";
 import { isPresent } from "./scene";
+import { useStore } from "../store";
 
 /** Makes a library entry from a portrait or icon spec. */
 export async function makeLibraryEntry(
@@ -44,7 +45,8 @@ async function visualize(settings: Settings, what: string, text: string, signal?
         role: "system",
         content:
           `You write prompts for an image generator. Describe ${what} as one comma-separated list of concrete visual details: ` +
-          "who or what is seen, looks, clothing, pose, setting, lighting, mood. Under 60 words. No names, no story, no sounds or smells, no text in the image.",
+          "who or what is seen, looks, clothing, pose, setting, lighting, mood. Under 50 words. No names, no story, no sounds or smells, no text in the image. " +
+          "No art style, medium or quality words (photo, photorealistic, realistic, painting, digital art, 8k, detailed): the style is added separately.",
       },
       { role: "user", content: text },
     ],
@@ -60,7 +62,14 @@ export async function characterPortrait(settings: Settings, c: Character, signal
     prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
     signal,
   });
-  return saveImage(image);
+  const ref = await saveImage(image);
+  addToGallery(ref, `${c.name}: ${looks}`, ["character"], settings.images.style);
+  return ref;
+}
+
+/** Keeps a portrait in the Portraits gallery too, so it can be reused (drawn for a character, or uploaded). */
+export function addToGallery(image: string, label: string, tags: string[], style?: string) {
+  useStore.getState().saveLibraryEntry({ id: newId(), kind: "portrait", image, tags, label, style, createdAt: Date.now() });
 }
 
 /** A new portrait for a crowd figure, from what the story has said about them. */

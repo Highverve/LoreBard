@@ -35,6 +35,14 @@ export const TIERS: Tier[] = [
 
 export const tierOf = (score: number): Tier => [...TIERS].reverse().find((t) => score >= t.from) ?? TIERS[0];
 
+/** A character's relationship sensitivity (see Character.sensitivity). */
+export const DEFAULT_SENSITIVITY = 0.5;
+export const sensitivityOf = (c: { sensitivity?: number }) => c.sensitivity ?? DEFAULT_SENSITIVITY;
+
+/** Words for a sensitivity value, for the editor. */
+export const sensitivityWord = (s: number) =>
+  s === 0 ? "unmoved" : s < 0.35 ? "thick-skinned" : s < 0.75 ? "even-tempered" : s < 1.25 ? "open-hearted" : s < 1.75 ? "sensitive" : "very touchy";
+
 export const clampScore = (n: number) => Math.max(-100, Math.min(100, Math.round(n)));
 
 /** How `from` feels about `to` right now (0 when they've never had cause to feel anything). */

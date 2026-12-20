@@ -11,6 +11,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
 import { isDesktop } from "./storage";
 import { resizeImage } from "./images";
+import { reportLoaded, reportLoading, reportOffline, reportPainting, reportRecovering, reportWorking } from "./status";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 const trim = (u: string) => u.replace(/\/+$/, "");
@@ -133,12 +134,34 @@ const remembered = (baseUrl: string): LoadedModel[] => {
 
 async function loadModels(baseUrl: string, models: LoadedModel[]) {
   for (const m of models) {
-    await json(await doFetch(`${lmsApi(baseUrl)}/models/load`, {
+    reportLoading(m.key);
+    try {
+      await json(await doFetch(`${lmsApi(baseUrl)}/models/load`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
     }));
+    } finally {
+      reportLoading(undefined);
+    }
   }
+  void checkChatModel(baseUrl);
+}
+
+let watching: { baseUrl: string; timer: ReturnType<typeof setInterval> } | null = null;
+async function checkChatModel(baseUrl: string) {
+  try {
+    reportLoaded((await loadedChatModels(baseUrl)).map((m) => m.key));
+  } catch {
+    reportOffline();
+  }
+}
+/** Keeps the sidebar's model status current: asks LM Studio what's loaded every few seconds. */
+export function watchChatModel(baseUrl: string) {
+  if (watching?.baseUrl === baseUrl) return;
+  if (watching) clearInterval(watching.timer);
+  void checkChatModel(baseUrl);
+  watching = { baseUrl, timer: setInterval(() => void checkChatModel(baseUrl), 5000) };
 }
 
 /** Notes which chat model LM Studio has loaded (at startup), so it can be loaded back if it goes missing. */
@@ -191,6 +214,7 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
     if (gate === chatGate) break;
   }
   inflight++;
+  reportWorking(inflight);
   try {
     try {
       return await fn();
@@ -203,6 +227,7 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
     }
   } finally {
     inflight--;
+    reportWorking(inflight);
     if (inflight === 0) {
       idleWaiters.forEach((w) => w());
       idleWaiters = [];
@@ -210,21 +235,99 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
   }
 }
 
+async function unloadModels(baseUrl: string, models: LoadedModel[]) {
+  for (const m of models) {
+    await json(await doFetch(`${lmsApi(baseUrl)}/models/unload`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instance_id: m.instanceId }),
+    }));
+  }
+}
+
+/**
+ * Makes ComfyUI give back its video memory. With LoreBard's helper installed
+ * (tools/comfyui, copied in by launch.bat) it restarts ComfyUI and waits for
+ * the old process to exit: on AMD/ROCm, /free alone leaves several GB held.
+ * Without the helper, falls back to /free.
+ */
+async function releaseComfy(url: string) {
+  const base = trim(url);
+  try {
+    const res = await doFetch(`${base}/lorebard/restart`, { method: "POST" });
+    if (res.ok) {
+      const { pid } = (await res.json()) as { pid: number };
+      for (let i = 0; i < 40; i++) {
+        await sleep(500);
+        try {
+          const now = await json<{ pid: number }>(await doFetch(`${base}/lorebard/ping`));
+          if (now.pid !== pid) return; // already back as a new process
+        } catch {
+          return; // not answering: the old process has exited and its memory is free
+        }
+      }
+      return;
+    }
+  } catch {
+    /* no helper, or ComfyUI isn't running: fall through */
+  }
+  await doFetch(`${base}/free`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ unload_models: true, free_memory: true }),
+  }).catch(() => {});
+}
+
+let recovering: Promise<void> | null = null;
+let lastRecovery = 0;
+/** Replies slower than this (tokens/s) mean the chat model has spilled out of VRAM. */
+export const SLOW = 8;
+
+/**
+ * The chat model is running slowly, almost always because something else
+ * (usually ComfyUI) holds video memory and part of the model spilled into
+ * system RAM. Frees ComfyUI's memory and loads the chat model back fresh.
+ * At most once every few minutes, so a model that is simply slow isn't
+ * reloaded over and over.
+ */
+export function recoverSpeed(): Promise<void> {
+  if (recovering || parked || Date.now() - lastRecovery < 5 * 60_000) return recovering ?? Promise.resolve();
+  lastRecovery = Date.now();
+  recovering = (async () => {
+    const { useStore } = await import("../store");
+    const settings = useStore.getState().settings;
+    const baseUrl = settings.chatModel.baseUrl;
+    reportRecovering(true);
+    chatGate = new Promise((r) => (openGate = r));
+    if (inflight > 0) await new Promise<void>((r) => idleWaiters.push(r));
+    try {
+      const models = await loadedChatModels(baseUrl);
+      await unloadModels(baseUrl, models);
+      if (settings.images.enabled) await releaseComfy(settings.images.url);
+      await loadModels(baseUrl, models.length ? models : remembered(baseUrl));
+    } catch (err) {
+      console.warn("Couldn't reload the chat model", err);
+    } finally {
+      openGate?.();
+      openGate = null;
+      reportRecovering(false);
+      recovering = null;
+    }
+  })();
+  return recovering;
+}
+
 async function parkChatModel(settings: Settings) {
+  if (recovering) await recovering;
   if (!settings.images.swapChatModel || parked) return;
   const baseUrl = settings.chatModel.baseUrl;
   chatGate = new Promise((r) => (openGate = r));
+  reportPainting(true);
   // Let requests already talking to the model finish first.
   if (inflight > 0) await new Promise<void>((r) => idleWaiters.push(r));
   try {
     const models = await loadedChatModels(baseUrl);
-    for (const m of models) {
-      await json(await doFetch(`${lmsApi(baseUrl)}/models/unload`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instance_id: m.instanceId }),
-      }));
-    }
+    await unloadModels(baseUrl, models);
     parked = { baseUrl, models };
     if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
   } catch (err) {
@@ -235,11 +338,7 @@ async function parkChatModel(settings: Settings) {
 }
 
 async function restoreChatModel(img: ImageSettings) {
-  await doFetch(`${trim(img.url)}/free`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ unload_models: true, free_memory: true }),
-  }).catch(() => {});
+  await releaseComfy(img.url);
   const was = parked;
   parked = null;
   try {
@@ -254,6 +353,7 @@ async function restoreChatModel(img: ImageSettings) {
   } finally {
     openGate?.();
     openGate = null;
+    reportPainting(false);
   }
 }
 
@@ -318,7 +418,10 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
               .filter(Boolean)
               .join(", ");
       const negative = [img.avoid, NEGATIVE, faceFixes].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
-      const full = await render(img, `${job.prompt}, ${img.style}`, negative, generationSize(want), job.signal);
+      // The text encoder reads 77 tokens at a time and weighs the first window most, so a long
+      // description (written by the DM) goes after the style, or the style is drawn weakly.
+      const text = job.prompt.split(/\s+/).length > 35 ? `${img.style}, ${job.prompt}` : `${job.prompt}, ${img.style}`;
+      const full = await render(img, text, negative, generationSize(want), job.signal);
       const image = await resizeImage(full, want.width, want.height);
       return { image, full };
     } finally {

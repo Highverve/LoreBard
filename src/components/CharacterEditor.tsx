@@ -10,6 +10,7 @@ import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
 import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput } from "./form";
+import { sensitivityOf, sensitivityWord } from "../lib/relations";
 
 const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 const ITEM_KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
@@ -209,6 +210,24 @@ function Editor({ original }: { original: Character }) {
             </Field>
             <Field label="Personality" hint="How they think, talk and behave.">
               <TextArea serif value={c.personality} onChange={(v) => patch({ personality: v })} placeholder="Sharp-tongued, curious, loyal once trust is earned…" />
+            </Field>
+            <Field
+              label="Relationship sensitivity"
+              hint="How much what others do changes how they feel about them. The DM judges each change; this multiplies it."
+            >
+              <div className="flex items-center gap-3">
+                <input
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  className="w-48 accent-amber-500"
+                  value={sensitivityOf(c)}
+                  onChange={(e) => patch({ sensitivity: Number(e.target.value) })}
+                />
+                <span className="text-sm tabular-nums text-parchment">×{sensitivityOf(c).toFixed(1)}</span>
+                <span className="text-xs text-muted">{sensitivityWord(sensitivityOf(c))}</span>
+              </div>
             </Field>
             <Field label="Greeting" hint="Their opening message when a new chat starts.">
               <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />

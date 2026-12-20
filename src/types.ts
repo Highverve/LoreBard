@@ -98,6 +98,11 @@ export interface Character {
   description: string;
   /** How they behave and speak. */
   personality: string;
+  /**
+   * How strongly events move their feelings: the DM's suggested change is multiplied by this.
+   * 0 = never changes, 0.5 = default (missing means 0.5), 1 = as the DM judges, 2 = very touchy.
+   */
+  sensitivity?: number;
   /** Example lines in the character's voice. Helps the model nail the tone. */
   exampleDialogue: string;
   /** Opening message when a new chat starts with this character. */
@@ -371,8 +376,22 @@ export interface Chat {
   messages: Message[];
   /** Free-form notes for the player; also usable as long-term memory later. */
   notes: string;
+  /** What each character remembers of this chat (see lib/memory.ts). */
+  memories?: Memory[];
+  /** The last message the DM has written memories from. */
+  memoriesUpto?: ID;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Something one character remembers from a chat: one sentence, written by the DM or by you. */
+export interface Memory {
+  id: ID;
+  characterId: ID;
+  text: string;
+  createdAt: number;
+  /** Written or edited by you rather than the DM. */
+  manual?: boolean;
 }
 
 // ---------------------------------------------------------------------------

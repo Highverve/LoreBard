@@ -6,7 +6,7 @@ import type { Ability, Character, Chat, GameEvent, ID, Item, ParticipantState, R
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
-import { clampScore, MAX_STEP, PLAYER } from "./relations";
+import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
@@ -25,7 +25,11 @@ export const barStart = (r: Resource) => Math.max(barMin(r), Math.min(r.max, r.s
 /** The resource a spell spends. */
 export const spellCostKey = (s: Spell) => s.costKey || "mana";
 /** A character with an HP bar at 0 is down. Characters without HP can't go down. */
-export const isDown = (c: Character, st: ParticipantState) => !!resourceDef(c, HP) && (st.resources[HP] ?? 1) <= 0;
+export const DEAD = "dead";
+export const isDead = (st: ParticipantState | undefined) => !!st?.conditions.some((x) => x.toLowerCase() === DEAD);
+/** At 0 HP, unconscious or dead: can't act or speak. */
+export const isDown = (c: Character, st: ParticipantState) =>
+  (!!resourceDef(c, HP) && (st.resources[HP] ?? 1) <= 0) || st.conditions.some((x) => /^(dead|unconscious)$/i.test(x));
 /** Turns a display name into a resource key: "Stamina" -> "stamina". */
 export const toKey = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "bar";
 
@@ -52,6 +56,17 @@ const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n
 
 /** Applies one event to a states map in place. */
 export function applyEvent(states: States, e: GameEvent, characters: Record<ID, Character>) {
+  // A death is replayed like any other event: they stay in the story at their lowest HP, marked dead,
+  // so deleting or regenerating the message that killed them brings them back.
+  if (e.type === "scene" && e.change === "die") {
+    const s = states[e.characterId];
+    const hp = characters[e.characterId] && resourceDef(characters[e.characterId], HP);
+    if (s) {
+      s.conditions = [...new Set([...s.conditions, DEAD])];
+      if (hp) s.resources[HP] = barMin(hp);
+    }
+    return;
+  }
   if (!("actorId" in e) || !e.actorId) return;
   const s = states[e.actorId];
   const c = characters[e.actorId];
@@ -63,6 +78,8 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       const key = eventKey(e)!;
       const def = resourceDef(c, key);
       if (def) s.resources[key] = clamp((s.resources[key] ?? barStart(def)) + e.delta, barMin(def), def.max);
+      // Healed above 0: back on their feet (even from death, if the story says so).
+      if (key === HP && e.delta > 0 && (s.resources[HP] ?? 0) > 0) s.conditions = s.conditions.filter((x) => !/^(dead|unconscious)$/i.test(x));
       break;
     }
     case "item": {
@@ -220,8 +237,9 @@ function amountOf(amount: string | number, label: string, actorId: ID | undefine
 }
 
 /** Torn clothes, fear, shame: not bodily harm, so no HP loss. */
-const NOT_INJURY = /\b(cloth|clothing|clothes|garment|dress|shirt|blouse|skirt|robe|cloak|corset|bodice|torn away|ripped (off|away)|tears? (off|away)|no hp|trauma|psycholog|emotion|embarrass|humiliat|shame|fear|fright|shock|winded|breath)/i;
-const INJURY = /\b(wound|cut|slash|stab|burn|bleed|bruis|bite|claw|struck|punch|kick|blow|arrow|bolt|crush|fall|scorch|pierc)/i;
+const NOT_INJURY = /\b(cloth|clothing|clothes|garment|dress|shirt|blouse|skirt|robe|cloak|corset|bodice|torn away|ripped (off|away)|tears? (off|away)|no hp|trauma|psycholog|emotion|embarrass|humiliat|shame|fear|fright|shock|winded|breath|slap|spank|pinch|grope|shove|push|trip|stumbl|faceplant|sprawl|insult|mock|taunt|words?|remark)/i;
+const INJURY =
+  /\b(wound|injur|hurt|cut|slash|stab|gash|lacerat|burn|fire|flame|scorch|scald|bleed|blood|bruis|bite|claw|fang|sting|venom|poison|acid|frost|freez|lightning|thunder|struck|strike|hit|punch|kick|blow|smash|bash|club|mace|hammer|axe|sword|blade|dagger|knife|spear|arrow|bolt|shot|crush|fall|fell|pierc|impal|maul|gor|trampl|fractur|broke|break|explo|spell|magic|missile)/i;
 
 /** "trauma" -> "traumatized": conditions read as states. */
 const CONDITION_WORDS: Record<string, string> = {
@@ -307,6 +325,16 @@ export function resolveActions(
     applyEvent(ctx.states, e, ctx.characters);
   };
 
+  // One blow per person per message: the DM sometimes lists the same hit several times.
+  const struck = new Set<string>();
+  actions = actions.filter((a) => {
+    if (a.kind !== "damage") return true;
+    const key = findParticipant(ctx, a.target)?.id ?? norm(a.target);
+    if (struck.has(key)) return false;
+    struck.add(key);
+    return true;
+  });
+
   for (const a of actions) {
     const before = events.length;
     const snapshot = structuredClone(ctx.states);
@@ -321,13 +349,14 @@ export function resolveActions(
     }
   }
 
-  // A non-player character brought to 0 HP here dies and leaves the story.
+  // A non-player character brought to 0 HP here falls unconscious (dying takes the DM saying so).
   const hurt = new Set(events.filter((e) => e.type === "hp" && e.delta < 0).map((e) => (e as { actorId: ID }).actorId));
   for (const id of hurt) {
     const c = ctx.characters[id];
     if (id === ctx.chat.playerCharacterId || !c || !isDown(c, ctx.states[id])) continue;
     if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
-    events.push({ type: "scene", change: "die", characterId: id, reason: "fell at 0 HP" });
+    if (ctx.states[id].conditions.some((x) => norm(x) === "unconscious")) continue;
+    push({ type: "condition", actorId: id, condition: "unconscious", add: true });
   }
   return events;
 }
@@ -441,7 +470,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "damage":
     case "heal": {
-      if (a.kind === "damage" && NOT_INJURY.test(a.reason) && !INJURY.test(a.reason)) throw new NotInPartyError(`Not an injury: ${a.reason}`);
+      if (a.kind === "damage" && (!INJURY.test(a.reason) || NOT_INJURY.test(a.reason)))
+        throw new NotInPartyError(`Not an injury: ${a.reason}`);
       const target = withHp(a.target);
       const amt = amountOf(a.amount, a.reason, target.id, events);
       push({ type: "hp", actorId: target.id, delta: a.kind === "damage" ? -Math.abs(amt) : Math.abs(amt), reason: a.reason });
@@ -521,7 +551,10 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const targetId = a.target === PLAYER ? PLAYER : findParticipant(ctx, a.target)?.id;
       if (!targetId || targetId === actor.id) return;
       const before = ctx.states[actor.id].relations?.[targetId] ?? 0;
-      const step = Math.max(-MAX_STEP, Math.min(MAX_STEP, Math.round(Number(a.amount) || 0)));
+      // The DM judges the size; the character's sensitivity scales it (at least 1 point if it moved them at all).
+      const raw = (Number(a.amount) || 0) * sensitivityOf(actor);
+      const scaled = raw === 0 ? 0 : Math.sign(raw) * Math.max(1, Math.round(Math.abs(raw)));
+      const step = Math.max(-MAX_STEP, Math.min(MAX_STEP, sensitivityOf(actor) === 0 ? 0 : scaled));
       const delta = clampScore(before + step) - before;
       if (delta) push({ type: "relation", actorId: actor.id, targetId, delta, reason: a.reason });
       return;

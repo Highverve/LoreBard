@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Sparkles, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -11,6 +11,7 @@ import {
 import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
+import { MemoriesDialog } from "./MemoriesDialog";
 import { PLAYER, tierOf } from "../lib/relations";
 import { PortraitPicker } from "./PortraitPicker";
 import { ChatMap } from "./ChatMap";
@@ -365,7 +366,14 @@ function MemberCard({
         </div>
       )}
 
-      {!isPlayer && <Feelings chatId={chatId} c={c} st={st} party={party} />}
+      {!isPlayer && (
+        <div className="flex items-start gap-1">
+          <div className="min-w-0 flex-1">
+            <Feelings chatId={chatId} c={c} st={st} party={party} />
+          </div>
+          <MemoriesButton chatId={chatId} c={c} />
+        </div>
+      )}
 
       {/* Turn mode (not for the character the player plays: they speak through the composer) */}
       {isPlayer ? (
@@ -540,6 +548,24 @@ function MemberCard({
   );
 }
 
+
+/** Opens what this character remembers of the chat. */
+function MemoriesButton({ chatId, c }: { chatId: string; c: Character }) {
+  const [open, setOpen] = useState(false);
+  const count = useStore((s) => (s.chats[chatId]?.memories ?? []).filter((m) => m.characterId === c.id).length);
+  return (
+    <>
+      <button
+        className="mt-2 inline-flex shrink-0 items-center gap-1 rounded-full border border-white/8 px-2 py-0.5 text-[11px] text-muted transition hover:border-white/20 hover:text-parchment"
+        title={`What ${c.name} remembers of this chat`}
+        onClick={() => setOpen(true)}
+      >
+        <Brain size={11} /> {count}
+      </button>
+      <MemoriesDialog chatId={chatId} character={c} open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
 
 /** How this character feels about you and the others here, as small chips (neutral ones hidden, except toward you). */
 function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: ParticipantState; party: Character[] }) {

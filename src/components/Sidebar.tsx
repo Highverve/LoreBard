@@ -7,6 +7,7 @@ import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { blankCharacter, blankWorld } from "../lib/defaults";
+import { ModelStatus } from "./ModelStatus";
 
 type Tab = View["kind"];
 
@@ -69,6 +70,9 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         </motion.div>
       </AnimatePresence>
     </aside>
+
+      {/* What the language model is doing */}
+      <ModelStatus />
 
       {/* Tools: library and settings */}
       <div className="panel flex shrink-0 gap-1.5 rounded-2xl p-1.5">

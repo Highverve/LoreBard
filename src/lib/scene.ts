@@ -114,9 +114,18 @@ export function buildChat(opts: NewStory, characters: Record<ID, Character>): Ch
   };
 }
 
-const norm = (s: string) => s.trim().toLowerCase().replace(/^(the|a|an)\s+/, "");
+/** A crowd label's core: no article, no "(at the gate)" note, singular. "The Guards (at gate)" → "guard". */
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\(.*?\)/g, " ")
+    .replace(/^\s*(the|a|an|one of the|another)\s+/, "")
+    .replace(/\b(\w{3,}?)(es|s)\b(?!')/g, (w, stem: string, end: string) => (/(ss|us|is)$/.test(w) ? w : end === "es" && /(ch|sh|x|ss)$/.test(stem) ? stem : stem + (end === "es" ? "e" : "")))
+    .replace(/\s+/g, " ")
+    .trim();
 export const findCrowd = (crowd: CrowdMember[], name: string) => {
   const q = norm(name);
+  if (!q) return undefined;
   return crowd.find((m) => norm(m.name) === q) ?? crowd.find((m) => norm(m.name).includes(q) || q.includes(norm(m.name)));
 };
 
@@ -170,7 +179,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
           if (existing?.status === "group") setStatus(e.characterId, "scene");
           break;
         case "die":
-          if (existing) setStatus(e.characterId, "dead");
+          // Not applied here: death is replayed from the messages (see applyEvent), so it can be undone.
           break;
       }
     } else if (e.type === "crowd") {

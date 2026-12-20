@@ -3,6 +3,7 @@ import { Loader2, Paintbrush, Upload, X } from "lucide-react";
 import { useStore } from "../store";
 import { resizeImage, saveImage } from "../lib/images";
 import { Avatar } from "./Avatar";
+import { addToGallery } from "../lib/imagegen";
 import { Modal, PortraitGrid } from "./PortraitGrid";
 
 /**
@@ -81,7 +82,10 @@ export function SelectPortraitDialog({
             e.target.value = "";
             if (!f) return;
             const size = useStore.getState().settings.images.sizes.portrait;
-            pick(await saveImage(await resizeImage(f, size.width, size.height)));
+            const ref = await saveImage(await resizeImage(f, size.width, size.height));
+            // Also keep it in the Portraits gallery, so it can be picked again.
+            addToGallery(ref, `${name || "Character"}: uploaded portrait (${f.name.replace(/\.[^.]+$/, "")})`, ["uploaded"]);
+            pick(ref);
           }}
         />
       </div>

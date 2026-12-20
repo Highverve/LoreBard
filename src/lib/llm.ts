@@ -8,7 +8,8 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
-import { withChatModel } from "./comfy";
+import { recoverSpeed, SLOW, withChatModel } from "./comfy";
+import { reportSpeed } from "./status";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 
@@ -111,11 +112,26 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
   const decoder = new TextDecoder();
   let buffer = "";
   let full = "";
+  // Speed of this reply (one streamed chunk is about one token), shown in the sidebar.
+  let chunks = 0;
+  let first = 0;
+  const measure = () => {
+    const secs = (performance.now() - first) / 1000;
+    if (chunks > 20 && secs > 0) {
+      const speed = (chunks - 1) / secs;
+      reportSpeed(speed);
+      // Far below normal: the model has spilled out of VRAM. Free it up and reload (after this reply).
+      if (chunks > 40 && speed < SLOW) void recoverSpeed();
+    }
+  };
 
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) {
+        measure();
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
 
       // SSE events are separated by newlines; keep any partial line in the buffer.
@@ -125,10 +141,14 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
         const line = raw.trim();
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
-        if (data === "[DONE]") return full;
+        if (data === "[DONE]") {
+          measure();
+          return full;
+        }
         try {
           const token: string | undefined = JSON.parse(data).choices?.[0]?.delta?.content;
           if (token) {
+            if (!chunks++) first = performance.now();
             full += token;
             onToken(token);
           }

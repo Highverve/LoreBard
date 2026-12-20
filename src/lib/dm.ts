@@ -228,8 +228,8 @@ Action kinds:
 - use_item: the speaker uses/drinks/attacks with an item they hold. name = item name.
 - check: an uncertain, risky attempt (sneaking, persuading, climbing, spotting). actor, ability (str/dex/con/int/wis/cha), name = short label like "Stealth", optional dc.
 - enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
-- damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = cause.
-  Only real bodily injury (cuts, burns, blows that land). Torn clothing, fear, shame, being winded or shoved are NOT damage. amount must be dice or a number.
+- damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = the cause, naming the injury (e.g. "sword cut", "burned by the torch", "punched in the jaw"). One entry per blow that lands, never the same blow twice.
+  Only real bodily injury (cuts, burns, blows that land with force). Words, insults, torn clothing, fear, shame, a slap, being groped, shoved, tripped or falling over are NOT damage. amount must be dice or a number.
   A party member who attacks, parries, dodges or blocks is NOT damaged. Attacks that miss or are deflected deal no damage. If unsure whether an attack lands, use enemy_attack instead of damage.
 - gain_item: actor clearly receives, buys, takes or picks up an item. name = item (short noun, e.g. "Dagger"), quantity.
 - lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
@@ -427,7 +427,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "Also list people only talked about, with present=false. name = their name if the text gives one, else a short label as the text calls them (\"the serving woman\", \"a guard\"); " +
           "if they match someone under KNOWN, use that exact name, even if the text now gives them a proper name (then put \"named <Name>\" in new_fact). new_fact = one short concrete fact the LATEST message reveals about them (look, job, attitude, history, their name), or \"\" if nothing new. " +
           "gender, age, ancestry and role describe how they look and what they do, as far as the story tells or implies it (a barmaid is a woman and a barkeep; guess human when unsaid). " +
-          "Ignore animals and crowds without a single person singled out. Return an empty list if no one qualifies.\n\n" +
+          "Ignore animals and crowds without a single person singled out. Someone from a group under KNOWN (\"Guards\") uses that group's name rather than a new entry (\"a guard\", \"the guard's companion\"). Return an empty list if no one qualifies.\n\n" +
           `IGNORE (already tracked): ${present.map((c) => c.name).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...cast.map((c) => c.name), ...crowd.map((m) => m.name)].join(", ") || "nobody"}`,
       },
@@ -455,4 +455,62 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     }
   }
   return actions;
+}
+
+// ---------------------------------------------------------------------------
+// Memories
+// ---------------------------------------------------------------------------
+
+/**
+ * What each present character would remember of the given messages, as short
+ * sentences. `existing` keeps the DM from writing the same memory twice.
+ */
+export async function extractMemories(
+  ctx: Ctx,
+  from: number,
+  upto: number,
+  who: Character[],
+  existing: { name: string; text: string }[],
+  signal?: AbortSignal,
+): Promise<{ name: string; text: string }[]> {
+  if (!who.length || upto <= from) return [];
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
+  const result = await completeJSON<{ memories: { who: string; memory: string }[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "memories",
+    maxTokens: 500,
+    temperature: 0.2,
+    schema: {
+      type: "object",
+      properties: {
+        memories: {
+          type: "array",
+          maxItems: who.length * 2,
+          items: {
+            type: "object",
+            properties: { who: { type: "string", enum: who.map((c) => c.name) }, memory: { type: "string", maxLength: 300 } },
+            required: ["who", "memory"],
+          },
+        },
+      },
+      required: ["memories"],
+    },
+    messages: [
+      {
+        role: "system",
+        content:
+          `You keep the long-term memories of characters in a roleplay. Read the passage and write what each listed character would still remember weeks later: ` +
+          `important events, what others did to or for them, promises and debts, secrets and facts they learned (about ${player.name} especially), where they went, and how they felt about it. ` +
+          `Each memory is one sentence in the past tense and the third person, with full names, concrete and specific (e.g. "Sela Ruebright used an illusion of an obsidian demon to distract the bandits, letting Tavia escape."). ` +
+          `At most 2 per character, only about things in this passage that this character saw, heard or did. Small talk and moment-to-moment detail are not memories: return an empty list if nothing lasting happened. ` +
+          `Never repeat a memory they already have.\n\n` +
+          `Characters: ${who.map((c) => c.name).join(", ")}\n` +
+          (existing.length ? `They already remember:\n${existing.map((m) => `- ${m.name}: ${m.text}`).join("\n")}` : "They remember nothing yet."),
+      },
+      { role: "user", content: `Passage:\n${transcript(ctx, upto, upto - from)}\n\nWrite the memories.` },
+    ],
+  });
+  const names = new Set(who.map((c) => c.name));
+  return (result.memories ?? []).filter((m) => names.has(m.who) && m.memory?.trim()).map((m) => ({ name: m.who, text: m.memory.trim() }));
 }

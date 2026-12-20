@@ -98,12 +98,15 @@ export function migrateCharacter(c: Character): Character {
 }
 
 export function migrateChat(chat: Chat): Chat {
-  if (chat.participants.every((p) => p.state.resources && p.status)) return chat;
+  if (chat.participants.every((p) => p.state.resources && p.status && p.status !== "dead")) return chat;
   return {
     ...chat,
     participants: chat.participants.map((p) => {
       // Before scenes existed everyone in a chat was in the party.
       if (!p.status) p = { ...p, status: "group" };
+      // Death used to be written onto the chat; now it's replayed from the messages. Those marked dead
+      // come back as away (still dead while the message that killed them remains).
+      if (p.status === "dead") p = { ...p, status: "away" };
       if (p.state.resources) return p;
       const legacy = p.state as unknown as { hp?: number; mana?: number };
       const resources: Record<string, number> = {};

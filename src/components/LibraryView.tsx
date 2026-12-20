@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
 import { Clock, ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Upload, Wand2 } from "lucide-react";
 import { LibraryEntryDialog, type EntryDialogMode } from "./LibraryEntryDialog";
+import { ConfirmButton } from "./form";
 import { useStore } from "../store";
 import type { LibraryEntry } from "../types";
 import { useImage } from "../lib/images";
@@ -119,6 +120,8 @@ export function LibraryView() {
   const running = !!job.abort;
   const shown = tab === "portrait" ? portraits : icons;
   // Drawn pictures made in another style than the current one (uploads have no style and are left alone).
+  // Starter portraits from before faces had their own hair, skin and expression ("adult human man, guard").
+  const oldStarters = portraits.filter((e) => OLD_STARTER.test(e.label));
   const older = shown.filter((e) => e.style !== settings.images.style && (e.style !== undefined || isStarter(e)));
   const waiting = new Set([job.current?.replaces, ...job.queue.map((s) => s.replaces)].filter(Boolean) as string[]);
 
@@ -138,6 +141,14 @@ export function LibraryView() {
           <button className="btn-ghost" disabled={comfy !== "ok"} onClick={() => setDialog({ kind: "create" })}>
             <Wand2 size={14} /> Create
           </button>
+          {oldStarters.length > 0 && !running && (
+            <ConfirmButton
+              confirmLabel={`Click again to delete all ${oldStarters.length}`}
+              onConfirm={() => oldStarters.forEach((e) => useStore.getState().deleteLibraryEntry(e.id))}
+            >
+              <Trash2 size={14} /> Remove the {oldStarters.length} old starter portraits
+            </ConfirmButton>
+          )}
           {older.length > 0 && (
             <button
               className="btn-ghost"
@@ -275,3 +286,6 @@ function specPrompt(e: LibraryEntry): { prompt: string } | Record<string, never>
 
 /** Whether an entry is one of the starter set (drawn by the app, so it has a style even if it wasn't recorded). */
 const isStarter = (e: LibraryEntry) => "prompt" in specPrompt(e);
+
+/** Labels of the first starter set, which had no hair, skin or expression of their own. */
+const OLD_STARTER = /^(young|adult|old) (human|elf|dwarf|halfling|orc) (man|woman), [a-z ]+$/;

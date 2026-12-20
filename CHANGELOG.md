@@ -29,6 +29,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Starter portraits look like different people**: each has its own skin tone, age, face shape, hair colour and style natural to its people (silver or pale gold for elves, rust red or copper for dwarves, grey or white when old), facial hair for men, and an expression (smiling, laughing, scowling, sad, tired, wary…). Skin, age and expression are emphasised so the painting style doesn't wash them out. Crowd faces drawn during a story get the same variety, picked at random.
+- The starter set is now 90 portraits: three humans and two of the other peoples per role, with men and women of every people (there were no dwarf men, elf women, halfling women or orc men before).
+- Orcs get green skin, tusks and a heavy brow, and dwarves a stocky build. Portraits keep horns out unless the description asks for them, and pointed ears out unless the face is an elf or an orc.
+- The Portraits page offers to remove the old starter portraits (from before this change) in one go.
 - Creating a picture on the Portraits page now shows the drawing in the dialog first: edit the description and paint again as often as you like, then Save (only the kept drawing is stored).
 - Picture buttons (paint, upload, remove) on worlds and locations sit in a row below the picture instead of over it, so small pictures no longer clip them. Portraits page tiles show their buttons in the name row on hover.
 - A world's picture is its icon in the Worlds list.

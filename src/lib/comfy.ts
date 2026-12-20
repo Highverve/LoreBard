@@ -309,7 +309,15 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
     try {
       job.signal?.throwIfAborted();
       await parkChatModel(settings);
-      const negative = [img.avoid, NEGATIVE].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      // Faces: the model likes to add horns to elves and orcs (pointed ears, tusks becoming horns) and pointed
+      // ears to dwarves, so keep those out unless the prompt asks for them.
+      const faceFixes =
+        job.kind !== "portrait"
+          ? ""
+          : [!/\bhorn/i.test(job.prompt) && (/\borc/i.test(job.prompt) ? "(horns:1.9), (horned helmet:1.3), animal ears" : "(horns:1.5), animal ears"), !/pointed|\belf|\belven|\borc/i.test(job.prompt) && "pointed ears"]
+              .filter(Boolean)
+              .join(", ");
+      const negative = [img.avoid, NEGATIVE, faceFixes].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
       const full = await render(img, `${job.prompt}, ${img.style}`, negative, generationSize(want), job.signal);
       const image = await resizeImage(full, want.width, want.height);
       return { image, full };

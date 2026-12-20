@@ -19,7 +19,15 @@ export async function makeLibraryEntry(
   signal?: AbortSignal,
 ): Promise<LibraryEntry> {
   const { image } = await generateImage(settings, { kind: spec.kind, prompt: spec.prompt, signal });
-  return { id: newId(), kind: spec.kind, image: await saveImage(image), tags: spec.tags, label: spec.label, createdAt: Date.now() };
+  return {
+    id: newId(),
+    kind: spec.kind,
+    image: await saveImage(image),
+    tags: spec.tags,
+    label: spec.label,
+    style: settings.images.style,
+    createdAt: Date.now(),
+  };
 }
 
 /** A short visual summary of free text, so prompts stay under the CLIP limit and free of story noise. */

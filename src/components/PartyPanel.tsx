@@ -6,12 +6,13 @@ import {
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  bringIn, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode, travelTo,
+  bringIn, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
 import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
 import { PortraitPicker } from "./PortraitPicker";
+import { ChatMap } from "./ChatMap";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
 import { ambienceFor, SILENT } from "../lib/ambience";
@@ -86,30 +87,9 @@ export function PartyPanel({ chatId }: { chatId: string }) {
         </div>
         {world && world.locations.length + discovered.length > 0 && (
           <>
-            <div className="label mt-3">Location</div>
-            <select
-              className="field"
-              value={chat.currentLocationId ?? ""}
-              disabled={busy}
-              title="Travel: your group comes along, everyone else stays"
-              onChange={(e) => e.target.value && travelTo(chatId, e.target.value)}
-            >
-              {!chat.currentLocationId && <option value="">Unspecified</option>}
-              {world.locations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-              {discovered.length > 0 && (
-                <optgroup label="Found in this story">
-                  {discovered.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+            <div className="mt-3">
+              <ChatMap chatId={chatId} />
+            </div>
             {here && (
               <div className="mt-2 flex items-center gap-2 text-[11px] text-muted">
                 <span className="shrink-0">Sound</span>

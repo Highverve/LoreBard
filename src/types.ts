@@ -139,6 +139,21 @@ export interface Location {
   backdrop?: string;
   /** Looping background sound for this place (see lib/ambience.ts). Unset = guessed from the name. */
   ambience?: string;
+  /** Cell on its parent's map (the world map for top-level places). Unset = placed automatically. */
+  map?: MapCell;
+}
+
+/** A square on a map grid; 0,0 is the middle. */
+export interface MapCell {
+  x: number;
+  y: number;
+}
+
+/** A road drawn between two places on the same map. */
+export interface Road {
+  id: ID;
+  from: ID;
+  to: ID;
 }
 
 export interface World {
@@ -149,6 +164,8 @@ export interface World {
   /** Deeper lore the DM can draw on: factions, history, magic rules. */
   lore: string;
   locations: Location[];
+  /** Roads between places, drawn on the map of the level they share. */
+  roads?: Road[];
   startingLocationId?: ID;
   /** Picture of the world (an image ref); places without their own use it. */
   image?: string;
@@ -293,6 +310,8 @@ export interface LibraryEntry {
   tags: string[];
   /** Readable description, also the prompt it was made from. */
   label: string;
+  /** The Pictures style it was drawn in (missing for uploads and older entries). */
+  style?: string;
   createdAt: number;
 }
 

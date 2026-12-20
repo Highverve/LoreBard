@@ -499,11 +499,21 @@ export function setInGroup(chatId: ID, characterId: ID, inGroup: boolean) {
     { type: "scene", change: inGroup ? "join" : "part", characterId },
   ]);
 }
-/** Moving via the location picker works like travel: the group follows, others stay. */
-export function travelTo(chatId: ID, locationId: ID) {
+/**
+ * Travel picked on the map: the group goes (others stay behind), then the
+ * narrator describes the way there and the arrival.
+ */
+export async function travelTo(chatId: ID, locationId: ID) {
   const { chat, world } = context(chatId);
   const loc = placeOf(chat, world, locationId);
-  if (loc && locationId !== chat.currentLocationId) sceneChange(chatId, `The group travels to ${loc.name}.`, [{ type: "move", locationId, locationName: loc.name }]);
+  if (!loc || locationId === chat.currentLocationId || isBusy()) return;
+  const from = placeOf(chat, world, chat.currentLocationId);
+  sceneChange(chatId, `The group travels to ${loc.name}.`, [{ type: "move", locationId, locationName: loc.name }]);
+  await narrate(
+    chatId,
+    `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${loc.name}. In a few sentences, describe the way there and the arrival: ` +
+      `what they see, hear and smell, and who is around. Then stop at a moment that invites the player to act.`,
+  );
 }
 
 /** Adds a place discovered in play to the world map, so other chats and characters can use it. */

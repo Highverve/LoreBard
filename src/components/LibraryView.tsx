@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { create } from "zustand";
-import { ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Upload, Wand2 } from "lucide-react";
+import { Clock, ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Upload, Wand2 } from "lucide-react";
 import { LibraryEntryDialog, type EntryDialogMode } from "./LibraryEntryDialog";
 import { useStore } from "../store";
 import type { LibraryEntry } from "../types";
@@ -17,40 +17,53 @@ type Spec = {
   replaces?: string;
 };
 
-/** The batch job lives outside the page, so it keeps going if you look elsewhere. */
+/**
+ * The picture queue lives outside the page, so it keeps going if you look
+ * elsewhere. Anything added while it runs joins the end of the queue.
+ */
 const useJob = create<{
+  queue: Spec[];
   total: number;
   done: number;
-  current: string;
+  /** The picture being made now. */
+  current: Spec | null;
   failed: number;
   abort: AbortController | null;
   error: string | null;
 }>(() => ({
+  queue: [],
   total: 0,
   done: 0,
-  current: "",
+  current: null,
   failed: 0,
   abort: null,
   error: null,
 }));
 
-async function runBatch(specs: Spec[]) {
-  if (!specs.length || useJob.getState().abort) return;
-  const abort = new AbortController();
-  useJob.setState({
-    total: specs.length,
-    done: 0,
-    failed: 0,
-    current: specs[0].label,
-    abort,
-    error: null,
-  });
-  const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
+/** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
+function runBatch(specs: Spec[]) {
+  const job = useJob.getState();
+  const waiting = new Set([job.current?.replaces, ...job.queue.map((s) => s.replaces)].filter(Boolean));
+  const add = specs.filter((s) => !s.replaces || !waiting.has(s.replaces));
+  if (!add.length) return;
+  if (job.abort) {
+    useJob.setState((j) => ({ queue: [...j.queue, ...add], total: j.total + add.length }));
+    return;
+  }
+  useJob.setState({ queue: add, total: add.length, done: 0, failed: 0, error: null, current: null, abort: new AbortController() });
+  void work();
+}
+
+async function work() {
+  const abort = useJob.getState().abort!;
   const release = holdGpu();
   try {
-    for (const spec of specs) {
-      if (abort.signal.aborted) break;
-      useJob.setState({ current: spec.label });
+    for (;;) {
+      const [spec, ...rest] = useJob.getState().queue;
+      if (!spec || abort.signal.aborted) break;
+      useJob.setState({ current: spec, queue: rest });
+      // Read settings each time, so a style changed mid-queue applies to what's left.
+      const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
       try {
         const entry = await makeLibraryEntry(settings, spec, abort.signal);
         saveLibraryEntry(entry);
@@ -58,10 +71,7 @@ async function runBatch(specs: Spec[]) {
       } catch (err) {
         if (abort.signal.aborted) break;
         console.error(err);
-        useJob.setState((s) => ({
-          failed: s.failed + 1,
-          error: err instanceof Error ? err.message : String(err),
-        }));
+        useJob.setState((s) => ({ failed: s.failed + 1, error: err instanceof Error ? err.message : String(err) }));
         // ComfyUI gone: stop rather than fail every remaining picture.
         if (err instanceof TypeError) break;
       }
@@ -69,9 +79,19 @@ async function runBatch(specs: Spec[]) {
     }
   } finally {
     release();
-    useJob.setState({ abort: null, current: "" });
+    useJob.setState({ abort: null, current: null, queue: [] });
   }
 }
+
+/** A repaint of an entry, from its original prompt where known. */
+const repaintSpec = (entry: LibraryEntry): Spec => ({
+  kind: entry.kind,
+  tags: entry.tags,
+  label: entry.label,
+  prompt: entry.label,
+  replaces: entry.id,
+  ...specPrompt(entry),
+});
 
 export function LibraryView() {
   const library = useStore((s) => s.library);
@@ -98,6 +118,9 @@ export function LibraryView() {
   ].filter((s) => !have.has(`${s.kind}:${s.label}`));
   const running = !!job.abort;
   const shown = tab === "portrait" ? portraits : icons;
+  // Drawn pictures made in another style than the current one (uploads have no style and are left alone).
+  const older = shown.filter((e) => e.style !== settings.images.style && (e.style !== undefined || isStarter(e)));
+  const waiting = new Set([job.current?.replaces, ...job.queue.map((s) => s.replaces)].filter(Boolean) as string[]);
 
   return (
     <div className="flex h-full flex-col">
@@ -115,6 +138,16 @@ export function LibraryView() {
           <button className="btn-ghost" disabled={comfy !== "ok"} onClick={() => setDialog({ kind: "create" })}>
             <Wand2 size={14} /> Create
           </button>
+          {older.length > 0 && (
+            <button
+              className="btn-ghost"
+              disabled={comfy !== "ok"}
+              title="Repaint the pictures on this tab that were made in a different style than the current one"
+              onClick={() => runBatch(older.filter((e) => !waiting.has(e.id)).map(repaintSpec))}
+            >
+              <RefreshCw size={14} /> Repaint {older.length} in the current style
+            </button>
+          )}
           {running ? (
             <button className="btn-ghost" onClick={() => job.abort?.abort()}>
               <Square size={14} /> Stop
@@ -139,7 +172,7 @@ export function LibraryView() {
               <>
                 <div className="flex items-center gap-2 text-parchment">
                   <Loader2 size={14} className="animate-spin" />
-                  {job.done} of {job.total}: {job.current}
+                  {job.done + 1} of {job.total}: {job.current?.label}
                   <span className="ml-auto text-muted">about {Math.ceil(((job.total - job.done) * 10) / 60)} min left</span>
                 </div>
                 <div className="mt-2 h-1 overflow-hidden rounded bg-white/8">
@@ -180,7 +213,12 @@ export function LibraryView() {
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-3">
             {shown.map((e) => (
-              <Tile key={e.id} entry={e} busy={running} onEdit={() => setDialog({ kind: "edit", entry: e })} />
+              <Tile
+                key={e.id}
+                entry={e}
+                state={job.current?.replaces === e.id ? "painting" : waiting.has(e.id) ? "queued" : null}
+                onEdit={() => setDialog({ kind: "edit", entry: e })}
+              />
             ))}
           </div>
         )}
@@ -190,12 +228,20 @@ export function LibraryView() {
   );
 }
 
-function Tile({ entry, busy, onEdit }: { entry: LibraryEntry; busy: boolean; onEdit: () => void }) {
+function Tile({ entry, state, onEdit }: { entry: LibraryEntry; state: "queued" | "painting" | null; onEdit: () => void }) {
   const url = useImage(entry.image);
   const del = useStore((s) => s.deleteLibraryEntry);
   return (
     <figure className="group relative overflow-hidden rounded-xl bg-white/4 ring-1 ring-white/6">
-      <div className="aspect-square bg-ink-950">{url && <img src={url} alt={entry.label} className="size-full object-cover" />}</div>
+      <div className="relative aspect-square bg-ink-950">
+        {url && <img src={url} alt={entry.label} className={`size-full object-cover ${state ? "opacity-50" : ""}`} />}
+        {state && (
+          <span className="absolute top-1.5 left-1.5 flex items-center gap-1 rounded-md bg-ink-950/85 px-1.5 py-0.5 text-[11px] text-parchment">
+            {state === "painting" ? <Loader2 size={11} className="animate-spin" /> : <Clock size={11} />}
+            {state === "painting" ? "Painting…" : "Queued"}
+          </span>
+        )}
+      </div>
       {/* The name, swapped for the buttons on hover so they sit below the picture, not on it. */}
       <figcaption className="flex h-8 items-center px-2 text-xs text-muted" title={`${entry.label}\nTags: ${entry.tags.join(", ")}`}>
         <span className="truncate group-hover:hidden">{entry.label}</span>
@@ -205,20 +251,9 @@ function Tile({ entry, busy, onEdit }: { entry: LibraryEntry; busy: boolean; onE
           </button>
           <button
             className="icon-btn size-6"
-            title="Make a new one like this"
-            disabled={busy}
-            onClick={() =>
-              runBatch([
-                {
-                  kind: entry.kind,
-                  tags: entry.tags,
-                  label: entry.label,
-                  prompt: entry.label,
-                  replaces: entry.id,
-                  ...specPrompt(entry),
-                },
-              ])
-            }
+            title={state ? "Already waiting to be repainted" : "Repaint (joins the queue if pictures are being made)"}
+            disabled={!!state}
+            onClick={() => runBatch([repaintSpec(entry)])}
           >
             <RefreshCw size={13} />
           </button>
@@ -237,3 +272,6 @@ function specPrompt(e: LibraryEntry): { prompt: string } | Record<string, never>
   const s = all.find((x) => x.label === e.label);
   return s ? { prompt: s.prompt } : {};
 }
+
+/** Whether an entry is one of the starter set (drawn by the app, so it has a style even if it wasn't recorded). */
+const isStarter = (e: LibraryEntry) => "prompt" in specPrompt(e);

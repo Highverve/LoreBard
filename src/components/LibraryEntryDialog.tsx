@@ -96,7 +96,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
         const image = await saveImage(await resizeImage(file!, size.width, size.height));
         save({ id: newId(), kind, image, tags, label: name, createdAt: Date.now() });
       } else {
-        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, createdAt: Date.now() });
+        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, style: settings.images.style, createdAt: Date.now() });
       }
       onClose();
     } catch (err) {

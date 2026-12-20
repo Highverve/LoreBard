@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Flag, Globe2, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
+import { Flag, Globe2, Map as MapIcon, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
@@ -8,6 +8,7 @@ import { ConfirmButton, Field, Section, TextArea } from "./form";
 import { Empty, SavedBadge, useAutosave } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { PictureBox } from "./PictureBox";
+import { MapEditor } from "./MapEditor";
 import { paintLocation, paintWorld, placePictureFromFile } from "../lib/imagegen";
 import { deleteImage } from "../lib/images";
 import { pictureOf, track, usePictureBusy } from "../lib/pictures";
@@ -104,6 +105,8 @@ function Editor({ original }: { original: World }) {
     );
 
   const patch = (p: Partial<World>) => setW((x) => ({ ...x, ...p }));
+  // Which map the Edit map dialog shows: a place's inside, undefined for the world map, null when closed.
+  const [mapLevel, setMapLevel] = useState<ID | undefined | null>(null);
   const updateLoc = (id: ID, p: Partial<Location>) => setW((x) => ({ ...x, locations: x.locations.map((l) => (l.id === id ? { ...l, ...p } : l)) }));
   const addLoc = (parentId?: ID) => {
     const loc: Location = { id: newId(), name: "New location", description: "", parentId };
@@ -112,8 +115,9 @@ function Editor({ original }: { original: World }) {
   const removeLoc = (id: ID) =>
     setW((x) => {
       const gone = x.locations.find((l) => l.id === id);
-      const locations = x.locations.filter((l) => l.id !== id).map((l) => (l.parentId === id ? { ...l, parentId: gone?.parentId } : l));
-      return { ...x, locations, startingLocationId: x.startingLocationId === id ? locations[0]?.id : x.startingLocationId };
+      const locations = x.locations.filter((l) => l.id !== id).map((l) => (l.parentId === id ? { ...l, parentId: gone?.parentId, map: undefined } : l));
+      const roads = x.roads?.filter((r) => r.from !== id && r.to !== id);
+      return { ...x, locations, roads, startingLocationId: x.startingLocationId === id ? locations[0]?.id : x.startingLocationId };
     });
 
   return (
@@ -174,9 +178,14 @@ function Editor({ original }: { original: World }) {
           <Section
             title="Locations"
             action={
-              <button className="btn-ghost" onClick={() => addLoc()}>
-                <Plus size={14} /> Add location
-              </button>
+              <div className="flex gap-1">
+                <button className="btn-ghost" disabled={!w.locations.length} title="Arrange the world's top-level places" onClick={() => setMapLevel(undefined)}>
+                  <MapIcon size={14} /> Edit map
+                </button>
+                <button className="btn-ghost" onClick={() => addLoc()}>
+                  <Plus size={14} /> Add location
+                </button>
+              </div>
             }
           >
             {w.locations.length === 0 && <Empty icon={<MapPin size={18} />} text="No locations yet. Add a region, a town, a tavern…" />}
@@ -217,7 +226,7 @@ function Editor({ original }: { original: World }) {
                             className="field w-44"
                             title="Inside of…"
                             value={loc.parentId ?? ""}
-                            onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined })}
+                            onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined, map: undefined })}
                           >
                             <option value="">Top level</option>
                             {w.locations
@@ -235,6 +244,11 @@ function Editor({ original }: { original: World }) {
                           >
                             <Flag size={14} />
                           </button>
+                          {w.locations.some((l) => l.parentId === loc.id) && (
+                            <button className="icon-btn" title={`Edit the map of ${loc.name}`} onClick={() => setMapLevel(loc.id)}>
+                              <MapIcon size={14} />
+                            </button>
+                          )}
                           <button className="icon-btn" title="Add a location inside this one" onClick={() => addLoc(loc.id)}>
                             <Plus size={14} />
                           </button>
@@ -260,6 +274,7 @@ function Editor({ original }: { original: World }) {
           </Section>
         </div>
       </div>
+      <MapEditor world={w} level={mapLevel} onLevel={setMapLevel} onChange={patch} onClose={() => setMapLevel(null)} />
     </div>
   );
 }

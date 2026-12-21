@@ -472,7 +472,7 @@ function toAction(r: RawAction): Action | null {
  * away, from its description ("remove all of their clothes" → each worn piece
  * comes off). Applied before anyone replies, so the story starts from it.
  */
-export async function spellEffect(ctx: Ctx, caster: Character, target: Character, spell: Spell, states: States, signal?: AbortSignal): Promise<Action[]> {
+export async function spellEffect(ctx: Ctx, caster: Character, target: Character, spell: Spell, states: States, signal?: AbortSignal, detail?: string): Promise<Action[]> {
   const st = states[target.id];
   const inv = (st?.inventory ?? []).map((i) => `${i.name}${i.equipped ? (i.kind === "armor" ? " (worn)" : " (in hand)") : ""}`).join(", ") || "nothing";
   const KINDS = ["unequip_item", "equip_item", "lose_item", "add_condition", "remove_condition", "resource", "damage", "heal"] as const;
@@ -500,7 +500,7 @@ export async function spellEffect(ctx: Ctx, caster: Character, target: Character
     messages: [
       {
         role: "system",
-        content: `You apply spell effects for a D&D-style game. ${caster.name} used "${spell.name}" on ${target.name}, and it took hold. What it does: ${spell.description || spell.name}
+        content: `You apply spell effects for a D&D-style game. ${caster.name} used "${spell.name}" on ${target.name}, and it took hold. What it does: ${spell.description || spell.name}${detail ? `\nHow ${caster.name} used it this time (this decides the effect): ${detail}` : ""}
 
 ${target.name} right now: inventory ${inv}.${st?.conditions.length ? ` Conditions: ${st.conditions.join(", ")}.` : ""}
 

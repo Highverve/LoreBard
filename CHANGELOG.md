@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Typed actions take a target and details**: `/action Convince @Serra hand over the ledger` (or `/item … @who …`). Typing @ lists who's present, and picking an action already offers them. Full or first names work, and what follows the name is the details, used like the party panel's details box. `/action Dash: to the gate` gives details without a target, and the older "… on Lyra" still works. A typed action aimed at someone applies its effect when it takes hold, like a panel cast.
+- **Details for an action.** A box under the party panel's Target says what exactly you do with the next action or item ("convince her to hand over the ledger"). It goes into the game log in place of the action's generic description, helps decide what resists it, and decides what a resisted action does when it takes hold. It clears after use.
 - **Opposed rolls.** An action aimed at someone who can resist it (a charm, a compulsion, a shove, a net, a poison) is now an opposed roll: both sides roll d20 + an ability modifier, ties go to the target, and it only takes hold if the user wins. Their reply plays out what the dice decided.
   - Each action and creature attack has a **Resisted by** setting: an ability, "Not resisted", or a guess from its name and description (shown in the menu). Damage still rolls against armor unless an ability is picked.
   - The user's side is matched to the resisting ability: Charisma against Wisdom or Charisma, Strength against Strength, Dexterity or Intelligence against Dexterity, Intelligence or Charisma against Intelligence.

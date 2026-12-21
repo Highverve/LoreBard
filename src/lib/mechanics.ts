@@ -176,7 +176,8 @@ export function deriveStates(chat: Chat, characters: Record<ID, Character>, upto
  * Actor/target fields accept a character id or name.
  */
 export type Action =
-  | { kind: "cast"; actor: string; spell: string; target?: string }
+  /** detail: what exactly they do with it this time (the player's words). */
+  | { kind: "cast"; actor: string; spell: string; target?: string; detail?: string }
   | { kind: "use_item"; actor: string; item: string; target?: string }
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
   /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
@@ -593,7 +594,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         push(resourceEvent(caster.id, key, -spell.manaCost, spell.name));
       }
       // Aimed at someone who can resist it: an opposed roll. If they win, nothing else happens.
-      const resist = resistOf(spell);
+      // The player's details can say what it does this time ("convince her to drop the knife").
+      const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}` } : spell);
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
       if (resist && aimedAt && aimedAt.id !== caster.id && !contest(caster, contestAbility(caster, resist), aimedAt, resist, spell.name, events)) return;
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).

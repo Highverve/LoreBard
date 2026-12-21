@@ -30,7 +30,7 @@ import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT,
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
-import { ABILITY_NAMES, ALIASES, findAbility, findByName, splitTarget, targetsFor } from "./commands";
+import { ABILITY_NAMES, ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
 import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
 
@@ -630,9 +630,9 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   if (!c) return state().setError("You aren't playing a character in this adventure. Pick one in the party panel.");
   const states = deriveStates(chat, characters);
   const st = states[c.id];
-  const { what, who } = splitTarget(rest);
   const present = targetsFor(chat, characters);
-  const target = who ? findByName(present, who) : c;
+  const { what, who, target: named, detail } = parseAction(rest, present);
+  const target = named ?? (who ? findByName(present, who) : c);
   if (who && !target) return state().setError(`No one called "${who}" is here.`);
   const on = target && target.id !== c.id ? ` on ${target.name}` : "";
 
@@ -643,7 +643,9 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   } else if (name === "action") {
     const spell = findByName(c.spells, what);
     if (!spell) return state().setError(what ? `${c.name} has no action called "${what}".` : "Usage: /action <action>. Type /action and a space to see the list.");
-    performAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id }, castText(c, spell, target));
+    performAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id, detail }, castText(c, spell, target, detail));
+    // Aimed at someone else: if it took hold, its effect comes first.
+    if (target && target.id !== c.id) await applySpellEffect(chatId, detail);
   } else {
     const item = findByName(st?.inventory ?? [], what);
     if (!item) return state().setError(what ? `${c.name} isn't carrying "${what}".` : "Usage: /item <item>. Type /item and a space to see the list.");
@@ -653,7 +655,7 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
       performAction(
         chatId,
         { kind: "use_item", actor: c.id, item: item.name, target: target!.id },
-        item.kind === "weapon" ? `${c.name} attacks with the ${item.name}${on}.` : `${c.name} uses ${item.name}${on}.`,
+        (item.kind === "weapon" ? `${c.name} attacks with the ${item.name}${on}` : `${c.name} uses ${item.name}${on}`) + (detail ? `: ${detail.replace(/\.?$/, "")}.` : "."),
       );
     }
   }
@@ -673,7 +675,7 @@ async function letSceneAnswer(chatId: ID) {
  * After a cast that won its contest: the spell's effect on the target, added
  * to the cast's own log line (so undoing the cast undoes it too).
  */
-async function applySpellEffect(chatId: ID) {
+async function applySpellEffect(chatId: ID, detail?: string) {
   const { chat, characters, world, settings } = context(chatId);
   const msg = chat?.messages[chat.messages.length - 1];
   const events = msg?.swipes[msg.activeSwipe]?.events ?? [];
@@ -687,7 +689,7 @@ async function applySpellEffect(chatId: ID) {
   state().setGenerating({ chatId, messageId: msg.id, abort, phase: "dm" });
   try {
     const states = deriveStates(chat, characters);
-    const actions = await spellEffect({ chat, characters, world, settings }, caster, target, spell, states, abort.signal);
+    const actions = await spellEffect({ chat, characters, world, settings }, caster, target, spell, states, abort.signal, detail);
     if (!actions.length) return;
     const extra = resolveActions(actions, { chat, characters, world, states, catalog: catalogFor(world?.id) });
     patchMessage(chatId, msg.id, (m) => ({
@@ -709,7 +711,7 @@ export async function castOnSomeone(chatId: ID, action: Action, description: str
   if (isBusy()) return;
   performAction(chatId, action, description);
   stopRequested = false;
-  await applySpellEffect(chatId);
+  await applySpellEffect(chatId, action.kind === "cast" ? action.detail : undefined);
   await letSceneAnswer(chatId);
   void rememberSoon(chatId);
 }
@@ -735,9 +737,11 @@ function playerRoll(chatId: ID, args: string) {
  * dice, what it does (the story has to carry it out, so the target and the
  * DM need to know).
  */
-export function castText(caster: Character, spell: Character["spells"][number], target?: Character): string {
+export function castText(caster: Character, spell: Character["spells"][number], target?: Character, detail?: string): string {
   const on = target && target.id !== caster.id ? ` on ${target.name}` : "";
-  const what = spell.effect !== "damage" && spell.description.trim() ? `: ${spell.description.trim().replace(/\.?$/, "")}` : "";
+  // The player's own words for this use win over the generic description.
+  const said = detail?.trim() || (spell.effect !== "damage" ? spell.description.trim() : "");
+  const what = said ? `: ${said.replace(/\.?$/, "")}` : "";
   return `${caster.name} casts ${spell.name}${on}${what}.`;
 }
 

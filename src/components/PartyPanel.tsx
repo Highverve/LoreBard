@@ -343,6 +343,10 @@ function MemberCard({
   const [tab, setTab] = useState<Tab | null>(null);
   const [targetId, setTargetId] = useState(c.id);
   const target = party.find((x) => x.id === targetId) ?? c;
+  /** What exactly they do with the next action ("convince her to hand over the key"); cleared once used. */
+  const [detail, setDetail] = useState("");
+  const how = detail.trim() || undefined;
+  const used = () => setDetail("");
   const down = isDown(c, st);
   const bars = resourceDefs(c);
 
@@ -493,6 +497,15 @@ function MemberCard({
                   </select>
                 </label>
               )}
+              {(tab === "spells" || tab === "items") && canAct && (
+                <input
+                  className="field mb-1 py-1 text-xs"
+                  value={detail}
+                  onChange={(e) => setDetail(e.target.value)}
+                  placeholder="Details (optional): what exactly they do"
+                  title="Added to the next action you pick: what you're trying to do with it. It decides what a resisted action does when it takes hold."
+                />
+              )}
 
               {!canAct && <div className="px-1 pb-1 text-[10px] text-muted">Not in your group: they act on their own turns.</div>}
               {tab === "spells" &&
@@ -511,9 +524,10 @@ function MemberCard({
                         disabled={busy || short || down || !canAct}
                         title={short ? `Needs ${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : s.description}
                         onClick={() =>
+                          (used(),
                           target.id !== c.id
-                            ? void castOnSomeone(chatId, { kind: "cast", actor: c.id, spell: s.name, target: target.id }, castText(c, s, target))
-                            : act({ kind: "cast", actor: c.id, spell: s.name, target: target.id }, castText(c, s, target))
+                            ? void castOnSomeone(chatId, { kind: "cast", actor: c.id, spell: s.name, target: target.id, detail: how }, castText(c, s, target, how))
+                            : act({ kind: "cast", actor: c.id, spell: s.name, target: target.id, detail: how }, castText(c, s, target, how)))
                         }
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
                       >
@@ -545,10 +559,11 @@ function MemberCard({
                       onClick={() =>
                         wearable
                           ? act({ kind: "equip", actor: c.id, item: i.name, equipped: !i.equipped }, `${c.name} ${i.equipped ? "takes off" : "puts on"} the ${i.name}.`)
-                          : act(
+                          : (used(),
+                            act(
                               { kind: "use_item", actor: c.id, item: i.name, target: target.id },
-                              i.kind === "weapon" ? `${c.name} attacks with the ${i.name}.` : `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}.`,
-                            )
+                              (i.kind === "weapon" ? `${c.name} attacks with the ${i.name}` : `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}`) + (how ? `: ${how.replace(/\.?$/, "")}.` : "."),
+                            ))
                       }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
                     >

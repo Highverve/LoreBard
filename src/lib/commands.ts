@@ -9,8 +9,8 @@ import { playerOf } from "./prompt";
 import { isPresent } from "./scene";
 
 export const COMMANDS = [
-  { cmd: "/action", args: "<action> [on <who>]", hint: "Use one of your character's actions or spells" },
-  { cmd: "/item", args: "<item> [on <who>]", hint: "Use, wield, put on or take off an item" },
+  { cmd: "/action", args: "<action> [@who] [details]", hint: "Use one of your character's actions or spells, e.g. /action Convince @Serra hand over the ledger" },
+  { cmd: "/item", args: "<item> [@who] [details]", hint: "Use, wield, put on or take off an item" },
   { cmd: "/check", args: "<ability>", hint: "Make an ability check, e.g. /check dex" },
   { cmd: "/roll", args: "<dice> [label]", hint: "Roll dice, e.g. /roll 1d20+3 Perception" },
   { cmd: "/narrate", args: "[instruction]", hint: "Ask the narrator to describe what happens (blank = continue the scene)" },
@@ -54,6 +54,36 @@ export function findByName<T extends { name: string }>(list: T[], query: string)
   return list.find((x) => norm(x.name) === q) ?? list.find((x) => norm(x.name).startsWith(q)) ?? list.find((x) => norm(x.name).includes(q));
 }
 
+/**
+ * Splits "/action" arguments into the action, who it's aimed at, and the
+ * player's details: "Convince @Serra Ashworth hand over the ledger" (the
+ * longest name, full or first, that follows the @), "Dash: to the gate", or
+ * the older "Cure Wounds on Lyra".
+ */
+export function parseAction(rest: string, targets: Character[]): { what: string; who?: string; target?: Character; detail?: string } {
+  const at = rest.indexOf("@");
+  if (at >= 0) {
+    const what = rest.slice(0, at).trim().replace(/[:,]$/, "").trim();
+    const after = rest.slice(at + 1);
+    const low = after.toLowerCase();
+    let best: { c: Character; len: number } | undefined;
+    for (const c of targets)
+      for (const form of [c.name, c.name.split(/\s+/)[0]]) {
+        const f = form.toLowerCase();
+        const next = low.charAt(f.length);
+        if (f && low.startsWith(f) && (!next || /[\s,.:;!?'-]/.test(next)) && (!best || f.length > best.len)) best = { c, len: f.length };
+      }
+    if (best) {
+      const detail = after.slice(best.len).replace(/^['’]s\b/, "").replace(/^[\s,:;-]+/, "").trim();
+      return { what, who: best.c.name, target: best.c, detail: detail || undefined };
+    }
+    return { what, who: after.trim().split(/\s+/)[0] || "" };
+  }
+  const colon = rest.indexOf(":");
+  if (colon >= 0) return { what: rest.slice(0, colon).trim(), detail: rest.slice(colon + 1).trim() || undefined };
+  return splitTarget(rest);
+}
+
 /** Splits "Cure Wounds on Lyra" into the thing and who it's for. */
 export function splitTarget(rest: string): { what: string; who?: string } {
   const m = rest.match(/^(.*?)\s+(?:on|at|to)\s+(.+)$/i);
@@ -93,7 +123,39 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
   if (!character) return [{ fill: text, label: "You aren't playing a character in this adventure", disabled: "Pick who you play in the party panel" }];
   const st = ctx.states[character.id];
   const rest = m[2];
-  // Once a target is being typed ("… on Ly"), suggest who.
+  const targets = targetsFor(ctx.chat, ctx.characters);
+  const aim = (c: Character) => (c.id === character.id ? `${c.name} (yourself)` : c.name);
+  if (name !== "check") {
+    const at = rest.lastIndexOf("@");
+    if (at >= 0) {
+      const what = rest.slice(0, at).trim();
+      const typed = rest.slice(at + 1);
+      // A whole name and a space: they're on to the details. (After a first name alone,
+      // keep offering names while what follows could still be the rest of one.)
+      const low = typed.toLowerCase();
+      const done = targets.find((c) => {
+        const full = c.name.toLowerCase();
+        if (low.startsWith(full + " ")) return true;
+        const first = full.split(/\s+/)[0];
+        if (!low.startsWith(first + " ")) return false;
+        const more = low.slice(first.length + 1);
+        return !full.slice(first.length + 1).startsWith(more) || (more.length > 0 && !full.includes(" " + more.split(/\s+/)[0]));
+      });
+      if (done) return [{ fill: text, label: `Aimed at ${done.name}`, detail: "details (optional), then Enter", disabled: "Type what exactly you do, or press Enter" }];
+      const q = norm(typed);
+      return targets
+        .filter((c) => !q || norm(c.name).startsWith(q) || norm(c.name).split(/\s+/).some((w) => w.startsWith(q)))
+        .map((c) => ({ fill: `/${name} ${what} @${c.name} `, label: aim(c), detail: "target" }));
+    }
+    // A finished action name and a space: offer who to aim it at.
+    const list: { name: string }[] = name === "action" ? character.spells : (st?.inventory ?? []);
+    if (/\s$/.test(rest) && list.some((x) => norm(x.name) === norm(rest)))
+      return [
+        ...targets.map((c) => ({ fill: `/${name} ${rest.trim()} @${c.name} `, label: `@${aim(c)}`, detail: "aim it" })),
+        { fill: text, label: "Or: details after a colon", detail: `/${name} ${rest.trim()}: what you do`, disabled: "Type : and what you do, or press Enter" },
+      ];
+  }
+  // Older form: once a target is being typed ("… on Ly"), suggest who.
   const { what, who } = splitTarget(rest);
   if (who !== undefined && name !== "check") {
     return targetsFor(ctx.chat, ctx.characters)
@@ -110,7 +172,7 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
       const cost = resourceDef(character, key);
       const short = s.manaCost > 0 && (st?.resources[key] ?? 0) < s.manaCost;
       return {
-        fill: `/action ${s.name}`,
+        fill: `/action ${s.name} `,
         label: s.name,
         detail: [s.dice, s.manaCost ? `${s.manaCost} ${cost?.name ?? key}` : "free"].filter(Boolean).join(" · "),
         hint: s.description,
@@ -122,7 +184,7 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
     const inv = st?.inventory ?? [];
     if (!inv.length) return [{ fill: text, label: `${character.name}'s pockets are empty`, disabled: "Nothing to use" }];
     return inv.filter((i) => match(i.name)).map((i) => ({
-      fill: `/item ${i.name}`,
+      fill: `/item ${i.name} `,
       label: i.name,
       detail: [i.kind === "armor" || i.kind === "weapon" ? (i.equipped ? "equipped" : "unequipped") : "", i.dice, `×${i.quantity}`].filter(Boolean).join(" · "),
       hint: [i.effect, i.description].filter(Boolean).join(" — "),

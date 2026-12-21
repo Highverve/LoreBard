@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - World generator (phase 1): a Generate button beside New world opens a step-by-step wizard with Back/Next and page dots. Each step saves into the world, so closing halfway keeps the work, and Generate offers to pick an unfinished world up again.
 - Its World step: an idea, a genre, sliders for Light↔Heavy, magic, danger and hope, themes, and a naming style. It makes three name choices, a pitch, and lore in sections (history, powers and factions, magic, beliefs, the trouble now), each rewritable or editable. It avoids names already used by your other worlds and characters, and the feel is saved on the world.
 - Its Places step: how many top-level places, 1-3 levels, how many inside each, must-include places and lands. They fill in level by level as a tree: untick what you don't want, star where adventures start, or redo the inside of any place.
+- World generator (phase 2): an Items step: categories (weapons, armor & clothing, consumables, trinkets, tools, quest items, or your own like daggers), a rarity mix (mundane, mixed, magical) and how many; the items fill a grid by category to untick, rename or replace one at a time, and are saved to the world's catalog.
+- And a Characters step: how many, kinds of people (merchants, guards, possible companions…), where (any of the world's places, or all), and anything else. Quick ideas come first to untick, rename or replace; saving writes each one out in full, keeping those already written if stopped.
+- Generated characters carry the world's own catalog items where they fit, rarer ones only for those of the right station; gear named a little longer than a catalog item ("Dredger's Furskin Cloak") still counts as it.
+- World generator: a Map layout note on the Places step ("the capital in the middle, mountains to the north…"). Places on each map are laid out like a real map from it and from what they are, instead of packed into a spiral.
+- World generator: saving Places joins each place to its nearest with roads, on every map it filled, so all of them are connected (it can be turned off). The map editor's Roads mode has the same "Join the rest to their nearest" for any map.
 - Trading: a merchant card in the story with their wares in a grid and your pack beside it. Click things into a basket (buy and sell in one trade), see what you pay or get, and confirm. Coins and items move both ways, and the merchant answers.
 - Merchants stock catalog items that suit their trade, mostly common ones, plus anything of their own they aren't wearing (including what you sold them). A merchant with an empty till gets one.
 - Haggling, once a visit: your Charisma against their Wisdom or Charisma. Winning means better prices for the visit, losing means worse ones.
@@ -130,6 +135,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Character ideas could be cut off ("ran past its 400-token limit") when asked for several at once.
+- Item names no longer copy the prompt's example ("Cinderhold Shiv") into other worlds.
 - The DM put a merchant into your group while they pitched their wares. Joining the group now takes words to that effect.
 - A resisted attack (like Subdue, resisted by Strength) rolled the opposed roll and then an armor roll on top, so it could win and still miss. Winning the opposed roll is the hit now: straight to damage.
 - Subdue ("tackle her and pin her") undressed Lyra: the spell-effect pass reached for unequips on anything. Gear only comes off now when the action says so; a tackle gives conditions like pinned and prone.

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Move, Route, X } from "lucide-react";
 import type { ID, World } from "../types";
 import { newId } from "../lib/defaults";
-import { lineage, moveOnMap, placesOn, roadsOn, toggleRoad } from "../lib/map";
+import { lineage, moveOnMap, nearestRoads, placesOn, roadsOn, toggleRoad } from "../lib/map";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
 
@@ -31,6 +31,7 @@ export function MapEditor({
   const places = placesOn(world.locations, here);
   const trail = lineage(world.locations, here).reverse();
   const inside = (id: ID) => world.locations.filter((l) => l.parentId === id).length;
+  const missing = nearestRoads(places, world.roads, newId);
 
   const go = (to: ID | undefined) => {
     setFirst(undefined);
@@ -82,6 +83,11 @@ export function MapEditor({
           : first
             ? `Now click the place to join to ${world.locations.find((l) => l.id === first)?.name}. Click it again to cancel.`
             : "Click two places to draw a road between them. Click two joined places to remove their road."}
+        {mode === "roads" && missing.length > 0 && (
+          <button className="ml-2 text-ember hover:underline" onClick={() => onChange({ locations: world.locations, roads: [...(world.roads ?? []), ...missing] })}>
+            Join the rest to their nearest ({missing.length} road{missing.length === 1 ? "" : "s"})
+          </button>
+        )}
       </p>
 
       <div className="min-h-0 flex-1">

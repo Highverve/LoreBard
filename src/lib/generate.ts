@@ -127,7 +127,7 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
       profile: settings.chatModel,
       signal,
       schemaName: "character_ideas",
-      maxTokens: 80 * n + 80,
+      maxTokens: 140 * n + 200,
       temperature: 0.95,
       schema: {
         type: "object",
@@ -217,6 +217,14 @@ export async function generateCharacter({ world, locationId, idea, direction, se
     : "";
   const location = world.locations.find((l) => l.id === locationId);
   const parent = location?.parentId ? world.locations.find((l) => l.id === location.parentId) : undefined;
+  // Gear from the world's own catalog, so its characters carry its items: everyday things first, a few rarer ones.
+  const gear = catalog
+    .filter((i) => i.kind !== "quest" && !UNDERGARMENT.test(i.name))
+    .sort((a, b) => RARITIES.findIndex((r) => r.key === a.rarity) - RARITIES.findIndex((r) => r.key === b.rarity) || Math.random() - 0.5)
+    .slice(0, 40);
+  const gearLine = gear.length
+    ? `\n  Where an item from the world's catalog suits them, use it, written with the catalog's exact name (rarer ones only for someone of their station or level; skip any that don't fit): ${gear.map((i) => `${i.name} (${rarityOf(i.rarity).label.toLowerCase()} ${i.kind})`).join("; ")}.`
+    : "";
 
   const draft = await completeJSON<Draft>({
     profile: settings.chatModel,
@@ -255,7 +263,7 @@ Field guide:
 - level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). dice like "2d6" or "1d8+3", or "" if none.
-- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${underLine}
+- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}${underLine}
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${existingNames.length ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
       },
@@ -285,10 +293,19 @@ ${existingNames.length ? `Do not reuse these existing names: ${existingNames.joi
   }
   // Gear named like a catalog item is a copy of it (icon, rarity, value), worn as before.
   c.inventory = c.inventory.map((i) => {
-    const match = catalogMatch(catalog, i.name);
+    const match = catalogMatch(catalog, i.name) ?? looseMatch(catalog, i.name);
     return match ? { ...i, ...copyFields(match), equipped: i.equipped ?? (match.kind === "armor" || undefined) } : i;
   });
   return c;
+}
+
+/** A catalog item whose whole name (2+ words) sits inside this one: "Dredger's Furskin Cloak" is the catalog's "Dredger's Furskin". */
+function looseMatch(catalog: CatalogItem[], name: string): CatalogItem | undefined {
+  const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+  const have = ` ${words(name).join(" ")} `;
+  return catalog
+    .filter((c) => words(c.name).length >= 2 && have.includes(` ${words(c.name).join(" ")} `))
+    .sort((a, b) => b.name.length - a.name.length)[0];
 }
 
 const clamp = (n: unknown, lo: number, hi: number, fallback: number) =>
@@ -442,7 +459,7 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
           content: `You design items for a tabletop-style fantasy roleplay game. Invent ${n} distinct items that match the request${world ? " and belong in the world below: names, materials, makers and uses should come from its lore and tone" : ""}.
 
 Field guide:
-- name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place ("Cinderhold Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
+- name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
 - kind: weapon, armor (anything worn: clothing, armor, jewelry worn for protection), consumable (used up: potions, food, scrolls), quest (story items) or misc.
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.

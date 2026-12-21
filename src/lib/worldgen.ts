@@ -3,9 +3,9 @@
  * sections) from a feel, and a whole tree of places, level by level. Later
  * steps reuse the per-tab generators, steered by `feelLine`.
  */
-import type { ID, Location, Settings, World, WorldFeel } from "../types";
+import type { ID, ItemKind, Location, Settings, World, WorldFeel } from "../types";
 import { completeJSON } from "./llm";
-import { generateLocations } from "./generate";
+import { generateItems, generateLocations, type ItemDraft } from "./generate";
 import { newId } from "./defaults";
 
 const str = { type: "string" } as const;
@@ -141,9 +141,13 @@ export interface PlaceOptions {
   /** Must be among the top-level places. */
   include: string[];
   biomes: string[];
+  /** How the world map should be laid out, in the user's words. */
+  layout: string;
+  /** Join each place to its nearest on every map when saving. */
+  roads: boolean;
 }
 
-export const blankPlaces = (): PlaceOptions => ({ top: [4, 6], depth: 2, inside: [2, 3], include: [], biomes: [] });
+export const blankPlaces = (): PlaceOptions => ({ top: [4, 6], depth: 2, inside: [2, 3], include: [], biomes: [], layout: "", roads: true });
 
 const between = ([a, b]: [number, number]) => a + Math.floor(Math.random() * (Math.max(a, b) - a + 1));
 
@@ -185,7 +189,9 @@ export async function generatePlaceTree(args: {
     .filter(Boolean)
     .join(" ");
   args.onBatch([], "the lands of the world");
-  const first = (await generateLocations({ settings, world: asWorld(), direction, count: top, signal })).map((d): Location => ({ id: newId(), name: d.name, description: d.description }));
+  const drafted = (await generateLocations({ settings, world: asWorld(), direction: [direction, o.layout.trim() ? `The map: ${o.layout.trim()}` : ""].filter(Boolean).join(" "), count: top, signal })).map((d): Location => ({ id: newId(), name: d.name, description: d.description }));
+  args.onBatch([], "the world map");
+  const first = await arrangeOnMap({ settings, world: base, places: drafted, note: o.layout, signal });
   made.push(...first);
   args.onBatch(first, "");
   let level = first;
@@ -215,5 +221,128 @@ export async function placesInside(args: { settings: Settings; world: World; par
     avoid: args.avoid,
     signal: args.signal,
   });
-  return drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, parentId: args.parent.id as ID }));
+  const kids = drafts.map((d): Location => ({ id: newId(), name: d.name, description: d.description, parentId: args.parent.id as ID }));
+  return arrangeOnMap({ settings: args.settings, world: args.world, parent: args.parent, places: kids, signal: args.signal });
+}
+
+// ---------------------------------------------------------------------------
+// Items
+// ---------------------------------------------------------------------------
+
+export const ITEM_CATEGORIES: { label: string; kind?: ItemKind; ask: string }[] = [
+  { label: "Weapons", kind: "weapon", ask: "weapons" },
+  { label: "Armor & clothing", kind: "armor", ask: "armor and the clothing people here wear" },
+  { label: "Consumables", kind: "consumable", ask: "potions, food, drink, remedies and other things that get used up" },
+  { label: "Trinkets & jewelry", kind: "misc", ask: "trinkets, jewelry and charms" },
+  { label: "Tools", kind: "misc", ask: "tools and gear for work and travel" },
+  { label: "Quest items", kind: "quest", ask: "story items: relics, keys, documents, things worth a journey" },
+];
+
+export const RARITY_MIX = {
+  mundane: { label: "Mundane", ask: "almost all common, a few uncommon" },
+  mixed: { label: "Mixed", ask: "mostly common and uncommon, a few rare, at most one very rare" },
+  magical: { label: "Magical", ask: "mostly uncommon and rare, a few very rare" },
+} as const;
+export type RarityMix = keyof typeof RARITY_MIX;
+
+/** n split as evenly as possible into k parts, the first parts getting the rest. */
+export const splitCount = (n: number, k: number) => Array.from({ length: k }, (_, i) => Math.floor(n / k) + (i < n % k ? 1 : 0));
+
+/** Items for a world, spread over categories, each batch reported as it comes. */
+export async function generateItemSet(args: {
+  settings: Settings;
+  world: World;
+  categories: string[];
+  mix: RarityMix;
+  count: number;
+  existingNames: string[];
+  signal?: AbortSignal;
+  onBatch: (items: (ItemDraft & { category: string })[], doing: string) => void;
+}) {
+  const cats = args.categories.length ? args.categories : ITEM_CATEGORIES.slice(0, 3).map((c) => c.label);
+  const counts = splitCount(args.count, cats.length);
+  const names = [...args.existingNames];
+  for (const [i, label] of cats.entries()) {
+    if (args.signal?.aborted || !counts[i]) continue;
+    const cat = ITEM_CATEGORIES.find((c) => c.label === label);
+    args.onBatch([], label);
+    await generateItems({
+      settings: args.settings,
+      world: withFeel(args.world),
+      direction: `${cat?.ask ?? label} that belong in this world. Rarity: ${RARITY_MIX[args.mix].ask}.`,
+      count: counts[i],
+      kind: cat?.kind,
+      existingNames: names,
+      signal: args.signal,
+      onBatch: (got) => {
+        names.push(...got.map((g) => g.name));
+        args.onBatch(got.map((g) => ({ ...g, category: label })), "");
+      },
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Characters
+// ---------------------------------------------------------------------------
+
+export const ROLES = ["Merchants", "Innkeepers", "Guards", "Nobles", "Scholars", "Priests", "Criminals", "Crafters", "Common folk", "Villains", "Possible companions"];
+
+// ---------------------------------------------------------------------------
+// Map layout
+// ---------------------------------------------------------------------------
+
+/**
+ * Puts a level's places on its map grid like a real map: from the layout note
+ * (the world map only) and from what each place is. 0,0 is the middle; the
+ * model answers like a chart (north up) and y is flipped for the grid. On failure the places are left to the automatic spiral.
+ */
+export async function arrangeOnMap(args: { settings: Settings; world: World; parent?: Location; places: Location[]; note?: string; signal?: AbortSignal }): Promise<Location[]> {
+  const { places } = args;
+  if (places.length < 2) return places;
+  const r = Math.max(2, Math.ceil(Math.sqrt(places.length)));
+  try {
+    const res = await completeJSON<{ places: { name: string; x: number; y: number }[] }>({
+      profile: args.settings.chatModel,
+      signal: args.signal,
+      schemaName: "map_layout",
+      maxTokens: 40 * places.length + 120,
+      temperature: 0.5,
+      schema: {
+        type: "object",
+        properties: {
+          places: {
+            type: "array",
+            minItems: places.length,
+            maxItems: places.length,
+            items: {
+              type: "object",
+              properties: { name: { type: "string", enum: places.map((p) => p.name) }, x: { type: "integer", minimum: -r, maximum: r }, y: { type: "integer", minimum: -r, maximum: r } },
+              required: ["name", "x", "y"],
+            },
+          },
+        },
+        required: ["places"],
+      },
+      messages: [
+        {
+          role: "system",
+          content: `You lay out places on a square-grid map${args.parent ? ` of ${args.parent.name}` : " of a world"}, like a mapmaker. Give each place a square: x from ${-r} (far west) to ${r} (far east), y from ${-r} (far south) to ${r} (far north), like a chart with north at the top; 0,0 is the middle.
+- Every place gets its own square. Leave some empty squares between them so the map breathes; don't put them all in a line.
+- Places that belong together sit near each other; the most important or central place nearer the middle; wild, remote or dangerous places toward the edges; coasts and seas on one side together, mountains together.
+${args.note?.trim() ? `- Follow the user's layout: ${args.note.trim()}` : ""}`,
+        },
+        {
+          role: "user",
+          content: `## ${args.parent ? `Inside ${args.parent.name}: ${args.parent.description}` : `World: ${args.world.name}\n${args.world.description}`}\n\n## Places\n${places.map((p) => `- ${p.name}: ${p.description}`).join("\n")}`,
+        },
+      ],
+    });
+    // The grid's y grows downward (south), the chart's upward.
+    const cell = new Map((res.places ?? []).map((p) => [p.name, { x: Math.round(p.x), y: -Math.round(p.y) }]));
+    return places.map((p) => (cell.has(p.name) ? { ...p, map: cell.get(p.name) } : p));
+  } catch (err) {
+    if (args.signal?.aborted) throw err;
+    return places;
+  }
 }

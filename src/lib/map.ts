@@ -95,3 +95,31 @@ export function toggleRoad(roads: Road[] | undefined, a: ID, b: ID, newId: () =>
   const has = list.find((r) => (r.from === a && r.to === b) || (r.from === b && r.to === a));
   return has ? list.filter((r) => r !== has) : [...list, { id: newId(), from: a, to: b }];
 }
+
+/**
+ * Roads that join every place on a level to its nearest neighbour, so all of
+ * them are connected by the shortest roads overall (a minimum spanning tree on
+ * the grid). Places already joined, directly or through other roads, get none.
+ */
+export function nearestRoads(level: Location[], roads: Road[] | undefined, newId: () => ID): Road[] {
+  if (level.length < 2) return [];
+  const at = layout(level);
+  const ids = level.map((l) => l.id);
+  // Groups already joined by roads count as one.
+  const group = new Map(ids.map((id) => [id, id]));
+  const find = (id: ID): ID => (group.get(id) === id ? id : find(group.get(id)!));
+  const join = (a: ID, b: ID) => group.set(find(a), find(b));
+  for (const r of roadsOn(roads, level)) join(r.from, r.to);
+  const dist = (a: ID, b: ID) => Math.hypot(at.get(a)!.x - at.get(b)!.x, at.get(a)!.y - at.get(b)!.y);
+  const pairs: [ID, ID, number][] = [];
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) pairs.push([ids[i], ids[j], dist(ids[i], ids[j])]);
+  pairs.sort((a, b) => a[2] - b[2]);
+  const out: Road[] = [];
+  for (const [a, b] of pairs) {
+    if (find(a) === find(b)) continue;
+    join(a, b);
+    out.push({ id: newId(), from: a, to: b });
+  }
+  return out;
+}
+

@@ -4,7 +4,7 @@ import { Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plu
 import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
-import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey } from "../lib/mechanics";
+import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey, xpToNext } from "../lib/mechanics";
 import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
@@ -252,15 +252,21 @@ function Editor({ original }: { original: Character }) {
           </Section>
 
           <Section title="Stats">
-            <div className="grid grid-cols-5 gap-3">
+            <div className="grid grid-cols-7 gap-3">
               <Field label="Class" className="col-span-2">
                 <TextInput value={c.stats.className} onChange={(v) => patchStats({ className: v })} />
               </Field>
               <Field label="Level">
                 <NumberInput min={1} max={20} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
               </Field>
+              <Field label={`XP (of ${xpToNext(c.stats.level)})`}>
+                <NumberInput min={0} max={xpToNext(c.stats.level) - 1} value={c.xp ?? 0} onChange={(v) => patch({ xp: v || undefined })} />
+              </Field>
               <Field label="Armor class">
                 <NumberInput min={0} value={c.stats.armorClass} onChange={(v) => patchStats({ armorClass: v })} />
+              </Field>
+              <Field label="Coins" className="col-span-2">
+                <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
               </Field>
             </div>
             <div className="grid grid-cols-6 gap-2">
@@ -279,7 +285,7 @@ function Editor({ original }: { original: Character }) {
                 </div>
               ))}
             </div>
-            <p className="text-xs text-muted/80">Bars and items apply to adventures right away. Current bar values (damage, spent mana) and what happened to items in a story stay with that adventure.</p>
+            <p className="text-xs text-muted/80">Bars and items apply to adventures right away. Current bar values (damage, spent mana), coins, XP, levels gained and what happened to items in a story stay with that adventure.</p>
           </Section>
 
           <Section

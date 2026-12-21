@@ -6,7 +6,7 @@ import type { CatalogItem, Character, Chat, CrowdMember, Message, Settings, Worl
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import type { ChatMessage } from "./llm";
-import { describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
+import { barMax, describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
 import { crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
@@ -89,9 +89,10 @@ function characterSheet(c: Character, states: States): string {
   const off = items.filter((i) => i.kind === "armor" && !i.equipped).map(label);
   const inv = items.filter((i) => i.kind !== "armor").map((i) => `${label(i)}${i.kind === "weapon" && i.equipped ? " (in hand/ready)" : ""}`);
   const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`);
-  const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? r.max}/${r.max}`);
+  const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}`);
+  const coins = st?.coins ?? c.coins ?? 0;
   return [
-    `Level ${s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}.`,
+    `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}. Coins: ${coins}.`,
     `STR ${a.str} DEX ${a.dex} CON ${a.con} INT ${a.int} WIS ${a.wis} CHA ${a.cha}.`,
     spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
     `Wearing: ${worn.length ? worn.join(", ") : "nothing tracked"}.`,

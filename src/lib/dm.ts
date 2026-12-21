@@ -8,7 +8,7 @@ import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
 import { activeText, authorName, playerOf, spellCost } from "./prompt";
 import { PLAYER, scoreOf, tierOf } from "./relations";
-import { ABILITIES, type Action, type States, describeEvent, resourceDefs, HP } from "./mechanics";
+import { ABILITIES, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
 
@@ -46,9 +46,9 @@ function partySheet(ctx: Ctx, states: States): string {
       if (!c || !s) return "";
       const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`).join(", ") || "none";
       const inv = s.inventory.map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`).join(", ") || "nothing";
-      const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? r.max}/${r.max}`).join(", ") || "no tracked bars";
+      const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? barMax(r, s)}/${barMax(r, s)}`).join(", ") || "no tracked bars";
       const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.monster ? " [monster]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
-      return `- ${c.name}${role}: ${bars}. Actions/spells: ${spells}. Inventory: ${inv}.${
+      return `- ${c.name}${role}: ${bars}.${p.monster ? "" : ` Coins: ${s.coins ?? 0}.`} Actions/spells: ${spells}. Inventory: ${inv}.${
         s.conditions.length ? ` Conditions: ${s.conditions.join(", ")}.` : ""
       }`;
     })
@@ -124,6 +124,7 @@ const ACTION_KINDS = [
   "heal",
   "gain_item",
   "lose_item",
+  "coins",
   "equip_item",
   "unequip_item",
   "add_condition",
@@ -237,6 +238,7 @@ Action kinds:
   A party member who attacks, parries, dodges or blocks is NOT damaged. Attacks that miss or are deflected deal no damage. If unsure whether an attack lands, use enemy_attack instead of damage.
 - gain_item: actor clearly receives, buys, takes or picks up an item. name = item (short noun, e.g. "Dagger"), quantity.
 - lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
+- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.
 - equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
 - add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
@@ -307,6 +309,10 @@ function feelingsSheet(ctx: Ctx, states: States, player: { name: string; charact
     .join("\n");
 }
 
+/** An item name that is really money: "Coins", "20 gold", "a pouch of coins". */
+const MONEY = /^(an?\s+)?((small |heavy |leather )?(pouch|purse|bag|handful|stack) of\s+)?(\d+\s+)?(coins?|gold|gold (pieces|coins)|silver( (pieces|coins))?|copper( (pieces|coins))?|gp|money)$/i;
+const moneyIn = (name: string) => Number(name.match(/\d+/)?.[0] ?? 0);
+
 function toAction(r: RawAction): Action | null {
   const name = r.name?.trim() ?? "";
   const actor = r.actor?.trim() ?? "";
@@ -326,9 +332,16 @@ function toAction(r: RawAction): Action | null {
       const target = r.target || actor;
       return target && r.amount ? { kind: r.kind, target, amount: r.amount, reason: name || r.kind } : null;
     }
+    case "coins": {
+      const amount = r.amount?.replace(/\s|coins?|gold|gp|silver|copper/gi, "") ?? "";
+      return actor && amount && /\d/.test(amount) ? { kind: "coins", actor, amount, reason: name || r.detail?.trim() || "coins" } : null;
+    }
     case "gain_item":
+      // Money listed as an item is coins.
+      if (actor && MONEY.test(name)) return { kind: "coins", actor, amount: `+${r.quantity || moneyIn(name) || 1}`, reason: r.detail?.trim() || "received" };
       return actor && name ? { kind: "gain_item", actor, item: name, quantity: r.quantity } : null;
     case "lose_item":
+      if (actor && MONEY.test(name)) return { kind: "coins", actor, amount: `-${r.quantity || moneyIn(name) || 1}`, reason: r.detail?.trim() || "paid" };
       return actor && name ? { kind: "lose_item", actor, item: name, quantity: r.quantity, reason: r.detail?.trim() || undefined } : null;
     case "equip_item":
     case "unequip_item":

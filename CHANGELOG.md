@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Coins and XP.** Characters carry coins and earn experience; both show on their party card (coins, and an XP bar toward the next level), and their starting coins and XP are set in the character editor. What happens in an adventure stays with it and undoes with the message, like damage and items.
+  - The DM tracks coins changing hands: paying, buying, selling, bribes, loot, rewards. Money the model lists as an item becomes coins; coins handed to someone in your own message come out of your purse; spending more than you have is refused with a note. The DM and characters see everyone's coins.
+  - Defeating a creature gives everyone in the group XP by its threat (Harmless 5, Minion 15, Standard 40, Elite 120, Boss 400, Legendary 1,200), whether it falls to damage or the story kills it. The next level takes 100 XP per current level; a level-up raises max HP by 4 + CON and other bars by a tenth, and fills them by as much.
+  - Generated characters get starting coins that fit their station (a beggar a few, a noble hundreds).
 - **Creatures** tab (second row now Items, Creatures, Quests): a bestiary of monsters and beasts your worlds can use, as cards with portrait, threat, type, level, HP, AC and attacks, with search and world, threat and type filters.
   - **Threat**: Minion, Standard, Elite, Boss or Legendary, each with its colour and usual level, HP, AC and attack dice (the numbers follow the threat until you change them).
   - **Create a creature** (or click a card to edit): name, type, threat, level, HP, AC, abilities, whether it can talk, attacks (name, dice, effect), description, behavior (how it fights; the model plays it that way) and worlds. Draw its portrait, or upload one.

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Dices, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, UserRound, UsersRound, X } from "lucide-react";
+import { AlertCircle, Backpack, Coins, Dices, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, UserRound, UsersRound, X } from "lucide-react";
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
@@ -14,6 +14,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   mana: { icon: Droplet, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
   resource: { icon: Gauge, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
   item: { icon: Backpack, cls: "border-sky-400/25 bg-sky-500/10 text-sky-200" },
+  coins: { icon: Coins, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
+  xp: { icon: Star, cls: "border-amber-300/35 bg-amber-400/10 text-amber-100" },
   equip: { icon: Shirt, cls: "border-sky-400/25 bg-sky-500/10 text-sky-200" },
   condition: { icon: Sparkles, cls: "border-amber-300/25 bg-amber-300/10 text-amber-100" },
   scene: { icon: UserRound, cls: "border-teal-300/25 bg-teal-400/10 text-teal-100" },

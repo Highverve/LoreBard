@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World } from "../types";
-import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances } from "./monsters";
+import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
@@ -22,6 +22,13 @@ export const HP = "hp";
 export const resourceDefs = (c: Character): Resource[] => c.stats.resources ?? [];
 export const resourceDef = (c: Character, key: string) => resourceDefs(c).find((r) => r.key === key);
 export const barMin = (r: Resource) => Math.min(r.min ?? 0, r.max);
+/** A bar's maximum in an adventure: the character's, plus what levelling up there added. */
+export const barMax = (r: Resource, st?: ParticipantState) => r.max + (st?.barBonus?.[r.key] ?? 0);
+
+/** Experience needed to go from this level to the next. */
+export const xpToNext = (level: number) => Math.max(1, level) * 100;
+/** How much a level-up raises a bar's maximum: HP by 4 + CON, others by a tenth (at least 1). */
+export const levelGain = (c: Character, r: Resource) => (r.key === HP ? Math.max(1, 4 + abilityMod(c.stats.abilities.con)) : Math.max(1, Math.round(r.max / 10)));
 /** Where a bar sits when a character joins a chat, and where rest returns it. */
 export const barStart = (r: Resource) => Math.max(barMin(r), Math.min(r.max, r.start ?? r.max));
 /** The resource a spell spends. */
@@ -79,7 +86,7 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     case "resource": {
       const key = eventKey(e)!;
       const def = resourceDef(c, key);
-      if (def) s.resources[key] = clamp((s.resources[key] ?? barStart(def)) + e.delta, barMin(def), def.max);
+      if (def) s.resources[key] = clamp((s.resources[key] ?? barStart(def)) + e.delta, barMin(def), barMax(def, s));
       // Healed above 0: back on their feet (even from death, if the story says so).
       if (key === HP && e.delta > 0 && (s.resources[HP] ?? 0) > 0) s.conditions = s.conditions.filter((x) => !/^(dead|unconscious)$/i.test(x));
       break;
@@ -106,6 +113,24 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped } : i));
       break;
     }
+    case "coins":
+      s.coins = Math.max(0, (s.coins ?? 0) + e.delta);
+      break;
+    case "xp": {
+      s.xp = (s.xp ?? 0) + e.amount;
+      s.level = s.level ?? c.stats.level;
+      // Each level up raises every bar's maximum, and its current value with it.
+      while (s.level < 20 && s.xp >= xpToNext(s.level)) {
+        s.xp -= xpToNext(s.level);
+        s.level++;
+        for (const r of resourceDefs(c)) {
+          const gain = levelGain(c, r);
+          s.barBonus = { ...s.barBonus, [r.key]: (s.barBonus?.[r.key] ?? 0) + gain };
+          s.resources[r.key] = (s.resources[r.key] ?? barStart(r)) + gain;
+        }
+      }
+      break;
+    }
     case "relation":
       s.relations = { ...s.relations, [e.targetId]: clampScore((s.relations?.[e.targetId] ?? 0) + e.delta) };
       break;
@@ -129,6 +154,11 @@ export function deriveStates(chat: Chat, characters: Record<ID, Character>, upto
     // Inventory starts from the character as they are now, so editor changes reach chats already
     // running; what happened in the story (gains, losses, equipping) replays on top.
     if (c) st.inventory = structuredClone(c.inventory);
+    // Coins and level start from the character as they are now too; the story adds to them.
+    st.coins = c?.coins ?? 0;
+    st.level = c?.stats.level ?? 1;
+    st.xp = c?.xp ?? 0;
+    st.barBonus = {};
     states[p.characterId] = withAllResources(st, c);
   }
   for (const m of chat.messages.slice(0, upto)) {
@@ -164,6 +194,9 @@ export type Action =
   /** detail: a one-line description, used when the place is new. */
   | { kind: "move"; location: string; detail?: string }
   | { kind: "rest"; actor: string }
+  /** Coins change hands: a signed amount ("+20" received, "-5" paid); dice allowed. */
+  | { kind: "coins"; actor: string; amount: string | number; reason: string }
+  | { kind: "xp"; actor: string; amount: number; reason: string }
   // Who is in the scene
   | { kind: "enter"; who: string }
   | { kind: "leave"; who: string; destination?: string }
@@ -333,6 +366,25 @@ export function resolveActions(
     applyEvent(ctx.states, e, ctx.characters);
   };
 
+  // Coins handed over in someone's own message come out of their purse: the DM tends to list only
+  // the receiver ("hands Lyra twenty coins"). Only when nobody is already paying that sum, and they can.
+  const speaker = opts.speakerId ? ctx.characters[opts.speakerId] : undefined;
+  if (speaker) {
+    const coinActs = actions.filter((a): a is Extract<Action, { kind: "coins" }> => a.kind === "coins");
+    const sum = (a: Extract<Action, { kind: "coins" }>) => Number(String(a.amount).replace(/[^\d-]/g, "")) || 0;
+    for (const a of coinActs) {
+      const n = sum(a);
+      const to = findParticipant(ctx, a.actor);
+      if (n <= 0 || !to || to.id === speaker.id || coinActs.some((b) => sum(b) === -n)) continue;
+      const have = ctx.states[speaker.id]?.coins ?? 0;
+      if (have >= n) actions.push({ kind: "coins", actor: speaker.name, amount: `-${n}`, reason: `given to ${to.name}` });
+      else {
+        actions = actions.filter((x) => x !== a);
+        push({ type: "note", text: `${speaker.name} has only ${have} coin${have === 1 ? "" : "s"} to give, not ${n}` });
+      }
+    }
+  }
+
   // One blow per person per message: the DM sometimes lists the same hit several times.
   const struck = new Set<string>();
   actions = actions.filter((a) => {
@@ -365,13 +417,35 @@ export function resolveActions(
     if (id === ctx.chat.playerCharacterId || !c || !isDown(c, ctx.states[id])) continue;
     if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
     if (isMonsterCharacter(c)) {
-      if (!ctx.states[id].conditions.includes(DEAD)) push({ type: "scene", change: "die", characterId: id, reason: "slain" });
+      if (!ctx.states[id].conditions.includes(DEAD)) {
+        push({ type: "scene", change: "die", characterId: id, reason: "slain" });
+        victoryXp(ctx, push, c);
+      }
       continue;
     }
     if (ctx.states[id].conditions.some((x) => norm(x) === "unconscious")) continue;
     push({ type: "condition", actorId: id, condition: "unconscious", add: true });
   }
   return events;
+}
+
+/** XP for a defeated monster: everyone in the group shares in the victory. */
+function victoryXp(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
+  const xp = threatOf(ctx.chat.monsters?.find((m) => m.id === monster.id)?.sheet.threat).xp;
+  for (const p of ctx.chat.participants)
+    if (p.status === "group" && !p.monster && ctx.states[p.characterId] && !isDead(ctx.states[p.characterId])) giveXp(ctx, push, p.characterId, xp, `defeated ${monster.name}`);
+}
+
+/** Experience for someone, marking the event when it takes them up a level. */
+function giveXp(ctx: ResolveContext, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
+  const c = ctx.characters[id];
+  const st = ctx.states[id];
+  if (!c || !st || amount <= 0) return;
+  const after = structuredClone(st);
+  const e: GameEvent = { type: "xp", actorId: id, amount, reason };
+  applyEvent({ [id]: after }, e, ctx.characters);
+  if ((after.level ?? 0) > (st.level ?? c.stats.level)) e.levelTo = after.level;
+  push(e);
 }
 
 /**
@@ -677,7 +751,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       }
       if (a.kind === "join_group") return p.status === "group" ? undefined : push({ type: "scene", change: "join", characterId: c.id });
       if (a.kind === "leave_group") return p.status !== "group" ? undefined : push({ type: "scene", change: "part", characterId: c.id });
-      return push({ type: "scene", change: "die", characterId: c.id, reason: a.reason });
+      // A monster the story kills outright counts as defeated too.
+      const wasDead = isDead(ctx.states[c.id]);
+      push({ type: "scene", change: "die", characterId: c.id, reason: a.reason });
+      if (isMonsterCharacter(c) && !wasDead) victoryXp(ctx, push, c);
+      return;
     }
 
     case "crowd_add":
@@ -706,10 +784,30 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const actor = who(a.actor)!;
       const st = ctx.states[actor.id];
       for (const r of resourceDefs(actor)) {
-        // Rest returns every bar to where it starts (full HP, calm Arousal...).
-        const cur = st.resources[r.key] ?? barStart(r);
-        if (cur !== barStart(r)) push(resourceEvent(actor.id, r.key, barStart(r) - cur, "long rest"));
+        // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
+        const start = r.start === undefined ? barMax(r, st) : barStart(r);
+        const cur = st.resources[r.key] ?? start;
+        if (cur !== start) push(resourceEvent(actor.id, r.key, start - cur, "long rest"));
       }
+      return;
+    }
+
+    case "coins": {
+      const actor = who(a.actor)!;
+      const raw = String(a.amount).trim();
+      const spend = raw.startsWith("-");
+      const body = raw.replace(/^[+-]\s*/, "");
+      const n = /^\d+$/.test(body) ? Number(body) : amountOf(body, `${a.reason} (coins)`, actor.id, events);
+      if (!n) return;
+      const have = ctx.states[actor.id]?.coins ?? 0;
+      if (spend && n > have) throw new Error(`${actor.name} has only ${have} coin${have === 1 ? "" : "s"}, not ${n} (${a.reason})`);
+      push({ type: "coins", actorId: actor.id, delta: spend ? -n : n, reason: a.reason });
+      return;
+    }
+
+    case "xp": {
+      const actor = who(a.actor)!;
+      giveXp(ctx, push, actor.id, Math.round(a.amount), a.reason);
       return;
     }
   }
@@ -744,6 +842,10 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
     case "condition":
       return `${name} ${e.add ? "is now" : "is no longer"} ${conditionWord(e.condition)}`;
+    case "coins":
+      return `${name} ${e.delta >= 0 ? "gets" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
+    case "xp":
+      return `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
     case "relation": {
       const whom = e.targetId === PLAYER ? "you" : characters[e.targetId]?.name ?? "someone";
       return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;

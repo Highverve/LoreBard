@@ -187,6 +187,10 @@ export interface Character {
   stats: CharacterStats;
   spells: Spell[];
   inventory: Item[];
+  /** Coins they carry when an adventure starts. */
+  coins?: number;
+  /** Experience toward their next level (see mechanics.xpToNext). */
+  xp?: number;
   /**
    * Worlds this character lives in, and where in each they are usually found.
    * A character is part of a world's cast (and can be brought into scenes by the DM) only when listed here.
@@ -273,6 +277,13 @@ export interface ParticipantState {
   resources: Record<string, number>;
   inventory: Item[];
   conditions: string[];
+  /** Coins carried now (derived: the character's coins plus what happened in the story). */
+  coins?: number;
+  /** Level and XP toward the next one, now (derived like coins). */
+  level?: number;
+  xp?: number;
+  /** Bar maximums gained from levelling up in this adventure, by bar key. */
+  barBonus?: Record<string, number>;
   /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
   relations?: Record<ID, number>;
 }
@@ -348,6 +359,10 @@ export type GameEvent =
   /** delta > 0 adds (creating the item from `item` if new), delta < 0 removes. */
   | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity"> }
   | { type: "condition"; actorId: ID; condition: string; add: boolean }
+  /** Coins gained (delta > 0) or spent. */
+  | { type: "coins"; actorId: ID; delta: number; reason: string }
+  /** Experience gained; levelTo is set when it takes them up a level (or more). */
+  | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number }
   /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */
   | { type: "move"; locationId: ID; locationName: string; discovered?: Location }
   /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */

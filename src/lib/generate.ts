@@ -25,6 +25,7 @@ interface Draft {
   tags: string[];
   className: string;
   level: number;
+  coins: number;
   armorClass: number;
   maxHp: number;
   abilities: Record<Ability, number>;
@@ -47,6 +48,7 @@ const SCHEMA = {
     tags: { type: "array", items: str, maxItems: 5 },
     className: str,
     level: int,
+    coins: int,
     armorClass: int,
     maxHp: int,
     abilities: { type: "object", properties: Object.fromEntries(ABILITIES.map((a) => [a, int])), required: ABILITIES },
@@ -75,7 +77,7 @@ const SCHEMA = {
     },
   },
   required: [
-    "name", "description", "personality", "greeting", "exampleDialogue", "tags", "className", "level",
+    "name", "description", "personality", "greeting", "exampleDialogue", "tags", "className", "level", "coins",
     "armorClass", "maxHp", "abilities", "extraBars", "actions", "inventory",
   ],
 };
@@ -249,6 +251,7 @@ Field guide:
 - greeting: their opening roleplay message to the player, 2-4 sentences, actions in *asterisks* and dialogue in "quotes", set${location ? ` in ${location.name}` : " somewhere fitting in the world"}.
 - exampleDialogue: 2-3 lines in the form ${"`"}FirstName: *action* "line"${"`"}, separated by newlines.
 - className: their role or archetype in this world (it need not be a D&D class).
+- coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
 - level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). dice like "2d6" or "1d8+3", or "" if none.
@@ -350,6 +353,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       effect: i.effect?.trim() || undefined,
       equipped: i.kind === "weapon" || i.kind === "armor" || /cloth|cloak|coat|robe|dress|boots|hat|ring|amulet|necklace|belt/i.test(i.name) ? true : undefined,
     })),
+    coins: clamp(d.coins, 0, 100000, 0) || undefined,
     homes: [{ worldId: world.id, locationIds: locationId ? [locationId] : [] }],
     createdAt: now,
     updatedAt: now,

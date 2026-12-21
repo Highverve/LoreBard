@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   bringIn, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
-import { ABILITIES, abilityMod, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
+import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
 import { MemoriesDialog } from "./MemoriesDialog";
@@ -372,7 +372,7 @@ function MemberCard({
             <ChevronDown size={13} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
           </div>
           <div className="text-xs text-muted">
-            Lv {c.stats.level} {c.stats.className} · AC {c.stats.armorClass}
+            Lv {st.level ?? c.stats.level} {c.stats.className} · AC {c.stats.armorClass}
           </div>
         </div>
         {!isPlayer && (
@@ -399,12 +399,13 @@ function MemberCard({
 
       {/* Collapsed: only the first bar (usually HP). */}
       {(open ? bars : bars.slice(0, 1)).map((r) => (
-        <Bar key={r.key} resource={r} value={st.resources[r.key] ?? barStart(r)} />
+        <Bar key={r.key} resource={r} max={barMax(r, st)} value={st.resources[r.key] ?? barStart(r)} />
       ))}
 
       <AnimatePresence initial={false}>
       {open && (
       <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} />
       {st.conditions.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {st.conditions.map((x) => (
@@ -652,8 +653,33 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
   );
 }
 
-export function Bar({ resource, value }: { resource: Resource; value: number }) {
-  const { name: label, max, color } = resource;
+/** Coins carried, and progress toward the next level. */
+function PurseLine({ coins, level, xp }: { coins: number; level: number; xp: number }) {
+  const need = xpToNext(level);
+  return (
+    <div className="mt-2.5 flex items-center gap-3 text-[11px] text-muted">
+      <span className="flex shrink-0 items-center gap-1 text-yellow-200/90" title="Coins carried">
+        <Coins size={12} />
+        <motion.span key={coins} initial={{ scale: 1.35 }} animate={{ scale: 1 }} className="tabular-nums">
+          {coins.toLocaleString()}
+        </motion.span>
+      </span>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" title={`${xp} of ${need} XP to level ${level + 1}`}>
+        <span className="shrink-0 uppercase tracking-wider">XP</span>
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-ink-950">
+          <motion.div className="h-full rounded-full bg-amber-300/80" initial={false} animate={{ width: `${Math.min(100, (xp / need) * 100)}%` }} />
+        </div>
+        <span className="shrink-0 tabular-nums">
+          {xp}/{need}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+export function Bar({ resource, value, max: maxNow }: { resource: Resource; value: number; /** With levels gained in the adventure. */ max?: number }) {
+  const { name: label, color } = resource;
+  const max = maxNow ?? resource.max;
   const from = `${color}99`;
   const to = color;
   const min = Math.min(resource.min ?? 0, max);

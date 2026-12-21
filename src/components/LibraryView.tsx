@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Clock, ImagePlus, Loader2, Pencil, RefreshCw, Sparkles, Square, Trash2, Upload, Wand2 } from "lucide-react";
 import { LibraryEntryDialog, type EntryDialogMode } from "./LibraryEntryDialog";
-import { ConfirmButton } from "./form";
+import { ConfirmButton, DeleteIcon } from "./form";
 import { useStore } from "../store";
 import type { LibraryEntry } from "../types";
 import { useImage } from "../lib/images";
@@ -235,9 +235,7 @@ function Tile({ entry, state, onEdit }: { entry: LibraryEntry; state: "queued" |
           >
             <RefreshCw size={13} />
           </button>
-          <button className="icon-btn size-6" title="Delete" onClick={() => del(entry.id)}>
-            <Trash2 size={13} />
-          </button>
+          <DeleteIcon className="icon-btn size-6" size={13} onConfirm={() => del(entry.id)} />
         </div>
       </figcaption>
     </figure>

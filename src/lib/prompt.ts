@@ -117,7 +117,7 @@ function characterSheet(c: Character, states: States): string {
     `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}. Coins: ${coins}.`,
     `STR ${a.str} DEX ${a.dex} CON ${a.con} INT ${a.int} WIS ${a.wis} CHA ${a.cha}.`,
     spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
-    `Wearing: ${worn.length ? worn.join(", ") : "nothing tracked"}.`,
+    `Wearing: ${worn.length ? worn.join(", ") : off.length ? "nothing (undressed)" : "nothing tracked"}.`,
     off.length ? `Has but is NOT wearing: ${off.join(", ")}.` : "",
     inv.length ? `Carrying: ${inv.join(", ")}.` : "",
     st?.conditions.length ? `Conditions: ${st.conditions.join(", ")}.` : "",
@@ -297,9 +297,16 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
         ? m.crowdId === speaker.member.id
         : m.role === "narrator";
 
+  /** A game line with its contest results: "Bram casts Coerce on Lyra… (Coerce: Bram (CHA 9) vs Lyra (WIS 17): Lyra resists)". */
+  const gameLine = (m: Message) => {
+    // What it did, past the cost: a contest, and what a spell that took hold changed.
+    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note");
+    const text = activeText(m).trim();
+    return did.some((e) => e.type === "contest") ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
+  };
   const turns: ChatMessage[] = [];
   for (const m of history) {
-    const text = activeText(m).trim();
+    const text = m.role === "system" ? gameLine(m) : activeText(m).trim();
     if (text) {
       if (isMine(m)) turns.push({ role: "assistant", content: text });
       else if (m.role === "system") turns.push({ role: "user", content: `[Game: ${text}]` });
@@ -331,8 +338,35 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     if (quiet.length) crowdReminder = ` Write only ${speakerLabel}: no dialogue for ${quiet.join(", ")}; they speak for themselves.`;
     ask = ask.replace(/\]$/, `${crowdReminder}]`);
   }
+  // Game lines since the last story message (a panel action, a roll, someone leaving) read like bookkeeping
+  // and get ignored; say them again here, as what just happened.
+  const lastStory = history.map((m) => m.role !== "system").lastIndexOf(true);
+  const since = history.slice(lastStory + 1).filter((m) => m.role === "system");
+  const fresh = since.slice(-6).filter((m) => activeText(m).trim());
+  if (fresh.length) {
+    // The speaker's own actions (done from the panel) are theirs to show; the rest, to react to.
+    const isOwn = (m: Message) => speaker.kind === "character" && (m.swipes[m.activeSwipe]?.events ?? []).some((e) => "actorId" in e && e.actorId === speaker.character.id);
+    const text = (list: Message[]) => list.map(gameLine).join(" ");
+    const own = fresh.filter(isOwn);
+    // Cast or used on the speaker ("… on Lyra Ashvale…").
+    const atMe = (m: Message) => speaker.kind === "character" && !isOwn(m) && activeText(m).includes(` on ${speaker.character.name}`);
+    const aimed = fresh.filter(atMe);
+    const other = fresh.filter((m) => !isOwn(m) && !atMe(m));
+    const note =
+      speaker.kind === "narrator"
+        ? ` Just happened: ${text(fresh)} Take it into account.`
+        : (own.length ? ` ${speakerLabel} just did this: ${text(own)} Show it in this reply and carry on from there.` : "") +
+          (aimed.length ? ` Aimed at ${speakerLabel}: ${text(aimed)} ${aimed.some((m) => (m.swipes[m.activeSwipe]?.events ?? []).some((e) => e.type === "contest")) ? (() => {
+              const won = aimed.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).some((e) => e.type === "contest" && e.won && speaker.kind === "character" && e.targetId === speaker.character.id);
+              return won
+                ? `The dice decided: it takes hold on ${speakerLabel} in full, and what it does has already happened (listed above). Show it, completely, and ${speakerLabel}'s reaction; ${speakerLabel} may feel about it however they would.`
+                : `The dice decided: ${speakerLabel} resists it. Show them shaking it off.`;
+            })() : `Show how it affects ${speakerLabel} in this reply (it takes hold unless something in the story stops it).`}` : "") +
+          (other.length ? ` ${own.length ? "Also just happened" : "Just happened"}: ${text(other)} React to it if ${speakerLabel} would notice.` : "");
+    ask = ask.replace(/\]$/, `${note}]`);
+  }
   if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
-    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
+    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
   } else {
     turns.push({ role: "user", content: ask });
   }

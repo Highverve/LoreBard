@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, UserRound, UsersRound, X } from "lucide-react";
+import { AlertCircle, Backpack, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X } from "lucide-react";
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
@@ -8,9 +8,11 @@ import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mec
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
+import { ContestCard } from "./ContestCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   roll: { icon: Dices, cls: "border-ember/30 bg-ember/10 text-amber-200" },
+  contest: { icon: Swords, cls: "border-ember/30 bg-ember/10 text-amber-200" },
   hp: { icon: Heart, cls: "border-rose-400/30 bg-rose-500/10 text-rose-200" },
   mana: { icon: Droplet, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
   resource: { icon: Gauge, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
@@ -96,8 +98,9 @@ export function EventChips({
     <div className="mt-2 flex flex-wrap gap-1.5">
       {events.map((e, i) => {
         if (isBig(e) && chatId) return null;
-        // Offers show as a card below.
+        // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
+        if (e.type === "contest") return null;
         const { icon: Icon, cls } = STYLE[e.type];
         const text = describeEvent(e, characters);
         // Custom bars use their own color.
@@ -140,6 +143,11 @@ export function EventChips({
       events.map((e, i) =>
         e.type === "quest" && e.change === "offer" ? <QuestOfferCard key={`offer-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} /> : null,
       )}
+    {events.map((e, i) =>
+      e.type === "contest" ? (
+        <ContestCard key={`contest-${i}`} event={e} characters={characters} fresh={fresh} delay={fresh ? i * 0.12 : 0} onRemove={onRemove ? () => onRemove(i) : undefined} />
+      ) : null,
+    )}
     {cards.map(([e, i]) => (
       <RelationCard
         key={`card-${i}`}

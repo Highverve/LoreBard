@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Flag, Globe2, GripVertical, Map as MapIcon, MapPin, Paintbrush, Plus, Trash2, Upload, Wand2, X } from "lucide-react";
+import { ChevronRight, Flag, Globe2, GripVertical, Map as MapIcon, MapPin, Paintbrush, Plus, Upload, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
-import { ConfirmButton, Field, Section, TextArea } from "./form";
+import { DeleteIcon, Field, GenerateButton, Section, TextArea } from "./form";
+import { writeLocationDescription } from "../lib/fieldgen";
 import { Empty, SavedBadge, useAutosave } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { GenerateLocationsDialog } from "./GenerateLocationsDialog";
@@ -198,16 +199,17 @@ function Editor({ original }: { original: World }) {
         </button>
         <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={w.id} />
         <GenerateLocationsDialog world={w} open={genIn !== null} parentId={genIn ?? undefined} onClose={() => setGenIn(null)} onAdd={addGenerated} />
-        <ConfirmButton
-          confirmLabel="Click again to delete this world"
+        <DeleteIcon
+          className="btn-ghost"
+          title="Delete this world"
+          confirmTitle="Click again to delete this world"
+          size={15}
           onConfirm={() => {
             cancel();
             deleteWorld(w.id);
             setView({ kind: "worlds", editingId: null });
           }}
-        >
-          <Trash2 size={15} />
-        </ConfirmButton>
+        />
       </header>
 
       <div className="flex-1 overflow-y-auto">
@@ -342,6 +344,16 @@ function Editor({ original }: { original: World }) {
                           </button>
                         )}
                         <div className="mt-2">
+                          <div className="-mb-0.5 flex justify-end">
+                            <GenerateButton
+                              disabled={!loc.name.trim()}
+                              title={`Write a description of ${loc.name} from the world and the places around it (text already here is kept as a draft)`}
+                              run={async () => {
+                                const text = await writeLocationDescription(useStore.getState().settings, w, loc);
+                                if (text) updateLoc(loc.id, { description: text });
+                              }}
+                            />
+                          </div>
                           <TextArea
                             serif
                             minRows={2}

@@ -5,7 +5,7 @@ import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { PartyPanel } from "./components/PartyPanel";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { CharacterEditor } from "./components/CharacterEditor";
+import { CharactersView } from "./components/CharactersView";
 import { WorldEditor } from "./components/WorldEditor";
 import { LibraryView } from "./components/LibraryView";
 import { QuestsView } from "./components/QuestsView";
@@ -49,15 +49,15 @@ export default function App() {
   }
 
   const key =
-    view.kind === "chat" ? `chat-${activeChatId}` : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" ? view.kind : `${view.kind}-${view.editingId ?? "none"}`;
+    view.kind === "chat"
+      ? `chat-${activeChatId}`
+      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters"
+        ? view.kind
+        : `${view.kind}-${view.editingId ?? "none"}`;
 
   let content;
   if (view.kind === "characters") {
-    content = view.editingId ? (
-      <CharacterEditor characterId={view.editingId} />
-    ) : (
-      <Placeholder title="Characters" text="Pick a character to edit, or create a new one." />
-    );
+    content = <CharactersView />;
   } else if (view.kind === "worlds") {
     content = view.editingId ? (
       <WorldEditor worldId={view.editingId} />

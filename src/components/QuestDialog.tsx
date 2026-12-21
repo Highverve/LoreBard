@@ -3,7 +3,8 @@ import { ArrowDown, ArrowUp, Coins, Link2, Package, Plus, ScrollText, Star, Tras
 import type { ID, Location, Quest, QuestStep, QuestTier, StepKind } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
-import { ConfirmButton, Field, TextArea } from "./form";
+import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
+import { writeQuestField, writeQuestStep, type QuestField, type QuestNamesLookup } from "../lib/fieldgen";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { ItemIconBox } from "./ItemDialog";
 import { QUEST_TIERS, STEP_KINDS, blankStep, possiblePrerequisites, stepKind, tierInfo } from "../lib/quests";
@@ -52,6 +53,22 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
   const canRequire = useMemo(() => possiblePrerequisites(allQuests, d).filter((q) => !d.requires.includes(q.id)), [allQuests, d]);
   const arcs = useMemo(() => [...new Set(Object.values(quests).filter((q) => q.worldId === d.worldId && q.arc).map((q) => q.arc!))].sort(), [quests, d.worldId]);
   const t = tierInfo(d.tier);
+  const names: QuestNamesLookup = {
+    place: (id) => world?.locations.find((l) => l.id === id)?.name,
+    person: (id) => (id ? characters[id] : undefined),
+    item: (id) => (id ? items[id]?.name : undefined),
+    creature: (id) => (id ? monsters[id]?.name : undefined),
+  };
+  const write = (field: QuestField) => async () => {
+    const text = await writeQuestField(useStore.getState().settings, d, field, world, names);
+    if (text) setD((x) => ({ ...x, [field]: text }));
+  };
+  const writeStep = (i: number) => async () => {
+    const id = d.steps[i].id;
+    const r = await writeQuestStep(useStore.getState().settings, d, i, world, names);
+    setD((x) => ({ ...x, steps: x.steps.map((s) => (s.id === id ? { ...s, ...r } : s)) }));
+  };
+  const hasSomething = !!(d.title.trim() || d.hook.trim() || d.giverId || d.steps.some((s) => s.goal.trim()));
 
   const setStep = (id: ID, p: Partial<QuestStep>) => patch({ steps: d.steps.map((s) => (s.id === id ? { ...s, ...p } : s)) });
   const moveStep = (i: number, by: number) => {
@@ -82,7 +99,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
         <ScrollText size={18} className={t.text} />
-        <h2 className="font-display text-xl text-parchment">{isNew ? "New quest" : "Edit quest"}</h2>
+        <h2 className="font-display text-xl text-parchment">{isNew ? "Create a quest" : "Edit quest"}</h2>
         <button className="icon-btn ml-auto" onClick={onClose}>
           <X size={16} />
         </button>
@@ -90,7 +107,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         <div className="grid grid-cols-6 gap-2">
-          <Field label="Title" className="col-span-3">
+          <Field label="Title" className="col-span-3" action={<GenerateButton run={write("title")} disabled={!hasSomething} title="Write a title from the hook, giver and steps" />}>
             <input className="field font-semibold" autoFocus={isNew} value={d.title} placeholder="The Forged Seal" onChange={(e) => patch({ title: e.target.value })} />
           </Field>
           <Field label="Tier">
@@ -132,10 +149,18 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
           </Field>
         </div>
 
-        <Field label="Hook" hint="What the giver asks and why it matters, as the player first hears it.">
+        <Field
+          label="Hook"
+          hint="What the giver asks and why it matters, as the player first hears it."
+          action={<GenerateButton run={write("hook")} disabled={!hasSomething} title="Write the hook from the title, giver, place and steps (text already here is kept as a draft)" />}
+        >
           <TextArea serif minRows={2} value={d.hook} onChange={(hook) => patch({ hook })} placeholder="The guild's seal turned up on a forged contract. Mira wants to know who made it, quietly." />
         </Field>
-        <Field label="Notes for the DM" hint="What's really going on: secrets, a twist, how it can fail softly, and what would make it fail outright. Players don't see this.">
+        <Field
+          label="Notes for the DM"
+          hint="What's really going on: secrets, a twist, how it can fail softly, and what would make it fail outright. Players don't see this."
+          action={<GenerateButton run={write("notes")} disabled={!hasSomething} title="Write the DM's notes from the title, hook and steps" />}
+        >
           <TextArea minRows={2} value={d.notes} onChange={(notes) => patch({ notes })} placeholder="The forger is Mira's own clerk…" />
         </Field>
 
@@ -155,15 +180,21 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
                       ))}
                     </select>
                     <input className="field py-1.5 text-sm" value={s.goal} placeholder="Get into the Vault" onChange={(e) => setStep(s.id, { goal: e.target.value })} />
+                    <GenerateButton label="" run={writeStep(i)} disabled={!hasSomething} title="Write this step's goal and ways through, following the steps before it" />
                     <button className="icon-btn shrink-0" title="Move up" disabled={i === 0} onClick={() => moveStep(i, -1)}>
                       <ArrowUp size={13} />
                     </button>
                     <button className="icon-btn shrink-0" title="Move down" disabled={i === d.steps.length - 1} onClick={() => moveStep(i, 1)}>
                       <ArrowDown size={13} />
                     </button>
-                    <button className="icon-btn shrink-0" title="Remove step" disabled={d.steps.length === 1} onClick={() => patch({ steps: d.steps.filter((x) => x.id !== s.id) })}>
-                      <Trash2 size={13} />
-                    </button>
+                    <DeleteIcon
+                      className="icon-btn shrink-0"
+                      size={13}
+                      title="Remove step"
+                      confirmTitle="Click again to remove this step"
+                      disabled={d.steps.length === 1}
+                      onConfirm={() => patch({ steps: d.steps.filter((x) => x.id !== s.id) })}
+                    />
                   </div>
                   <div className="mt-1.5 ml-6.5 grid grid-cols-2 gap-1.5">
                     {k.needs.includes("location") && <PlaceSelect value={s.locationId} places={places} onChange={(locationId) => setStep(s.id, { locationId })} empty="Place: any" small />}

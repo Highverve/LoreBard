@@ -8,7 +8,7 @@ import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { applyEvent, deriveStates, findParticipant, isDown, resolveActions, type Action, type States } from "./mechanics";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -521,6 +521,9 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
 
   const last = chat.messages[chat.messages.length - 1];
   const text = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
+  // Someone a game-log action names (a spell cast on them, an item used on them) answers.
+  const firstName = (id: ID) => characters[id]?.name.split(/\s+/)[0]?.toLowerCase();
+  const targeted = last?.role === "system" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
   const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name)).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
   const sameRef = (a: SpeakerRef, b: SpeakerRef) => a.kind === b.kind && "id" in a && "id" in b && a.id === b.id;
@@ -538,14 +541,11 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
       ...crowd,
     ];
     const chosen = await dmDecide(chatId, candidates);
-    if (chosen) return order(chosen.map(keyToRef));
+    if (chosen) return order([...targeted, ...chosen.map(keyToRef)]);
   }
 
   // Heuristic: contextual characters reply when named in the last message.
-  const named = contextual.filter((id) => {
-    const first = characters[id]?.name.split(/\s+/)[0]?.toLowerCase();
-    return !!first && text.includes(first);
-  });
+  const named = contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!));
   return order(named.map(charRef));
 }
 
@@ -643,7 +643,7 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   } else if (name === "action") {
     const spell = findByName(c.spells, what);
     if (!spell) return state().setError(what ? `${c.name} has no action called "${what}".` : "Usage: /action <action>. Type /action and a space to see the list.");
-    performAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id }, `${c.name} casts ${spell.name}${on}.`);
+    performAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id }, castText(c, spell, target));
   } else {
     const item = findByName(st?.inventory ?? [], what);
     if (!item) return state().setError(what ? `${c.name} isn't carrying "${what}".` : "Usage: /item <item>. Type /item and a space to see the list.");
@@ -657,12 +657,61 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
       );
     }
   }
-  // Let the scene answer, as after anything else you do.
+  await letSceneAnswer(chatId);
+}
+
+/** Let the scene answer, as after anything else you do. */
+async function letSceneAnswer(chatId: ID) {
   const responders = await pickResponders(chatId);
   for (const ref of responders) {
     if (stopRequested) break;
     await newTurn(chatId, ref);
   }
+}
+
+/**
+ * After a cast that won its contest: the spell's effect on the target, added
+ * to the cast's own log line (so undoing the cast undoes it too).
+ */
+async function applySpellEffect(chatId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  const msg = chat?.messages[chat.messages.length - 1];
+  const events = msg?.swipes[msg.activeSwipe]?.events ?? [];
+  const won = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.won);
+  if (!chat || !msg || !won) return;
+  const caster = characters[won.actorId];
+  const target = characters[won.targetId];
+  const spell = caster?.spells.find((s) => s.name === won.label);
+  if (!caster || !target || !spell) return;
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: msg.id, abort, phase: "dm" });
+  try {
+    const states = deriveStates(chat, characters);
+    const actions = await spellEffect({ chat, characters, world, settings }, caster, target, spell, states, abort.signal);
+    if (!actions.length) return;
+    const extra = resolveActions(actions, { chat, characters, world, states, catalog: catalogFor(world?.id) });
+    patchMessage(chatId, msg.id, (m) => ({
+      ...m,
+      swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, events: [...(s.events ?? []), ...extra] } : s)),
+    }));
+  } catch (err) {
+    if (!abort.signal.aborted) console.warn("Spell effect failed", err);
+  } finally {
+    state().setGenerating(null);
+  }
+}
+
+/**
+ * Casting on someone else from the panel: it's aimed at them, so they (and
+ * whoever else would) answer, and the DM reads the effect off their reply.
+ */
+export async function castOnSomeone(chatId: ID, action: Action, description: string) {
+  if (isBusy()) return;
+  performAction(chatId, action, description);
+  stopRequested = false;
+  await applySpellEffect(chatId);
+  await letSceneAnswer(chatId);
+  void rememberSoon(chatId);
 }
 
 function playerRoll(chatId: ID, args: string) {
@@ -679,6 +728,17 @@ function playerRoll(chatId: ID, args: string) {
   appendMessage(chatId, "system", `${persona} rolls ${label === "Roll" ? expr : `${label} (${expr})`}.`, {}, [
     { type: "roll", actorId: player.character?.id, label: player.character ? label : `${persona}: ${label}`, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total },
   ]);
+}
+
+/**
+ * The game-log line for casting: who it's aimed at, and for spells without
+ * dice, what it does (the story has to carry it out, so the target and the
+ * DM need to know).
+ */
+export function castText(caster: Character, spell: Character["spells"][number], target?: Character): string {
+  const on = target && target.id !== caster.id ? ` on ${target.name}` : "";
+  const what = spell.effect !== "damage" && spell.description.trim() ? `: ${spell.description.trim().replace(/\.?$/, "")}` : "";
+  return `${caster.name} casts ${spell.name}${on}${what}.`;
 }
 
 /** A mechanical action the player triggered from the UI (cast, use item, rest, check). */

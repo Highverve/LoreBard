@@ -17,7 +17,8 @@ interface Generating {
 
 export type View =
   | { kind: "chat" }
-  | { kind: "characters"; editingId: ID | null }
+  /** world: the side panel's filter (a world id, "none" for no world, or everyone). */
+  | { kind: "characters"; editingId: ID | null; world?: ID | "none" | null }
   | { kind: "worlds"; editingId: ID | null }
   | { kind: "library" }
   | { kind: "items" }

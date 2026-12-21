@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import { Clock, Wand2, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
+import { Clock, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
 import type { Ability, Monster, Threat } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
-import { ConfirmButton, Field, TextArea } from "./form";
+import { ResistSelect } from "./ResistSelect";
+import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
+import { writeMonsterField } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
 import { MONSTER_TYPES, THREATS, attack, monsterAvoid, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
 import { ABILITIES } from "../lib/mechanics";
@@ -62,17 +64,13 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
   const state = usePortraitState(original.id);
   const isNew = !saved;
   const patch = (p: Partial<Monster>) => setD((x) => ({ ...x, ...p }));
-  const [writingPicture, setWritingPicture] = useState(false);
   const writePicture = async () => {
-    setWritingPicture(true);
-    try {
-      const picture = await writeMonsterPicture(settings, d);
-      if (picture) patch({ picture });
-    } catch (e) {
-      console.warn("Couldn't write the picture traits", e);
-    } finally {
-      setWritingPicture(false);
-    }
+    const picture = await writeMonsterPicture(settings, d);
+    if (picture) patch({ picture });
+  };
+  const write = (field: "description" | "behavior") => async () => {
+    const text = await writeMonsterField(settings, d, field, worlds[d.worldIds[0]]);
+    if (text) patch({ [field]: text });
   };
   const image = saved?.image ?? d.image;
   useEffect(() => {
@@ -153,17 +151,16 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
               </label>
               {image && (
-                <button
+                <DeleteIcon
                   className="icon-btn size-7"
                   title="Remove the portrait"
-                  onClick={() => {
+                  confirmTitle="Click again to remove the portrait"
+                  onConfirm={() => {
                     const m = { ...clean(), image: undefined };
                     setD(m);
                     if (saved) saveMonster(m);
                   }}
-                >
-                  <Trash2 size={14} />
-                </button>
+                />
               )}
             </div>
             {settings.images.enabled && !image && !state && (
@@ -240,18 +237,25 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
           </div>
         </div>
 
-        <Field label="Description" hint="What it looks like and what it is.">
+        <Field
+          label="Description"
+          hint="What it looks like and what it is."
+          action={<GenerateButton run={write("description")} disabled={!d.name.trim()} title="Write a description from the name, type and threat (text already here is kept as a draft)" />}
+        >
           <TextArea serif minRows={2} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A hunched shape of grey ash with ember eyes…" />
         </Field>
-        <Field label="Picture" hint="What its portrait shows, as visual traits, most unusual first. Empty: the description is used.">
-          <div className="flex items-start gap-1.5">
-            <TextArea minRows={1} value={d.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="round body covered in green moss, no ears, glossy black eyes…" />
-            <button className="icon-btn mt-1 shrink-0" title="Write it from the description" disabled={writingPicture || !d.description.trim()} onClick={writePicture}>
-              {writingPicture ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
-            </button>
-          </div>
+        <Field
+          label="Picture"
+          hint="What its portrait shows, as visual traits, most unusual first. Empty: the description is used."
+          action={<GenerateButton run={writePicture} disabled={!d.description.trim()} title="Write the picture traits from the description" />}
+        >
+          <TextArea minRows={1} value={d.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="round body covered in green moss, no ears, glossy black eyes…" />
         </Field>
-        <Field label="Behavior" hint="How it acts and fights; the model plays it this way on its turns.">
+        <Field
+          label="Behavior"
+          hint="How it acts and fights; the model plays it this way on its turns."
+          action={<GenerateButton run={write("behavior")} disabled={!d.description.trim()} title="Write its behavior from the description" />}
+        >
           <TextArea serif minRows={2} value={d.behavior} onChange={(v) => patch({ behavior: v })} placeholder="Hunts in packs, circles before striking, flees from fire." />
         </Field>
 
@@ -266,10 +270,11 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                   <option value="healing">Healing</option>
                   <option value="utility">Other</option>
                 </select>
-                <input className="field col-span-4" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
+                <ResistSelect className="col-span-4" spell={a} onChange={(resist) => setAttack(a.id, { resist })} />
                 <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove" onClick={() => patch({ attacks: d.attacks.filter((x) => x.id !== a.id) })}>
                   <X size={14} />
                 </button>
+                <input className="field col-span-11 mb-1" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
               </div>
             ))}
             <button className="btn-ghost py-1 text-xs" onClick={() => patch({ attacks: [...d.attacks, attack("", t.dice)] })}>

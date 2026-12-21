@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronLeft, ChevronRight, Compass, Dices, ImageOff, Image as ImageIcon, Loader2, Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Compass, Dices, ImageOff, Image as ImageIcon, Loader2, Pencil, RefreshCw, Scissors, X } from "lucide-react";
+import { DeleteIcon } from "./form";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
 import { deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, swipe } from "../lib/engine";
@@ -31,7 +32,6 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   const [draft, setDraft] = useState("");
   const [directing, setDirecting] = useState(false);
   const [direction, setDirection] = useState("");
-  const [confirm, setConfirm] = useState<"delete" | "deleteFrom" | null>(null);
 
   const swipeData = message.swipes[message.activeSwipe];
   const text = swipeData?.content ?? "";
@@ -81,14 +81,13 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
           </div>
           <EventChips events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
         </div>
-        <button
+        <DeleteIcon
           className="icon-btn absolute top-2 right-6 opacity-0 group-hover:opacity-100"
+          armedClassName="opacity-100"
           title="Delete (undoes its effects)"
           disabled={busy}
-          onClick={() => deleteMessage(chatId, message.id)}
-        >
-          <Trash2 size={14} />
-        </button>
+          onConfirm={() => deleteMessage(chatId, message.id)}
+        />
       </motion.div>
     );
   }
@@ -100,7 +99,6 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
       exit={{ opacity: 0, x: isUser ? 30 : -30, height: 0, marginTop: 0, transition: { duration: 0.2 } }}
       transition={{ type: "spring", stiffness: 380, damping: 32 }}
       className={`group relative flex gap-3 px-6 py-3 ${isNarrator ? "justify-center" : ""} ${isUser ? "flex-row-reverse" : ""}`}
-      onMouseLeave={() => setConfirm(null)}
     >
       {!isNarrator &&
         (isCrowd ? (
@@ -164,22 +162,14 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
                   </button>
                 </>
               )}
-              <button
-                className={`icon-btn ${confirm === "deleteFrom" ? "!bg-blood/20 !text-blood" : ""}`}
-                title={confirm === "deleteFrom" ? "Click again: delete this and everything after" : "Delete from here down"}
+              <DeleteIcon
+                title="Delete from here down"
+                confirmTitle="Click again: delete this and everything after"
+                icon={<Scissors size={14} />}
                 disabled={busy}
-                onClick={() => (confirm === "deleteFrom" ? deleteFrom(chatId, message.id) : setConfirm("deleteFrom"))}
-              >
-                <Scissors size={14} />
-              </button>
-              <button
-                className={`icon-btn ${confirm === "delete" ? "!bg-blood/20 !text-blood" : ""}`}
-                title={confirm === "delete" ? "Click again to delete" : "Delete message"}
-                disabled={busy}
-                onClick={() => (confirm === "delete" ? deleteMessage(chatId, message.id) : setConfirm("delete"))}
-              >
-                <Trash2 size={14} />
-              </button>
+                onConfirm={() => deleteFrom(chatId, message.id)}
+              />
+              <DeleteIcon title="Delete message" disabled={busy} onConfirm={() => deleteMessage(chatId, message.id)} />
             </div>
           )}
         </div>

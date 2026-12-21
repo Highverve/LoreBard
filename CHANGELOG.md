@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Opposed rolls.** An action aimed at someone who can resist it (a charm, a compulsion, a shove, a net, a poison) is now an opposed roll: both sides roll d20 + an ability modifier, ties go to the target, and it only takes hold if the user wins. Their reply plays out what the dice decided.
+  - Each action and creature attack has a **Resisted by** setting: an ability, "Not resisted", or a guess from its name and description (shown in the menu). Damage still rolls against armor unless an ability is picked.
+  - The user's side is matched to the resisting ability: Charisma against Wisdom or Charisma, Strength against Strength, Dexterity or Intelligence against Dexterity, Intelligence or Charisma against Intelligence.
+  - The DM can call a contest when the story has someone try to force something on another character (grappling, intimidating, deceiving, pickpocketing, sneaking past them, a creature's poison or grab), but not a second one for what was just rolled.
+  - When a resisted action from the party panel wins, its effect is applied right away from its description ("remove all of their clothes" takes off every worn piece; a charm adds a condition), on the cast's own log line, so undoing the cast undoes it. The target's reply shows what already happened.
+  - **Contest card**: shows both sides, with portraits, two d20s that tumble and land in turn, the modifiers and totals, then the verdict.
+- **Sorting** on Items (A-Z, rarity, created, kind, value), Creatures (threat, A-Z, level, type, created), Quests (tier, A-Z, created, reward, length) and Characters (A-Z, level, class, created), with a button to reverse the order. Each page remembers its choice. Parts of a quest line stay in play order.
+- **Generate buttons on text fields.** Each writes that one field from what's already filled in; text already in the field is kept as a draft and written out properly.
+  - Characters: description (from name, class, tags and home), personality (from the description), greeting (from the description and personality).
+  - Worlds: each place's description, from the world and the places around it.
+  - Items: description, from name, kind and rarity.
+  - Creatures: description; picture and behavior from the description.
+  - Quests: title, hook, notes for the DM, and each step's goal and ways through (following the steps before it).
 - **Quests in adventures.**
   - **Offering:** a quest giver in the scene brings up their quest in their own words when the moment fits (the narrator does the same for quests with no giver, where they start). The offer shows as a card with **Accept quest** and **Not now**; turned down, they may ask again later. Quests that need others finished first wait until those are done in that adventure.
   - **Quest panel** in the party panel: each active quest's steps, with the current one's place and ways through, a tick to mark a step done by hand and an X to give it up; offers waiting; quests to be had here (with **Take**); finished quests.
@@ -73,6 +86,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Characters page**: every character is a card in a grid on the main panel; the side panel lists the worlds (with counts, plus "No world") and picking one shows only who lives there. A character opens in a modal, like items and creatures. A new character made while a world is picked lives in that world.
+- **Every delete takes two clicks.** A small trash icon turns into a checkmark, and a "Delete" button turns into "Confirm", for 3 seconds; the second click deletes. This covers characters, worlds, items, creatures, quests, quest steps, pictures, icons, portraits, memories, sounds, adventures and messages.
+- Casting a spell on someone else from the party panel names them and what the spell does in the game log ("Bram casts Coerce on Lyra: …"). They answer, and their reply shows its effect.
+- The quest editor's title for a new quest is now "Create a quest".
 - **XP scales with level.** Quest and creature XP is now given times each character's level, so a reward is the same share of a level at any level. Base values are lower to match: errand 10, side quest 40, main quest 150; creatures from harmless 2 to legendary 300.
 - **Chats are now Adventures** throughout the app: the sidebar tab and list, **New adventure** (was New chat), **Start adventure** in the character editor, and the hints and messages that mentioned chats. Saved chats carry over unchanged. "Chat model" (the text model in LM Studio) keeps its name.
 - **Generate characters** (was Generate in world), in the Characters sidebar, the world editor and New chat: say who to make (or leave it empty), how many (up to 20), the world and any number of places they're found in, picked from a collapsible tree of the world's places with search (none means anywhere). First you get a quick list (name, role, age and gender, one line, place) to tick; full characters (looks, personality, greeting, stats, actions and gear) are written only for the ones you keep, each saved as soon as it's done, and the first opens in the editor.
@@ -100,6 +117,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Undressing in general words ("strips down to her lingerie", "strips naked", "takes everything off") often took off nothing, or only a weapon. A character's own reply is now read against what they're wearing: a worn piece named after a removal word ("unfastens her drakebone corset", "steps out of her skirt") comes off; "strips naked" or "takes everything off" takes off every worn piece; "strips down to" or "stands in only" something takes off everything else. The DM also sees which items are worn. A character who loses a contest is told the effect takes hold in full.
+- The DM made a "place" out of someone stepping closer to others ("Closer to Bram and Lyra") and moved the group there. Moving around within a place (closer to someone, across the room, to the door) is no longer travel, and names like that are refused even if the DM suggests one.
+- A spell cast on a character from the party panel was ignored: the log line didn't say who it was aimed at or what it did, and nobody took a turn afterwards.
+- The DM sometimes counted magic done TO a character as that character casting one of their own spells (Lyra "cast" Scorching Ray while being coerced). A character's cast now only counts when their reply mentions the spell.
+- Characters ignored what was just done from the party panel (taking off clothes, a roll, someone leaving): those game lines were easy for the model to skip. The reply instruction now repeats them as what just happened: the speaker's own actions to show and carry on from, the rest to react to; the narrator takes them into account. Someone with clothing but none of it on is now described as undressed.
 - A JSON reply cut off at its token limit now says so, instead of failing with an unclear error.
 - Deleting a Gallery picture could delete the file while a character's gear or a chat still showed it; it now checks those too.
 - **Creature portraits drawn as people.** Pictures of made-up creatures came out as characters: mushrooms with eyes, arms and legs, and fey as fairy girls. The prompt began "portrait of a <name>, a <type> monster… facing the viewer", and the name means nothing to the picture model. Creature pictures now lead with what it looks like and what kind of thing it is (an animal, a mushroom), drop size comparisons like "rabbit-sized" (which drew a rabbit), and keep out people for animals and faces and limbs for plants and slimes. Person-only fixes (no horns or animal ears) no longer apply to creatures.

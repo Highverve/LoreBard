@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Brain, Check, PenLine, Plus, Search, Trash2, X } from "lucide-react";
+import { Brain, Check, PenLine, Plus, Search, X } from "lucide-react";
+import { DeleteIcon } from "./form";
 import type { Character } from "../types";
 import { useStore } from "../store";
 import { memoriesOf, newMemory } from "../lib/memory";
@@ -101,9 +102,7 @@ export function MemoriesDialog({ chatId, character, open, onClose }: { chatId: s
                   >
                     <PenLine size={13} />
                   </button>
-                  <button className="icon-btn p-1" title="Delete" onClick={() => remove(m.id)}>
-                    <Trash2 size={13} />
-                  </button>
+                  <DeleteIcon className="icon-btn p-1" size={13} onConfirm={() => remove(m.id)} />
                 </span>
               </div>
               <p className="font-serif text-[15px] leading-relaxed text-parchment">{m.text}</p>

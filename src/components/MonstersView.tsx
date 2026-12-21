@@ -6,6 +6,18 @@ import { THREATS, blankMonster, monstersForWorld, threatOf } from "../lib/monste
 import { usePaintQueue } from "../lib/paintQueue";
 import { MonsterDialog, MonsterPortrait, drawPortraits, usePortraitState } from "./MonsterDialog";
 import { GenerateMonstersDialog } from "./GenerateMonstersDialog";
+import { SortControl, useSort, type SortOption } from "./SortControl";
+
+const threatRank = (m: Monster) => THREATS.findIndex((t) => t.key === m.threat);
+/** Each sort's natural order; the arrow flips it. */
+const SORTS: SortOption<Monster>[] = [
+  { key: "threat", label: "Threat", cmp: (a, b) => threatRank(a) - threatRank(b) },
+  { key: "name", label: "A-Z", cmp: () => 0 },
+  { key: "level", label: "Level", cmp: (a, b) => a.level - b.level },
+  { key: "type", label: "Type", cmp: (a, b) => a.type.localeCompare(b.type) },
+  { key: "created", label: "Created", cmp: (a, b) => b.createdAt - a.createdAt },
+];
+const byName = (a: Monster, b: Monster) => a.name.localeCompare(b.name);
 
 export function MonstersView() {
   const monsters = useStore((s) => s.monsters);
@@ -26,18 +38,18 @@ export function MonstersView() {
   const [world, setWorld] = useState("");
   const [threat, setThreat] = useState<Threat | "">("");
   const [type, setType] = useState("");
+  const sorting = useSort("lorebard.creatureSort", SORTS, byName);
 
   const all = useMemo(() => Object.values(monsters), [monsters]);
   const types = useMemo(() => [...new Set(all.map((m) => m.type))].sort(), [all]);
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
     const inWorld = world === "" ? all : world === "any" ? all.filter((m) => m.worldIds.length === 0) : monstersForWorld(all, world);
-    const order = (m: Monster) => THREATS.findIndex((t) => t.key === m.threat);
     return inWorld
       .filter((m) => (!threat || m.threat === threat) && (!type || m.type === type))
       .filter((m) => !words || `${m.name} ${m.description} ${m.behavior} ${m.type}`.toLowerCase().includes(words))
-      .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
-  }, [all, q, world, threat, type]);
+      .sort(sorting.compare);
+  }, [all, q, world, threat, type, sorting.compare]);
   const noImage = shown.filter((m) => !m.image);
   const drawing = !!job.abort && (!!job.current?.monsterId || job.queue.some((s) => s.monsterId));
   const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
@@ -110,6 +122,7 @@ export function MonstersView() {
             </option>
           ))}
         </select>
+        <SortControl {...sorting} />
         <span className="ml-auto text-xs text-muted">
           {shown.length === all.length ? `${all.length} creature${all.length === 1 ? "" : "s"}` : `${shown.length} of ${all.length}`}
         </span>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, Trash2, X } from "lucide-react";
+import { Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
 import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
@@ -9,7 +9,9 @@ import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
-import { ConfirmButton, Field, NumberInput, Section, TextArea, TextInput } from "./form";
+import { ResistSelect } from "./ResistSelect";
+import { DeleteIcon, Field, GenerateButton, NumberInput, Section, TextArea, TextInput } from "./form";
+import { writeCharacterField, type CharacterField } from "../lib/fieldgen";
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { copyFields, rarityOf } from "../lib/items";
@@ -77,19 +79,25 @@ export function SavedBadge({ saved }: { saved: boolean }) {
   );
 }
 
-export function CharacterEditor({ characterId }: { characterId: string }) {
+export function CharacterEditor({ characterId, onClose }: { characterId: string; onClose?: () => void }) {
   const original = useStore((s) => s.characters[characterId]);
   if (!original) return <div className="flex flex-1 items-center justify-center text-muted">Character not found.</div>;
-  return <Editor key={characterId} original={original} />;
+  return <Editor key={characterId} original={original} onClose={onClose} />;
 }
 
-function Editor({ original }: { original: Character }) {
+function Editor({ original, onClose }: { original: Character; onClose?: () => void }) {
   const saveCharacter = useStore((s) => s.saveCharacter);
   const deleteCharacter = useStore((s) => s.deleteCharacter);
   const setView = useStore((s) => s.setView);
   const openNewChat = useStore((s) => s.openNewChat);
   const [c, setC] = useState<Character>(original);
   const [pickingItems, setPickingItems] = useState(false);
+  /** Writes one of the text fields from the rest of the sheet. */
+  const write = (field: CharacterField) => async () => {
+    const { settings, worlds } = useStore.getState();
+    const text = await writeCharacterField(settings, c, field, worlds);
+    if (text) setC((x) => ({ ...x, [field]: text }));
+  };
   const { saved, flush, cancel } = useAutosave(c, saveCharacter);
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const [drawing, setDrawing] = useState(false);
@@ -189,30 +197,46 @@ function Editor({ original }: { original: Character }) {
           className="btn-primary"
           onClick={() => {
             flush();
+            onClose?.();
             openNewChat({ playerId: c.id, worldId: c.homes?.[0]?.worldId });
           }}
         >
           Start adventure
         </button>
-        <ConfirmButton
-          confirmLabel="Click again to delete this character"
+        <DeleteIcon
+          className="btn-ghost"
+          title="Delete this character"
+          confirmTitle="Click again to delete this character"
+          size={15}
           onConfirm={() => {
             cancel();
             deleteCharacter(c.id);
-            setView({ kind: "characters", editingId: null });
+            if (onClose) onClose();
+            else setView({ kind: "characters", editingId: null });
           }}
-        >
-          <Trash2 size={15} />
-        </ConfirmButton>
+        />
+        {onClose && (
+          <button className="icon-btn" title="Close" onClick={onClose}>
+            <X size={16} />
+          </button>
+        )}
       </header>
 
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-5 p-6">
           <Section title="Identity">
-            <Field label="Description" hint="Appearance, background, history. Who they are.">
+            <Field
+              label="Description"
+              hint="Appearance, background, history. Who they are."
+              action={<GenerateButton run={write("description")} title="Write a description from the name, class, tags and home (text already here is kept as a draft)" />}
+            >
               <TextArea serif value={c.description} onChange={(v) => patch({ description: v })} placeholder="A half-elf sorceress with copper hair…" />
             </Field>
-            <Field label="Personality" hint="How they think, talk and behave.">
+            <Field
+              label="Personality"
+              hint="How they think, talk and behave."
+              action={<GenerateButton run={write("personality")} disabled={!c.description.trim()} title="Write their personality from the description" />}
+            >
               <TextArea serif value={c.personality} onChange={(v) => patch({ personality: v })} placeholder="Sharp-tongued, curious, loyal once trust is earned…" />
             </Field>
             <Field
@@ -233,7 +257,11 @@ function Editor({ original }: { original: Character }) {
                 <span className="text-xs text-muted">{sensitivityWord(sensitivityOf(c))}</span>
               </div>
             </Field>
-            <Field label="Greeting" hint="Their opening message when a new adventure starts.">
+            <Field
+              label="Greeting"
+              hint="Their opening message when a new adventure starts."
+              action={<GenerateButton run={write("greeting")} disabled={!c.description.trim()} title="Write a greeting from the description and personality" />}
+            >
               <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />
             </Field>
             <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
@@ -422,7 +450,8 @@ function Editor({ original }: { original: Character }) {
                     </button>
                     <input className="field col-span-3" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
                     <input className="field col-span-2" value={s.range ?? ""} onChange={(e) => updateSpell(s.id, { range: e.target.value })} placeholder="Range, e.g. 60 ft" />
-                    <input className="field col-span-7" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                    <input className="field col-span-4" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                    <ResistSelect className="col-span-3" spell={s} onChange={(resist) => updateSpell(s.id, { resist })} />
                   </div>
                 </motion.div>
               ))}

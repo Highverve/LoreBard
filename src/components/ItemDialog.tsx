@@ -3,7 +3,8 @@ import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X }
 import type { CatalogItem, ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
-import { ConfirmButton, Field, TextArea } from "./form";
+import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
+import { writeItemDescription } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
 import { ITEM_KINDS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
@@ -131,17 +132,16 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
               </label>
               {icon && (
-                <button
+                <DeleteIcon
                   className="icon-btn size-7"
                   title="Remove the icon (it stays in the Gallery)"
-                  onClick={() => {
+                  confirmTitle="Click again to remove the icon"
+                  onConfirm={() => {
                     const it = { ...clean(), icon: undefined };
                     setD(it);
                     if (saved) saveItem(it);
                   }}
-                >
-                  <Trash2 size={14} />
-                </button>
+                />
               )}
             </div>
             {settings.images.enabled && !icon && !state && (
@@ -202,7 +202,20 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
           </div>
         </div>
 
-        <Field label="Description" hint="What it looks like and what's special about it. The first sentence also guides its icon.">
+        <Field
+          label="Description"
+          hint="What it looks like and what's special about it. The first sentence also guides its icon."
+          action={
+            <GenerateButton
+              disabled={!d.name.trim()}
+              title="Write a description from the name, kind and rarity (text already here is kept as a draft)"
+              run={async () => {
+                const text = await writeItemDescription(settings, d, worlds[d.worldIds[0]]);
+                if (text) patch({ description: text });
+              }}
+            />
+          }
+        >
           <TextArea serif minRows={3} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A slim blade of blue-white steel, always cold to the touch…" />
         </Field>
 

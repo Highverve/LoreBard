@@ -6,6 +6,18 @@ import { QUEST_TIERS, blankQuest, groupQuests, tierInfo } from "../lib/quests";
 import { Avatar } from "./Avatar";
 import { QuestDialog } from "./QuestDialog";
 import { GenerateQuestsDialog } from "./GenerateQuestsDialog";
+import { SortControl, useSort, type SortOption } from "./SortControl";
+
+const tierRank = (q: Quest) => QUEST_TIERS.findIndex((t) => t.key === q.tier);
+/** Each sort's natural order; the arrow flips it. Parts of a quest line stay in play order. */
+const SORTS: SortOption<Quest>[] = [
+  { key: "tier", label: "Tier", cmp: (a, b) => tierRank(a) - tierRank(b) },
+  { key: "name", label: "A-Z", cmp: () => 0 },
+  { key: "created", label: "Created", cmp: (a, b) => b.createdAt - a.createdAt },
+  { key: "xp", label: "Reward", cmp: (a, b) => b.reward.xp - a.reward.xp || b.reward.coins - a.reward.coins },
+  { key: "steps", label: "Length", cmp: (a, b) => b.steps.length - a.steps.length },
+];
+const byTitle = (a: Quest, b: Quest) => a.title.localeCompare(b.title);
 
 /** The Quests tab: each world's quests, quest lines first (in play order), then the rest. */
 export function QuestsView() {
@@ -17,6 +29,7 @@ export function QuestsView() {
   const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
   const [world, setWorld] = useState("");
   const [tier, setTier] = useState<QuestTier | "">("");
+  const sorting = useSort("lorebard.questSort", SORTS, byTitle);
 
   // Opened from elsewhere: show that quest's editor.
   const openId = useStore((s) => (s.view.kind === "quests" ? s.view.editingId : null));
@@ -34,7 +47,15 @@ export function QuestsView() {
       .filter((x) => (!world || x.worldId === world) && (!tier || x.tier === tier))
       .filter((x) => !words || `${x.title} ${x.hook} ${x.arc ?? ""} ${x.steps.map((s) => s.goal).join(" ")}`.toLowerCase().includes(words));
   }, [all, q, world, tier]);
-  const groups = useMemo(() => groupQuests(shown), [shown]);
+  const groups = useMemo(() => {
+    const all = groupQuests(shown);
+    const lines = all.filter((g) => g.arc);
+    const loose = all.find((g) => !g.arc);
+    // A line sorts by its best part, under the line's own name.
+    const rep = (g: (typeof all)[number]) => ({ ...[...g.quests].sort(sorting.compare)[0], title: g.arc! });
+    lines.sort((a, b) => sorting.compare(rep(a), rep(b)));
+    return [...lines, ...(loose ? [{ quests: [...loose.quests].sort(sorting.compare) }] : [])];
+  }, [shown, sorting.compare]);
   const defaultWorld = world || worldList[0]?.id;
 
   return (
@@ -75,6 +96,7 @@ export function QuestsView() {
             </option>
           ))}
         </select>
+        <SortControl {...sorting} />
         <span className="ml-auto text-xs text-muted">{shown.length === all.length ? `${all.length} quest${all.length === 1 ? "" : "s"}` : `${shown.length} of ${all.length}`}</span>
       </div>
 

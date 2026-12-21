@@ -35,8 +35,14 @@ export interface Spell {
   dice?: string;
   /** What the dice represent. */
   effect?: "damage" | "healing" | "utility";
-  /** Ability used for spell attack / save DC. */
+  /** Ability used for spell attack / save DC, and the caster's side of a contest. */
   ability?: Ability;
+  /**
+   * When aimed at someone, they resist with this ability: both roll d20 plus
+   * their ability modifier, and it only takes hold if the caster wins (ties go
+   * to the target). "none": never resisted. Unset: guessed from the text.
+   */
+  resist?: Ability | "none";
   range?: string;
 }
 
@@ -396,8 +402,18 @@ export interface Message {
  * mechanics engine) from player actions or DM-detected actions; never written
  * by the LLM directly.
  */
+/** One side of a contest: the d20, the ability and its modifier, the total. */
+export interface ContestSide {
+  ability: Ability;
+  roll: number;
+  mod: number;
+  total: number;
+}
+
 export type GameEvent =
   | { type: "roll"; actorId?: ID; label: string; expression: string; rolls: number[]; modifier: number; total: number }
+  /** An opposed roll: actor against target, each d20 + an ability modifier. Ties go to the target. */
+  | { type: "contest"; actorId: ID; targetId: ID; label: string; actor: ContestSide; target: ContestSide; won: boolean }
   | { type: "hp"; actorId: ID; delta: number; reason: string }
   /** Any non-HP resource (mana, stamina...). Older chats also contain { type: "mana" }. */
   | { type: "resource"; actorId: ID; key: string; delta: number; reason: string }

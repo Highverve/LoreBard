@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
-import { ExternalLink, ImagePlus, Trash2, X } from "lucide-react";
+import { ExternalLink, ImagePlus, X } from "lucide-react";
 import type { Chat, World } from "../types";
 import { pictureInUse, useStore } from "../store";
 import { deleteImage, useImage } from "../lib/images";
-import { ConfirmButton } from "./form";
+import { DeleteIcon } from "./form";
 import { Modal } from "./PortraitGrid";
 
 /** A picture painted somewhere in the app: a world, a place, or a moment in a chat. */
@@ -201,15 +201,15 @@ function Viewer({ picture, openLabel, onClose }: { picture: PaintedPicture; open
         >
           <ExternalLink size={14} /> {openLabel}
         </button>
-        <ConfirmButton
-          confirmLabel="Click again to delete this picture"
+        <DeleteIcon
+          className="btn-ghost"
+          title="Delete this picture"
+          confirmTitle="Click again to delete this picture"
           onConfirm={() => {
             onClose();
             picture.remove();
           }}
-        >
-          <Trash2 size={14} />
-        </ConfirmButton>
+        />
         <button className="icon-btn" onClick={onClose}>
           <X size={16} />
         </button>

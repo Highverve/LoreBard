@@ -6,7 +6,7 @@ import {
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  bringIn, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
 import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -511,10 +511,9 @@ function MemberCard({
                         disabled={busy || short || down || !canAct}
                         title={short ? `Needs ${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : s.description}
                         onClick={() =>
-                          act(
-                            { kind: "cast", actor: c.id, spell: s.name, target: target.id },
-                            `${c.name} casts ${s.name}${s.effect === "healing" && target.id !== c.id ? ` on ${target.name}` : ""}.`,
-                          )
+                          target.id !== c.id
+                            ? void castOnSomeone(chatId, { kind: "cast", actor: c.id, spell: s.name, target: target.id }, castText(c, s, target))
+                            : act({ kind: "cast", actor: c.id, spell: s.name, target: target.id }, castText(c, s, target))
                         }
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
                       >

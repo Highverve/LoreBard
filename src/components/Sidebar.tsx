@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Search, Settings, Skull, Trash2, Users, Wand2 } from "lucide-react";
+import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users } from "lucide-react";
+import { DeleteIcon } from "./form";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
-import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
+import { inWorld } from "./CharactersView";
 import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
-import { blankCharacter, blankWorld } from "../lib/defaults";
+import { blankWorld } from "../lib/defaults";
 import { ModelStatus } from "./ModelStatus";
 
 type Tab = View["kind"];
@@ -81,7 +82,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           transition={{ duration: 0.15 }}
         >
           {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <ChatList />}
-          {view.kind === "characters" && <CharacterList editingId={view.editingId} />}
+          {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
       </AnimatePresence>
@@ -129,7 +130,6 @@ function ChatList() {
   const setActiveChat = useStore((s) => s.setActiveChat);
   const openNewChat = useStore((s) => s.openNewChat);
   const deleteChat = useStore((s) => s.deleteChat);
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const sorted = useMemo(() => Object.values(chats).sort((a, b) => b.updatedAt - a.updatedAt), [chats]);
 
@@ -163,18 +163,12 @@ function ChatList() {
                   <div className="truncate text-sm">{chat.title}</div>
                   <div className="truncate text-xs text-muted">{last ? activeText(last).replace(/\*/g, "") : "—"}</div>
                 </div>
-                <button
-                  className={`icon-btn shrink-0 opacity-0 group-hover:opacity-100 ${confirmDelete === chat.id ? "!bg-blood/20 !text-blood opacity-100" : ""}`}
-                  title={confirmDelete === chat.id ? "Click again to delete" : "Delete adventure"}
-                  onMouseLeave={() => setConfirmDelete(null)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (confirmDelete === chat.id) deleteChat(chat.id);
-                    else setConfirmDelete(chat.id);
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
+                <DeleteIcon
+                  className="icon-btn shrink-0 opacity-0 group-hover:opacity-100"
+                  armedClassName="opacity-100"
+                  title="Delete adventure"
+                  onConfirm={() => deleteChat(chat.id)}
+                />
               </motion.div>
             );
           })}
@@ -184,62 +178,35 @@ function ChatList() {
   );
 }
 
-function CharacterList({ editingId }: { editingId: string | null }) {
+/** The Characters page's side panel: pick a world to see only who lives there. */
+function CharacterWorlds({ world }: { world?: string | null }) {
   const characters = useStore((s) => s.characters);
-  const saveCharacter = useStore((s) => s.saveCharacter);
-  const setView = useStore((s) => s.setView);
   const worlds = useStore((s) => s.worlds);
-  const [filter, setFilter] = useState("");
-  const q = filter.trim().toLowerCase();
-  const worldNames = (c: (typeof characters)[string]) => (c.homes ?? []).map((h) => worlds[h.worldId]?.name ?? "").join(" · ");
-  const sorted = Object.values(characters)
-    .filter((c) => !q || c.name.toLowerCase().includes(q) || worldNames(c).toLowerCase().includes(q) || c.stats.className.toLowerCase().includes(q))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const [generating, setGenerating] = useState(false);
+  const setView = useStore((s) => s.setView);
+  const all = Object.values(characters);
+  const count = (w: string | null) => all.filter((c) => inWorld(c, w)).length;
+  const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
+  const homeless = count("none");
+  const pick = (w: string | null) => setView({ kind: "characters", editingId: null, world: w });
+  const row = (key: string | null, label: string, n: number, icon: ReactNode) => (
+    <button
+      key={key ?? "all"}
+      onClick={() => pick(key)}
+      className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${(world ?? null) === key ? "bg-white/7" : "hover:bg-white/4"}`}
+    >
+      {(world ?? null) === key && <motion.div layoutId="char-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="text-xs text-muted tabular-nums">{n}</span>
+    </button>
+  );
   return (
-    <>
-      <div className="flex gap-2 px-3">
-        <button
-          className="btn-primary flex-1"
-          onClick={() => {
-            const c = blankCharacter();
-            saveCharacter(c);
-            setView({ kind: "characters", editingId: c.id });
-          }}
-        >
-          <Plus size={16} /> New
-        </button>
-        <button className="btn-ghost flex-[1.6] whitespace-nowrap border border-ember/25 text-ember" title="Draft characters from a world's lore and places" onClick={() => setGenerating(true)}>
-          <Wand2 size={15} /> Generate characters
-        </button>
-        <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} />
-      </div>
-      {Object.keys(characters).length > 4 || q ? (
-        <div className="relative mx-3 mt-3">
-          <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
-          <input className="field py-1.5 pl-7 text-sm" placeholder="Filter by name or world…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        </div>
-      ) : null}
-      <div className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-        {sorted.map((c) => (
-          <button
-            key={c.id}
-            onClick={() => setView({ kind: "characters", editingId: c.id })}
-            className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${editingId === c.id ? "bg-white/7" : "hover:bg-white/4"}`}
-          >
-            {editingId === c.id && <motion.div layoutId="char-active" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
-            <Avatar name={c.name} color={c.color} src={c.avatar} size={34} />
-            <div className="min-w-0">
-              <div className="truncate text-sm">{c.name || "Unnamed"}</div>
-              <div className="truncate text-xs text-muted">
-                Lv {c.stats.level} {c.stats.className}
-                {c.homes?.length ? ` · ${worldNames(c)}` : ""}
-              </div>
-            </div>
-          </button>
-        ))}
-      </div>
-    </>
+    <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+      <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
+      {row(null, "All characters", all.length, <Users size={15} className="text-muted" />)}
+      {list.map((w) => row(w.id, w.name, count(w.id), <Globe2 size={15} className="text-arcane" />))}
+      {homeless > 0 && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
+    </div>
   );
 }
 

@@ -2,7 +2,7 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
-import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World, QuestEvent } from "../types";
+import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
@@ -179,6 +179,8 @@ export type Action =
   | { kind: "cast"; actor: string; spell: string; target?: string }
   | { kind: "use_item"; actor: string; item: string; target?: string }
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
+  /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
+  | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string }
   | { kind: "roll"; actor?: string; expression: string; label: string }
   | { kind: "damage"; target: string; amount: string | number; reason: string }
   /** An NPC/monster attacks a party member: attack roll vs AC, damage only on a hit. */
@@ -500,6 +502,64 @@ function foeOf(ctx: ResolveContext, attacker: Character): Character | undefined 
 /** "1d8+3" → "2d8+3", for a critical hit. */
 const doubleDice = (dice: string) => dice.replace(/(\d*)d(\d+)/g, (_, n, d) => `${(Number(n) || 1) * 2}d${d}`);
 
+/** What a spell is resisted with: set on the spell, or guessed from what it does. Damage is aimed at armor instead. */
+export function resistOf(spell: Spell): Ability | undefined {
+  if (spell.resist === "none") return undefined;
+  if (spell.resist) return spell.resist;
+  if (spell.effect !== "utility") return undefined;
+  return guessResist(`${spell.name} ${spell.description}`);
+}
+
+/** The ability that resists an effect, from its words; undefined for things nobody resists (a buff, a light). */
+export function guessResist(text: string): Ability | undefined {
+  const t = text.toLowerCase();
+  // Word starts only: "strip" is not "trip", "spine" is not "pin".
+  const has = (words: string) => new RegExp(`\\b(${words})`).test(t);
+  // The mind first: "compel her to strip" is a compulsion, not a trip.
+  if (has("charm|coerc|compel|command|convinc|persuad|suggest|seduc|domin|fear|frighten|terrif|sleep|calm|beguil|hypno|control|obey|strip|undress")) return "wis";
+  if (has("poison|disease|sicken|nause|exhaust|drain|wither|paraly")) return "con";
+  if (has("illusion|confus|deceiv|trick|befuddl|mislead|disguise")) return "int";
+  if (has("trip|net|entangl|snare|trap|dodge|blind|flash")) return "dex";
+  if (has("shove|push|grappl|pin|knock|restrain|disarm|throw|lift")) return "str";
+  return undefined;
+}
+
+/**
+ * The caster's side of a contest, matched to what it's resisted with: force
+ * against Strength, a snare against Dexterity, a trick with Intelligence,
+ * will against Wisdom; a poison or curse with their best mental ability.
+ */
+const contestAbility = (c: Character, resist: Ability): Ability => {
+  const pick = (from: Ability[]) => from.reduce((best, a) => (c.stats.abilities[a] > c.stats.abilities[best] ? a : best));
+  switch (resist) {
+    case "str":
+      return "str";
+    case "dex":
+      return pick(["dex", "int"]);
+    case "int":
+      return pick(["int", "cha"]);
+    case "wis":
+    case "cha":
+      return "cha";
+    default:
+      return pick(["int", "wis", "cha"]);
+  }
+};
+
+/** Rolls a contest and records it. True when the actor wins. */
+function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[]): boolean {
+  const side = (c: Character, ab: Ability) => {
+    const mod = abilityMod(c.stats.abilities[ab]);
+    const r = roll("1d20");
+    return { ability: ab, roll: r.total, mod, total: r.total + mod };
+  };
+  const a = side(actor, ability);
+  const t = side(target, resist);
+  const won = a.total > t.total;
+  events.push({ type: "contest", actorId: actor.id, targetId: target.id, label, actor: a, target: t, won });
+  return won;
+}
+
 /** Attack bonus for spells and techniques: proficiency plus the best mental or physical modifier. */
 const spellBonus = (c: Character) => 2 + Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a])));
 
@@ -532,6 +592,10 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         }
         push(resourceEvent(caster.id, key, -spell.manaCost, spell.name));
       }
+      // Aimed at someone who can resist it: an opposed roll. If they win, nothing else happens.
+      const resist = resistOf(spell);
+      const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
+      if (resist && aimedAt && aimedAt.id !== caster.id && !contest(caster, contestAbility(caster, resist), aimedAt, resist, spell.name, events)) return;
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
       if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events)) return;
       if (spell.dice) {
@@ -585,6 +649,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const amt = amountOf(item.dice, `${item.name} healing`, target.id, events);
         push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
       }
+      return;
+    }
+
+    case "contest": {
+      const actor = who(a.actor)!;
+      const target = who(a.target)!;
+      if (actor.id !== target.id) contest(actor, a.ability, target, a.resist, a.label, events);
       return;
     }
 
@@ -828,6 +899,11 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
   switch (e.type) {
     case "roll":
       return `${name ? `${name}: ` : ""}${e.label} — ${e.expression} = ${e.total}`;
+    case "contest": {
+      const t = characters[e.targetId]?.name ?? "Someone";
+      const side = (s: ContestSide) => `${s.ability.toUpperCase()} ${s.total}`;
+      return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.won ? `${name} wins, it takes hold on ${t}` : `${t} resists`}`;
+    }
     case "hp":
       return `${name} ${e.delta >= 0 ? "regains" : "loses"} ${Math.abs(e.delta)} HP (${e.reason})`;
     case "mana":

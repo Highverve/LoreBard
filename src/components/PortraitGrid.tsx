@@ -112,7 +112,7 @@ function Choice({ entry, active, onPick }: { entry: LibraryEntry; active: boolea
 }
 
 /** A centered modal shell: header, then whatever body. */
-export function Modal({ open, onClose, children, width = "max-w-2xl" }: { open: boolean; onClose: () => void; children: ReactNode; width?: string }) {
+export function Modal({ open, onClose, children, width = "max-w-2xl", height = "h-[min(720px,100%)]" }: { open: boolean; onClose: () => void; children: ReactNode; width?: string; height?: string }) {
   return (
     <AnimatePresence>
       {open && (
@@ -124,7 +124,7 @@ export function Modal({ open, onClose, children, width = "max-w-2xl" }: { open: 
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
-            className={`panel flex h-[min(720px,100%)] w-full ${width} flex-col overflow-hidden rounded-2xl shadow-2xl`}
+            className={`panel flex ${height} w-full ${width} flex-col overflow-hidden rounded-2xl shadow-2xl`}
             initial={{ opacity: 0, y: 20, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.97 }}

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { ImagePlus, Loader2, Paintbrush, Trash2, Upload } from "lucide-react";
+import { ImagePlus, Loader2, Paintbrush, Upload } from "lucide-react";
+import { DeleteIcon } from "./form";
 import { useImage } from "../lib/images";
 import { useStore } from "../store";
 
@@ -76,9 +77,7 @@ export function PictureBox({
               <Upload size={12} />
             </button>
             {image && (
-              <button className="icon-btn size-6" title="Remove the picture" onClick={onRemove}>
-                <Trash2 size={12} />
-              </button>
+              <DeleteIcon className="icon-btn size-6" size={12} title="Remove the picture" confirmTitle="Click again to remove the picture" onConfirm={onRemove} />
             )}
           </div>
         </div>

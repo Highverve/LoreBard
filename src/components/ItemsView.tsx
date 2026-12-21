@@ -6,9 +6,21 @@ import { ITEM_KINDS, RARITIES, blankItem, coins, itemsForWorld, rarityOf } from 
 import { usePaintQueue } from "../lib/paintQueue";
 import { ItemDialog, ItemIconBox, drawIcons, useIconState } from "./ItemDialog";
 import { GenerateItemsDialog } from "./GenerateItemsDialog";
+import { SortControl, useSort, type SortOption } from "./SortControl";
 
 /** World filter: everything, only items for any world, or what one world uses. */
 type WorldFilter = "" | "any" | string;
+
+/** Each sort's natural order (A-Z, rarest, newest, by kind, dearest); the arrow flips it. */
+const SORTS: SortOption<CatalogItem>[] = [
+  { key: "name", label: "A-Z", cmp: () => 0 },
+  { key: "rarity", label: "Rarity", cmp: (a, b) => rank(b.rarity) - rank(a.rarity) },
+  { key: "created", label: "Created", cmp: (a, b) => b.createdAt - a.createdAt },
+  { key: "kind", label: "Kind", cmp: (a, b) => ITEM_KINDS.indexOf(a.kind) - ITEM_KINDS.indexOf(b.kind) },
+  { key: "value", label: "Value", cmp: (a, b) => b.value - a.value },
+];
+const rank = (r?: Rarity) => RARITIES.findIndex((x) => x.key === r);
+const byName = (a: CatalogItem, b: CatalogItem) => a.name.localeCompare(b.name);
 
 export function ItemsView() {
   const items = useStore((s) => s.items);
@@ -21,6 +33,7 @@ export function ItemsView() {
   const [world, setWorld] = useState<WorldFilter>("");
   const [rarity, setRarity] = useState<Rarity | "">("");
   const [kind, setKind] = useState<ItemKind | "">("");
+  const sorting = useSort("lorebard.itemSort", SORTS, byName);
 
   const all = useMemo(() => Object.values(items), [items]);
   const shown = useMemo(() => {
@@ -29,8 +42,8 @@ export function ItemsView() {
     return inWorld
       .filter((i) => (!rarity || i.rarity === rarity) && (!kind || i.kind === kind))
       .filter((i) => !words || `${i.name} ${i.description} ${i.effect ?? ""}`.toLowerCase().includes(words))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [all, q, world, rarity, kind]);
+      .sort(sorting.compare);
+  }, [all, q, world, rarity, kind, sorting.compare]);
   const noIcon = shown.filter((i) => !i.icon);
   const drawingIcons = !!job.abort && (!!job.current?.itemId || job.queue.some((s) => s.itemId));
   const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
@@ -102,6 +115,7 @@ export function ItemsView() {
             </option>
           ))}
         </select>
+        <SortControl {...sorting} />
         <span className="ml-auto text-xs text-muted">
           {shown.length === all.length ? `${all.length} item${all.length === 1 ? "" : "s"}` : `${shown.length} of ${all.length}`}
         </span>

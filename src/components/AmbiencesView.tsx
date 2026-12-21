@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, ChevronDown, ChevronUp, Pause, Play, Plus, Trash2, Upload } from "lucide-react";
+import { AudioLines, ChevronDown, ChevronUp, Pause, Play, Plus, Upload } from "lucide-react";
+import { DeleteIcon } from "./form";
 import type { AmbienceDef } from "../types";
 import { useStore } from "../store";
 import { deleteImage, saveSound } from "../lib/images";
@@ -120,7 +121,6 @@ function Row({
   const save = useStore((s) => s.saveAmbience);
   const remove = useStore((s) => s.deleteAmbience);
   const file = useRef<HTMLInputElement>(null);
-  const [confirm, setConfirm] = useState(false);
   const patch = (p: Partial<AmbienceDef>) => save({ ...useStore.getState().ambiences[def.id], ...p });
   const source = !def.src ? "No sound yet" : def.src.startsWith("snd:") ? "Your file" : `Bundled: ${def.src.split("/").pop()}`;
 
@@ -131,7 +131,6 @@ function Row({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, height: 0 }}
       className="flex gap-3 rounded-xl border border-white/5 bg-ink-950/40 p-3"
-      onMouseLeave={() => setConfirm(false)}
     >
       <div className="flex flex-col items-center gap-1">
         <button
@@ -164,13 +163,7 @@ function Row({
           <button className="btn-ghost shrink-0 text-xs" title="Choose a sound file (ogg, mp3, wav...)" onClick={() => file.current?.click()}>
             <Upload size={13} /> {def.src ? "Replace sound" : "Add sound"}
           </button>
-          <button
-            className={`icon-btn ${confirm ? "!bg-blood/20 !text-blood" : ""}`}
-            title={confirm ? "Click again to delete" : "Delete"}
-            onClick={() => (confirm ? remove(def.id) : setConfirm(true))}
-          >
-            <Trash2 size={14} />
-          </button>
+          <DeleteIcon onConfirm={() => remove(def.id)} />
           <input
             ref={file}
             type="file"

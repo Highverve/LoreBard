@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Roll again: an action's game line (from the party panel or /action) has a re-roll button on hover. It resolves the action again from the state just before it, and if characters had already answered, their replies are written again. Available until you post something after it.
 - **Typed actions take a target and details**: `/action Convince @Serra hand over the ledger` (or `/item … @who …`). Typing @ lists who's present, and picking an action already offers them. Full or first names work, and what follows the name is the details, used like the party panel's details box. `/action Dash: to the gate` gives details without a target, and the older "… on Lyra" still works. A typed action aimed at someone applies its effect when it takes hold, like a panel cast.
 - **Details for an action.** A box under the party panel's Target says what exactly you do with the next action or item ("convince her to hand over the ledger"). It goes into the game log in place of the action's generic description, helps decide what resists it, and decides what a resisted action does when it takes hold. It clears after use.
 - **Opposed rolls.** An action aimed at someone who can resist it (a charm, a compulsion, a shove, a net, a poison) is now an opposed roll: both sides roll d20 + an ability modifier, ties go to the target, and it only takes hold if the user wins. Their reply plays out what the dice decided.
@@ -120,6 +121,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- A resisted attack (like Subdue, resisted by Strength) rolled the opposed roll and then an armor roll on top, so it could win and still miss. Winning the opposed roll is the hit now: straight to damage.
+- Subdue ("tackle her and pin her") undressed Lyra: the spell-effect pass reached for unequips on anything. Gear only comes off now when the action says so; a tackle gives conditions like pinned and prone.
+- The opposed-roll outcome said "it takes hold", which read as magic, so a tackle was played as another compulsion. It now says the action succeeds, and the reply is told to show this action as described, not earlier ones.
 - The DM made a character "cast" someone else's spell when they only talked about it (Voss mentioning "coercive magic"). Only the speaker casts, and only actions they have.
 - Feelings: a reason about someone else ("Serra is embarrassed…" on Voss's change) is dropped, and the sign now follows the reason ("furious at Bram" can't make her warmer).
 - The DM repeated an earlier undressing on a later message that never mentions it. Putting on or taking off now needs the message to name the item, and to change something.

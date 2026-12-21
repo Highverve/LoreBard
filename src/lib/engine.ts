@@ -755,7 +755,44 @@ export function performAction(chatId: ID, action: Action, description: string) {
   if (!chat) return;
   const states = deriveStates(chat, characters);
   const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
-  appendMessage(chatId, "system", description, {}, events);
+  appendMessage(chatId, "system", description, { action }, events);
+}
+
+/** Whether a game line can be rolled again: it has dice, and nothing the player did since depends on it. */
+export function canReroll(chat: Chat, messageId: ID): boolean {
+  const k = chat.messages.findIndex((m) => m.id === messageId);
+  const m = chat.messages[k];
+  if (!m?.action) return false;
+  const ev = m.swipes[m.activeSwipe]?.events ?? [];
+  if (!ev.some((e) => e.type === "roll" || e.type === "contest")) return false;
+  return chat.messages.slice(k + 1).every((x) => x.role !== "user" && !x.action);
+}
+
+/**
+ * Rolls an action again: the replies that answered the old roll go, the
+ * action is resolved anew from the state just before it, and the scene answers again.
+ */
+export async function rerollAction(chatId: ID, messageId: ID) {
+  if (isBusy()) return;
+  const before = context(chatId).chat;
+  if (!before || !canReroll(before, messageId)) return;
+  const k = before.messages.findIndex((m) => m.id === messageId);
+  const action = before.messages[k].action!;
+  const answered = before.messages.length > k + 1;
+  update(chatId, (c) => ({ ...c, messages: c.messages.slice(0, k + 1) }));
+  const { chat, characters, world } = context(chatId);
+  if (!chat) return;
+  const states = deriveStates(chat, characters, k);
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
+  patchMessage(chatId, messageId, (m) => ({
+    ...m,
+    swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, events, createdAt: Date.now() } : s)),
+  }));
+  stopRequested = false;
+  const actorId = "actor" in action ? action.actor : undefined;
+  const aimedElsewhere = action.kind === "cast" && action.target && action.target !== actorId && characters[action.target]?.name !== actorId;
+  if (aimedElsewhere) await applySpellEffect(chatId, action.detail);
+  if (answered && !stopRequested) await letSceneAnswer(chatId);
 }
 
 /** Brings monsters from the bestiary into the scene (the Monsters section's "Add"). */

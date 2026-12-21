@@ -359,8 +359,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
           (aimed.length ? ` Aimed at ${speakerLabel}: ${text(aimed)} ${aimed.some((m) => (m.swipes[m.activeSwipe]?.events ?? []).some((e) => e.type === "contest")) ? (() => {
               const won = aimed.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).some((e) => e.type === "contest" && e.won && speaker.kind === "character" && e.targetId === speaker.character.id);
               return won
-                ? `The dice decided: it takes hold on ${speakerLabel} in full, and what it does has already happened (listed above). Show it, completely, and ${speakerLabel}'s reaction; ${speakerLabel} may feel about it however they would.`
-                : `The dice decided: ${speakerLabel} resists it. Show them shaking it off.`;
+                ? `The dice decided: it succeeds against ${speakerLabel}, and what it does has already happened (listed above). Show exactly that, completely: this action, as described, and nothing from earlier ones (a tackle is a tackle, not magic). Then ${speakerLabel}'s reaction; ${speakerLabel} may feel about it however they would.`
+                : `The dice decided: ${speakerLabel} resists it. Show it failing against them (they shake it off, break free, or dodge), exactly this action as described.`;
             })() : `Show how it affects ${speakerLabel} in this reply (it takes hold unless something in the story stops it).`}` : "") +
           (other.length ? ` ${own.length ? "Also just happened" : "Just happened"}: ${text(other)} React to it if ${speakerLabel} would notice.` : "");
     ask = ask.replace(/\]$/, `${note}]`);

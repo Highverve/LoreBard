@@ -597,7 +597,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // The player's details can say what it does this time ("convince her to drop the knife").
       const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}` } : spell);
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
-      if (resist && aimedAt && aimedAt.id !== caster.id && !contest(caster, contestAbility(caster, resist), aimedAt, resist, spell.name, events)) return;
+      const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
+      if (contested && !contest(caster, contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events)) return;
+      // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
+      if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
+        const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
+        push({ type: "hp", actorId: aimedAt!.id, delta: -Math.abs(amt), reason: spell.name });
+        return;
+      }
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
       if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events)) return;
       if (spell.dice) {
@@ -904,7 +911,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "contest": {
       const t = characters[e.targetId]?.name ?? "Someone";
       const side = (s: ContestSide) => `${s.ability.toUpperCase()} ${s.total}`;
-      return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.won ? `${name} wins, it takes hold on ${t}` : `${t} resists`}`;
+      return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.won ? `${name} wins, it succeeds against ${t}` : `${t} resists`}`;
     }
     case "hp":
       return `${name} ${e.delta >= 0 ? "regains" : "loses"} ${Math.abs(e.delta)} HP (${e.reason})`;

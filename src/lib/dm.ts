@@ -553,17 +553,22 @@ ${target.name} right now: inventory ${inv}.${st?.conditions.length ? ` Condition
 List what it does to ${target.name} immediately, exactly as described, nothing more:
 - unequip_item / equip_item: a piece of clothing, armor or a weapon comes off (or goes on). name = the exact inventory name. Taking off "all clothes" is one unequip_item for EVERY item marked (worn); "armor" means the armor pieces.
 - lose_item: something is taken, destroyed or dropped for good. name = exact inventory name.
-- add_condition / remove_condition: a lasting state, name = adjective (charmed, frightened, asleep, slowed, compelled…).
+- add_condition / remove_condition: a lasting state, name = adjective (charmed, frightened, asleep, slowed, compelled, restrained, pinned, prone, grappled…).
 - resource: a bar other than HP changes. name = bar, amount = signed number or dice.
 - damage / heal: HP changes. amount = dice or number, name = the cause.
+Only what the description and how it was used say. Clothing or gear comes off ONLY if they say so: pinning, tackling, grabbing or hurting someone doesn't undress them.
 An effect that only makes them say or feel something has no entries.`,
       },
       { role: "user", content: "List the effects." },
     ],
   });
+  // Gear changes need the spell's own words to call for them (the model reaches for "unequip" on anything).
+  const said = `${spell.name} ${spell.description} ${detail ?? ""}`;
+  const gearWords = /\b(strip|undress|disrob|unequip|remove|take off|takes off|off with|disarm|steal|snatch|grab (?:the|her|his|their)|drop|naked|nude|cloth|garment|armou?r|weapon|equip|wear|dress|melt|dissolv|vanish)/i.test(said);
   return (result.actions ?? [])
     .map((r) => toAction({ ...r, actor: target.name, target: target.name }))
-    .filter((a): a is Action => a !== null);
+    .filter((a): a is Action => a !== null)
+    .filter((a) => (a.kind !== "equip" && a.kind !== "lose_item") || gearWords || namesSpell(said, "item" in a ? a.item : ""));
 }
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Compass, Dices, ImageOff, Image as Im
 import { DeleteIcon } from "./form";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
-import { deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, swipe } from "../lib/engine";
+import { canReroll, deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, rerollAction, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
@@ -23,6 +23,12 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   const isStreaming = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "writing");
   const dmThinking = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "dm");
   const busy = useStore((s) => s.generating !== null);
+  // An action's game line: can it be rolled again, and would that rewrite replies after it?
+  const reroll = useStore((s) => {
+    const c = message.action ? s.chats[chatId] : undefined;
+    if (!c || !canReroll(c, message.id)) return null;
+    return c.messages[c.messages.length - 1]?.id === message.id ? "last" : "answered";
+  });
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const crowdFace = useStore((s) => (message.crowdId ? s.chats[chatId]?.crowd?.find((m) => m.id === message.crowdId)?.portrait : undefined));
   const picturing = usePictureBusy((b) => !!b[`msg:${message.id}`]);
@@ -81,6 +87,16 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
           </div>
           <EventChips events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
         </div>
+        {reroll && (
+          <button
+            className="icon-btn absolute top-2 right-14 opacity-0 group-hover:opacity-100"
+            title={reroll === "last" ? "Roll again" : "Roll again (the replies after it are written again)"}
+            disabled={busy}
+            onClick={() => void rerollAction(chatId, message.id)}
+          >
+            <RefreshCw size={14} />
+          </button>
+        )}
         <DeleteIcon
           className="icon-btn absolute top-2 right-6 opacity-0 group-hover:opacity-100"
           armedClassName="opacity-100"

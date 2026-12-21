@@ -392,6 +392,8 @@ export interface Message {
   speakerName?: string;
   /** For narrator messages: what the player asked the narrator to do (reused on regenerate). */
   instruction?: string;
+  /** For a game line from an action (panel or /action): what was done, so it can be rolled again. */
+  action?: import("./lib/mechanics").Action;
   swipes: Swipe[];
   activeSwipe: number;
   createdAt: number;

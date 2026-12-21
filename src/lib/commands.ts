@@ -90,7 +90,7 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
   const name = ALIASES[m[1].toLowerCase()] ?? m[1].toLowerCase();
   if (!["action", "item", "check"].includes(name)) return null;
   const { character } = playerOf(ctx.chat, ctx.characters, ctx.settings);
-  if (!character) return [{ fill: text, label: "You aren't playing a character in this chat", disabled: "Pick who you play in the party panel" }];
+  if (!character) return [{ fill: text, label: "You aren't playing a character in this adventure", disabled: "Pick who you play in the party panel" }];
   const st = ctx.states[character.id];
   const rest = m[2];
   // Once a target is being typed ("… on Ly"), suggest who.

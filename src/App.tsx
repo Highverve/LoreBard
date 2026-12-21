@@ -72,7 +72,7 @@ export default function App() {
   } else if (view.kind === "ambiences") {
     content = <AmbiencesView />;
   } else {
-    content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new chat from the sidebar." />;
+    content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new adventure from the sidebar." />;
   }
 
   return (

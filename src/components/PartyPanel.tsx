@@ -88,7 +88,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
     <aside className="panel flex w-80 shrink-0 flex-col overflow-hidden rounded-2xl">
       {/* Where */}
       <section className="border-b border-white/5 p-4">
-        <div className="flex items-center gap-1.5 text-xs text-muted" title="A chat stays in the world it started in">
+        <div className="flex items-center gap-1.5 text-xs text-muted" title="An adventure stays in the world it started in">
           <Globe2 size={12} />
           <span className="truncate">{world?.name ?? "No world"}</span>
         </div>
@@ -609,7 +609,7 @@ function MemoriesButton({ chatId, c }: { chatId: string; c: Character }) {
     <>
       <button
         className="mt-2 inline-flex shrink-0 items-center gap-1 rounded-full border border-white/8 px-2 py-0.5 text-[11px] text-muted transition hover:border-white/20 hover:text-parchment"
-        title={`What ${c.name} remembers of this chat`}
+        title={`What ${c.name} remembers of this adventure`}
         onClick={() => setOpen(true)}
       >
         <Brain size={11} /> {count}

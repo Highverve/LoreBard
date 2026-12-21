@@ -79,7 +79,7 @@ export function MemoriesDialog({ chatId, character, open, onClose }: { chatId: s
         {editing?.startsWith("new-") && <Editor text={draft} onChange={setDraft} onSave={() => save(editing.replace(/^new-/, "m"), draft)} onCancel={() => setEditing(null)} />}
         {shown.length === 0 && !editing && (
           <div className="py-10 text-center text-sm text-muted">
-            {all.length ? "No memories match." : `${character.name} has no memories of this chat yet. They're written every few messages, or add one yourself.`}
+            {all.length ? "No memories match." : `${character.name} has no memories of this adventure yet. They're written every few messages, or add one yourself.`}
           </div>
         )}
         {shown.map((m) =>

@@ -388,7 +388,7 @@ async function exchange(chatId: ID, text: string) {
 async function characterCommand(chatId: ID, name: "action" | "item" | "check", rest: string) {
   const { chat, characters, settings } = context(chatId);
   const c = playerOf(chat, characters, settings).character;
-  if (!c) return state().setError("You aren't playing a character in this chat. Pick one in the party panel.");
+  if (!c) return state().setError("You aren't playing a character in this adventure. Pick one in the party panel.");
   const states = deriveStates(chat, characters);
   const st = states[c.id];
   const { what, who } = splitTarget(rest);

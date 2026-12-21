@@ -48,7 +48,7 @@ export function MonstersView() {
       <header className="flex items-center justify-between gap-4 border-b border-white/6 px-6 py-4">
         <div>
           <h1 className="font-display text-2xl text-parchment">Creatures</h1>
-          <p className="text-sm text-muted">Monsters and beasts the DM can bring into your worlds. In a chat they act on their own turns, after your group.</p>
+          <p className="text-sm text-muted">Monsters and beasts the DM can bring into your worlds. In an adventure they act on their own turns, after your group.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {imagesOn && noImage.length > 0 && (

@@ -74,12 +74,12 @@ export function LibraryView() {
         <div>
           <h1 className="font-display text-2xl text-parchment">Gallery</h1>
           <p className="text-sm text-muted">
-            Portraits for faces (the DM picks the closest match for each new one), item icons, creatures, and every place and scene painted in your worlds and chats.
+            Portraits for faces (the DM picks the closest match for each new one), item icons, creatures, and every place and scene painted in your worlds and adventures.
           </p>
         </div>
         <div className={`flex shrink-0 items-center gap-2 ${tab === "location" || tab === "scene" || tab === "creature" ? "hidden" : ""}`}>
           {tab === "icon" && unusedIcons.length > 0 && !running && (
-            <span title="Delete old item icons that no item, inventory or chat uses (earlier redraws, deleted items). Starter icons and ones you made here stay.">
+            <span title="Delete old item icons that no item, inventory or adventure uses (earlier redraws, deleted items). Starter icons and ones you made here stay.">
             <ConfirmButton
               confirmLabel={`Click again to delete ${unusedIcons.length}`}
               onConfirm={() => unusedIcons.forEach((e) => useStore.getState().deleteLibraryEntry(e.id))}
@@ -150,7 +150,7 @@ export function LibraryView() {
               </p>
             )}
             {running && settings.images.swapChatModel && (
-              <p className="mt-1 text-xs text-muted">The chat model is unloaded while this runs; chats wait until it's back.</p>
+              <p className="mt-1 text-xs text-muted">The chat model is unloaded while this runs; adventures wait until it's back.</p>
             )}
           </div>
         )}
@@ -182,7 +182,7 @@ export function LibraryView() {
         ) : tab === "location" ? (
           <PictureGrid pictures={places} openLabel="Open the world" empty="No places painted yet. Paint one in a world's Locations, or a place gets painted when the group arrives." />
         ) : tab === "scene" ? (
-          <PictureGrid pictures={scenes} openLabel="Open the chat" empty={'No scenes yet. Use "Picture this moment" on a message in a chat.'} />
+          <PictureGrid pictures={scenes} openLabel="Open the adventure" empty={'No scenes yet. Use "Picture this moment" on a message in an adventure.'} />
         ) : shown.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
             <ImagePlus size={28} />

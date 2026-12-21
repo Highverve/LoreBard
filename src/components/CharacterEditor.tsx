@@ -192,7 +192,7 @@ function Editor({ original }: { original: Character }) {
             openNewChat({ playerId: c.id, worldId: c.homes?.[0]?.worldId });
           }}
         >
-          Start chat
+          Start adventure
         </button>
         <ConfirmButton
           confirmLabel="Click again to delete this character"
@@ -233,7 +233,7 @@ function Editor({ original }: { original: Character }) {
                 <span className="text-xs text-muted">{sensitivityWord(sensitivityOf(c))}</span>
               </div>
             </Field>
-            <Field label="Greeting" hint="Their opening message when a new chat starts.">
+            <Field label="Greeting" hint="Their opening message when a new adventure starts.">
               <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />
             </Field>
             <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
@@ -279,7 +279,7 @@ function Editor({ original }: { original: Character }) {
                 </div>
               ))}
             </div>
-            <p className="text-xs text-muted/80">Bars and items apply to chats right away. Current bar values (damage, spent mana) and what happened to items in a story stay with that chat.</p>
+            <p className="text-xs text-muted/80">Bars and items apply to adventures right away. Current bar values (damage, spent mana) and what happened to items in a story stay with that adventure.</p>
           </Section>
 
           <Section
@@ -322,7 +322,7 @@ function Editor({ original }: { original: Character }) {
                       onChange={(e) => updateResource(r.key, { max: Math.max((r.min ?? 0) + 1, Number(e.target.value) || 1) })}
                     />
                   </label>
-                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Where the bar sits when joining a chat and after resting. Empty = full.">
+                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Where the bar sits when joining an adventure and after resting. Empty = full.">
                     Start
                     <input
                       type="number"

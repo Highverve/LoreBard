@@ -16,7 +16,7 @@ type NavTab = { kind: Exclude<Tab, "library" | "ambiences"> | "quests"; label: s
 /** Two rows of three. Quests is still to come. */
 const TAB_ROWS: NavTab[][] = [
   [
-    { kind: "chat", label: "Chats", icon: MessagesSquare },
+    { kind: "chat", label: "Adventures", icon: MessagesSquare },
     { kind: "worlds", label: "Worlds", icon: Globe2 },
     { kind: "characters", label: "Characters", icon: Users },
   ],
@@ -137,11 +137,11 @@ function ChatList() {
     <>
       <div className="px-3">
         <button className="btn-primary w-full" onClick={() => openNewChat({})}>
-          <Plus size={16} /> New chat
+          <Plus size={16} /> New adventure
         </button>
       </div>
 
-      <div className="mt-4 px-4 pb-1 text-[11px] uppercase tracking-wider text-muted">Chats</div>
+      <div className="mt-4 px-4 pb-1 text-[11px] uppercase tracking-wider text-muted">Adventures</div>
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
         <AnimatePresence initial={false}>
           {sorted.map((chat) => {
@@ -165,7 +165,7 @@ function ChatList() {
                 </div>
                 <button
                   className={`icon-btn shrink-0 opacity-0 group-hover:opacity-100 ${confirmDelete === chat.id ? "!bg-blood/20 !text-blood opacity-100" : ""}`}
-                  title={confirmDelete === chat.id ? "Click again to delete" : "Delete chat"}
+                  title={confirmDelete === chat.id ? "Click again to delete" : "Delete adventure"}
                   onMouseLeave={() => setConfirmDelete(null)}
                   onClick={(e) => {
                     e.stopPropagation();

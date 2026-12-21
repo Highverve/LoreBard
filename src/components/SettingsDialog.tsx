@@ -149,7 +149,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
               <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
                 <div>
                   <div className="text-sm">DM decides who speaks</div>
-                  <div className="text-xs text-muted">For “Context” characters in group chats. Off = they reply only when named.</div>
+                  <div className="text-xs text-muted">For “Context” characters when several are in a scene. Off = they reply only when named.</div>
                 </div>
                 <Toggle checked={draft.dmDecideTurns} onChange={(v) => setDraft((d) => ({ ...d, dmDecideTurns: v }))} />
               </label>
@@ -437,7 +437,7 @@ function ImageSection({ draft, onChange }: { draft: ImageSettings; onChange: (v:
             <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
               <div>
                 <div className="text-sm">Backdrop blur</div>
-                <div className="text-xs text-muted">How soft the place's picture is behind the chat. 0 = sharp.</div>
+                <div className="text-xs text-muted">How soft the place's picture is behind the story. 0 = sharp.</div>
               </div>
               <div className="flex items-center gap-2">
                 <input

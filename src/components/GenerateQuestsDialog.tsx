@@ -6,7 +6,7 @@ import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, blankQuest, tierInfo, type QuestLength, type QuestReach } from "../lib/quests";
-import { generateQuestIdeas, questMaterials, replaceQuestIdea, writeQuest, type QuestIdea } from "../lib/questgen";
+import { generateQuestIdeas, questMaterials, replaceQuestIdea, rewardsTaken, writeQuest, type QuestIdea } from "../lib/questgen";
 import { itemsForWorld } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
 import { AT_ONCE, inParallel } from "../lib/pool";
@@ -127,7 +127,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
       doing.add(idea.title);
       show();
       try {
-        const body = await writeQuest(settings, idea, m, { before: line ? chain.current.ideas : [], length: length || undefined, reach, signal });
+        const body = await writeQuest(settings, idea, m, { before: line ? chain.current.ideas : [], length: length || undefined, reach, takenRewards: rewardsTaken(useStore.getState().quests, worldId), signal });
         if (signal.aborted) return;
         done++;
         const q = {

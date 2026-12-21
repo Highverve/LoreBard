@@ -192,7 +192,10 @@ const KIND_OF: Record<string, string> = {
   Dragon: "a dragon",
   Monstrosity: "a monstrous beast",
   Aberration: "an alien aberration",
+  Shadow: "a living shadow, a shape of darkness",
 };
+/** Bodies that are never a person, whatever the type: smoke, a pool, a serpent, a swarm. */
+const SHAPELESS = /\b(amorphous|shapeless|formless|cloud|smoke|mist|pool of|blob|swarm|serpent|serpentine|snake|wyrm|vine)\b/i;
 // Not "human" or "man" alone: "no larger than a human thumb", "man-sized".
 const HUMANLIKE = /\b(humanoid|humanlike|woman|person|girl|boy|elf|dwarf|lady|maiden|skeleton|knight|warrior|human (figure|form|face|body|torso))\b/i;
 /** Sentences about where it lives or what it does, not how it looks. */
@@ -221,8 +224,16 @@ function looksOf(m: Looks): string {
 /** "rabbit-sized" draws a rabbit, "thumb-sized" a thumb. */
 const noSizes = (s: string) => s.replace(/\b(an?\s+)?[\w-]+-sized,?\s*/gi, "").replace(/,\s*,/g, ",");
 
-/** Whether the picture should be a creature in full (not a face to the viewer). */
-const nonhuman = (m: Looks) => !!KIND_OF[m.type] && !HUMANLIKE.test(m.description);
+/**
+ * Whether the picture should be a creature in full (not a face to the viewer).
+ * Goes by the picture traits when there are some (they're what gets drawn):
+ * a shadow "pool of darkness" filed as Undead or Shadow was drawn as a man.
+ */
+const nonhuman = (m: Looks) => {
+  const looks = m.picture?.trim() || m.description;
+  if (SHAPELESS.test(looks) && !HUMANLIKE.test(looks)) return true;
+  return !!KIND_OF[m.type] && !HUMANLIKE.test(looks);
+};
 
 /**
  * The picture prompt for a creature. It leads with what it looks like (a
@@ -232,7 +243,7 @@ const nonhuman = (m: Looks) => !!KIND_OF[m.type] && !HUMANLIKE.test(m.descriptio
 export function monsterPrompt(m: Looks): string {
   const looks = looksOf(m);
   if (!nonhuman(m)) return [`portrait of a ${m.type.toLowerCase()} creature`, looks, threatOf(m.threat).look, "facing the viewer, dark background"].filter(Boolean).join(", ");
-  const kind = m.type === "Plant" && FUNGUS.test(m.description) ? "a mushroom, a real fungus" : KIND_OF[m.type];
+  const kind = m.type === "Plant" && FUNGUS.test(m.description) ? "a mushroom, a real fungus" : (KIND_OF[m.type] ?? "a strange creature, not a person");
   return [looks, `(${kind}:1.3)`, threatOf(m.threat).look, "full body, the whole creature in view, dark background"].filter(Boolean).join(", ");
 }
 

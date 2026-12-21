@@ -114,6 +114,8 @@ export interface CatalogItem {
   worldIds: ID[];
   /** Icon (an image ref). */
   icon?: string;
+  /** What its icon shows, as plain visual words for the picture model; empty means its name and description. */
+  picture?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -174,6 +176,8 @@ export interface Character {
   name: string;
   /** Data URL or file path. Thumbnail generation comes later. */
   avatar?: string;
+  /** What their portrait shows, as plain visual words for the picture model; empty means the description. */
+  picture?: string;
   /** Accent color used for the character's name and bubble glow. */
   color: string;
   /** Who they are: appearance, background. */

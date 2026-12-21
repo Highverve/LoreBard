@@ -7,7 +7,7 @@ import { readState, writeState } from "../lib/storage";
 import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
 import { blankMonster, monstersForWorld } from "../lib/monsters";
 import { blankQuest } from "../lib/quests";
-import { generateQuestIdeas, questMaterials, replaceQuestIdea, writeQuest, type QuestIdea } from "../lib/questgen";
+import { generateQuestIdeas, questMaterials, replaceQuestIdea, rewardsTaken, writeQuest, type QuestIdea } from "../lib/questgen";
 import { PALETTE } from "../lib/defaults";
 import {
   CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection, drawPictures,
@@ -385,7 +385,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (!world) return;
     const st = useStore.getState();
     const now = Date.now();
-    const kept = items.filter((i) => i.keep).map((d, i) => ({ ...blankItem([world.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, createdAt: now + i, updatedAt: now + i }));
+    const kept = items.filter((i) => i.keep).map((d, i) => ({ ...blankItem([world.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, picture: d.picture, createdAt: now + i, updatedAt: now + i }));
     if (kept.length) st.saveItems(kept);
     // Saved items are in the catalog now (listed above the new ones); what's left was unticked.
     setItems([]);
@@ -495,7 +495,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         // A part whose part before failed waits for the next save.
         if (line && broken.has(line)) return;
         const chain = line ? (chains.current[line] ?? { ideas: [] }) : undefined;
-        const body = await writeQuest(settings, idea, m, { before: chain?.ideas ?? [], length: idea.length, reach: idea.reach ?? questOpts.reach, signal });
+        const body = await writeQuest(settings, idea, m, { before: chain?.ideas ?? [], length: idea.length, reach: idea.reach ?? questOpts.reach, takenRewards: rewardsTaken(useStore.getState().quests, w!.id), signal });
         if (signal.aborted) return;
         const q = {
           ...blankQuest(w!.id, idea.tier),

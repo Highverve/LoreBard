@@ -11,7 +11,7 @@ import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
 import { ResistSelect } from "./ResistSelect";
 import { DeleteIcon, Field, GenerateButton, NumberInput, Section, TextArea, TextInput } from "./form";
-import { writeCharacterField, type CharacterField } from "../lib/fieldgen";
+import { writeCharacterField, writeCharacterPicture, type CharacterField } from "../lib/fieldgen";
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { copyFields, rarityOf } from "../lib/items";
@@ -231,6 +231,22 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
               action={<GenerateButton run={write("description")} title="Write a description from the name, class, tags and home (text already here is kept as a draft)" />}
             >
               <TextArea serif value={c.description} onChange={(v) => patch({ description: v })} placeholder="A half-elf sorceress with copper hair…" />
+            </Field>
+            <Field
+              label="Picture"
+              hint="What their portrait shows, in plain visual words. Empty: written from the description each time."
+              action={
+                <GenerateButton
+                  disabled={!c.description.trim()}
+                  title="Write the picture words from the description"
+                  run={async () => {
+                    const picture = await writeCharacterPicture(useStore.getState().settings, c);
+                    if (picture) patch({ picture });
+                  }}
+                />
+              }
+            >
+              <TextArea minRows={1} value={c.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="woman in her forties, stout, copper skin, grey-streaked black braid, brown hooded work cloak…" />
             </Field>
             <Field
               label="Personality"

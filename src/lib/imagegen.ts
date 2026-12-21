@@ -46,6 +46,7 @@ async function visualize(settings: Settings, what: string, text: string, signal?
         content:
           `You write prompts for an image generator. Describe ${what} as one comma-separated list of concrete visual details: ` +
           "who or what is seen, looks, clothing, pose, setting, lighting, mood. Under 50 words. No names, no story, no sounds or smells, no text in the image. " +
+          "Describe things in everyday words, never by their names: a \"Terraweave Excavator's Cloak\" is \"a brown hooded work cloak\" (the word \"excavator\" draws a digging machine). " +
           "No art style, medium or quality words (photo, photorealistic, realistic, painting, digital art, 8k, detailed): the style is added separately.",
       },
       { role: "user", content: text },
@@ -61,9 +62,9 @@ async function visualize(settings: Settings, what: string, text: string, signal?
  * graphics card changes hands once instead of for every picture.
  */
 
-/** What a character's portrait shows, written by the language model. */
-export const characterLooks = (settings: Settings, c: Character, signal?: AbortSignal) =>
-  visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
+/** What a character's portrait shows: their picture words, or written by the language model from the description. */
+export const characterLooks = async (settings: Settings, c: Character, signal?: AbortSignal) =>
+  c.picture?.trim() ? c.picture.trim().replace(/[.!?,]$/, "") : visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
 
 /** A portrait for a saved character, from their description. */
 export async function characterPortrait(settings: Settings, c: Character, signal?: AbortSignal): Promise<string> {

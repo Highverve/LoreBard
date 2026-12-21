@@ -4,7 +4,7 @@ import type { CatalogItem, ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
-import { writeItemDescription } from "../lib/fieldgen";
+import { writeItemDescription, writeItemPicture } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
 import { ITEM_KINDS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
@@ -204,7 +204,7 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
 
         <Field
           label="Description"
-          hint="What it looks like and what's special about it. The first sentence also guides its icon."
+          hint="What it looks like and what's special about it. Without picture words, the first sentence also guides its icon."
           action={
             <GenerateButton
               disabled={!d.name.trim()}
@@ -217,6 +217,22 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
           }
         >
           <TextArea serif minRows={3} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A slim blade of blue-white steel, always cold to the touch…" />
+        </Field>
+        <Field
+          label="Picture"
+          hint="What its icon shows, in plain words: the object alone. Empty: its name and the first sentence of the description."
+          action={
+            <GenerateButton
+              disabled={!d.description.trim()}
+              title="Write the picture words from the name and description"
+              run={async () => {
+                const picture = await writeItemPicture(settings, d);
+                if (picture) patch({ picture });
+              }}
+            />
+          }
+        >
+          <TextArea minRows={1} value={d.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="pair of brown linen underwear shorts, reinforced seams…" />
         </Field>
 
         <Field label="Worlds" hint="Worlds whose DM can use this item, for loot, shops and rewards. None means any world.">

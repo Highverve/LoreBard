@@ -193,8 +193,24 @@ async function waitLoaded(baseUrl: string, key: string, secs = 20): Promise<bool
  * when LoreBard can run it (its REST API doesn't take the parallel count), else the REST API. Each is
  * checked afterwards and tried once more if it didn't load; throws if it still isn't there.
  */
+/**
+ * Unloads extra copies of a model (LM Studio names them "key:2"), keeping
+ * one. Two pages, or LM Studio loading a model by itself for a request while
+ * LoreBard loads it too, can each load a copy; two copies of a 13 GB model
+ * spill out of video memory and replies come back empty or crawl.
+ */
+async function dropCopies(baseUrl: string, key: string) {
+  const copies = (await loadedChatModels(baseUrl)).filter((x) => x.key === key);
+  if (copies.length > 1) await unloadModels(baseUrl, copies.filter((c) => c.instanceId !== key).slice(copies.some((c) => c.instanceId === key) ? 0 : 1));
+}
+
 async function loadModels(baseUrl: string, models: LoadedModel[]) {
   for (const m of models) {
+    // Another page (or LM Studio itself) may have loaded it meanwhile.
+    if ((await loadedChatModels(baseUrl).catch(() => [])).some((x) => x.key === m.key)) {
+      await dropCopies(baseUrl, m.key).catch(() => {});
+      continue;
+    }
     reportLoading(m.key);
     try {
       let lastError = "";
@@ -218,6 +234,7 @@ async function loadModels(baseUrl: string, models: LoadedModel[]) {
         }
       }
       if (lastError || !(await waitLoaded(baseUrl, m.key, 1))) throw new Error(`LM Studio couldn't load ${m.key}${lastError ? `: ${lastError.slice(0, 300)}` : ""}`);
+      await dropCopies(baseUrl, m.key).catch(() => {});
     } finally {
       reportLoading(undefined);
     }
@@ -651,7 +668,9 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       // Icons: no books unless the item is one.
       const icon = job.kind === "icon";
       const noBooks = icon && !PAPER_ITEM.test(job.prompt) ? "book, open book, pages, paper, text, writing" : "";
-      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks, job.creature?.avoid].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      // Icons are the object alone: clothing was drawn on a posing model.
+      const noPeople = icon ? "(person, woman, man, model, body, skin, mannequin:1.3)" : "";
+      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks, noPeople, job.creature?.avoid].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
       const style = icon && !PAPER_ITEM.test(job.prompt) ? iconStyle(img.style) : img.style;
       // The text encoder reads 77 tokens at a time and weighs the first window most, so a long
       // description (written by the DM) goes after the style, or the style is drawn weakly.

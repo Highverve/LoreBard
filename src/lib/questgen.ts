@@ -4,7 +4,7 @@
  * built from the world as it is: its places, the people who live there, the
  * item catalog and the bestiary.
  */
-import type { CatalogItem, Character, ID, Location, Monster, QuestStep, QuestTier, Settings, StepKind, World } from "../types";
+import type { CatalogItem, Character, ID, Location, Monster, Quest, QuestStep, QuestTier, Rarity, Settings, StepKind, World } from "../types";
 import { completeJSON } from "./llm";
 import { newId } from "./defaults";
 import { QUEST_TIERS, STEP_KINDS, reachArea, stepRange, tierInfo, type QuestLength, type QuestReach } from "./quests";
@@ -14,13 +14,31 @@ const int = { type: "integer" } as const;
 
 const firstSentence = (s: string) => (s.split(/(?<=[.!?])\s/)[0] ?? "").trim();
 const norm = (s: string) => s.trim().toLowerCase();
-/** Does a step's goal or ways through name this thing (by its full name or its main word)? */
+/**
+ * Does a step's goal or ways through name this thing: its full name, or every
+ * main word of it? One shared word is not enough: "Celestine sealing" is not
+ * the Celestine Keysword.
+ */
 const mentions = (s: { goal: string; approaches?: string[] }, name?: string) => {
   if (!name?.trim()) return false;
   const text = norm(`${s.goal} ${(s.approaches ?? []).join(" ")}`);
   const words = norm(name).replace(/^the /, "").split(/[^a-z']+/).filter((w) => w.length > 3);
-  return text.includes(norm(name)) || words.some((w) => text.includes(w));
+  return text.includes(norm(name)) || (words.length > 0 && words.every((w) => text.includes(w)));
 };
+
+/** The rarest reward item each tier gives: an errand never hands out a very rare relic. */
+const TOP_RARITY: Record<QuestTier, Rarity[]> = {
+  errand: ["common", "uncommon"],
+  side: ["common", "uncommon", "rare"],
+  main: ["common", "uncommon", "rare", "very_rare"],
+};
+
+/** Items already given as rewards by the world's other quests, so new quests pick others. */
+export function rewardsTaken(quests: Record<ID, Quest> | Quest[], worldId: ID, skipId?: ID): ID[] {
+  return Object.values(quests)
+    .filter((q) => q.worldId === worldId && q.id !== skipId)
+    .flatMap((q) => q.reward?.itemIds ?? []);
+}
 
 /** What a quest may be built from. */
 export interface QuestMaterials {
@@ -288,13 +306,17 @@ export interface WriteQuestOptions {
   length?: QuestLength;
   /** How far from where it starts the steps may go. Default: the whole world. */
   reach?: QuestReach;
+  /** Items other quests already give (see `rewardsTaken`); these are left out of its reward. */
+  takenRewards?: ID[];
   signal?: AbortSignal;
 }
 
 export async function writeQuest(settings: Settings, idea: QuestIdea, all: QuestMaterials, opts: WriteQuestOptions = {}): Promise<QuestBody> {
   const { before = [], after = [], signal } = opts;
   const t = tierInfo(idea.tier);
-  const span = stepRange(idea.tier, opts.length);
+  const range = stepRange(idea.tier, opts.length);
+  // Ask for an exact count, picked in the range: given a range, the model always wrote the fewest.
+  const count = range[0] + Math.floor(Math.random() * (range[1] - range[0] + 1));
   // Keep to the places within reach, and the people who live there (or anywhere).
   const start = idea.locationId ?? (idea.giverId ? all.cast.find((c) => c.id === idea.giverId)?.homes?.find((h) => h.worldId === all.world.id)?.locationIds[0] : undefined);
   const area = reachArea(all.world.locations, start, opts.reach ?? "world");
@@ -310,6 +332,16 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
   const within = area.length < all.world.locations.length ? all.world.locations.find((l) => l.id === start) : undefined;
   const placeName = (id?: ID) => m.world.locations.find((l) => l.id === id)?.name;
   const giver = m.cast.find((c) => c.id === idea.giverId);
+  // Reward items: the tier's rarities, and ones no other quest gives yet (all of the tier's, if every one is taken).
+  const fits = all.catalog.filter((i) => TOP_RARITY[idea.tier].includes(i.rarity ?? "common"));
+  const taken = new Set(opts.takenRewards ?? []);
+  const fresh = fits.filter((i) => !taken.has(i.id));
+  // Shuffled and cut to what fits in a list, so a big catalog doesn't always offer its first items.
+  const rewardPool = (fresh.length >= 4 ? fresh : fits)
+    .map((i) => [Math.random(), i] as const)
+    .sort((x, y) => x[0] - y[0])
+    .map(([, i]) => i)
+    .slice(0, 59);
   const r = await completeJSON<{
     notes: string;
     steps: { kind: StepKind; goal: string; approaches: string[]; place: string; person: string; item: string; creature: string }[];
@@ -318,7 +350,7 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
     profile: settings.chatModel,
     signal,
     schemaName: "quest",
-    maxTokens: 400 + 250 * span[1],
+    maxTokens: 400 + 250 * count,
     temperature: 0.8,
     schema: {
       type: "object",
@@ -326,8 +358,8 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
         notes: str,
         steps: {
           type: "array",
-          minItems: span[0],
-          maxItems: span[1],
+          minItems: count,
+          maxItems: count,
           items: {
             type: "object",
             properties: {
@@ -344,7 +376,7 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
         },
         reward: {
           type: "object",
-          properties: { coins: int, xp: int, items: { type: "array", maxItems: 2, items: { type: "string", enum: choices(m.catalog.map((i) => i.name)) } } },
+          properties: { coins: int, xp: int, items: { type: "array", maxItems: 2, items: { type: "string", enum: choices(rewardPool.map((i) => i.name)) } } },
           required: ["coins", "xp", "items"],
         },
       },
@@ -354,18 +386,22 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
       {
         role: "system",
         content: `You write quests for a tabletop-style fantasy roleplay game, built from the world below. Flesh out the quest given.
-- steps: ${span[0] === span[1] ? span[0] : `${span[0]}-${span[1]}`} steps, in the order they're done. Each is a GOAL, not a script: what has to happen, not how ("Get into the Vault", "Learn who forged the seal", "Bring the ledger to Mira").
+- steps: exactly ${count} step${count === 1 ? "" : "s"}, in the order they're done. Each is a GOAL, not a script: what has to happen, not how ("Get into the Vault", "Learn who forged the seal", "Bring the ledger to Mira").
+  The heroes have already been given the quest: never a step that only meets, talks to or accepts the job from the giver. The steps carry the whole quest to its end: the last step is the one that finishes it (the thing found, brought back, stopped or settled), never "travel there" or "learn where it is".${
+    count === 1 ? `\n  With one step, that step is the whole ${t.label.toLowerCase()} from start to finish ("Bring Thea the compass from the Canopy Bridge", not "Travel to the Canopy Bridge").` : ""
+  }
   kind: ${STEP_KINDS.map((k) => `${k.key} (${k.label.toLowerCase()})`).join(", ")}.
   approaches: when a step has more than one way through (getting in somewhere, getting past someone, finding something out, winning someone over), 2-4 different ways (talk, a bribe, force, stealth, magic, a back way, a favour). Empty when there's one obvious way.
-  place, person, item, creature: what the step points at, from the lists below when one fits; "" when none fits or it's something new (then name it in the goal).
+  place: where the step itself happens (where the heroes go to do it), not where the quest was given; "" when it isn't one of the places listed.
+  person, item, creature: who or what the step points at, from the lists below when one fits; "" when none fits or it's something new (then name it in the goal).
   item and creature: ONLY when the step is about that very thing (the item is what's fetched or delivered, the creature is what's fought). Never to decorate a step.
 ${within ? `  Keep every step in or near ${within.name}: the places listed are the only ones in reach.\n` : ""}  Use the world's people and places; the giver's own place and people near them make good first steps. Never a step that only repeats the one before.
 - notes: 2-4 sentences for the DM only: what's really going on, a twist or complication, how it can fail softly (it goes on another way) and what would make it fail outright.
-- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${t.xp} XP (XP is per level of each hero, so keep it near that); scale them to the danger. items: 0-2 from Items, only if they fit.`,
+- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${t.xp} XP (XP is per level of each hero, so keep it near that); scale them to the danger. items: 0-2 from the reward items below, only if they fit; leave it empty rather than repeat what other quests give.`,
       },
       {
         role: "user",
-        content: `${materialsBlock(m, true)}\n\n${
+        content: `${materialsBlock(m, true)}\n\n## Reward items (fit for ${t.label.toLowerCase()}s, not given by other quests)\n${rewardPool.map((i) => i.name).join(", ") || "(none)"}\n\n${
           before.length ? `## Earlier parts of this quest line\n${before.map((b, i) => `${i + 1}. ${b.title}: ${b.hook}`).join("\n")}\n\n` : ""
         }${
           after.length ? `## Later parts of this quest line (this quest leads into them)\n${after.map((b, i) => `${before.length + i + 2}. ${b.title}: ${b.hook}`).join("\n")}\n\n` : ""

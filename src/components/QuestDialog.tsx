@@ -8,7 +8,7 @@ import { writeQuestField, writeQuestStep, type QuestField, type QuestNamesLookup
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { ItemIconBox } from "./ItemDialog";
 import { QUEST_TIERS, STEP_KINDS, blankStep, chainOrder, possiblePrerequisites, stepKind, tierInfo } from "../lib/quests";
-import { questMaterials, replaceQuestIdea, writeQuest } from "../lib/questgen";
+import { questMaterials, replaceQuestIdea, rewardsTaken, writeQuest } from "../lib/questgen";
 import { worldCast } from "../lib/scene";
 import { itemsForWorld, rarityOf } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
@@ -91,7 +91,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
       existingTitles: Object.values(s.quests).filter((q) => q.worldId === d.worldId && q.id !== d.id).map((q) => q.title),
     });
     if (!idea) throw new Error("No quest came back");
-    const body = await writeQuest(s.settings, idea, m, { before: index > 0 ? parts.slice(0, index) : [], after: index >= 0 ? parts.slice(index + 1) : [] });
+    const body = await writeQuest(s.settings, idea, m, { before: index > 0 ? parts.slice(0, index) : [], after: index >= 0 ? parts.slice(index + 1) : [], takenRewards: rewardsTaken(s.quests, d.worldId, d.id) });
     setD((x) => ({ ...x, ...idea, notes: body.notes, steps: body.steps.length ? body.steps : x.steps, reward: body.reward }));
   };
   const hasSomething = !!(d.title.trim() || d.hook.trim() || d.giverId || d.steps.some((s) => s.goal.trim()));

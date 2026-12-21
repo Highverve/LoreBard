@@ -111,8 +111,14 @@ export function itemLine(i: CatalogItem): string {
   return `- ${i.name} (${bits.join(", ")})${i.description ? `: ${i.description}` : ""}`;
 }
 
-/** The prompt for an item's icon, from its name, look and rarity (no language model needed). */
-export function iconPrompt(i: Pick<CatalogItem, "name" | "description" | "rarity">): string {
+/**
+ * The prompt for an item's icon, from its picture words when it has them
+ * (made-up names mislead: "Excavator's Drawers" drew a chest of drawers), or
+ * its name and look, and its rarity. No language model needed.
+ */
+export function iconPrompt(i: Pick<CatalogItem, "name" | "description" | "rarity" | "picture">): string {
+  const picture = i.picture?.trim().replace(/[.!?,]$/, "");
+  if (picture) return ["game item icon", picture, rarityOf(i.rarity).look, "single object centered, (on a plain dark background:1.3), soft rim light"].join(", ");
   const firstSentence = i.description.split(/(?<=[.!?])\s/)[0] ?? "";
   const looks = firstSentence.split(/\s+/).slice(0, 30).join(" ").replace(/[.!?]$/, "");
   return [`game item icon of ${i.name}`, looks, rarityOf(i.rarity).look, "single object centered, (on a plain dark background:1.3), soft rim light"]

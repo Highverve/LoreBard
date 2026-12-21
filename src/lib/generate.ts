@@ -18,6 +18,7 @@ interface Draft {
   /** Only asked for when mature content is on. */
   undergarments?: { name: string; description: string }[];
   name: string;
+  picture?: string;
   description: string;
   personality: string;
   greeting: string;
@@ -35,6 +36,23 @@ interface Draft {
 }
 
 const str = { type: "string" } as const;
+
+/**
+ * Words the names already lean on (in two or more of them), for a "don't use
+ * these again" line: a world ended up with six "Echo" creatures, five "Prism"
+ * ones and five Aurelias and Aurelii. `key` groups words (by their first
+ * letters, for people's names).
+ */
+export function overusedWords(names: string[], key: (w: string) => string = (w) => w): string[] {
+  const counts = new Map<string, number>();
+  for (const n of names) {
+    const words = new Set(n.toLowerCase().split(/[^a-z']+/).filter((w) => w.length > 3 && !["the", "with", "from"].includes(w)).map(key));
+    for (const w of words) counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  return [...counts].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([w]) => w);
+}
+/** A name's first four letters: Aurelia, Aurelius and Aurelian are one sound. */
+const nameSound = (w: string) => w.slice(0, 4);
 const int = { type: "integer" } as const;
 
 const SCHEMA = {
@@ -42,6 +60,7 @@ const SCHEMA = {
   properties: {
     name: str,
     description: str,
+    picture: str,
     personality: str,
     greeting: str,
     exampleDialogue: str,
@@ -77,7 +96,7 @@ const SCHEMA = {
     },
   },
   required: [
-    "name", "description", "personality", "greeting", "exampleDialogue", "tags", "className", "level", "coins",
+    "name", "description", "picture", "personality", "greeting", "exampleDialogue", "tags", "className", "level", "coins",
     "armorClass", "maxHp", "abilities", "extraBars", "actions", "inventory",
   ],
 };
@@ -143,6 +162,7 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
   const out: CharacterIdea[] = [];
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
+    const sounds = overusedWords([...taken], nameSound);
     const n = Math.min(IDEA_CHARS, count - out.length);
     const slots = places.length ? order.slice(out.length, out.length + n) : [];
     const here = [...new Set(slots)];
@@ -187,7 +207,9 @@ ${roles.length ? `- kind: what sort of person they are. Every one MUST be one of
 ${slots.length ? `Write them in this order; each lives in the place given and fits it:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}`).join("\n")}` : "They can be from anywhere in the world."}
 Mix genders, ages and walks of life unless the request says otherwise.
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
-${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}`,
+${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}${
+              sounds.length ? `\nMany names already start with these letters; start no new first name or family name with them: ${sounds.map((x) => x[0].toUpperCase() + x.slice(1)).join(", ")}.` : ""
+            }`,
           },
           {
             role: "user",
@@ -238,6 +260,11 @@ export interface GenerateArgs {
   existingNames: string[];
   signal?: AbortSignal;
 }
+
+/** For a character's portrait: what is seen, in plain words, since item and place names mislead the picture model. */
+export const PORTRAIT_PICTURE_RULE =
+  "picture: 15-30 words of comma-separated visual traits for a head-and-shoulders portrait: apparent age, build, skin, face, hair, eyes, then what they wear in everyday words (\"brown hooded work cloak\", \"blue silk robe\"). Follow the description (a stout woman is drawn stout). " +
+  "Never names of items, places or groups, and never a word that names another thing (\"excavator's cloak\" draws a digging machine). No story, no background scenery beyond a hint of light or colour.";
 
 /** Underwear and the like, by name. */
 export const UNDERGARMENT =
@@ -291,6 +318,7 @@ export async function generateCharacter({ world, locationId, idea, direction, se
 
 Field guide:
 - description: 2-4 sentences: appearance (including what they wear), background, rooted in the world.
+- ${PORTRAIT_PICTURE_RULE}
 - personality: 2-3 sentences on how they think, talk and behave.
 - greeting: their opening roleplay message to the player, 2-4 sentences, actions in *asterisks* and dialogue in "quotes", set${location ? ` in ${location.name}` : " somewhere fitting in the world"}.
 - exampleDialogue: 2-3 lines in the form ${"`"}FirstName: *action* "line"${"`"}, separated by newlines.
@@ -390,6 +418,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
     name: d.name?.trim() || "Nameless",
     color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
     description: d.description ?? "",
+    picture: d.picture?.trim() || undefined,
     personality: d.personality ?? "",
     greeting: d.greeting ?? "",
     exampleDialogue: d.exampleDialogue ?? "",
@@ -427,7 +456,14 @@ export interface ItemDraft {
   value: number;
   dice?: string;
   effect?: string;
+  /** What its icon shows. */
+  picture?: string;
 }
+
+/** For an item's icon: the object alone, in everyday words, since made-up names mislead the picture model. */
+export const ITEM_PICTURE_RULE =
+  "picture: 8-20 words of comma-separated visual traits of the object alone, for the picture model. First what kind of object it is in everyday words (\"pair of linen underwear shorts\", \"leather sandals\", \"glass vial of amber liquid\", \"curved steel sword\"), then its material, colours and most unusual feature. " +
+  "Never the item's name or a made-up word, never a word that names another thing (\"excavator's\" draws a digging machine, \"drawers\" a chest of drawers), never a person wearing or holding it.";
 
 export interface GenerateItemsArgs {
   settings: Settings;
@@ -459,11 +495,13 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(ITEM_BATCH, count - out.length);
     const avoid = [...taken].slice(-80);
+    // First words only: "Cloak" or "Blade" may repeat, "Terraweave" and "Settler's" on everything may not.
+    const overused = overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
     const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string })[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "items",
-      maxTokens: 260 * n + 200,
+      maxTokens: 300 * n + 200,
       temperature: 0.9,
       schema: {
         type: "object",
@@ -482,8 +520,9 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
                 value: int,
                 dice: str,
                 effect: str,
+                picture: str,
               },
-              required: ["name", "description", "kind", "rarity", "value", "dice", "effect"],
+              required: ["name", "description", "kind", "rarity", "value", "dice", "effect", "picture"],
             },
           },
         },
@@ -497,13 +536,16 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
 Field guide:
 - name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
-- kind: weapon, armor (anything worn: clothing, armor, jewelry worn for protection), consumable (used up: potions, food, scrolls), quest (story items) or misc.
+- kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
 - effect: a short mechanical note like "+1 AC", "Restores 10 mana", "Advantage on stealth"; "" if none. Common items rarely have one.
+- ${ITEM_PICTURE_RULE}
 ${kind ? `- kind: always ${kind}.` : ""}
-${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
+${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
+            overused.length ? `\nMany names already start with these words; start no new name with them: ${overused.join(", ")}.` : ""
+          }`,
         },
         {
           role: "user",
@@ -529,6 +571,7 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
         value,
         dice: r.dice?.trim() && isDiceExpression(r.dice.trim()) ? r.dice.trim() : undefined,
         effect: r.effect?.trim() || undefined,
+        picture: r.picture?.trim() || undefined,
       });
     }
     // A batch of only repeats twice running: the model has run out of ideas.
@@ -594,6 +637,7 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(IDEA_BATCH, count - out.length);
     const avoid = [...taken].slice(-60);
+    const overused = overusedWords([...taken]);
     let res: { monsters: { name: string; threat: string; type: string; description: string }[] };
     try {
     res = await completeJSON<{ monsters: { name: string; threat: string; type: string; description: string }[] }>({
@@ -615,7 +659,7 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
               properties: {
                 name: str,
                 threat: { type: "string", enum: threats.length ? threats : THREATS.map((t) => t.key) },
-                type: types.length ? { type: "string", enum: types } : str,
+                type: { type: "string", enum: types.length ? types : MONSTER_TYPES },
                 description: str,
               },
               required: ["name", "threat", "type", "description"],
@@ -630,9 +674,11 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
           content: `You invent monsters for a tabletop-style fantasy roleplay game. List ${n} distinct creatures that match the request${world ? " and belong in the world below, drawn from its lore and tone" : ""}. The request comes first: when it names or describes particular creatures, make those.
 - name: what people call this kind of creature, 1-3 words, Title Case (a kind, not a personal name: "Ash Wraith", not "Morgath"). Vary the naming: not every name a compound.
 - threat: ${threat ? `always ${threat}` : threats.length ? `one of ${threats.join(", ")}; mostly the lower ones, at most one of the highest` : "harmless (animals and critters that flee rather than fight), minion, standard, elite, boss or legendary; fits the request, mostly standard if it doesn't say"}.
-- type: ${type ? `always ${type}` : `one of ${(types.length ? types : MONSTER_TYPES).join(", ")}`}.
+- type: ${type ? `always ${type}` : `one of ${(types.length ? types : MONSTER_TYPES).join(", ")}`}. ${TYPE_GUIDE}
 - description: ONE short sentence, what it looks like and what it does.
-${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
+${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
+            overused.length ? `\nThese words are already in several names; use none of them in a new name: ${overused.join(", ")}.` : ""
+          }`,
         },
         { role: "user", content: worldBlock(world) + `## Request\n${direction.trim() || "A varied handful of creatures adventurers might fight."}` },
       ],
@@ -662,11 +708,21 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
   return out;
 }
 
+/** What each creature type means, so a bat isn't filed as a Fiend or a moth as a Plant. */
+const TYPE_GUIDE =
+  "Beast: any animal, natural or magical (insects, fish, birds, bats, beasts that glow or are made of crystal). Plant: plants and fungi only, never an animal. Ooze: slimes, mud and living liquids. " +
+  "Elemental: a living mass of raw element (stone, fire, water, light, crystal). Construct: something made (statues, golems, animated objects). Fey: nature spirits and tricksy magical folk. " +
+  "Fiend: evil spirits from beyond, demons and devils. Undead: the dead that move (ghosts, skeletons, the risen). Celestial: holy beings of light from above. " +
+  "Aberration: alien things from outside reality. Monstrosity: unnatural predators that are none of these. Giant: huge people. Humanoid: people and folk who live like them. Dragon: dragons and their kin.";
+
 /**
  * Second pass: the full stat block for one kept idea. Level, HP and AC are
  * kept within its threat's usual range.
  */
-const PICTURE_RULE = "picture: 12-25 words of comma-separated visual traits for the picture model: start with its body plan in plain words (four-legged, two wings, fish body, cap and stem, serpent, many legs), then its most unusual features (what makes it not an ordinary animal), then colours and texture. Never compare its size or body to a common animal (\"rabbit-sized\", \"like a squirrel\") unless it truly looks like that animal; describe the shape itself. No name, no lore, no behaviour.";
+const PICTURE_RULE =
+  "picture: 12-25 words of comma-separated visual traits for the picture model. Start with the body plan it truly has, in plain words: a moth has six thin legs and two wings, a fish has fins and no legs, a vine is a long stem with no legs, a cloud of smoke or a pool of darkness is shapeless with no body or face. Never write \"four-legged\" unless it walks on four legs. " +
+  "When it is shaped like a person but isn't one (a statue, a figure of light, of stone, of roots, of shadow), say what it is made of first (\"tall figure of cracked grey stone\"), never just \"humanoid\". " +
+  "Then its most unusual features, then colours and texture. Never compare its size or body to a common animal (\"rabbit-sized\", \"like a squirrel\") unless it truly looks like that animal; describe the shape itself. No name, no lore, no behaviour.";
 
 export async function writeMonster(settings: Settings, idea: MonsterIdea, world?: World, signal?: AbortSignal): Promise<MonsterDraft> {
   const t = threatOf(idea.threat);
@@ -827,7 +883,9 @@ The world's description and lore are background only: use them lightly and only 
 ${focus}
 - name: a proper place name, 1-4 words, Title Case, original to this world. Vary the naming: not every name "The X Y".
 - description: 1-2 sentences: what it looks like and what happens there. Concrete and evocative.
-Do not reuse these names: ${[...taken].join(", ") || "none"}.`,
+Do not reuse these names: ${[...taken].join(", ") || "none"}.${
+            overusedWords([...taken]).length ? `\nThese words are already in several names; use none of them in a new name: ${overusedWords([...taken]).join(", ")}.` : ""
+          }`,
         },
         {
           role: "user",

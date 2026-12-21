@@ -7,6 +7,7 @@
 import type { CatalogItem, Character, ID, Location, Monster, Quest, QuestStep, Settings, World } from "../types";
 import { completeJSON } from "./llm";
 import { rarityOf } from "./items";
+import { ITEM_PICTURE_RULE, PORTRAIT_PICTURE_RULE } from "./generate";
 import { threatOf } from "./monsters";
 import { STEP_KINDS, stepKind, tierInfo } from "./quests";
 
@@ -145,6 +146,40 @@ export function writeItemDescription(settings: Settings, item: Pick<CatalogItem,
     maxTokens: 220,
     signal,
   });
+}
+
+/** An item's picture words (see ITEM_PICTURE_RULE), from its name, kind and description. */
+export async function writeItemPicture(settings: Settings, item: Pick<CatalogItem, "name" | "kind" | "description">, signal?: AbortSignal): Promise<string> {
+  const r = await completeJSON<{ picture: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "item_picture",
+    maxTokens: 100,
+    temperature: 0.5,
+    schema: { type: "object", properties: { picture: { type: "string" } }, required: ["picture"] },
+    messages: [
+      { role: "system", content: `You describe fantasy items for a picture model that draws their icons.\n- ${ITEM_PICTURE_RULE}` },
+      { role: "user", content: `${item.name} (${item.kind}): ${item.description}` },
+    ],
+  });
+  return r.picture?.trim() ?? "";
+}
+
+/** A character's portrait words (see PORTRAIT_PICTURE_RULE), from their description. */
+export async function writeCharacterPicture(settings: Settings, c: Pick<Character, "name" | "description">, signal?: AbortSignal): Promise<string> {
+  const r = await completeJSON<{ picture: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "character_picture",
+    maxTokens: 120,
+    temperature: 0.5,
+    schema: { type: "object", properties: { picture: { type: "string" } }, required: ["picture"] },
+    messages: [
+      { role: "system", content: `You describe people for a picture model that draws head-and-shoulders portraits.\n- ${PORTRAIT_PICTURE_RULE}` },
+      { role: "user", content: `${c.name}: ${c.description}` },
+    ],
+  });
+  return r.picture?.trim() ?? "";
 }
 
 export type MonsterField = "description" | "behavior";

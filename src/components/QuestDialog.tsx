@@ -7,7 +7,8 @@ import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./fo
 import { writeQuestField, writeQuestStep, type QuestField, type QuestNamesLookup } from "../lib/fieldgen";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { ItemIconBox } from "./ItemDialog";
-import { QUEST_TIERS, STEP_KINDS, blankStep, possiblePrerequisites, stepKind, tierInfo } from "../lib/quests";
+import { QUEST_TIERS, STEP_KINDS, blankStep, chainOrder, possiblePrerequisites, stepKind, tierInfo } from "../lib/quests";
+import { questMaterials, replaceQuestIdea, writeQuest } from "../lib/questgen";
 import { worldCast } from "../lib/scene";
 import { itemsForWorld, rarityOf } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
@@ -67,6 +68,31 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
     const id = d.steps[i].id;
     const r = await writeQuestStep(useStore.getState().settings, d, i, world, names);
     setD((x) => ({ ...x, steps: x.steps.map((s) => (s.id === id ? { ...s, ...r } : s)) }));
+  };
+  /**
+   * The whole quest written again (title, hook, giver, place, steps, notes,
+   * reward) as a new quest of the same tier; in a quest line, a new version of
+   * this part that fits between the parts around it. Shown here to save or cancel.
+   */
+  const rewrite = async () => {
+    if (!world) return;
+    const s = useStore.getState();
+    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    const m = questMaterials(world, Object.values(s.characters).filter((c) => !players.has(c.id)), itemsForWorld(Object.values(s.items), world.id), monstersForWorld(Object.values(s.monsters), world.id));
+    const arc = d.arc?.trim();
+    const parts = arc ? chainOrder(Object.values({ ...s.quests, [d.id]: d }).filter((q) => q.worldId === d.worldId && q.arc?.trim() === arc)) : [];
+    const index = parts.findIndex((q) => q.id === d.id);
+    const idea = await replaceQuestIdea({
+      settings: s.settings,
+      materials: m,
+      direction: "",
+      old: d,
+      line: index >= 0 && parts.length > 1 ? { arc, parts, index } : undefined,
+      existingTitles: Object.values(s.quests).filter((q) => q.worldId === d.worldId && q.id !== d.id).map((q) => q.title),
+    });
+    if (!idea) throw new Error("No quest came back");
+    const body = await writeQuest(s.settings, idea, m, { before: index > 0 ? parts.slice(0, index) : [], after: index >= 0 ? parts.slice(index + 1) : [] });
+    setD((x) => ({ ...x, ...idea, notes: body.notes, steps: body.steps.length ? body.steps : x.steps, reward: body.reward }));
   };
   const hasSomething = !!(d.title.trim() || d.hook.trim() || d.giverId || d.steps.some((s) => s.goal.trim()));
 
@@ -326,7 +352,13 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
             <Trash2 size={14} /> Delete
           </ConfirmButton>
         )}
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex items-center gap-2">
+          <GenerateButton
+            run={rewrite}
+            disabled={!world}
+            label={d.arc ? "Write this part again" : "Write it again"}
+            title={d.arc ? "A new version of this part of the quest line, fitting the parts before and after it: title, hook, giver, steps, notes and reward. Save to keep it." : "A new quest of this tier in place of this one: title, hook, giver, steps, notes and reward. Save to keep it."}
+          />
           <button className="btn-ghost" onClick={onClose}>
             Cancel
           </button>

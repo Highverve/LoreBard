@@ -440,8 +440,26 @@ async function releaseComfy(url: string) {
 
 let recovering: Promise<void> | null = null;
 let lastRecovery = 0;
-/** Replies slower than this (tokens/s) mean the chat model has spilled out of VRAM. */
+/** Replies slower than this (tokens/s) mean the chat model has spilled out of VRAM, before its usual speed is known. */
 export const SLOW = 8;
+/** The usual speed: the best seen lately, fading by a tenth an hour so a change of model or settings shows up. */
+let usual = 0;
+let usualAt = 0;
+/**
+ * Is this speed (tokens/s, all requests together) far below normal? Below 40%
+ * of the usual speed (or `SLOW`, whichever is higher) means part of the model
+ * spilled out of video memory: 7 tok/s where 37 is usual is slow, though above `SLOW`.
+ */
+export function tooSlow(speed: number): boolean {
+  const now = Date.now();
+  const faded = usual * Math.pow(0.9, (now - usualAt) / 3_600_000);
+  const slow = speed < Math.max(SLOW, faded * 0.4);
+  if (!slow && speed >= faded) {
+    usual = speed;
+    usualAt = now;
+  }
+  return slow;
+}
 
 /**
  * The chat model is running slowly, almost always because something else

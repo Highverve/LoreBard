@@ -54,9 +54,24 @@ async function visualize(settings: Settings, what: string, text: string, signal?
   return res.prompt.trim().replace(/\.$/, "");
 }
 
+/*
+ * Characters, places and worlds are drawn in two parts: the language model
+ * writes what to draw (`…Looks`), then the picture model draws it (`draw…`).
+ * Many at once can write every prompt first and then draw them all, so the
+ * graphics card changes hands once instead of for every picture.
+ */
+
+/** What a character's portrait shows, written by the language model. */
+export const characterLooks = (settings: Settings, c: Character, signal?: AbortSignal) =>
+  visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
+
 /** A portrait for a saved character, from their description. */
 export async function characterPortrait(settings: Settings, c: Character, signal?: AbortSignal): Promise<string> {
-  const looks = await visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
+  return drawCharacterPortrait(settings, c, await characterLooks(settings, c, signal), signal);
+}
+
+/** Draws a character's portrait from `looks` (see `characterLooks`), keeping it in the Gallery too. */
+export async function drawCharacterPortrait(settings: Settings, c: Character, looks: string, signal?: AbortSignal): Promise<string> {
   const { image } = await generateImage(settings, {
     kind: "portrait",
     prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
@@ -86,6 +101,15 @@ export async function crowdPortrait(settings: Settings, m: CrowdMember, signal?:
   return saveImage(image);
 }
 
+/** What a place's picture shows, written by the language model. */
+export const locationLooks = (settings: Settings, place: Location, worldText: string, signal?: AbortSignal) =>
+  visualize(
+    settings,
+    "this place as an establishing shot with no people in focus",
+    `${place.name}: ${place.description || "(no description)"}\nWorld: ${worldText.slice(0, 600)}`,
+    signal,
+  );
+
 /** A picture of a place, plus the dimmed, blurred backdrop shown behind the chat. */
 export async function paintLocation(
   settings: Settings,
@@ -93,12 +117,11 @@ export async function paintLocation(
   worldText: string,
   signal?: AbortSignal,
 ): Promise<{ image: string; backdrop: string }> {
-  const looks = await visualize(
-    settings,
-    "this place as an establishing shot with no people in focus",
-    `${place.name}: ${place.description || "(no description)"}\nWorld: ${worldText.slice(0, 600)}`,
-    signal,
-  );
+  return drawLocation(settings, await locationLooks(settings, place, worldText, signal), signal);
+}
+
+/** Draws a place from `looks` (see `locationLooks`), plus its backdrop. */
+export async function drawLocation(settings: Settings, looks: string, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
   const { image, full } = await generateImage(settings, { kind: "location", prompt: `wide establishing shot, ${looks}, no people`, signal });
   const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
   return { image: img, backdrop: bd };
@@ -131,12 +154,15 @@ export async function pictureMoment(
 
 /** A picture of a whole world (a wide vista), plus its backdrop. Places without a picture of their own fall back to it. */
 export async function paintWorld(settings: Settings, world: { name: string; description: string; lore: string }, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
-  const looks = await visualize(
-    settings,
-    "a sweeping landscape that captures this world, no people in focus",
-    `${world.name}: ${world.description}\n${world.lore.slice(0, 600)}`,
-    signal,
-  );
+  return drawWorld(settings, await worldLooks(settings, world, signal), signal);
+}
+
+/** What a world's picture shows, written by the language model. */
+export const worldLooks = (settings: Settings, world: { name: string; description: string; lore: string }, signal?: AbortSignal) =>
+  visualize(settings, "a sweeping landscape that captures this world, no people in focus", `${world.name}: ${world.description}\n${world.lore.slice(0, 600)}`, signal);
+
+/** Draws a world's vista from `looks` (see `worldLooks`), plus its backdrop. */
+export async function drawWorld(settings: Settings, looks: string, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
   const { image, full } = await generateImage(settings, { kind: "location", prompt: `epic wide landscape vista, ${looks}, no people`, signal });
   const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
   return { image: img, backdrop: bd };

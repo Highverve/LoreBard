@@ -2,20 +2,21 @@
  * The world generator's later pages: creatures, quests and pictures. Their
  * state lives in the wizard (so Back and Next keep it); these only show it.
  */
-import { Check, Image, MapPin, RefreshCw, ScrollText, Skull, Sparkles, User, Wand2 } from "lucide-react";
+import { Check, Image, MapPin, ScrollText, Skull, Sparkles, User, Wand2 } from "lucide-react";
 import type { ID, QuestTier, Threat, World } from "../types";
 import { useStore } from "../store";
 import { MONSTER_TYPES, THREATS, monsterAvoid, monsterPrompt, monstersForWorld, threatOf } from "../lib/monsters";
 import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, tierInfo, type QuestLength, type QuestReach } from "../lib/quests";
 import { iconPrompt, itemsForWorld } from "../lib/items";
-import { characterPortrait, paintLocation, paintWorld } from "../lib/imagegen";
+import { characterLooks, drawCharacterPortrait, drawLocation, drawWorld, locationLooks, worldLooks } from "../lib/imagegen";
 import { generateImage, holdGpu } from "../lib/comfy";
 import { deleteImage, saveImage, useImage } from "../lib/images";
 import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
 import { CardButtons, Chips, Count, Empty, FoldSection, RunDetail, Split, Tick } from "./wizardParts";
-import { duration, pictureEstimate, timedPicture, usePictureEstimate, useBatchEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
+import { batchEstimate, duration, left, pictureEstimate, runSpeed, tally, timedPicture, usePictureEstimate, useBatchEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
+import { AT_ONCE, inParallel } from "../lib/pool";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
 
@@ -140,7 +141,16 @@ export interface QuestOptions {
   direction: string;
 }
 export const blankQuestOpts = (): QuestOptions => ({ count: 4, tier: "", line: false, length: "", reach: "region", direction: "" });
-export type WizQuest = QuestIdea & { key: string; keep: boolean };
+/** A quest idea; parts of one quest line share `line` (a key) and its name, `arc`. */
+export type WizQuest = QuestIdea & {
+  key: string;
+  keep: boolean;
+  line?: string;
+  arc?: string;
+  /** The reach and length it was made with, used when it's written out. */
+  reach?: QuestReach;
+  length?: QuestLength;
+};
 
 export function QuestsPage(p: {
   world: World;
@@ -148,13 +158,36 @@ export function QuestsPage(p: {
   setOpts: (o: QuestOptions) => void;
   ideas: WizQuest[];
   setIdeas: (fn: (l: WizQuest[]) => WizQuest[]) => void;
-  arc?: string;
+  /** How many parts of a quest line are saved already (to number the rest). */
+  savedParts: (line: string) => number;
   written: string[];
   running: string | null;
   onGenerate: () => void;
   onRedo: (q: WizQuest) => void;
 }) {
   const { opts, ideas, world } = p;
+  // Each quest line, in the order made, then the other quests by tier.
+  const sections = (() => {
+    const out: { key: string; title: string; line: boolean; list: WizQuest[] }[] = [];
+    for (const q of ideas) {
+      if (!q.line || out.some((s) => s.key === q.line)) continue;
+      out.push({ key: q.line, title: `Quest line: ${q.arc || "untitled"}`, line: true, list: ideas.filter((x) => x.line === q.line) });
+    }
+    // Side quests and errands also by reach ("Side quests: Local"); main quests are few enough to keep together.
+    for (const t of QUEST_TIERS) {
+      const loose = ideas.filter((x) => !x.line && x.tier === t.key);
+      if (t.key === "main") {
+        if (loose.length) out.push({ key: t.key, title: `${t.label}s`, line: false, list: loose });
+        continue;
+      }
+      for (const r of [...QUEST_REACHES.map((x) => x.key), undefined]) {
+        const list = loose.filter((x) => x.reach === r);
+        const label = QUEST_REACHES.find((x) => x.key === r)?.label;
+        if (list.length) out.push({ key: `${t.key}-${r ?? "any"}`, title: label ? `${t.label}s: ${label}` : `${t.label}s`, line: false, list });
+      }
+    }
+    return out;
+  })();
   const set = (patch: Partial<QuestOptions>) => p.setOpts({ ...opts, ...patch });
   const busy = !!p.running;
   const edit = (key: string, patch: Partial<WizQuest>) => p.setIdeas((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
@@ -162,9 +195,10 @@ export function QuestsPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["questIdea", opts.count]]);
   const eachSecs = useEstimate([["quest", 1]]);
-  const lineSecs = useEstimate([["quest", kept]]);
+  // All go several at a time, but a quest line's parts one after another: the longest line can take longer than the rest.
+  const longest = Math.max(0, ...[...new Set(ideas.map((q) => q.line).filter(Boolean))].map((l) => ideas.filter((q) => q.line === l && q.keep).length));
   const batchSecs = useBatchEstimate("quest", kept);
-  const writeSecs = opts.line ? lineSecs : batchSecs;
+  const writeSecs = Math.max(batchSecs, eachSecs * longest);
   return (
     <Split
       left={
@@ -182,7 +216,7 @@ export function QuestsPage(p: {
           </Field>
           <label className="flex items-center gap-2 text-xs text-parchment">
             <input type="checkbox" className="accent-amber-500" checked={opts.line} onChange={(e) => set({ line: e.target.checked })} />
-            One quest line: parts of one story, each waiting for the one before
+            Next run makes a quest line: parts of one story, each waiting for the one before
           </label>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Length">
@@ -211,7 +245,7 @@ export function QuestsPage(p: {
           <p className="text-xs text-muted">Built from the world's places, people, items and creatures. Ideas first: {duration(ideaSecs)}. Each quest's steps are written when you save: {duration(eachSecs)} each.</p>
           <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {ideas.length ? (opts.line ? "New quest line" : "Generate more") : "Generate ideas"}
+            <Wand2 size={14} /> {opts.line ? (ideas.some((q) => q.line) ? "Generate another quest line" : "Generate a quest line") : ideas.length ? "Generate more" : "Generate ideas"}
           </button>
         </>
       }
@@ -223,12 +257,14 @@ export function QuestsPage(p: {
         ) : (
           <div className="space-y-1.5">
             {p.written.length > 0 && <p className="text-xs text-emerald-300">Saved: {p.written.join(", ")}</p>}
-            {p.arc && opts.line && <p className="font-display text-sm text-amber-200">Quest line: {p.arc}</p>}
-            {ideas.map((q, n) => {
+            {sections.map((sec) => (
+            <FoldSection key={sec.key} title={sec.title} count={sec.list.length} kept={sec.list.filter((q) => q.keep).length}>
+            <div className="space-y-1.5">
+            {sec.list.map((q, n) => {
               const giver = q.giverId ? people[q.giverId]?.name : undefined;
               return (
                 <div key={q.key} className={`group flex items-start gap-2.5 rounded-xl border p-2.5 transition ${q.keep ? "border-ember/25 bg-ink-950/40" : "border-white/5 opacity-45"}`}>
-                  {opts.line ? <span className="mt-0.5 w-4 shrink-0 text-center text-xs text-muted">{n + 1}</span> : <Tick on={q.keep} onClick={() => edit(q.key, { keep: !q.keep })} />}
+                  {sec.line ? <span className="mt-0.5 w-4 shrink-0 text-center text-xs text-muted" title="Part of the quest line, in order">{p.savedParts(sec.key) + n + 1}</span> : <Tick on={q.keep} onClick={() => edit(q.key, { keep: !q.keep })} />}
                   <div className="min-w-0 flex-1">
                     <input className="w-full bg-transparent text-sm font-semibold text-parchment outline-none" value={q.title} onChange={(e) => edit(q.key, { title: e.target.value })} />
                     <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted">
@@ -246,14 +282,13 @@ export function QuestsPage(p: {
                     </div>
                     <p className="mt-0.5 font-serif text-[13px] leading-snug text-parchment/70">{q.hook}</p>
                   </div>
-                  {!opts.line && (
-                    <button className="icon-btn shrink-0 p-1 opacity-0 transition group-hover:opacity-100" title={`Replace ${q.title}`} disabled={busy} onClick={() => p.onRedo(q)}>
-                      <RefreshCw size={13} />
-                    </button>
-                  )}
+                  <CardButtons name={q.title} busy={busy} onRedo={() => p.onRedo(q)} onDelete={() => p.setIdeas((l) => l.filter((x) => x.key !== q.key))} />
                 </div>
               );
             })}
+            </div>
+            </FoldSection>
+            ))}
             {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} quest{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
@@ -288,58 +323,89 @@ export function missingPictures(world: World) {
 }
 
 /** Draws every missing picture of the kinds picked, one at a time, saving each as it's done. */
-export async function drawPictures(
-  worldId: ID,
-  kinds: PictureKind[],
-  signal: AbortSignal,
-  onPicture: (label: string, done: number, total: number, secondsLeft: number) => void,
-  onDrawn: (image: string, label: string) => void,
-) {
+/**
+ * Draws what the world is missing. Pictures that need the language model to
+ * say what to draw (the world, places, characters) get every prompt written
+ * first, several at a time, and then everything is drawn in one go: the
+ * graphics card changes hands once instead of twice a picture. Prompts are
+ * kept in `prompts` as they're written (and dropped once drawn), so a stopped
+ * run doesn't write them again.
+ */
+export async function drawPictures(args: {
+  worldId: ID;
+  kinds: PictureKind[];
+  signal: AbortSignal;
+  prompts: Record<string, string>;
+  onPrompts: (prompts: Record<string, string>) => void;
+  /** The busy line. */
+  onProgress: (line: string) => void;
+  onDrawn: (image: string, label: string) => void;
+}) {
+  const { worldId, kinds, signal } = args;
   const st = () => useStore.getState();
   const world = () => st().worlds[worldId];
   const todo = missingPictures(world());
-  /** Each job draws one picture and returns it; `model` ones ask the language model first (to describe what to draw). */
-  const jobs: { label: string; model: boolean; timed: PictureTimeKind; run: () => Promise<string | undefined> }[] = [];
+  let prompts = { ...args.prompts };
+  const setPrompt = (key: string, value?: string) => {
+    const next = { ...prompts };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    prompts = next;
+    args.onPrompts(next);
+  };
+  /** Each job draws one picture and returns it; `describe` ones first need the language model to write their prompt. */
+  const jobs: { key: string; label: string; timed: PictureTimeKind; describe?: () => Promise<string>; run: (looks: string) => Promise<string | undefined> }[] = [];
   const worldText = () => [world().description, world().lore].filter(Boolean).join("\n");
   if (kinds.includes("world"))
     for (const _ of todo.world)
       jobs.push({
+        key: `world:${worldId}`,
         label: world().name,
-        model: true,
         timed: "pictureWorld",
-        run: async () => {
-          const pic = await paintWorld(st().settings, world(), signal);
+        describe: () => worldLooks(st().settings, world(), signal),
+        run: async (looks) => {
+          const pic = await drawWorld(st().settings, looks, signal);
           st().saveWorld({ ...world(), ...pic, updatedAt: Date.now() });
           return pic.image;
         },
       });
   if (kinds.includes("places"))
-    for (const id of todo.places)
+    for (const id of todo.places) {
+      const place = () => world().locations.find((l) => l.id === id);
       jobs.push({
+        key: `place:${id}`,
         label: placeNameIn(world(), id) ?? "a place",
-        model: true,
         timed: "picturePlace",
-        run: async () => {
+        describe: async () => {
           const w = world();
-          const loc = w.locations.find((l) => l.id === id);
-          if (!loc) return undefined;
+          const loc = place();
+          if (!loc) return "";
           const parent = loc.parentId ? w.locations.find((l) => l.id === loc.parentId) : undefined;
-          const pic = await paintLocation(st().settings, loc, [parent && `${parent.name}: ${parent.description}`, worldText()].filter(Boolean).join("\n"), signal);
+          return locationLooks(st().settings, loc, [parent && `${parent.name}: ${parent.description}`, worldText()].filter(Boolean).join("\n"), signal);
+        },
+        run: async (looks) => {
+          if (!place()) return undefined;
+          const pic = await drawLocation(st().settings, looks, signal);
           const now = world();
           st().saveWorld({ ...now, locations: now.locations.map((l) => (l.id === id ? { ...l, ...pic } : l)), updatedAt: Date.now() });
           return pic.image;
         },
       });
+    }
   if (kinds.includes("characters"))
     for (const id of todo.characters)
       jobs.push({
+        key: `character:${id}`,
         label: st().characters[id]?.name ?? "someone",
-        model: true,
         timed: "pictureCharacter",
-        run: async () => {
+        describe: async () => {
+          const c = st().characters[id];
+          return c ? characterLooks(st().settings, c, signal) : "";
+        },
+        run: async (looks) => {
           const c = st().characters[id];
           if (!c) return undefined;
-          const avatar = await characterPortrait(st().settings, c, signal);
+          const avatar = await drawCharacterPortrait(st().settings, c, looks, signal);
           const now = st().characters[id];
           if (now) st().saveCharacter({ ...now, avatar });
           return avatar;
@@ -348,8 +414,8 @@ export async function drawPictures(
   if (kinds.includes("creatures"))
     for (const id of todo.creatures)
       jobs.push({
+        key: `creature:${id}`,
         label: st().monsters[id]?.name ?? "a creature",
-        model: false,
         timed: "pictureCreature",
         run: async () => {
           const m = st().monsters[id];
@@ -364,8 +430,8 @@ export async function drawPictures(
   if (kinds.includes("items"))
     for (const id of todo.items)
       jobs.push({
+        key: `item:${id}`,
         label: st().items[id]?.name ?? "an item",
-        model: false,
         timed: "pictureItem",
         run: async () => {
           const it = st().items[id];
@@ -380,24 +446,54 @@ export async function drawPictures(
           return ref;
         },
       });
-  // Pictures that ask the language model first go one by one, swapping models as they need. Holding the GPU
-  // for them would leave the model's request waiting for the hold to end, for ever. The rest are batched.
-  const ordered = [...jobs.filter((j) => j.model), ...jobs.filter((j) => !j.model)];
-  let release: (() => void) | undefined;
+
+  // 1. Every prompt still to write, several at a time, while the language model has the card.
+  const toDescribe = jobs.filter((j) => j.describe && !prompts[j.key]);
+  if (toDescribe.length) {
+    const speed = runSpeed();
+    const learn = tally("picturePrompt", true);
+    const doing = new Set<string>();
+    let done = 0;
+    const show = () =>
+      args.onProgress(`Describing ${[...doing].join(", ")} (${done} of ${toDescribe.length} described, then drawing)${left(batchEstimate("picturePrompt", toDescribe.length - done, done ? speed() : 0) + pictureEstimate(jobs.map((j) => [j.timed, 1])))}…`);
+    await inParallel(
+      toDescribe,
+      AT_ONCE,
+      async (job) => {
+        doing.add(job.label);
+        show();
+        try {
+          const looks = await job.describe!();
+          if (looks && !signal.aborted) setPrompt(job.key, looks);
+          done++;
+        } finally {
+          doing.delete(job.label);
+          if (doing.size) show();
+        }
+      },
+      signal,
+    );
+    learn(done);
+  }
+  if (signal.aborted) return;
+
+  // 2. Everything drawn in one go: the picture model keeps the card until the last one.
+  const release = holdGpu();
   try {
-    for (const [n, job] of ordered.entries()) {
+    const ready = jobs.filter((j) => !j.describe || prompts[j.key]);
+    for (const [n, job] of ready.entries()) {
       if (signal.aborted) return;
-      if (!job.model && !release) release = holdGpu();
-      onPicture(job.label, n, ordered.length, pictureEstimate(ordered.slice(n).map((j) => [j.timed, 1])));
+      args.onProgress(`Drawing ${job.label} (${n + 1} of ${ready.length})${left(pictureEstimate(ready.slice(n).map((j) => [j.timed, 1])))}…`);
       const started = performance.now();
-      const image = await job.run();
+      const image = await job.run(prompts[job.key] ?? "");
+      if (job.describe) setPrompt(job.key);
       if (image) {
         timedPicture(job.timed, (performance.now() - started) / 1000);
-        onDrawn(image, job.label);
+        args.onDrawn(image, job.label);
       }
     }
   } finally {
-    release?.();
+    release();
   }
 }
 
@@ -405,6 +501,8 @@ export function PicturesPage(p: {
   world: World;
   kinds: PictureKind[];
   setKinds: (fn: (k: PictureKind[]) => PictureKind[]) => void;
+  /** Prompts already written, from a run that stopped before drawing them. */
+  described: number;
   running: string | null;
   drawn: number;
   /** The picture drawn last, to show while the next one is made. */
@@ -420,7 +518,9 @@ export function PicturesPage(p: {
   const missing = missingPictures(p.world);
   const picked = PICTURE_KINDS.filter((k) => p.kinds.includes(k.key));
   const count = picked.reduce((n, k) => n + missing[k.key].length, 0);
-  const seconds = usePictureEstimate(picked.map((k) => [k.timed, missing[k.key].length]));
+  // Drawing, plus writing first the prompts not written yet (world, places and characters need one).
+  const toDescribe = Math.max(0, picked.filter((k) => k.key === "world" || k.key === "places" || k.key === "characters").reduce((n, k) => n + missing[k.key].length, 0) - p.described);
+  const seconds = usePictureEstimate(picked.map((k) => [k.timed, missing[k.key].length])) + useBatchEstimate("picturePrompt", toDescribe);
   const comfy = useStore((s) => s.settings.images.enabled);
   return (
     <Split

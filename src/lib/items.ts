@@ -85,6 +85,24 @@ export const copyFields = (c: CatalogItem): Omit<Item, "id" | "quantity"> => ({
   catalogId: c.id,
 });
 
+/**
+ * Inventory copies show their catalog item's icon: a copy with none (made
+ * before the icon was drawn) or with the icon the catalog item had before
+ * (`was`, now replaced) gets the current one. Returns the new list, or
+ * undefined when nothing changed.
+ */
+export function withCatalogIcons(inventory: Item[], catalog: Record<ID, CatalogItem>, was: Record<ID, string | undefined> = {}): Item[] | undefined {
+  let changed = false;
+  const out = inventory.map((it) => {
+    const icon = it.catalogId ? catalog[it.catalogId]?.icon : undefined;
+    if (!icon || it.icon === icon) return it;
+    if (it.icon && it.icon !== was[it.catalogId!]) return it;
+    changed = true;
+    return { ...it, icon };
+  });
+  return changed ? out : undefined;
+}
+
 export const toInventoryItem = (c: CatalogItem, quantity = 1): Item => ({ id: newId(), quantity, ...copyFields(c) });
 
 /** One line for the DM or a character: "Frostbite Dagger (rare weapon, 1d4+2, worth 400 coins): …". */

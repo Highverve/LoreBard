@@ -99,11 +99,14 @@ export async function generateQuestIdeas(args: QuestIdeasArgs): Promise<{ arc?: 
   const tierLine = tier
     ? `- tier: always ${tier}.`
     : `- tier: ${QUEST_TIERS.map((t) => `${t.key} (${t.about})`).join("; ")}. ${line ? "A quest line is main or side quests." : "Mostly side quests and errands unless asked."}`;
-  const res = await completeJSON<{ arc?: string; quests: { title: string; tier: QuestTier; hook: string; giver: string; place: string }[] }>({
+  type Reply = { arc?: string; quests: { title: string; tier: QuestTier; hook: string; giver: string; place: string }[] };
+  const taken = new Set(args.existingTitles.map(norm));
+  const ask = (count: number) => completeJSON<Reply>({
     profile: settings.chatModel,
     signal,
     schemaName: "quest_ideas",
-    maxTokens: 110 * count + 120,
+    // Room to finish: long names and hooks in a big world ran past a tighter limit, and a reply cut short is lost whole.
+    maxTokens: 200 * count + 300,
     temperature: 0.9,
     schema: {
       type: "object",
@@ -143,16 +146,43 @@ ${tierLine}
 - hook: 1-2 sentences, what the giver wants and why it matters, as the player first hears it.
 - giver: who offers it, from People (pick someone whose role and place fit), or "" if it's found rather than given.
 - place: where it starts, from Places (usually where the giver is).
-${args.existingTitles.length ? `Do not reuse these titles: ${args.existingTitles.slice(-40).join(", ")}.` : ""}`,
+${taken.size ? "Every quest is NEW: never one of the quests the world already has (listed at the end), nor a title close to one of theirs." : ""}`,
       },
-      { role: "user", content: `${materialsBlock(m, false)}\n\n## Request\n${direction.trim() || "Quests that fit this world and its people."}` },
+      {
+        role: "user",
+        // Listed apart, after the request: a list of titles in the instructions got copied back as the answer.
+        content: `${materialsBlock(m, false)}\n\n## Request\n${direction.trim() || "Quests that fit this world and its people."}${
+          taken.size ? `\n\n## Quests the world already has (do not repeat these)\n${[...args.existingTitles, ...extra].slice(-60).map((t) => `- ${t}`).join("\n")}` : ""
+        }`,
+      },
     ],
   });
-  const taken = new Set(args.existingTitles.map(norm));
+  // Titles already used get thrown away, so a run asks again for the ones it lost (up to three tries);
+  // a reply cut short or garbled counts as a try.
+  const extra: string[] = [];
   const ideas: QuestIdea[] = [];
-  for (const q of res.quests ?? []) {
+  let res: Reply = { quests: [] };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3 && ideas.length < count && !signal?.aborted; attempt++) {
+    try {
+      res = await ask(line ? count : count - ideas.length);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastError = err;
+      continue;
+    }
+    collect(res);
+    // A quest line is one story: its parts aren't asked for again one by one.
+    if (line) break;
+  }
+  if (!ideas.length && lastError) throw lastError;
+  function collect(r: Reply) {
+  for (const q of r.quests ?? []) {
     const title = q.title?.trim();
-    if (!title || (!line && taken.has(norm(title)))) continue;
+    if (!title || (!line && taken.has(norm(title)))) {
+      if (title) extra.push(title);
+      continue;
+    }
     taken.add(norm(title));
     const giverId = byName(m.cast, q.giver);
     const homeOf = giverId ? m.cast.find((c) => c.id === giverId)?.homes?.find((h) => h.worldId === m.world.id)?.locationIds[0] : undefined;
@@ -163,8 +193,80 @@ ${args.existingTitles.length ? `Do not reuse these titles: ${args.existingTitles
       giverId,
       locationId: byName(m.places, q.place) ?? homeOf,
     });
+    extra.push(title);
   }
+  }
+  if (!ideas.length && !signal?.aborted) throw new Error("No new quests came back (all were empty or repeated titles). Try again, or change what they're about.");
   return { arc: line ? res.arc?.trim() || ideas[0]?.title : undefined, ideas };
+}
+
+export interface ReplaceQuestArgs {
+  settings: Settings;
+  materials: QuestMaterials;
+  direction: string;
+  /** The quest being replaced: its title is avoided, its tier kept unless `tier` says otherwise. */
+  old: QuestIdea;
+  tier?: QuestTier;
+  /** Its quest line, in play order with the one being replaced among them (at `index`); empty for a quest on its own. */
+  line?: { arc?: string; parts: QuestIdea[]; index: number };
+  existingTitles: string[];
+  signal?: AbortSignal;
+}
+
+/**
+ * A new quest in place of one: on its own, just a different quest; in a quest
+ * line, a new version of that part that follows from the parts before it and
+ * leads into the ones after. The old one's content isn't shown to the model,
+ * or it comes back reworded.
+ */
+export async function replaceQuestIdea(args: ReplaceQuestArgs): Promise<QuestIdea | undefined> {
+  const { settings, materials: m, direction, old, line, signal } = args;
+  const tier = args.tier ?? old.tier;
+  const giverNames = choices(m.cast.map((c) => c.name));
+  const placeNames = choices(m.places.map((l) => l.name));
+  const inLine = !!line && line.parts.length > 1;
+  const story = inLine
+    ? line!.parts
+        .map((p, i) => (i === line!.index ? `${i + 1}. (THIS PART: write it new)` : `${i + 1}. ${p.title}: ${p.hook}`))
+        .join("\n")
+    : "";
+  const res = await completeJSON<{ title: string; hook: string; giver: string; place: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "quest_idea",
+    maxTokens: 400,
+    temperature: 0.9,
+    schema: {
+      type: "object",
+      properties: { title: str, hook: str, giver: { type: "string", enum: giverNames }, place: { type: "string", enum: placeNames } },
+      required: ["title", "hook", "giver", "place"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You plan quests for a tabletop-style fantasy roleplay game, built from the world below: its places, the people who live in them, its items and creatures.
+${
+  inLine
+    ? `Write part ${line!.index + 1} of the quest line${line!.arc ? ` "${line!.arc}"` : ""} below, a ${tier} quest. It must follow from the parts before it and set up the parts after it, so the story still runs in order${line!.index === line!.parts.length - 1 ? "; as the last part, it resolves the story" : ""}.`
+    : `Write one ${tier} quest that fits the request.`
+}
+- title: 2-6 words, Title Case, evocative but clear.
+- hook: 1-2 sentences, what the giver wants and why it matters, as the player first hears it.
+- giver: who offers it, from People (pick someone whose role and place fit), or "" if it's found rather than given.
+- place: where it starts, from Places (usually where the giver is).
+Do not reuse these titles: ${[old.title, ...args.existingTitles.slice(-40)].join(", ")}.`,
+      },
+      {
+        role: "user",
+        content: `${materialsBlock(m, false)}\n\n${inLine ? `## The quest line\n${story}\n\n` : ""}## Request\n${direction.trim() || "A quest that fits this world and its people."}`,
+      },
+    ],
+  });
+  const title = res.title?.trim();
+  if (!title) return undefined;
+  const giverId = byName(m.cast, res.giver);
+  const homeOf = giverId ? m.cast.find((c) => c.id === giverId)?.homes?.find((h) => h.worldId === m.world.id)?.locationIds[0] : undefined;
+  return { title, tier, hook: res.hook?.trim() ?? "", giverId, locationId: byName(m.places, res.place) ?? homeOf };
 }
 
 export interface QuestBody {
@@ -181,6 +283,8 @@ export interface QuestBody {
 export interface WriteQuestOptions {
   /** Earlier parts of its quest line. */
   before?: QuestIdea[];
+  /** Later parts of its quest line, when one in the middle is written again. */
+  after?: QuestIdea[];
   length?: QuestLength;
   /** How far from where it starts the steps may go. Default: the whole world. */
   reach?: QuestReach;
@@ -188,7 +292,7 @@ export interface WriteQuestOptions {
 }
 
 export async function writeQuest(settings: Settings, idea: QuestIdea, all: QuestMaterials, opts: WriteQuestOptions = {}): Promise<QuestBody> {
-  const { before = [], signal } = opts;
+  const { before = [], after = [], signal } = opts;
   const t = tierInfo(idea.tier);
   const span = stepRange(idea.tier, opts.length);
   // Keep to the places within reach, and the people who live there (or anywhere).
@@ -263,6 +367,8 @@ ${within ? `  Keep every step in or near ${within.name}: the places listed are t
         role: "user",
         content: `${materialsBlock(m, true)}\n\n${
           before.length ? `## Earlier parts of this quest line\n${before.map((b, i) => `${i + 1}. ${b.title}: ${b.hook}`).join("\n")}\n\n` : ""
+        }${
+          after.length ? `## Later parts of this quest line (this quest leads into them)\n${after.map((b, i) => `${before.length + i + 2}. ${b.title}: ${b.hook}`).join("\n")}\n\n` : ""
         }## The quest\n${idea.title} (${t.label})${giver ? `, given by ${giver.name}` : ""}${placeName(idea.locationId) ? `, starting at ${placeName(idea.locationId)}` : ""}.\n${idea.hook}`,
       },
     ],

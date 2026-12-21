@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **World generator: many quest lines and quests together.** Each run adds to the list: tick "quest line" for a line, untick it for separate quests, as often as you like. The box only decides what the next run makes; ideas already made keep what they are. The list is in sections, each quest line on its own and then the other quests by tier (Main, Side, Errands…), each folding with its count. Saving writes them all several at a time, each line's parts in order. Side quests and errands are also split by reach ("Side quests: Local"): each idea keeps the reach and length it was made with, so changing them only affects the next run.
+- **Replace one part of a quest line.** While generating a quest line (in the world generator or the Quests tab's Generate quests), each part has a replace button that writes that part again so it follows from the parts before it and leads into the ones after; separate quests get a fresh one as before. Each idea also has a delete button.
+- **Write a saved quest again.** The quest editor's "Write it again" rewrites the whole quest (title, hook, giver, place, steps, DM notes and reward) as a new one of the same tier; for a part of a quest line, "Write this part again" makes it fit between the parts around it. Nothing changes until you save.
+- **Delete a whole quest line** from the trash button on its header in the Quests tab (click twice).
 - **World generator: delete ideas.** Character and creature idea cards have a delete button under Replace (on hover).
 - **World generator: creatures by threat.** Creature ideas are listed in sections by threat (Harmless to Legendary), each folding and showing its count and how many are kept.
 - **The world generator picks up where it left off.** Everything on its pages that isn't saved into the world yet (drafts, ticks, options, the page you're on) is kept in a file as you go, so after a crash or an accidental close, "Pick up where you left off" brings it all back; a world generated but not saved yet is listed too.
@@ -121,6 +125,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **World generator pictures: prompts first, then drawing.** The world's, places' and characters' pictures used to ask the language model what to draw and then draw it, one picture at a time, swapping the two models on the graphics card twice for every picture. Now every prompt is written first (four at a time), then everything is drawn in one go with no swaps. Prompts already written are kept with the generator's progress, so a stopped run carries on without writing them again. In a test, three pictures took 45 s in all: 13 s for the prompts, then 9-14 s a picture, where about 28 s a picture was usual before.
 - **Your own chips stay when unticked** (item categories, roles, kinds of creatures…): unticking keeps them, and an × on hover removes one.
 - **World editor:** a place's Generate button sits on the same line as its "N places inside".
 - **World generator footer.** It now just says "Generating · about 7 minutes left", so the page dots stay put; what's being made (which places, which characters) shows in full above the page's Generate button.
@@ -160,6 +165,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Gear shows its catalog item's icon.** Characters' gear matched to catalog items was copied before the world generator drew the item icons, so it had none. Drawing or changing a catalog item's icon now passes it to every copy that has no icon or still shows the old one (characters, and what they start an adventure with), and copies still missing one get it when LoreBard loads.
+- **Slow text is caught sooner.** LoreBard reloads the chat model when its speed drops because part of it spilled out of video memory (other programs holding the card). That used to happen only below 8 tok/s; now it's below 40% of the speed it usually gets, so 7 tok/s where 37 is usual counts.
+- **Quest ideas in a big world.** A run of quest ideas could fail outright: with a big world's long names and hooks, the reply ran past its length limit and was thrown away whole (seen with 7 errands). It now has room to finish, and a run that brings back nothing says so. Once a world had many quests, runs also came back empty: shown the titles already used as a list to avoid, the model copied titles from it, and the copies were thrown away. The quests already there are now listed apart, after the request, and a run asks again for any it lost (up to three tries, a failed reply counting as one).
 - **Characters land in the right place.** The world generator and the Characters tab now decide where each new person lives themselves, dealing the picked places out evenly, and the model writes someone who fits each one, instead of the model picking a place (which often didn't match who it wrote).
 - **"Who" is followed.** With kinds of people picked, every idea must be one of them (only merchants means only merchants). The text in Anything else still shapes them.
 - **Time left for writing several at once.** The estimate assumed four at once ran three times as fast as one; it now learns how fast a full batch really goes and uses that, and while a run goes the time left follows that run's own speed.

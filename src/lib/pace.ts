@@ -10,7 +10,7 @@ import { readState, writeState } from "./storage";
 import { useModelStatus } from "./status";
 import { AT_ONCE, batchGain } from "./pool";
 
-export type TextKind = "world" | "place" | "item" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest";
+export type TextKind = "world" | "place" | "item" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest" | "picturePrompt";
 export type PictureTimeKind = "pictureWorld" | "picturePlace" | "pictureCharacter" | "pictureCreature" | "pictureItem";
 
 /** Starting guesses, replaced as real runs are measured. */
@@ -24,6 +24,7 @@ const TOKENS: Record<TextKind, number> = {
   creature: 500,
   questIdea: 150,
   quest: 750,
+  picturePrompt: 80,
 };
 const SECONDS: Record<PictureTimeKind, number> = {
   pictureWorld: 30,

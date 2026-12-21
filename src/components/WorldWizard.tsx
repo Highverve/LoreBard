@@ -7,7 +7,7 @@ import { readState, writeState } from "../lib/storage";
 import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
 import { blankMonster, monstersForWorld } from "../lib/monsters";
 import { blankQuest } from "../lib/quests";
-import { generateQuestIdeas, questMaterials, writeQuest, type QuestIdea } from "../lib/questgen";
+import { generateQuestIdeas, questMaterials, replaceQuestIdea, writeQuest, type QuestIdea } from "../lib/questgen";
 import { PALETTE } from "../lib/defaults";
 import {
   CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection, drawPictures,
@@ -127,10 +127,17 @@ interface WizardSession {
   creatures: WizCreature[];
   questOpts: QuestOptions;
   quests: WizQuest[];
+  /** Each quest line's parts already saved, by its key (see `WizQuest.line`). */
+  chains?: Record<string, Chain>;
+  /** Before several quest lines: the one line's name and saved parts. */
   arc?: string;
-  chain: { ideas: QuestIdea[]; lastId?: ID };
+  chain?: Chain;
   pictureKinds: PictureKind[];
+  /** Prompts written for pictures not drawn yet, by "place:<id>" and the like. */
+  picturePrompts?: Record<string, string>;
 }
+/** A quest line's parts saved so far, and the last one's id. */
+type Chain = { ideas: QuestIdea[]; lastId?: ID };
 const sessionName = (worldId: ID | null) => `wizard-${worldId ?? "new"}`;
 
 export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -169,11 +176,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   // Step 6
   const [questOpts, setQuestOpts] = useState<QuestOptions>(blankQuestOpts);
   const [quests, setQuests] = useState<WizQuest[]>([]);
-  const [arc, setArc] = useState<string | undefined>();
-  /** The quest line so far: the parts saved and the last one's id. */
-  const chain = useRef<{ ideas: QuestIdea[]; lastId?: ID }>({ ideas: [] });
+  /** Each quest line's parts saved so far, by line key. */
+  const chains = useRef<Record<string, Chain>>({});
   // Step 7
   const [pictureKinds, setPictureKinds] = useState<PictureKind[]>(["world", "places", "characters", "creatures", "items"]);
+  const [picturePrompts, setPicturePrompts] = useState<Record<string, string>>({});
   const [drawn, setDrawn] = useState(0);
   const [lastPicture, setLastPicture] = useState<{ image: string; label: string } | undefined>();
 
@@ -220,10 +227,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     setCreatures([]);
     setQuestOpts(blankQuestOpts());
     setQuests([]);
-    setArc(undefined);
-    chain.current = { ideas: [] };
+    chains.current = {};
     setDrawn(0);
     setLastPicture(undefined);
+    setPicturePrompts({});
     setRunning(null);
     setError(null);
     times.current = {};
@@ -247,7 +254,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   // Kept in a file as you go (a second after the last change), from the first thing worth keeping.
   const session: WizardSession = {
     worldId, page, savedAt: Date.now(), feel, draft, name, placeOpts, places, keep: [...keep], start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures,
-    questOpts, quests, arc, chain: chain.current, pictureKinds,
+    questOpts, quests, chains: chains.current, pictureKinds, picturePrompts,
   };
   const latest = useRef(session);
   latest.current = session;
@@ -263,7 +270,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     }, 1000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, worldId, page, feel, draft, name, placeOpts, places, keep, start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures, questOpts, quests, arc, pictureKinds]);
+  }, [open, worldId, page, feel, draft, name, placeOpts, places, keep, start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures, questOpts, quests, pictureKinds, picturePrompts]);
 
   /** Puts a saved session back on the pages. */
   const restore = (snap: WizardSession) => {
@@ -283,10 +290,13 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     setCreatureOpts({ ...blankCreatureOpts(), ...snap.creatureOpts });
     setCreatures(snap.creatures ?? []);
     setQuestOpts({ ...blankQuestOpts(), ...snap.questOpts });
-    setQuests(snap.quests ?? []);
-    setArc(snap.arc);
-    chain.current = snap.chain ?? { ideas: [] };
+    // Saved before quest lines were kept apart: the ideas were all one line when the box was ticked.
+    const old = !snap.chains && snap.questOpts?.line;
+    // Ideas from before reach was kept on each: the reach set when they were saved is the best guess.
+    setQuests((snap.quests ?? []).map((q) => ({ ...q, ...(old && { line: "line", arc: snap.arc }), reach: q.reach ?? snap.questOpts?.reach, length: q.length ?? (snap.questOpts?.length || undefined) })));
+    chains.current = snap.chains ?? (old && snap.chain ? { line: snap.chain } : {});
     if (snap.pictureKinds) setPictureKinds(snap.pictureKinds);
+    setPicturePrompts(snap.picturePrompts ?? {});
   };
   /** A world not saved yet, from its session. */
   const resumeNew = (snap: WizardSession) => {
@@ -453,32 +463,54 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (!w) return false;
     const picked = quests.filter((q) => q.keep);
     const m = materials(w);
-    // A quest line's parts are written in order, each following the one before; other quests go several at a time.
+    // Several at a time; a quest line's parts wait for the part before, each following from it.
+    const waits = new Map<string, Promise<void>>();
+    const broken = new Set<string>();
     await writeBatch({
       picked,
       kind: "quest",
       nameOf: (q) => q.title,
-      limit: questOpts.line ? 1 : AT_ONCE,
       signal,
       setRunning,
       write: async (idea) => {
-        const body = await writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal });
+        const line = idea.line;
+        let done = () => {};
+        if (line) {
+          const before = waits.get(line);
+          waits.set(line, new Promise<void>((r) => (done = r)));
+          await before;
+        }
+        try {
+          await writeOne(idea);
+        } catch (err) {
+          if (line) broken.add(line);
+          throw err;
+        } finally {
+          done();
+        }
+      },
+    });
+    async function writeOne(idea: WizQuest) {
+        const line = idea.line;
+        // A part whose part before failed waits for the next save.
+        if (line && broken.has(line)) return;
+        const chain = line ? (chains.current[line] ?? { ideas: [] }) : undefined;
+        const body = await writeQuest(settings, idea, m, { before: chain?.ideas ?? [], length: idea.length, reach: idea.reach ?? questOpts.reach, signal });
         if (signal.aborted) return;
         const q = {
-          ...blankQuest(w.id, idea.tier),
+          ...blankQuest(w!.id, idea.tier),
           title: idea.title,
           hook: idea.hook,
           giverId: idea.giverId,
           locationId: idea.locationId,
           ...body,
-          requires: questOpts.line && chain.current.lastId ? [chain.current.lastId] : [],
-          arc: questOpts.line ? arc : undefined,
+          requires: chain?.lastId ? [chain.lastId] : [],
+          arc: line ? idea.arc : undefined,
         };
         useStore.getState().saveQuest(q);
-        if (questOpts.line) chain.current = { ideas: [...chain.current.ideas, idea], lastId: q.id };
+        if (line && chain) chains.current = { ...chains.current, [line]: { ideas: [...chain.ideas, { title: idea.title, tier: idea.tier, hook: idea.hook, giverId: idea.giverId, locationId: idea.locationId }], lastId: q.id } };
         setQuests((list) => list.filter((x) => x.key !== idea.key));
-      },
-    });
+    }
     if (signal.aborted) return false;
     bumpStep(6);
     return true;
@@ -772,12 +804,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   setOpts={setQuestOpts}
                   ideas={quests}
                   setIdeas={setQuests}
-                  arc={arc}
+                  savedParts={(line) => chains.current[line]?.ideas.length ?? 0}
                   written={saved.quests}
                   running={running}
                   onGenerate={() =>
                     work(`Thinking of quests${left(estimate([["questIdea", questOpts.count]]))}…`, async (signal) => {
-                      if (questOpts.line) chain.current = { ideas: [] };
                       const st = useStore.getState();
                       const res = await measured("questIdea", () => generateQuestIdeas({
                         settings,
@@ -786,30 +817,30 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         tier: questOpts.tier || undefined,
                         count: Math.max(questOpts.line ? 2 : 1, questOpts.count),
                         line: questOpts.line,
-                        existingTitles: [...Object.values(st.quests).filter((q) => q.worldId === world.id).map((q) => q.title), ...(questOpts.line ? [] : quests.map((q) => q.title))],
+                        existingTitles: [...Object.values(st.quests).filter((q) => q.worldId === world.id).map((q) => q.title), ...quests.map((q) => q.title)],
                         signal,
                       }), (r) => r.ideas.length);
-                      setArc(res.arc);
-                      const fresh = res.ideas.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }));
-                      // A quest line is one story, so a new one replaces it; other quests add to the list.
-                      setQuests((l) => (questOpts.line ? fresh : [...l, ...fresh]));
+                      // A quest line's parts share a key and its name; every run adds to the list.
+                      const line = questOpts.line ? crypto.randomUUID() : undefined;
+                      const fresh = res.ideas.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true, reach: questOpts.reach, length: questOpts.length || undefined, ...(line && { line, arc: res.arc }) }));
+                      setQuests((l) => [...l, ...fresh]);
                     })
                   }
                   onRedo={(q) =>
                     work(`Replacing ${q.title}…`, async (signal) => {
                       const st = useStore.getState();
-                      const res = await generateQuestIdeas({
+                      // In a quest line, the new part fits between the ones around it (parts already saved come first).
+                      const parts = q.line ? [...(chains.current[q.line]?.ideas ?? []), ...quests.filter((x) => x.line === q.line)] : [];
+                      const got = await replaceQuestIdea({
                         settings,
                         materials: materials(withFeel(world)),
                         direction: questOpts.direction,
-                        tier: q.tier,
-                        count: 1,
-                        line: false,
-                        existingTitles: [...Object.values(st.quests).filter((x) => x.worldId === world.id).map((x) => x.title), ...quests.map((x) => x.title)],
+                        old: q,
+                        line: q.line ? { arc: q.arc, parts, index: parts.indexOf(q) } : undefined,
+                        existingTitles: [...Object.values(st.quests).filter((x) => x.worldId === world.id).map((x) => x.title), ...quests.filter((x) => x.key !== q.key).map((x) => x.title)],
                         signal,
                       });
-                      const got = res.ideas[0];
-                      if (got) setQuests((l) => l.map((x) => (x.key === q.key ? { ...got, key: q.key, keep: true } : x)));
+                      if (got) setQuests((l) => l.map((x) => (x.key === q.key ? { ...got, key: q.key, keep: true, line: q.line, arc: q.arc, reach: q.reach, length: q.length } : x)));
                     })
                   }
                 />
@@ -818,6 +849,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                 <PicturesPage
                   world={world}
                   kinds={pictureKinds}
+                  described={Object.keys(picturePrompts).length}
                   setKinds={setPictureKinds}
                   running={running}
                   drawn={drawn}
@@ -825,16 +857,18 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   onDraw={() =>
                     work("Drawing…", async (signal) => {
                       setDrawn(0);
-                      await drawPictures(
-                        world.id,
-                        pictureKinds,
+                      await drawPictures({
+                        worldId: world.id,
+                        kinds: pictureKinds,
                         signal,
-                        (label, n, total, secs) => setRunning(`Drawing ${label} (${n + 1} of ${total})${left(secs)}…`),
-                        (image, label) => {
+                        prompts: picturePrompts,
+                        onPrompts: setPicturePrompts,
+                        onProgress: setRunning,
+                        onDrawn: (image, label) => {
                           setDrawn((d) => d + 1);
                           setLastPicture({ image, label });
                         },
-                      );
+                      });
                     })
                   }
                 />

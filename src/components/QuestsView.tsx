@@ -4,6 +4,7 @@ import type { Quest, QuestTier } from "../types";
 import { useStore } from "../store";
 import { QUEST_TIERS, blankQuest, groupQuests, tierInfo } from "../lib/quests";
 import { Avatar } from "./Avatar";
+import { DeleteIcon } from "./form";
 import { QuestDialog } from "./QuestDialog";
 import { GenerateQuestsDialog } from "./GenerateQuestsDialog";
 import { SortControl, useSort, type SortOption } from "./SortControl";
@@ -110,8 +111,9 @@ export function QuestsView() {
           groups.map((g) => (
             <section key={g.arc ?? "_loose"}>
               {g.arc ? (
-                <h2 className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wider text-muted">
+                <h2 className="group mb-2 flex items-center gap-2 text-xs uppercase tracking-wider text-muted">
                   <Link2 size={12} /> {g.arc} <span className="normal-case tracking-normal text-muted/70">· quest line, {g.quests.length} parts</span>
+                  <DeleteLine arc={g.arc} worldIds={[...new Set(g.quests.map((x) => x.worldId))]} />
                 </h2>
               ) : (
                 groups.length > 1 && <h2 className="mb-2 text-xs uppercase tracking-wider text-muted">Other quests</h2>
@@ -132,6 +134,25 @@ export function QuestsView() {
       <QuestDialog quest={editing} onClose={() => setEditing(null)} />
       <GenerateQuestsDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={defaultWorld} />
     </div>
+  );
+}
+
+/** Deletes every part of a quest line (in the worlds shown), after a second click. */
+function DeleteLine({ arc, worldIds }: { arc: string; worldIds: string[] }) {
+  const quests = useStore((s) => s.quests);
+  const parts = Object.values(quests).filter((q) => q.arc?.trim() === arc && worldIds.includes(q.worldId));
+  return (
+    <DeleteIcon
+      className="icon-btn p-0.5 opacity-0 transition group-hover:opacity-100 normal-case"
+      armedClassName="!opacity-100"
+      size={12}
+      title={`Delete the whole quest line (${parts.length} quests)`}
+      confirmTitle={`Click again to delete all ${parts.length} quests of ${arc}`}
+      onConfirm={() => {
+        const { deleteQuest } = useStore.getState();
+        for (const q of parts) deleteQuest(q.id);
+      }}
+    />
   );
 }
 

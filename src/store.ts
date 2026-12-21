@@ -5,6 +5,30 @@ import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
 import { noteChatModel } from "./lib/comfy";
+import { withCatalogIcons } from "./lib/items";
+
+/**
+ * Gives inventory copies (characters' gear, and what they start an adventure
+ * with) their catalog item's icon: see `withCatalogIcons`. Returns only the
+ * characters and chats that changed.
+ */
+function iconsForCopies(characters: Character[], chats: Chat[], catalog: Record<ID, CatalogItem>, was: Record<ID, string | undefined> = {}) {
+  const chars = characters.flatMap((c) => {
+    const inventory = withCatalogIcons(c.inventory, catalog, was);
+    return inventory ? [{ ...c, inventory }] : [];
+  });
+  const chatList = chats.flatMap((chat) => {
+    let changed = false;
+    const participants = chat.participants.map((p) => {
+      const inventory = withCatalogIcons(p.state.inventory, catalog, was);
+      if (!inventory) return p;
+      changed = true;
+      return { ...p, state: { ...p.state, inventory } };
+    });
+    return changed ? [{ ...chat, participants }] : [];
+  });
+  return { chars, chats: chatList };
+}
 
 interface Generating {
   chatId: ID;
@@ -146,8 +170,18 @@ export const useStore = create<AppState>((set, get) => ({
       storage.listAll<Quest>("quests"),
     ]);
     // Upgrade data saved before custom resource bars; changed files are re-saved.
-    const characters = rawCharacters.map(migrateCharacter);
-    const chats = rawChats.map(migrateChat);
+    let characters = rawCharacters.map(migrateCharacter);
+    let chats = rawChats.map(migrateChat);
+    // Gear copied from the catalog before its icon was drawn gets the icon.
+    const fixed = iconsForCopies(characters, chats, byId(items));
+    if (fixed.chars.length || fixed.chats.length) {
+      const c = byId(fixed.chars);
+      const h = byId(fixed.chats);
+      characters = characters.map((x) => c[x.id] ?? x);
+      chats = chats.map((x) => h[x.id] ?? x);
+      fixed.chars.forEach((x) => storage.saveOne("characters", x));
+      fixed.chats.forEach((x) => storage.saveOne("chats", x));
+    }
     characters.forEach((c, i) => c !== rawCharacters[i] && storage.saveOne("characters", c));
     chats.forEach((c, i) => c !== rawChats[i] && storage.saveOne("chats", c));
     const base = defaultSettings();
@@ -272,16 +306,22 @@ export const useStore = create<AppState>((set, get) => ({
     if (entry && !pictureInUse(entry.image, get())) deleteImage(entry.image);
   },
 
-  saveItem: (i) => {
-    const updated = { ...i, updatedAt: Date.now() };
-    set((s) => ({ items: { ...s.items, [i.id]: updated } }));
-    storage.saveOne("items", updated);
-  },
+  saveItem: (i) => get().saveItems([i]),
   saveItems: (list) => {
     const now = Date.now();
+    const before = get().items;
     const updated = list.map((i) => ({ ...i, updatedAt: now }));
     set((s) => ({ items: { ...s.items, ...byId(updated) } }));
     updated.forEach((i) => storage.saveOne("items", i));
+    // A new or changed icon goes to the copies characters carry.
+    const iconed = updated.filter((i) => i.icon && i.icon !== before[i.id]?.icon);
+    if (!iconed.length) return;
+    const s = get();
+    const fixed = iconsForCopies(Object.values(s.characters), Object.values(s.chats), byId(iconed), Object.fromEntries(iconed.map((i) => [i.id, before[i.id]?.icon])));
+    if (fixed.chars.length) set((s) => ({ characters: { ...s.characters, ...byId(fixed.chars) } }));
+    if (fixed.chats.length) set((s) => ({ chats: { ...s.chats, ...byId(fixed.chats) } }));
+    fixed.chars.forEach((c) => storage.saveOne("characters", c));
+    fixed.chats.forEach((c) => scheduleChatSave(c));
   },
   deleteItem: (id) => {
     const item = get().items[id];

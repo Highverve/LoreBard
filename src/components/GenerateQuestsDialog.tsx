@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, Link2, Loader2, MapPin, Square, Wand2, X } from "lucide-react";
+import { ArrowRight, Check, Link2, Loader2, MapPin, RefreshCw, Square, Trash2, Wand2, X } from "lucide-react";
 import type { ID, QuestTier } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, blankQuest, tierInfo, type QuestLength, type QuestReach } from "../lib/quests";
-import { generateQuestIdeas, questMaterials, writeQuest, type QuestIdea } from "../lib/questgen";
+import { generateQuestIdeas, questMaterials, replaceQuestIdea, writeQuest, type QuestIdea } from "../lib/questgen";
 import { itemsForWorld } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
 import { AT_ONCE, inParallel } from "../lib/pool";
@@ -171,6 +171,33 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
       else n.add(i);
       return n;
     });
+  /** A new quest in place of idea `i`; in a quest line, one that fits between the parts around it. */
+  const [redoing, setRedoing] = useState<number | null>(null);
+  const replace = async (i: number) => {
+    if (!world) return;
+    setRedoing(i);
+    setError(null);
+    try {
+      const parts = [...chain.current.ideas, ...ideas];
+      const got = await replaceQuestIdea({
+        settings,
+        materials: materials(),
+        direction,
+        old: ideas[i],
+        line: line ? { arc, parts, index: chain.current.ideas.length + i } : undefined,
+        existingTitles: [...Object.values(useStore.getState().quests).filter((q) => q.worldId === worldId).map((q) => q.title), ...ideas.filter((_, j) => j !== i).map((x) => x.title)],
+      });
+      if (got) setIdeas((d) => d.map((x, j) => (j === i ? got : x)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRedoing(null);
+    }
+  };
+  const remove = (i: number) => {
+    setIdeas((d) => d.filter((_, j) => j !== i));
+    setKeep((k) => new Set([...k].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))));
+  };
   const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const reviewing = ideas.length > 0;
   const locked = running || reviewing;
@@ -294,10 +321,12 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
               const t = tierInfo(d.tier);
               const on = !!writing || keep.has(i);
               return (
-                <button
+                <div
                   key={`${d.title}-${i}`}
-                  onClick={() => !running && toggle(i)}
-                  className={`flex w-full gap-3 rounded-xl border p-2.5 text-left transition ${on ? `${t.border} bg-ink-950/40` : "border-white/5 opacity-45"}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => !running && redoing === null && toggle(i)}
+                  className={`group flex w-full cursor-pointer gap-3 rounded-xl border p-2.5 text-left transition ${on ? `${t.border} bg-ink-950/40` : "border-white/5 opacity-45"}`}
                 >
                   <span className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
                     {on && <Check size={12} strokeWidth={3} />}
@@ -317,8 +346,18 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
                     </div>
                     <p className="font-serif text-[13px] leading-snug text-parchment/75">{d.hook}</p>
                   </div>
+                  {!running && (
+                    <div className="flex shrink-0 flex-col gap-0.5 opacity-0 transition group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
+                      <button className="icon-btn p-1" title={line ? `Write part ${chain.current.ideas.length + i + 1} again, to fit the parts around it` : `Replace ${d.title}`} disabled={redoing !== null} onClick={() => replace(i)}>
+                        {redoing === i ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                      </button>
+                      <button className="icon-btn p-1 hover:text-rose-300" title={`Delete ${d.title}`} disabled={redoing !== null} onClick={() => remove(i)}>
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  )}
                   {line && i < ideas.length - 1 && <ArrowRight size={12} className="mt-1 shrink-0 rotate-90 text-muted/50" />}
-                </button>
+                </div>
               );
             })}
           </div>

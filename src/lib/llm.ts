@@ -8,7 +8,7 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
-import { recoverSpeed, SLOW, withChatModel } from "./comfy";
+import { recoverSpeed, tooSlow, withChatModel } from "./comfy";
 import { reportSpeed, useModelStatus } from "./status";
 import { countTokens } from "./pace";
 
@@ -114,7 +114,7 @@ async function rawCompleteJSON<T>(opts: {
     const speed = (chunks - 1) / secs;
     const together = speed * Math.max(1, useModelStatus.getState().working);
     reportSpeed(together);
-    if (together < SLOW) void recoverSpeed();
+    if (tooSlow(together)) void recoverSpeed();
   }
   if (finish === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
   // Be forgiving if a model wraps JSON in prose or code fences.
@@ -163,7 +163,7 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
       const speed = (chunks - 1) / secs;
       reportSpeed(speed);
       // Far below normal: the model has spilled out of VRAM. Free it up and reload (after this reply).
-      if (chunks > 40 && speed < SLOW) void recoverSpeed();
+      if (chunks > 40 && tooSlow(speed * Math.max(1, useModelStatus.getState().working))) void recoverSpeed();
     }
   };
 

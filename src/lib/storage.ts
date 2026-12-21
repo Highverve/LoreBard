@@ -207,4 +207,22 @@ export function saveSettings<T>(settings: T): Promise<void> {
   return writeJson("settings.json", settings);
 }
 
+/** Small files of the app's own state (which model to load back, learned speeds), in state/<name>.json. */
+export async function readState<T>(name: string, oldKey?: string): Promise<T | null> {
+  const saved = await readJson<T>(`state/${name}.json`);
+  if (saved !== null || !oldKey) return saved;
+  // Kept in the browser before: moved into the file once.
+  try {
+    const old = localStorage.getItem(oldKey);
+    if (!old) return null;
+    const value = JSON.parse(old) as T;
+    await writeJson(`state/${name}.json`, value);
+    localStorage.removeItem(oldKey);
+    return value;
+  } catch {
+    return null;
+  }
+}
+export const writeState = (name: string, data: unknown) => writeJson(`state/${name}.json`, data);
+
 export const isDesktop = tauri;

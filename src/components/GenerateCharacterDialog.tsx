@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, MapPin, Square, Wand2, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
@@ -7,8 +7,8 @@ import { Field } from "./form";
 import { generateCharacter, generateCharacterIdeas, type CharacterIdea } from "../lib/generate";
 import { itemsForWorld } from "../lib/items";
 import { LocationTreePicker } from "./LocationTreePicker";
-import { duration, estimate, tally } from "../lib/pace";
-import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
+import { batchEstimate, duration, tally } from "../lib/pace";
+import { AT_ONCE, inParallel } from "../lib/pool";
 
 const MAX = 20;
 
@@ -62,6 +62,13 @@ export function GenerateCharacterDialog({
   }, [open]);
 
   const world = worlds[worldId];
+  // People already living in each place, to see where the cast is thin.
+  const characterList = useStore((s) => s.characters);
+  const livingIn = useMemo(() => {
+    const m = new Map<ID, number>();
+    for (const c of Object.values(characterList)) for (const h of c.homes ?? []) if (h.worldId === worldId) for (const id of h.locationIds) m.set(id, (m.get(id) ?? 0) + 1);
+    return m;
+  }, [characterList, worldId]);
   const placeName = (id?: ID) => world?.locations.find((l) => l.id === id)?.name;
 
   const close = () => {
@@ -251,7 +258,7 @@ export function GenerateCharacterDialog({
               </div>
               {world && world.locations.length > 0 && (
                 <Field label="Found in" hint={places.length ? "They're spread over the picked places, each fitting theirs." : "None picked: anywhere in the world."}>
-                  <LocationTreePicker locations={world.locations} selected={places} onChange={setPlaces} disabled={locked} />
+                  <LocationTreePicker locations={world.locations} selected={places} onChange={setPlaces} disabled={locked} counts={livingIn} note={(n) => `${n} character${n === 1 ? "" : "s"}`} />
                 </Field>
               )}
             </>
@@ -300,7 +307,7 @@ export function GenerateCharacterDialog({
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["character", writing.total - writing.done]]) / batchGain(writing.total - writing.done))} left…` : `Thinking up people… ${drafts.length} so far`}
+              {writing ? `Writing ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(batchEstimate("character", writing.total - writing.done))} left…` : `Thinking up people… ${drafts.length} so far`}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

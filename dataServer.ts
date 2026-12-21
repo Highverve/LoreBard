@@ -11,10 +11,17 @@
  *   DELETE /__data/file?path=…       → removes the file
  *
  * Only paths inside the data folder are allowed, and only from the app's own page.
+ *
+ * It also starts the programs LoreBard talks to, which a page can't (the desktop app does this in Rust):
+ *
+ *   POST   /__services/comfy  { folder, port }  → starts ComfyUI; its output goes to logs/comfyui.log
+ *   POST   /__services/lms    { args }          → runs LM Studio's `lms` tool (server, load, ps, ls)
  */
 import type { Plugin } from "vite";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs/promises";
+import { createWriteStream, existsSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -58,12 +65,80 @@ async function isEmpty(dir: string) {
   }
 }
 
+/** ComfyUI's portable folder (the one holding python_embeded): Settings, else COMFY (launch.bat sets it), else the usual place. */
+const comfyFolder = (folder?: string) =>
+  path.resolve(folder?.trim() || process.env.COMFY || path.join(os.homedir(), "Applications", "AI", "Software", "ComfyUI", "ComfyUI_windows_portable"));
+
+const startedAt = new Map<string, number>();
+/** Starts ComfyUI the way launch.bat does (unless it was started a moment ago). Returns its log's path. */
+async function startComfy(folder: string | undefined, port: number): Promise<string> {
+  const dir = comfyFolder(folder);
+  const python = path.join(dir, "python_embeded", "python.exe");
+  if (!existsSync(python)) throw new Error(`ComfyUI wasn't found in ${dir} (set its folder in Settings → Pictures).`);
+  const log = path.join(DATA_DIR, "logs", "comfyui.log");
+  // Still coming up from a start a moment ago: don't start a second one.
+  if (Date.now() - (startedAt.get(dir) ?? 0) < 120_000) return log;
+  // LoreBard's helper, so LoreBard can restart it to free video memory (launch.bat copies it too).
+  await fs.cp(path.resolve("tools", "comfyui", "lorebard_helper"), path.join(dir, "ComfyUI", "custom_nodes", "lorebard_helper"), { recursive: true }).catch(() => {});
+  await fs.mkdir(path.dirname(log), { recursive: true });
+  const out = createWriteStream(log, { flags: "w" });
+  await new Promise((r) => out.once("open", r));
+  const child = spawn(python, ["-s", path.join("ComfyUI", "main.py"), "--listen", "127.0.0.1", "--port", String(port), "--enable-cors-header", "*", "--disable-auto-launch"], {
+    cwd: dir,
+    detached: true,
+    windowsHide: true,
+    stdio: ["ignore", out, out],
+  });
+  child.unref();
+  startedAt.set(dir, Date.now());
+  return log;
+}
+
+/** LM Studio's command-line tool, where its installer puts it. */
+function lmsPath(): string | undefined {
+  const places = [path.join(os.homedir(), ".lmstudio", "bin", "lms.exe"), path.join(os.homedir(), ".lmstudio", "bin", "lms")];
+  if (process.env.LOCALAPPDATA) places.push(path.join(process.env.LOCALAPPDATA, "Programs", "LM Studio", "resources", "app", ".webpack", "lms.exe"));
+  return places.find((p) => existsSync(p));
+}
+
+/** Runs `lms` (only the commands LoreBard needs) and returns what it printed. */
+function runLms(args: string[]): Promise<string> {
+  if (!["server", "load", "ps", "ls"].includes(args[0])) return Promise.reject(new Error("Not an allowed lms command"));
+  const lms = lmsPath();
+  if (!lms) return Promise.reject(new Error("LM Studio's command-line tool (lms) wasn't found. Is LM Studio installed?"));
+  return new Promise((resolve, reject) => {
+    execFile(lms, args, { windowsHide: true, timeout: 180_000 }, (err, stdout, stderr) => {
+      const text = `${stdout}${stderr}`;
+      if (err) reject(new Error(text.trim() || err.message));
+      else resolve(text);
+    });
+  });
+}
+
 export function dataServer(): Plugin {
   return {
     name: "lorebard-data",
     apply: "serve",
     configureServer(server) {
       server.config.logger.info(`  LoreBard data: ${DATA_DIR}`);
+      // Starting LM Studio and ComfyUI (see lib/services.ts): POST JSON, reply { ok, text } or { ok: false, error }.
+      server.middlewares.use("/__services", async (req, res) => {
+        const origin = req.headers.origin;
+        if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin)) return send(res, 403);
+        if (req.method !== "POST") return send(res, 405);
+        try {
+          const ask = JSON.parse((await body(req)).toString() || "{}");
+          if (req.url?.startsWith("/comfy")) {
+            const log = await startComfy(ask.folder, Number(ask.port) || 8188);
+            server.config.logger.info(`  Started ComfyUI; its output: ${log}`);
+            return send(res, 200, JSON.stringify({ ok: true, text: log }));
+          }
+          if (req.url?.startsWith("/lms")) return send(res, 200, JSON.stringify({ ok: true, text: await runLms((ask.args ?? []).map(String)) }));
+          return send(res, 404);
+        } catch (err) {
+          return send(res, 200, JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+        }
+      });
       server.middlewares.use("/__data", async (req, res) => {
         try {
           // Only the app's own page: another site's script can't reach this.

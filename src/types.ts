@@ -311,6 +311,8 @@ export interface World {
   feel?: WorldFeel;
   /** The world generator's last finished step, while it's still being made (unset once done or made by hand). */
   wizardStep?: number;
+  /** Time spent generating on each world generator page, in ms, by page ("world", "places"…). Kept when done. */
+  wizardTime?: Record<string, number>;
   createdAt: number;
   updatedAt: number;
 }
@@ -550,6 +552,8 @@ export interface ImageSettings {
   enabled: boolean;
   /** ComfyUI server, e.g. http://127.0.0.1:8188 */
   url: string;
+  /** ComfyUI's portable folder (holding python_embeded), to start it when it isn't running. Blank = the usual place. */
+  comfyFolder?: string;
   /** Checkpoint file name as ComfyUI lists it. */
   checkpoint: string;
   /** Added to every prompt so all images share one look. */

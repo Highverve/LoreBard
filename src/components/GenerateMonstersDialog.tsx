@@ -7,8 +7,8 @@ import { Field } from "./form";
 import { MONSTER_TYPES, THREATS, blankMonster, monstersForWorld, threatOf } from "../lib/monsters";
 import { generateMonsterIdeas, writeMonster, type MonsterIdea } from "../lib/generate";
 import { PALETTE } from "../lib/defaults";
-import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
-import { duration, estimate, tally } from "../lib/pace";
+import { AT_ONCE, inParallel } from "../lib/pool";
+import { batchEstimate, duration, tally } from "../lib/pace";
 
 
 const MAX = 30;
@@ -243,7 +243,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing stats for ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["creature", writing.total - writing.done]]) / batchGain(writing.total - writing.done))} left…` : `Thinking up creatures… ${drafts.length} so far`}
+              {writing ? `Writing stats for ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(batchEstimate("creature", writing.total - writing.done))} left…` : `Thinking up creatures… ${drafts.length} so far`}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

@@ -3,7 +3,7 @@
  * sections) from a feel, and a whole tree of places, level by level. Later
  * steps reuse the per-tab generators, steered by `feelLine`.
  */
-import type { ID, ItemKind, Location, Settings, World, WorldFeel } from "../types";
+import type { ID, ItemKind, Location, Rarity, Settings, World, WorldFeel } from "../types";
 import { completeJSON } from "./llm";
 import { generateItems, generateLocations, type ItemDraft } from "./generate";
 import { newId } from "./defaults";import { AT_ONCE, inParallel } from "./pool";
@@ -196,7 +196,8 @@ export async function generatePlaceTree(args: {
   args.onBatch([], "the lands of the world");
   const drafted = (await generateLocations({ settings, world: asWorld(), direction: [direction, o.layout.trim() ? `The map: ${o.layout.trim()}` : ""].filter(Boolean).join(" "), count: top, signal })).map((d): Location => ({ id: newId(), name: d.name, description: d.description }));
   args.onBatch([], "the world map");
-  const first = await arrangeOnMap({ settings, world: base, places: drafted, note: o.layout, signal });
+  // Lands already in the world stay where they are on the map; the new ones go around them.
+  const first = await arrangeOnMap({ settings, world: base, places: drafted, around: base.locations.filter((l) => !l.parentId), note: o.layout, signal });
   made.push(...first);
   args.onBatch(first, "");
   let level = first;
@@ -238,7 +239,8 @@ export async function placesInside(args: { settings: Settings; world: World; par
     signal: args.signal,
   });
   const kids = drafts.map((d): Location => ({ id: newId(), name: d.name, description: d.description, parentId: args.parent.id as ID }));
-  return arrangeOnMap({ settings: args.settings, world: args.world, parent: args.parent, places: kids, signal: args.signal });
+  const around = args.world.locations.filter((l) => l.parentId === args.parent.id);
+  return arrangeOnMap({ settings: args.settings, world: args.world, parent: args.parent, places: kids, around, signal: args.signal });
 }
 
 // ---------------------------------------------------------------------------
@@ -270,13 +272,16 @@ export async function generateItemSet(args: {
   world: World;
   categories: string[];
   mix: RarityMix;
+  /** Every item exactly this rarity (instead of the mix). */
+  rarity?: Rarity;
+  /** How many in each category. */
   count: number;
   existingNames: string[];
   signal?: AbortSignal;
   onBatch: (items: (ItemDraft & { category: string })[], doing: string) => void;
 }) {
   const cats = args.categories.length ? args.categories : ITEM_CATEGORIES.slice(0, 3).map((c) => c.label);
-  const counts = splitCount(args.count, cats.length);
+  const counts = cats.map(() => args.count);
   const names = [...args.existingNames];
   for (const [i, label] of cats.entries()) {
     if (args.signal?.aborted || !counts[i]) continue;
@@ -285,7 +290,8 @@ export async function generateItemSet(args: {
     await generateItems({
       settings: args.settings,
       world: withFeel(args.world),
-      direction: `${cat?.ask ?? label} that belong in this world. Rarity: ${RARITY_MIX[args.mix].ask}.`,
+      direction: `${cat?.ask ?? label} that belong in this world.${args.rarity ? "" : ` Rarity: ${RARITY_MIX[args.mix].ask}.`}`,
+      rarity: args.rarity,
       count: counts[i],
       kind: cat?.kind,
       existingNames: names,
@@ -313,10 +319,36 @@ export const ROLES = ["Merchants", "Innkeepers", "Guards", "Nobles", "Scholars",
  * (the world map only) and from what each place is. 0,0 is the middle; the
  * model answers like a chart (north up) and y is flipped for the grid. On failure the places are left to the automatic spiral.
  */
-export async function arrangeOnMap(args: { settings: Settings; world: World; parent?: Location; places: Location[]; note?: string; signal?: AbortSignal }): Promise<Location[]> {
+/** The free square nearest to `want`, searching outward ring by ring. */
+function freeSquare(want: { x: number; y: number }, used: Set<string>): { x: number; y: number } {
+  for (let ring = 0; ring < 50; ring++) {
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const spot = { x: want.x + dx, y: want.y + dy };
+        if (!used.has(`${spot.x},${spot.y}`)) return spot;
+      }
+    }
+  }
+  return want;
+}
+
+export async function arrangeOnMap(args: {
+  settings: Settings;
+  world: World;
+  parent?: Location;
+  places: Location[];
+  /** Places already on this map, which stay where they are. */
+  around?: Location[];
+  note?: string;
+  signal?: AbortSignal;
+}): Promise<Location[]> {
   const { places } = args;
-  if (places.length < 2) return places;
-  const r = Math.max(2, Math.ceil(Math.sqrt(places.length)));
+  const fixed = (args.around ?? []).filter((p) => p.map);
+  if (places.length < 2 && !fixed.length) return places;
+  const r = Math.max(2, Math.ceil(Math.sqrt(places.length + fixed.length)));
+  // Chart squares (north up) the places already there take.
+  const taken = fixed.map((p) => ({ name: p.name, x: p.map!.x, y: -p.map!.y }));
   try {
     const res = await completeJSON<{ places: { name: string; x: number; y: number }[] }>({
       profile: args.settings.chatModel,
@@ -346,6 +378,7 @@ export async function arrangeOnMap(args: { settings: Settings; world: World; par
           content: `You lay out places on a square-grid map${args.parent ? ` of ${args.parent.name}` : " of a world"}, like a mapmaker. Give each place a square: x from ${-r} (far west) to ${r} (far east), y from ${-r} (far south) to ${r} (far north), like a chart with north at the top; 0,0 is the middle.
 - Every place gets its own square. Leave some empty squares between them so the map breathes; don't put them all in a line.
 - Places that belong together sit near each other; the most important or central place nearer the middle; wild, remote or dangerous places toward the edges; coasts and seas on one side together, mountains together.
+${taken.length ? `- These places are already on the map and stay put; their squares are taken, so put the new places around them where they fit: ${taken.map((t) => `${t.name} at ${t.x},${t.y}`).join("; ")}.` : ""}
 ${args.note?.trim() ? `- Follow the user's layout: ${args.note.trim()}` : ""}`,
         },
         {
@@ -356,7 +389,15 @@ ${args.note?.trim() ? `- Follow the user's layout: ${args.note.trim()}` : ""}`,
     });
     // The grid's y grows downward (south), the chart's upward.
     const cell = new Map((res.places ?? []).map((p) => [p.name, { x: Math.round(p.x), y: -Math.round(p.y) }]));
-    return places.map((p) => (cell.has(p.name) ? { ...p, map: cell.get(p.name) } : p));
+    // Two places on one square: the later one moves to the nearest free square.
+    const used = new Set(fixed.map((p) => `${p.map!.x},${p.map!.y}`));
+    return places.map((p) => {
+      const want = cell.get(p.name);
+      if (!want) return p;
+      const spot = freeSquare(want, used);
+      used.add(`${spot.x},${spot.y}`);
+      return { ...p, map: spot };
+    });
   } catch (err) {
     if (args.signal?.aborted) throw err;
     return places;

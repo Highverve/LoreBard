@@ -9,8 +9,8 @@ import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, blankQuest, tierInfo, type Q
 import { generateQuestIdeas, questMaterials, writeQuest, type QuestIdea } from "../lib/questgen";
 import { itemsForWorld } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
-import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
-import { duration, estimate, tally } from "../lib/pace";
+import { AT_ONCE, inParallel } from "../lib/pool";
+import { batchEstimate, duration, estimate, tally } from "../lib/pace";
 
 
 const MAX = 8;
@@ -325,7 +325,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing ${writing.titles.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["quest", writing.total - writing.done]]) / (line ? 1 : batchGain(writing.total - writing.done)))} left…` : line ? "Planning the quest line…" : "Thinking up quests…"}
+              {writing ? `Writing ${writing.titles.join(", ")} (${writing.done} of ${writing.total} done), ${duration((line ? estimate([["quest", writing.total - writing.done]]) : batchEstimate("quest", writing.total - writing.done)))} left…` : line ? "Planning the quest line…" : "Thinking up quests…"}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

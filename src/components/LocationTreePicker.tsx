@@ -12,11 +12,16 @@ export function LocationTreePicker({
   selected,
   onChange,
   disabled,
+  counts,
+  note,
 }: {
   locations: Location[];
   selected: ID[];
   onChange: (ids: ID[]) => void;
   disabled?: boolean;
+  /** A number to show on places, like how many characters live there ("3 characters" with `note`). */
+  counts?: Map<ID, number>;
+  note?: (n: number) => string;
 }) {
   const [open, setOpen] = useState<Set<ID>>(() => new Set());
   const [q, setQ] = useState("");
@@ -91,7 +96,7 @@ export function LocationTreePicker({
               >
                 <ChevronRight size={13} className={`transition ${shown || open.has(loc.id) ? "rotate-90" : ""}`} />
               </button>
-              <button className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm disabled:opacity-60" disabled={disabled} onClick={() => toggle(loc.id)}>
+              <button className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm disabled:opacity-60" disabled={disabled} onClick={() => toggle(loc.id)} title={loc.description?.trim() || undefined}>
                 <span className={`flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
                   {on && <Check size={11} strokeWidth={3} />}
                 </span>
@@ -99,6 +104,7 @@ export function LocationTreePicker({
                 <span className={`truncate ${on ? "text-parchment" : "text-parchment/80"}`}>{loc.name}</span>
                 {kids > 0 && <span className="shrink-0 text-[11px] text-muted/70">{kids} inside</span>}
                 {inside > 0 && <span className="shrink-0 rounded-full bg-ember/15 px-1.5 text-[10px] text-amber-100">{inside} picked</span>}
+                {!!counts?.get(loc.id) && <span className="ml-auto shrink-0 text-[11px] text-sky-300/80">{note ? note(counts.get(loc.id)!) : counts.get(loc.id)}</span>}
               </button>
             </div>
           );

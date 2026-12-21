@@ -26,3 +26,6 @@ dist-ssr
 # Personal Windows shortcuts
 *.lnk
 *.tsbuildinfo
+
+# Packaged builds (package.bat)
+release/

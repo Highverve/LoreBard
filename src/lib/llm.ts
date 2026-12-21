@@ -9,7 +9,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
 import { recoverSpeed, SLOW, withChatModel } from "./comfy";
-import { reportSpeed } from "./status";
+import { reportSpeed, useModelStatus } from "./status";
 import { countTokens } from "./pace";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
@@ -54,7 +54,6 @@ async function rawCompleteJSON<T>(opts: {
   /** Default 0.2 (decisions). Raise for creative output. */
   temperature?: number;
 }): Promise<T> {
-  const started = performance.now();
   const res = await doFetch(`${trimSlash(opts.profile.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -62,7 +61,8 @@ async function rawCompleteJSON<T>(opts: {
     body: JSON.stringify({
       model: opts.profile.model || undefined,
       messages: opts.messages,
-      stream: false,
+      // Streamed (still held to the schema), so tokens are counted as they come: live speed while generating.
+      stream: true,
       temperature: opts.temperature ?? 0.2,
       max_tokens: opts.maxTokens ?? 500,
       response_format: {
@@ -71,24 +71,52 @@ async function rawCompleteJSON<T>(opts: {
       },
     }),
   });
-  if (!res.ok) {
+  if (!res.ok || !res.body) {
     const detail = await res.text().catch(() => "");
     throw new Error(`LM Studio error ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
   }
-  const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { completion_tokens?: number } };
-  const content = json.choices?.[0]?.message?.content ?? "";
-  // For time estimates (a rough count from the text if the server doesn't say).
-  const made = json.usage?.completion_tokens ?? Math.ceil(content.length / 3.5);
-  countTokens(made);
-  // Generation uses these calls, not streams, so watch their speed too. The time includes reading
-  // the prompt, so only longer answers count; far below normal means the model spilled out of VRAM.
-  const secs = (performance.now() - started) / 1000;
-  if (made >= 150 && secs > 0) {
-    const speed = made / secs;
-    reportSpeed(speed);
-    if (speed < SLOW) void recoverSpeed();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let finish: string | undefined;
+  let chunks = 0;
+  let first = 0;
+  read: for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") break read;
+      try {
+        const choice = JSON.parse(data).choices?.[0];
+        const token: string | undefined = choice?.delta?.content;
+        if (token) {
+          if (!chunks++) first = performance.now();
+          content += token;
+          countTokens(1);
+        }
+        if (choice?.finish_reason) finish = choice.finish_reason;
+      } catch {
+        /* keep-alives, partial lines */
+      }
+    }
   }
-  if (json.choices?.[0]?.finish_reason === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
+  // Watch the speed (after the prompt was read): far below normal means the model spilled out of VRAM.
+  // Requests running together share the speed, so it's judged on all of them together.
+  const secs = (performance.now() - first) / 1000;
+  if (chunks >= 100 && secs > 0) {
+    const speed = (chunks - 1) / secs;
+    const together = speed * Math.max(1, useModelStatus.getState().working);
+    reportSpeed(together);
+    if (together < SLOW) void recoverSpeed();
+  }
+  if (finish === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
   // Be forgiving if a model wraps JSON in prose or code fences.
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");

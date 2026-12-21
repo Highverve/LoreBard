@@ -14,6 +14,7 @@ launch.bat copies this folder into ComfyUI's custom_nodes. It adds no nodes.
 """
 
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -32,12 +33,19 @@ async def ping(request):
 def _restart():
     time.sleep(0.5)  # let the HTTP reply go out first
     argv = [a for a in sys.argv if a != "--windows-standalone-build"]  # that flag opens a browser tab
-    if sys.platform.startswith("win32"):
-        cmd = ['"' + sys.executable + '"', '"' + argv[0] + '"'] + argv[1:]
-    else:
-        cmd = [sys.executable] + argv
     print("\n[LoreBard] Restarting ComfyUI to give back its GPU memory...\n", flush=True)
-    os.execv(sys.executable, cmd)
+    # A new process with the same arguments, folder and output (console or log file), then this one
+    # ends. On Windows os.execv only imitates this and the new copy can die with the old one's console.
+    flags = 0
+    if sys.platform.startswith("win32"):
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        subprocess.Popen([sys.executable] + argv, cwd=os.getcwd(), creationflags=flags, close_fds=False)
+    except Exception as err:  # keep running rather than leave no ComfyUI at all
+        print(f"[LoreBard] Couldn't start a new ComfyUI ({err}); keeping this one.", flush=True)
+        return
+    sys.stdout.flush()
+    os._exit(0)
 
 
 @routes.post("/lorebard/restart")

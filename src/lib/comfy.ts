@@ -10,7 +10,8 @@
  */
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
-import { isDesktop } from "./storage";
+import { isDesktop, readState, writeState } from "./storage";
+import { canStart, lms, startComfyUI } from "./services";
 import { resizeImage } from "./images";
 import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking } from "./status";
 
@@ -61,6 +62,42 @@ export async function listCheckpoints(url: string): Promise<string[]> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs one prompt in ComfyUI and returns the picture at full generation size. */
+const answers = async (url: string) => {
+  try {
+    return (await doFetch(`${trim(url)}/system_stats`, { signal: AbortSignal.timeout(5000) })).ok;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Makes sure ComfyUI answers: if it isn't running, starts it (see lib/services) and waits for it to
+ * come up; otherwise throws a plain message. One start at a time.
+ */
+let comfyStarting: Promise<void> | null = null;
+export function ensureComfy(img: ImageSettings): Promise<void> {
+  return (comfyStarting ??= (async () => {
+    try {
+      if (await answers(img.url)) return;
+      const port = Number(new URL(trim(img.url)).port) || 8188;
+      let log: string;
+      try {
+        log = await startComfyUI(img.comfyFolder ?? "", port);
+      } catch (err) {
+        throw new Error(`ComfyUI isn't running at ${img.url}, and LoreBard couldn't start it: ${err instanceof Error ? err.message : err}`);
+      }
+      // Starting takes about 10–30 s (longer the first time after an update).
+      for (let i = 0; i < 120; i++) {
+        await sleep(1000);
+        if (await answers(img.url)) return;
+      }
+      throw new Error(`ComfyUI was started but didn't answer at ${img.url} within 2 minutes. What it printed is in ${log}.`);
+    } finally {
+      comfyStarting = null;
+    }
+  })());
+}
+
 async function render(img: ImageSettings, prompt: string, negative: string, size: ImageSize, signal?: AbortSignal): Promise<Blob> {
   const base = trim(img.url);
   const seed = Math.floor(Math.random() * 2 ** 32);
@@ -105,44 +142,82 @@ interface LoadedModel {
   instanceId: string;
   contextLength?: number;
   flashAttention?: boolean;
+  /** Requests it serves at once: kept on reload, or generating several at a time is ~3× slower. */
+  parallel?: number;
 }
 
 /** LM Studio's native REST API lives beside the OpenAI one: http://host:1234/v1 -> http://host:1234/api/v1 */
 const lmsApi = (baseUrl: string) => trim(baseUrl).replace(/\/v1$/, "") + "/api/v1";
 
 async function loadedChatModels(baseUrl: string): Promise<LoadedModel[]> {
-  const res = await json<{ models: { key: string; type: string; loaded_instances?: { id: string; config?: { context_length?: number; flash_attention?: boolean } }[] }[] }>(
+  const res = await json<{ models: { key: string; type: string; loaded_instances?: { id: string; config?: { context_length?: number; flash_attention?: boolean; parallel?: number } }[] }[] }>(
     await doFetch(`${lmsApi(baseUrl)}/models`),
   );
   return res.models
     .filter((m) => m.type === "llm")
-    .flatMap((m) => (m.loaded_instances ?? []).map((i) => ({ key: m.key, instanceId: i.id, contextLength: i.config?.context_length, flashAttention: i.config?.flash_attention })));
+    .flatMap((m) =>
+      (m.loaded_instances ?? []).map((i) => ({ key: m.key, instanceId: i.id, contextLength: i.config?.context_length, flashAttention: i.config?.flash_attention, parallel: i.config?.parallel })),
+    );
 }
 
 /**
- * The chat models last unloaded, kept across reloads: a page closed while a
- * picture was being made (or another window making one) would otherwise leave
- * LM Studio with nothing loaded and no record of how to load it back.
+ * The chat models last loaded, kept in a file (state/chat-models.json): a page closed while a
+ * picture was being made would otherwise leave LM Studio with nothing loaded and no record of how
+ * to load it back.
  */
-const REMEMBER = "lorebard:chat-models";
-const remembered = (baseUrl: string): LoadedModel[] => {
-  try {
-    const r = JSON.parse(localStorage.getItem(REMEMBER) ?? "null");
-    return r?.baseUrl === baseUrl ? r.models : [];
-  } catch {
-    return [];
-  }
+let rememberedModels: { baseUrl: string; models: LoadedModel[] } | null = null;
+const rememberedReady = readState<{ baseUrl: string; models: LoadedModel[] }>("chat-models", "lorebard:chat-models").then((r) => {
+  rememberedModels ??= r;
+});
+const remembered = (baseUrl: string): LoadedModel[] => (rememberedModels?.baseUrl === baseUrl ? rememberedModels.models : []);
+const remember = (baseUrl: string, models: LoadedModel[]) => {
+  if (!models.length || JSON.stringify(rememberedModels) === JSON.stringify({ baseUrl, models })) return;
+  rememberedModels = { baseUrl, models };
+  void writeState("chat-models", rememberedModels).catch(() => {});
 };
 
+/** Requests served at once when nothing says otherwise (see lib/pool's AT_ONCE). */
+const DEFAULT_PARALLEL = 4;
+
+/** Waits until LM Studio lists `key` as loaded. */
+async function waitLoaded(baseUrl: string, key: string, secs = 20): Promise<boolean> {
+  for (let i = 0; i < secs; i++) {
+    if ((await loadedChatModels(baseUrl).catch(() => [])).some((m) => m.key === key)) return true;
+    await sleep(1000);
+  }
+  return false;
+}
+
+/**
+ * Loads chat models, with their context size and parallel requests. Through LM Studio's `lms` tool
+ * when LoreBard can run it (its REST API doesn't take the parallel count), else the REST API. Each is
+ * checked afterwards and tried once more if it didn't load; throws if it still isn't there.
+ */
 async function loadModels(baseUrl: string, models: LoadedModel[]) {
   for (const m of models) {
     reportLoading(m.key);
     try {
-      await json(await doFetch(`${lmsApi(baseUrl)}/models/load`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
-    }));
+      let lastError = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (await canStart) {
+            await lms(["load", m.key, "--gpu", "max", "-y", "--parallel", String(m.parallel ?? DEFAULT_PARALLEL), ...(m.contextLength ? ["-c", String(m.contextLength)] : []), ...(m.instanceId && m.instanceId !== m.key ? ["--identifier", m.instanceId] : [])]);
+          } else {
+            await json(await doFetch(`${lmsApi(baseUrl)}/models/load`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ model: m.key, context_length: m.contextLength, flash_attention: m.flashAttention }),
+            }));
+          }
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err);
+        }
+        if (await waitLoaded(baseUrl, m.key)) {
+          lastError = "";
+          break;
+        }
+      }
+      if (lastError || !(await waitLoaded(baseUrl, m.key, 1))) throw new Error(`LM Studio couldn't load ${m.key}${lastError ? `: ${lastError.slice(0, 300)}` : ""}`);
     } finally {
       reportLoading(undefined);
     }
@@ -150,10 +225,41 @@ async function loadModels(baseUrl: string, models: LoadedModel[]) {
   void checkChatModel(baseUrl);
 }
 
+/** LM Studio's server answers (it's started if it doesn't and LoreBard can start it). */
+async function ensureServer(baseUrl: string) {
+  try {
+    await loadedChatModels(baseUrl);
+    return;
+  } catch {
+    /* not answering */
+  }
+  if (!(await canStart)) throw new Error(`Can't reach LM Studio at ${baseUrl}. Start its server (with CORS on), or start LoreBard with launch.bat.`);
+  reportLoading("LM Studio");
+  try {
+    await lms(["server", "start", "--cors"]);
+    for (let i = 0; i < 20; i++) {
+      try {
+        await loadedChatModels(baseUrl);
+        return;
+      } catch {
+        await sleep(1000);
+      }
+    }
+    throw new Error(`LM Studio's server was started but doesn't answer at ${baseUrl}. Check the address in Settings.`);
+  } catch (err) {
+    throw new Error(`Can't reach LM Studio at ${baseUrl}, and starting it failed: ${err instanceof Error ? err.message : err}`);
+  } finally {
+    reportLoading(undefined);
+  }
+}
+
 let watching: { baseUrl: string; timer: ReturnType<typeof setInterval> } | null = null;
 async function checkChatModel(baseUrl: string) {
   try {
-    reportLoaded((await loadedChatModels(baseUrl)).map((m) => m.key));
+    const models = await loadedChatModels(baseUrl);
+    reportLoaded(models.map((m) => m.key));
+    // Whatever is loaded is what to load back later (however it was loaded: here, launch.bat or LM Studio).
+    if (models.length) void rememberedReady.then(() => remember(baseUrl, models));
   } catch {
     reportOffline();
   }
@@ -168,8 +274,8 @@ export function watchChatModel(baseUrl: string) {
 
 /** Notes which chat model LM Studio has loaded (at startup), so it can be loaded back if it goes missing. */
 export async function noteChatModel(baseUrl: string) {
-  const models = await loadedChatModels(baseUrl).catch(() => []);
-  if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
+  await rememberedReady;
+  remember(baseUrl, await loadedChatModels(baseUrl).catch(() => []));
 }
 
 let reloading: Promise<void> | null = null;
@@ -180,9 +286,11 @@ let reloading: Promise<void> | null = null;
 function reloadChatModel(profile: ChatProfile): Promise<void> {
   reloading ??= (async () => {
     try {
+      await ensureServer(profile.baseUrl);
       if ((await loadedChatModels(profile.baseUrl)).length) return;
+      await rememberedReady;
       const models = remembered(profile.baseUrl);
-      if (!models.length && !profile.model) throw new Error("LM Studio has no model loaded. Load one in LM Studio, or start LoreBard with launch.bat.");
+      if (!models.length && !profile.model) throw new Error("LM Studio has no model loaded. Load one in LM Studio, or pick the model in Settings.");
       await loadModels(profile.baseUrl, models.length ? models : [{ key: profile.model, instanceId: "", contextLength: profile.contextSize }]);
     } finally {
       reloading = null;
@@ -193,6 +301,8 @@ function reloadChatModel(profile: ChatProfile): Promise<void> {
 
 type ChatProfile = { baseUrl: string; model: string; contextSize?: number };
 const NOT_LOADED = /no models loaded|model (?:is |was |has been )?unloaded|model .*not loaded/i;
+/** Couldn't connect at all (LM Studio's server is down): nothing was sent, so retrying is safe. */
+const NO_SERVER = /failed to fetch|error sending request|connection refused|ECONNREFUSED|NetworkError when attempting/i;
 
 /**
  * Who has the GPU: the chat model ("text") or ComfyUI ("images"). It changes
@@ -203,19 +313,16 @@ let owner: "text" | "images" = "text";
 /** The chat models unloaded for pictures, and where ComfyUI is, to swap back. */
 let parked: { baseUrl: string; models: LoadedModel[]; comfyUrl: string } | null = null;
 /**
- * Kept across reloads: a page reloaded while ComfyUI holds the GPU still
- * takes it back before its first reply (the models come from REMEMBER).
+ * Kept in a file (state/gpu.json): a page reloaded while ComfyUI holds the GPU still takes it
+ * back before its first reply (the models come from the remembered ones).
  */
-const PARKED = "lorebard.gpuParked";
-try {
-  const saved = JSON.parse(localStorage.getItem(PARKED) ?? "null") as { baseUrl: string; comfyUrl: string } | null;
-  if (saved?.baseUrl && saved.comfyUrl) {
+const gpuReady = readState<{ baseUrl: string; comfyUrl: string } | null>("gpu", "lorebard.gpuParked").then((saved) => {
+  if (saved?.baseUrl && saved.comfyUrl && !parked) {
     parked = { ...saved, models: [] };
     owner = "images";
   }
-} catch {
-  localStorage.removeItem(PARKED);
-}
+});
+const saveParked = (p: { baseUrl: string; comfyUrl: string } | null) => void writeState("gpu", p).catch(() => {});
 /** A hand-over in progress. */
 let handing: Promise<void> | null = null;
 
@@ -232,6 +339,7 @@ const imagesIdle = () => new Promise<void>((r) => imageWaiters.push(r));
  * between the hand-over and the request.
  */
 async function claim(to: "text" | "images", settings?: Settings) {
+  await gpuReady;
   for (;;) {
     if (handing) {
       await handing;
@@ -272,7 +380,8 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
     } catch (err) {
       // LM Studio has no model loaded (unloaded for a picture by another window, or one closed mid-picture):
       // load it back and try once more. The error comes before any reply, so retrying is safe.
-      if (!profile || !NOT_LOADED.test(err instanceof Error ? err.message : String(err))) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!profile || !(NOT_LOADED.test(msg) || NO_SERVER.test(msg))) throw err;
       await reloadChatModel(profile);
       return await fn();
     }
@@ -354,6 +463,7 @@ export function recoverSpeed(): Promise<void> {
       const models = await loadedChatModels(baseUrl);
       await unloadModels(baseUrl, models);
       if (settings.images.enabled) await releaseComfy(settings.images.url);
+      await rememberedReady;
       await loadModels(baseUrl, models.length ? models : remembered(baseUrl));
     } catch (err) {
       console.warn("Couldn't reload the chat model", err);
@@ -365,6 +475,31 @@ export function recoverSpeed(): Promise<void> {
   return recovering;
 }
 
+/**
+ * Gets everything going again: LM Studio's server, its chat model (unless ComfyUI has the GPU
+ * for pictures; it comes back on the next reply), and ComfyUI if pictures are on.
+ * Returns what's still wrong, if anything.
+ */
+export async function repairAll(settings: Settings): Promise<string[]> {
+  const problems: string[] = [];
+  const profile = { baseUrl: settings.chatModel.baseUrl, model: settings.chatModel.model, contextSize: settings.chatModel.contextSize };
+  try {
+    if (owner === "text" && !handing) await reloadChatModel(profile);
+    else await ensureServer(profile.baseUrl);
+  } catch (err) {
+    problems.push(err instanceof Error ? err.message : String(err));
+  }
+  if (settings.images.enabled) {
+    try {
+      await ensureComfy(settings.images);
+    } catch (err) {
+      problems.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  void checkChatModel(profile.baseUrl);
+  return problems;
+}
+
 /** Gives the GPU to ComfyUI: unloads the chat model (unless Settings say to keep it). */
 async function parkChatModel(settings: Settings) {
   const baseUrl = settings.chatModel.baseUrl;
@@ -372,14 +507,14 @@ async function parkChatModel(settings: Settings) {
     const models = settings.images.swapChatModel ? await loadedChatModels(baseUrl) : [];
     await unloadModels(baseUrl, models);
     parked = { baseUrl, models, comfyUrl: settings.images.url };
-    if (models.length) localStorage.setItem(REMEMBER, JSON.stringify({ baseUrl, models }));
+    remember(baseUrl, models);
   } catch (err) {
     // Couldn't reach LM Studio's model API: draw anyway and hope it fits.
     console.warn("Couldn't unload the chat model", err);
     parked = { baseUrl, models: [], comfyUrl: settings.images.url };
   }
   owner = "images";
-  localStorage.setItem(PARKED, JSON.stringify({ baseUrl, comfyUrl: settings.images.url }));
+  saveParked({ baseUrl, comfyUrl: settings.images.url });
   reportParked(!!settings.images.swapChatModel);
   void checkChatModel(baseUrl);
 }
@@ -392,15 +527,17 @@ async function restoreChatModel() {
       await releaseComfy(was.comfyUrl);
       // Nothing was loaded when this page parked (another window had already unloaded it):
       // bring back the last known chat model, unless something is loaded by now.
+      await rememberedReady;
       const models = was.models.length ? was.models : (await loadedChatModels(was.baseUrl)).length ? [] : remembered(was.baseUrl);
       await loadModels(was.baseUrl, models);
     }
   } catch (err) {
+    // The request that wanted the model loads it again itself if it still isn't there (withChatModel).
     console.error("Couldn't reload the chat model", err);
   } finally {
     parked = null;
     owner = "text";
-    localStorage.removeItem(PARKED);
+    saveParked(null);
     reportParked(false);
   }
 }
@@ -482,6 +619,8 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
   const run = tail.then(async () => {
     try {
       job.signal?.throwIfAborted();
+      // Not running: start it (or say why not) before the chat model is unloaded for a picture.
+      await ensureComfy(img);
       await claim("images", settings);
       // Faces: the model likes to add horns to elves and orcs (pointed ears, tusks becoming horns) and pointed
       // ears to dwarves, so keep those out unless the prompt asks for them.

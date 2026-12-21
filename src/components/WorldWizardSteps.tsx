@@ -14,9 +14,8 @@ import { deleteImage, saveImage, useImage } from "../lib/images";
 import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
-import { Chips, Count, Empty, Split, Tick } from "./wizardParts";
-import { batchGain } from "../lib/pool";
-import { duration, pictureEstimate, timedPicture, usePictureEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
+import { CardButtons, Chips, Count, Empty, FoldSection, RunDetail, Split, Tick } from "./wizardParts";
+import { duration, pictureEstimate, timedPicture, usePictureEstimate, useBatchEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
 
@@ -35,12 +34,11 @@ export type WizCreature = MonsterIdea & { key: string; keep: boolean };
 
 /** The options as one request for the idea writer. */
 export function creatureDirection(o: CreatureOptions, world: World) {
+  // Picked threats and kinds go to the writer as fixed choices; the wish typed in comes first.
   const lands = world.locations.filter((l) => !l.parentId).map((l) => l.name);
   return [
-    lands.length ? `Creatures of these lands, wild and otherwise: ${lands.join(", ")}.` : "",
-    o.threats.length ? `Spread them over these threats, most of them the lower ones: ${o.threats.map((t) => threatOf(t).label).join(", ")}; at most one of the highest.` : "",
-    o.types.length ? `Kinds: ${o.types.join(", ")}.` : "",
     o.direction.trim(),
+    lands.length ? `${o.direction.trim() ? "Otherwise, c" : "C"}reatures of these lands, wild and otherwise: ${lands.join(", ")}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -65,7 +63,7 @@ export function CreaturesPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["creatureIdea", opts.count]]);
   const eachSecs = useEstimate([["creature", 1]]);
-  const writeSecs = useEstimate([["creature", kept]]) / batchGain(kept);
+  const writeSecs = useBatchEstimate("creature", kept);
   return (
     <Split
       left={
@@ -81,6 +79,7 @@ export function CreaturesPage(p: {
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. what the Unlight makes of the drowned…" />
           </Field>
           <p className="text-xs text-muted">Ideas first: {duration(ideaSecs)}. Their stat blocks are written when you save: {duration(eachSecs)} each.</p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {ideas.length ? "Generate more" : "Generate ideas"}
           </button>
@@ -94,8 +93,12 @@ export function CreaturesPage(p: {
         ) : (
           <div className="space-y-1.5">
             {p.written.length > 0 && <p className="text-xs text-emerald-300">Saved: {p.written.join(", ")}</p>}
+            {THREATS.filter((t) => ideas.some((i) => threatOf(i.threat).key === t.key)).map((tier) => {
+              const here = ideas.filter((i) => threatOf(i.threat).key === tier.key);
+              return (
+            <FoldSection key={tier.key} title={tier.label} count={here.length} kept={here.filter((i) => i.keep).length}>
             <div className="grid grid-cols-2 gap-1.5">
-              {ideas.map((i) => {
+              {here.map((i) => {
                 const t = threatOf(i.threat);
                 return (
                   <div key={i.key} className={`group flex items-start gap-2.5 rounded-xl border p-2.5 transition ${i.keep ? `${t.border} bg-ink-950/40` : "border-white/5 opacity-45"}`}>
@@ -108,28 +111,20 @@ export function CreaturesPage(p: {
                       </div>
                       <p className="mt-0.5 font-serif text-[13px] leading-snug text-parchment/70">{i.description}</p>
                     </div>
-                    <button className="icon-btn shrink-0 p-1 opacity-0 transition group-hover:opacity-100" title={`Replace ${i.name}`} disabled={busy} onClick={() => p.onRedo(i)}>
-                      <RefreshCw size={13} />
-                    </button>
+                    <CardButtons name={i.name} busy={busy} onRedo={() => p.onRedo(i)} onDelete={() => p.setIdeas((l) => l.filter((x) => x.key !== i.key))} />
                   </div>
                 );
               })}
             </div>
-            <Working running={p.running} />
+            </FoldSection>
+              );
+            })}
             {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} stat block{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
       }
     />
   );
-}
-
-function Working({ running }: { running: string | null }) {
-  return running ? (
-    <div className="flex items-center gap-2 py-2 text-sm text-muted">
-      <Sparkles size={14} className="animate-pulse text-ember" /> {running}
-    </div>
-  ) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +162,9 @@ export function QuestsPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["questIdea", opts.count]]);
   const eachSecs = useEstimate([["quest", 1]]);
-  const writeSecs = useEstimate([["quest", kept]]) / (opts.line ? 1 : batchGain(kept));
+  const lineSecs = useEstimate([["quest", kept]]);
+  const batchSecs = useBatchEstimate("quest", kept);
+  const writeSecs = opts.line ? lineSecs : batchSecs;
   return (
     <Split
       left={
@@ -212,6 +209,7 @@ export function QuestsPage(p: {
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. the failing lighthouses, a feud between oil houses…" />
           </Field>
           <p className="text-xs text-muted">Built from the world's places, people, items and creatures. Ideas first: {duration(ideaSecs)}. Each quest's steps are written when you save: {duration(eachSecs)} each.</p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {ideas.length ? (opts.line ? "New quest line" : "Generate more") : "Generate ideas"}
           </button>
@@ -256,7 +254,6 @@ export function QuestsPage(p: {
                 </div>
               );
             })}
-            <Working running={p.running} />
             {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} quest{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
@@ -452,6 +449,7 @@ export function PicturesPage(p: {
           <p className="text-xs text-muted">
             {count} picture{count === 1 ? "" : "s"}: {count ? duration(seconds) : "none to draw"}. Stop keeps the ones already drawn.
           </p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy || !count || comfy === false} onClick={p.onDraw}>
             <Image size={14} /> Draw {count} picture{count === 1 ? "" : "s"}
           </button>

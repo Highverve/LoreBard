@@ -24,6 +24,9 @@ export function WorldEditor({ worldId }: { worldId: string }) {
   return <Editor key={worldId} original={original} />;
 }
 
+/** A world's content, ignoring when it was saved. */
+const sameWorld = (a: World, b: World) => JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+
 /** Locations ordered as a tree (parents before children) with their depth; children of closed places are left out. */
 function tree(locations: Location[], open?: Set<ID>): { loc: Location; depth: number }[] {
   const ids = new Set(locations.map((l) => l.id));
@@ -60,6 +63,11 @@ function Editor({ original }: { original: World }) {
   const setView = useStore((s) => s.setView);
   const [w, setW] = useState<World>(original);
   const { saved, cancel, flush } = useAutosave(w, saveWorld);
+  // Saved from elsewhere (the world generator, an import, a picture finishing): show it, unless there are
+  // edits here still to save. Otherwise the next edit here would save the old copy over it.
+  useEffect(() => {
+    if (saved && !sameWorld(original, w)) setW(original);
+  }, [original]); // eslint-disable-line react-hooks/exhaustive-deps
   const [generating, setGenerating] = useState(false);
   const busy = usePictureBusy();
   const mounted = useRef(true);
@@ -340,13 +348,13 @@ function Editor({ original }: { original: World }) {
                             <X size={14} />
                           </button>
                         </div>
-                        {inside > 0 && !open.has(loc.id) && (
-                          <button className="mt-1 text-xs text-muted hover:text-parchment" onClick={() => toggle(loc.id)}>
-                            {inside} place{inside === 1 ? "" : "s"} inside
-                          </button>
-                        )}
-                        <div className="mt-2">
-                          <div className="-mb-0.5 flex justify-end">
+                        <div className="mt-1">
+                          <div className="-mb-0.5 flex items-center justify-end gap-2">
+                            {inside > 0 && !open.has(loc.id) && (
+                              <button className="mr-auto text-xs text-muted hover:text-parchment" onClick={() => toggle(loc.id)}>
+                                {inside} place{inside === 1 ? "" : "s"} inside
+                              </button>
+                            )}
                             <GenerateButton
                               disabled={!loc.name.trim()}
                               title={`Write a description of ${loc.name} from the world and the places around it (text already here is kept as a draft)`}

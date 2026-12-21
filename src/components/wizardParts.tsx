@@ -1,30 +1,65 @@
 /** Small pieces shared by the world generator's pages. */
 import { useState, type ReactNode } from "react";
-import { Check, Plus } from "lucide-react";
+import { Check, ChevronRight, Loader2, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { Field } from "./form";
 
 /** Pick any number from a list, and add your own. */
-export function Chips({ options, value, onChange, placeholder }: { options: string[]; value: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
+/**
+ * Pickable chips, plus your own. Unticking one of your own keeps it (ticked or not); the × on hover
+ * removes it. `added`/`onAdded` keep your own somewhere that outlives the page (else they last while it's open).
+ */
+export function Chips({
+  options,
+  value,
+  onChange,
+  placeholder,
+  added,
+  onAdded,
+}: {
+  options: string[];
+  value: string[];
+  onChange: (v: string[]) => void;
+  placeholder?: string;
+  added?: string[];
+  onAdded?: (v: string[]) => void;
+}) {
   const [typed, setTyped] = useState("");
-  const all = [...options, ...value.filter((v) => !options.includes(v))];
+  const [own, setOwnState] = useState<string[]>(() => value.filter((v) => !options.includes(v)));
+  const mine = added ?? own;
+  const setMine = (v: string[]) => (onAdded ? onAdded(v) : setOwnState(v));
+  const extra = [...mine, ...value.filter((v) => !options.includes(v) && !mine.includes(v))];
+  const all = [...options, ...extra.filter((v) => !options.includes(v))];
   const flip = (o: string) => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o]);
   const add = () => {
     const t = typed.trim();
-    if (t && !value.some((v) => v.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
+    if (t && !all.some((v) => v.toLowerCase() === t.toLowerCase())) {
+      setMine([...mine, t]);
+      onChange([...value, t]);
+    }
     setTyped("");
+  };
+  const drop = (o: string) => {
+    setMine(mine.filter((x) => x !== o));
+    onChange(value.filter((x) => x !== o));
   };
   return (
     <div className="flex flex-wrap gap-1.5">
-      {all.map((o) => (
-        <button
-          key={o}
-          type="button"
-          onClick={() => flip(o)}
-          className={`rounded-full border px-2.5 py-1 text-xs transition ${value.includes(o) ? "border-ember/60 bg-ember/15 text-amber-100" : "border-white/10 text-muted hover:border-white/20 hover:text-parchment"}`}
-        >
-          {o}
-        </button>
-      ))}
+      {all.map((o) => {
+        const on = value.includes(o);
+        const yours = !options.includes(o);
+        return (
+          <span key={o} className={`group flex items-center rounded-full border text-xs transition ${on ? "border-ember/60 bg-ember/15 text-amber-100" : "border-white/10 text-muted hover:border-white/20 hover:text-parchment"}`}>
+            <button type="button" onClick={() => flip(o)} className={`py-1 pl-2.5 ${yours ? "pr-1" : "pr-2.5"}`}>
+              {o}
+            </button>
+            {yours && (
+              <button type="button" title={`Remove ${o}`} onClick={() => drop(o)} className="pr-1.5 opacity-0 transition group-hover:opacity-100 hover:text-rose-300">
+                <X size={11} />
+              </button>
+            )}
+          </span>
+        );
+      })}
       <span className="flex items-center rounded-full border border-dashed border-white/15 pl-2.5">
         <input
           className="w-28 bg-transparent py-1 text-xs outline-none placeholder:text-muted/60"
@@ -95,8 +130,61 @@ export function Count({ label, value, onChange, max }: { label: string; value: n
 
 export function Tick({ on, onClick }: { on: boolean; onClick: () => void }) {
   return (
-    <button onClick={onClick} className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
+    <button type="button" onClick={onClick} className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
       {on && <Check size={12} strokeWidth={3} />}
     </button>
+  );
+}
+
+/** A busy line split in two: what's being done, and "about 7 minutes left". */
+export function splitRunning(running: string | null): { doing: string; left?: string } {
+  if (!running) return { doing: "" };
+  const text = running.replace(/…$/, "");
+  const at = text.lastIndexOf(" · ");
+  const tail = at >= 0 ? text.slice(at + 3) : "";
+  return /left$/.test(tail) ? { doing: text.slice(0, at), left: tail } : { doing: text };
+}
+
+/** What's being generated right now, in full, above a page's Generate button. */
+export function RunDetail({ running }: { running: string | null }) {
+  if (!running) return null;
+  return (
+    <p className="flex items-start gap-2 rounded-lg bg-ember/8 px-3 py-2 text-xs leading-snug text-parchment/85">
+      <Loader2 size={13} className="mt-px shrink-0 animate-spin text-ember" />
+      <span>{splitRunning(running).doing}…</span>
+    </p>
+  );
+}
+
+
+/** A titled group in a review list that folds, with how many it holds (and how many are kept, if not all). */
+export function FoldSection({ title, note, count, kept, children }: { title: ReactNode; note?: string; count: number; kept?: number; children: ReactNode }) {
+  const [closed, setClosed] = useState(false);
+  return (
+    <div>
+      <button className="mb-1.5 flex w-full items-center gap-1.5 text-left text-xs uppercase tracking-wider text-muted hover:text-parchment" onClick={() => setClosed((c) => !c)} title={note}>
+        <ChevronRight size={13} className={`shrink-0 transition ${closed ? "" : "rotate-90"}`} />
+        <span className="truncate">{title}</span>
+        <span className="shrink-0 normal-case tracking-normal text-muted/70">
+          {count}
+          {kept !== undefined && kept < count ? ` (${kept} kept)` : ""}
+        </span>
+      </button>
+      {!closed && children}
+    </div>
+  );
+}
+
+/** Replace and delete, shown on hover at an idea card's right. */
+export function CardButtons({ name, busy, onRedo, onDelete }: { name: string; busy: boolean; onRedo: () => void; onDelete: () => void }) {
+  return (
+    <div className="flex shrink-0 flex-col gap-0.5 opacity-0 transition group-hover:opacity-100">
+      <button className="icon-btn p-1" title={`Replace ${name}`} disabled={busy} onClick={onRedo}>
+        <RefreshCw size={13} />
+      </button>
+      <button className="icon-btn p-1 hover:text-rose-300" title={`Delete ${name}`} onClick={onDelete}>
+        <Trash2 size={13} />
+      </button>
+    </div>
   );
 }

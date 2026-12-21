@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Gem, Globe2, Loader2, MapPin, RefreshCw, Sparkles, Square, Star, Users, Wand2, X } from "lucide-react";
-import type { ID, Location, Road, World, WorldFeel } from "../types";
-import { blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
+import { ArrowLeft, ArrowRight, Check, Clock, Gem, Globe2, Loader2, MapPin, RefreshCw, Square, Star, Users, Wand2, X } from "lucide-react";
+import type { ID, Location, Rarity, Road, World, WorldFeel } from "../types";
+import { RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
+import { readState, writeState } from "../lib/storage";
 import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
 import { blankMonster, monstersForWorld } from "../lib/monsters";
 import { blankQuest } from "../lib/quests";
@@ -19,11 +20,12 @@ import {
   BIOMES, GENRES, ITEM_CATEGORIES, LORE_PARTS, NAMING, RARITY_MIX, ROLES, THEMES, generateItemSet, blankFeel, blankPlaces, feelLine, generatePlaceTree, generateWorld, loreText, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
   type LorePart, type PlaceOptions, type RarityMix, type WorldDraft,
 } from "../lib/worldgen";
+import { LocationTreePicker } from "./LocationTreePicker";
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
-import { Chips, Count, Empty, Range, Slider, Split, Tick } from "./wizardParts";
-import { duration, durationRange, estimate, left, measured, tally, useEstimate, type TextKind } from "../lib/pace";
-import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
+import { CardButtons, Chips, Count, Empty, FoldSection, Range, RunDetail, Slider, Split, Tick, splitRunning } from "./wizardParts";
+import { batchEstimate, duration, durationRange, estimate, left, measured, runSpeed, tally, useBatchEstimate, useEstimate, useLiveRate, type TextKind } from "../lib/pace";
+import { AT_ONCE, inParallel } from "../lib/pool";
 
 /**
  * Writes the picked ideas several at a time, saving each as it's done, with a
@@ -42,9 +44,11 @@ async function writeBatch<T>(args: {
   const limit = args.limit ?? AT_ONCE;
   const doing = new Set<string>();
   let done = 0;
+  const speed = runSpeed();
   const show = () => {
     const rest = picked.length - done;
-    const secs = estimate([[kind, rest]]) / (limit > 1 ? batchGain(rest) : 1);
+    // Once some are done, the run's own speed says best how long the rest take.
+    const secs = limit > 1 ? batchEstimate(kind, rest, done ? speed() : 0) : estimate([[kind, rest]]);
     args.setRunning(`Writing ${[...doing].join(", ")} (${done} of ${picked.length} done)${left(secs)}…`);
   };
   const learn = tally(kind, limit > 1);
@@ -98,6 +102,37 @@ function loreParts(text: string): Record<LorePart, string> {
  * Generate, and a review; Next saves what's kept into the world, so closing
  * halfway keeps the work and Generate can pick it up again.
  */
+/**
+ * Everything on the generator's pages that isn't saved into the world yet (drafts, ticks, options),
+ * kept in a file as you go (state/wizard-<world id, or "new">.json), so a crash or an accidental
+ * close picks up where it was.
+ */
+interface WizardSession {
+  worldId: ID | null;
+  page: number;
+  savedAt: number;
+  feel: WorldFeel;
+  draft: WorldDraft | null;
+  name: string;
+  placeOpts: PlaceOptions;
+  places: Location[];
+  keep: ID[];
+  start: ID | null;
+  savedPlaces: ID[];
+  itemOpts: ItemOptions;
+  items: WizItem[];
+  charOpts: CharOptions;
+  ideas: WizIdea[];
+  creatureOpts: CreatureOptions;
+  creatures: WizCreature[];
+  questOpts: QuestOptions;
+  quests: WizQuest[];
+  arc?: string;
+  chain: { ideas: QuestIdea[]; lastId?: ID };
+  pictureKinds: PictureKind[];
+}
+const sessionName = (worldId: ID | null) => `wizard-${worldId ?? "new"}`;
+
 export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const worlds = useStore((s) => s.worlds);
@@ -120,7 +155,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [places, setPlaces] = useState<Location[]>([]);
   const [keep, setKeep] = useState<Set<ID>>(new Set());
   const [start, setStart] = useState<ID | null>(null);
-  /** Places this wizard saved last time, replaced if Places is saved again. */
+  /** Places this wizard has saved (kept in step with what's ticked if Places is saved again). */
   const [savedPlaces, setSavedPlaces] = useState<ID[]>([]);
   // Step 3
   const [itemOpts, setItemOpts] = useState<ItemOptions>(blankItemOpts);
@@ -158,6 +193,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 
   const [running, setRunning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Time spent generating on each page (ms), added up over every run; kept on the world. */
+  const times = useRef<Record<string, number>>({});
+  const [timesShown, setTimesShown] = useState<Record<string, number>>({});
+  /** When the run going now started. */
+  const [since, setSince] = useState<number | null>(null);
   const abort = useRef<AbortController | null>(null);
 
   const reset = () => {
@@ -186,11 +226,74 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     setLastPicture(undefined);
     setRunning(null);
     setError(null);
+    times.current = {};
+    setTimesShown({});
+    setSince(null);
   };
+  /** Sessions in files: the one for a world not saved yet ("new"), and one per unfinished world. */
+  const [sessions, setSessions] = useState<Record<string, WizardSession>>({});
   useEffect(() => {
-    if (open) reset();
+    if (!open) return;
+    reset();
+    const ids = [null, ...Object.values(useStore.getState().worlds).filter((w) => w.wizardStep !== undefined).map((w) => w.id)];
+    void Promise.all(ids.map((id) => readState<WizardSession>(sessionName(id)))).then((found) => {
+      const out: Record<string, WizardSession> = {};
+      found.forEach((f) => f && (out[sessionName(f.worldId)] = f));
+      setSessions(out);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // Kept in a file as you go (a second after the last change), from the first thing worth keeping.
+  const session: WizardSession = {
+    worldId, page, savedAt: Date.now(), feel, draft, name, placeOpts, places, keep: [...keep], start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures,
+    questOpts, quests, arc, chain: chain.current, pictureKinds,
+  };
+  const latest = useRef(session);
+  latest.current = session;
+  const lastSessionId = useRef<ID | null>(null);
+  useEffect(() => {
+    if (!open || (!worldId && !draft)) return;
+    const t = setTimeout(() => {
+      const snap = latest.current;
+      // The world got saved: its session moves from "new" to the world's own.
+      if (snap.worldId && lastSessionId.current === null) void writeState(sessionName(null), null);
+      lastSessionId.current = snap.worldId;
+      void writeState(sessionName(snap.worldId), { ...snap, savedAt: Date.now() });
+    }, 1000);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, worldId, page, feel, draft, name, placeOpts, places, keep, start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures, questOpts, quests, arc, pictureKinds]);
+
+  /** Puts a saved session back on the pages. */
+  const restore = (snap: WizardSession) => {
+    setPage(Math.min(snap.page, STEPS.length - 1));
+    setFeel({ ...blankFeel(), ...snap.feel });
+    setDraft(snap.draft);
+    setName(snap.name);
+    setPlaceOpts({ ...blankPlaces(), ...snap.placeOpts });
+    setPlaces(snap.places ?? []);
+    setKeep(new Set(snap.keep ?? []));
+    setStart(snap.start ?? null);
+    setSavedPlaces(snap.savedPlaces ?? []);
+    setItemOpts({ ...blankItemOpts(), ...snap.itemOpts });
+    setItems(snap.items ?? []);
+    setCharOpts({ ...blankCharOpts(), ...snap.charOpts });
+    setIdeas(snap.ideas ?? []);
+    setCreatureOpts({ ...blankCreatureOpts(), ...snap.creatureOpts });
+    setCreatures(snap.creatures ?? []);
+    setQuestOpts({ ...blankQuestOpts(), ...snap.questOpts });
+    setQuests(snap.quests ?? []);
+    setArc(snap.arc);
+    chain.current = snap.chain ?? { ideas: [] };
+    if (snap.pictureKinds) setPictureKinds(snap.pictureKinds);
+  };
+  /** A world not saved yet, from its session. */
+  const resumeNew = (snap: WizardSession) => {
+    reset();
+    lastSessionId.current = null;
+    restore(snap);
+  };
 
   const close = () => {
     abort.current?.abort();
@@ -199,8 +302,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 
   /** Runs a generation step with Stop, errors and the busy line. */
   const work = async (label: string, fn: (signal: AbortSignal) => Promise<void>) => {
+    const key = STEPS[page].key;
+    const started = Date.now();
     abort.current = new AbortController();
     setRunning(label);
+    setSince(started);
     setError(null);
     try {
       await fn(abort.current.signal);
@@ -208,7 +314,16 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(null);
+      setSince(null);
+      addTime(key, Date.now() - started);
     }
+  };
+  /** Adds a run's time to its page, and to the world once there is one. */
+  const addTime = (key: string, ms: number) => {
+    times.current = { ...times.current, [key]: (times.current[key] ?? 0) + ms };
+    setTimesShown(times.current);
+    const w = worldId ? useStore.getState().worlds[worldId] : undefined;
+    if (w) saveWorld({ ...w, wizardTime: times.current, updatedAt: Date.now() });
   };
 
   // Worlds still being made, to pick up again.
@@ -216,17 +331,27 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const resume = (w: World) => {
     reset();
     setWorldId(w.id);
+    lastSessionId.current = w.id;
+    times.current = w.wizardTime ?? {};
+    setTimesShown(times.current);
     setFeel(w.feel ?? blankFeel());
     setDraft({ names: [w.name], description: w.description, lore: loreParts(w.lore) });
     setName(w.name);
     setPage(Math.min(w.wizardStep ?? 0, STEPS.length - 1));
+    // Drafts and ticks from last time, on the page it was on.
+    const snap = sessions[sessionName(w.id)];
+    if (snap) {
+      restore(snap);
+      setDraft({ names: [w.name], description: w.description, lore: loreParts(w.lore) });
+      setName(w.name);
+    }
   };
 
   // ---- Saving each step ----
   const saveWorldStep = () => {
     if (!draft) return;
     const base = world ?? blankWorld();
-    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreText(draft.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, 1), updatedAt: Date.now() };
+    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreText(draft.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, 1), wizardTime: times.current, updatedAt: Date.now() };
     saveWorld(w);
     setWorldId(w.id);
   };
@@ -367,6 +492,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     // The latest copy: the step saved a moment ago isn't in this render's `world` yet.
     const w = worldId ? useStore.getState().worlds[worldId] : undefined;
     if (w) saveWorld({ ...w, wizardStep: undefined, updatedAt: Date.now() });
+    // Done: nothing left to pick up.
+    void writeState(sessionName(worldId), null);
   };
 
   const step = STEPS[page];
@@ -419,6 +546,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   running={running}
                   unfinished={worldId ? [] : unfinished}
                   onResume={resume}
+                  draftSession={!worldId && !draft ? sessions[sessionName(null)] : undefined}
+                  onResumeDraft={resumeNew}
                   onGenerate={() =>
                     work("Imagining the world…", async (signal) => {
                       const d = await measured("world", () => generateWorld(settings, feel, signal, avoid()));
@@ -445,14 +574,12 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   setKeep={setKeep}
                   start={start}
                   setStart={setStart}
+                  onEdit={(id, patch) => setPlaces((l) => l.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
                   running={running}
                   onGenerate={() =>
                     work("Imagining places…", async (signal) => {
-                      setPlaces([]);
-                      setKeep(new Set());
-                      setStart(null);
-                      // Places saved by this wizard before are replaced, so leave them out of what's "already there".
-                      const base = { ...world, locations: world.locations.filter((l) => !savedPlaces.includes(l.id)) };
+                      // More places: the ones here (saved or not) stay, and the new ones are told about them.
+                      const base = { ...world, locations: [...world.locations.filter((l) => !savedPlaces.includes(l.id)), ...places] };
                       const [low, high] = placeCounts(placeOpts);
                       let made = 0;
                       await measured("place", () => generatePlaceTree({
@@ -496,7 +623,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   saved={saved.items}
                   running={running}
                   onGenerate={() =>
-                    work(`Making items${left(estimate([["item", itemOpts.count]]))}…`, async (signal) => {
+                    work(`Making items${left(estimate([["item", itemTotal(itemOpts)]]))}…`, async (signal) => {
                       const st = useStore.getState();
                       const existing = [...itemsForWorld(Object.values(st.items), world.id).map((i) => i.name), ...items.map((i) => i.name)];
                       const learn = tally("item");
@@ -506,12 +633,13 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         world,
                         categories: itemOpts.categories,
                         mix: itemOpts.mix,
+                        rarity: itemOpts.rarity,
                         count: itemOpts.count,
                         existingNames: existing,
                         signal,
                         onBatch: (got, doing) => {
                           made += got.length;
-                          if (doing) setRunning(`Making ${doing.toLowerCase()}${left(estimate([["item", itemOpts.count - made]]))}…`);
+                          if (doing) setRunning(`Making ${doing.toLowerCase()}${left(estimate([["item", itemTotal(itemOpts) - made]]))}…`);
                           if (got.length) setItems((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]);
                         },
                       });
@@ -524,7 +652,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const [got] = await measured("item", () => generateItems({
                         settings,
                         world: withFeel(world),
-                        direction: `One of: ${cat?.ask ?? it.category}, that belongs in this world. Something different from ${it.name}. Rarity: ${it.rarity.replace("_", " ")}.`,
+                        direction: `One of: ${cat?.ask ?? it.category}, that belongs in this world. Rarity: ${it.rarity.replace("_", " ")}.`,
                         count: 1,
                         kind: cat?.kind,
                         rarity: it.rarity,
@@ -546,7 +674,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   written={saved.characters}
                   running={running}
                   onGenerate={() =>
-                    work(`Thinking of people${left(estimate([["characterIdea", charOpts.count]]))}…`, async (signal) => {
+                    work(`Thinking of people${left(estimate([["characterIdea", (charOpts.count[0] + charOpts.count[1]) / 2]]))}…`, async (signal) => {
                       const st = useStore.getState();
                       const learn = tally("characterIdea");
                       let made = 0;
@@ -555,8 +683,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         settings,
                         world: withFeel(world),
                         locationIds: where,
+                        roles: charOpts.roles,
                         direction: charDirection(charOpts),
-                        count: charOpts.count,
+                        count: charOpts.count[0] + Math.floor(Math.random() * (charOpts.count[1] - charOpts.count[0] + 1)),
                         existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
                         signal,
                         onBatch: (got) => {
@@ -574,7 +703,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         settings,
                         world: withFeel(world),
                         locationIds: idea.locationId ? [idea.locationId] : world.locations.map((l) => l.id),
-                        direction: `${charDirection(charOpts)}\nSomeone different from ${idea.name} (${idea.title}).`,
+                        roles: charOpts.roles,
+                        // The old one's name is in the names to avoid; naming it here gets it written into the new one.
+                        direction: charDirection(charOpts),
                         count: 1,
                         existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
                         signal,
@@ -603,8 +734,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         world: withFeel(world),
                         direction: creatureDirection(creatureOpts, world),
                         count: creatureOpts.count,
-                        threat: creatureOpts.threats.length === 1 ? creatureOpts.threats[0] : undefined,
-                        type: creatureOpts.types.length === 1 ? creatureOpts.types[0] : undefined,
+                        threats: creatureOpts.threats,
+                        types: creatureOpts.types,
                         existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((c) => c.name)],
                         signal,
                         onBatch: (got) => {
@@ -621,9 +752,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const [got] = await generateMonsterIdeas({
                         settings,
                         world: withFeel(world),
-                        direction: `${creatureDirection(creatureOpts, world)}\nSomething different from ${c.name} (${c.type}).`,
+                        // Same threat and kind; the old one's name is only in the names to avoid, or it gets written into the new one.
+                        direction: creatureDirection(creatureOpts, world),
                         count: 1,
                         threat: c.threat,
+                        type: c.type,
                         existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((x) => x.name)],
                         signal,
                       });
@@ -668,7 +801,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const res = await generateQuestIdeas({
                         settings,
                         materials: materials(withFeel(world)),
-                        direction: `${questOpts.direction}\nSomething different from "${q.title}".`.trim(),
+                        direction: questOpts.direction,
                         tier: q.tier,
                         count: 1,
                         line: false,
@@ -709,6 +842,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               {step.key === "done" && world && (
                 <DonePage
                   world={world}
+                  times={timesShown}
                   onOpen={() => {
                     setView({ kind: "worlds", editingId: world.id });
                     close();
@@ -721,16 +855,16 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 
         {error && <p className="mx-5 mb-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
 
-        <footer className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-t border-white/5 px-5 py-3">
-          <div className="flex items-center gap-2">
+        <footer className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-t border-white/5 px-5 py-3">
+          <div className="flex min-w-0 items-center gap-2">
             {page > 0 && step.key !== "done" && (
               <button className="btn-ghost" disabled={!!running} onClick={() => setPage(page - 1)}>
                 <ArrowLeft size={14} /> Back
               </button>
             )}
             {running && (
-              <span className="flex min-w-0 items-center gap-2 truncate text-sm text-muted">
-                <Loader2 size={14} className="shrink-0 animate-spin" /> {running}
+              <span className="flex min-w-0 items-center gap-2 truncate text-sm text-muted" title={running}>
+                <Loader2 size={14} className="shrink-0 animate-spin" /> Generating{splitRunning(running).left ? ` · ${splitRunning(running).left}` : "…"}
               </span>
             )}
           </div>
@@ -739,7 +873,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               <span key={s.key} className={`h-2 rounded-full transition-all ${i === page ? "w-6 bg-ember" : i < page ? "w-2 bg-ember/50" : "w-2 bg-white/15"}`} />
             ))}
           </div>
-          <div className="flex justify-end gap-2">
+          <div className="flex items-center justify-end gap-3">
+            {running && <LiveRate />}
+            {step.key !== "done" && (since || timesShown[step.key]) ? <Elapsed base={timesShown[step.key] ?? 0} since={since} /> : null}
             {running ? (
               <button className="btn-ghost" onClick={() => abort.current?.abort()}>
                 <Square size={13} /> Stop
@@ -750,7 +886,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               </button>
             ) : (
               <button className="btn-primary" disabled={!canNext} onClick={next} title="Saves this step into the world">
-                {(step.key === "places" && places.length === 0) || (step.key === "items" && !items.some((i) => i.keep)) || (["characters", "creatures", "quests"].includes(step.key) && !keptIdeas)
+                {step.key === "places" && places.length === 0 && world?.locations.length
+                  ? "Next"
+                  : (step.key === "places" && places.length === 0) || (step.key === "items" && !items.some((i) => i.keep)) || (["characters", "creatures", "quests"].includes(step.key) && !keptIdeas)
                   ? "Skip"
                   : ["characters", "creatures", "quests"].includes(step.key)
                     ? `Write ${keptIdeas} & next`
@@ -785,6 +923,9 @@ function WorldPage(p: {
   running: string | null;
   unfinished: World[];
   onResume: (w: World) => void;
+  /** A world generated but not saved yet, from last time. */
+  draftSession?: WizardSession;
+  onResumeDraft: (s: WizardSession) => void;
   onGenerate: () => void;
   onRewrite: (part: "description" | LorePart) => void;
 }) {
@@ -796,9 +937,15 @@ function WorldPage(p: {
     <Split
       left={
         <>
-          {p.unfinished.length > 0 && (
+          {(p.unfinished.length > 0 || p.draftSession) && (
             <div className="rounded-xl border border-arcane/25 bg-arcane/10 p-3 text-xs">
               <div className="mb-1.5 text-arcane">Pick up where you left off</div>
+              {p.draftSession && (
+                <button className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-parchment hover:bg-white/5" onClick={() => p.onResumeDraft(p.draftSession!)}>
+                  <Globe2 size={13} className="text-arcane" /> <span className="flex-1 truncate">{p.draftSession.name || p.draftSession.draft?.names[0] || "A new world"}</span>
+                  <span className="text-muted">not saved yet</span>
+                </button>
+              )}
               {p.unfinished.map((w) => (
                 <button key={w.id} className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-parchment hover:bg-white/5" onClick={() => p.onResume(w)}>
                   <Globe2 size={13} className="text-arcane" /> <span className="flex-1 truncate">{w.name}</span>
@@ -836,6 +983,7 @@ function WorldPage(p: {
             </select>
           </Field>
           <p className="rounded-lg bg-ink-950/50 px-3 py-2 text-[11px] leading-relaxed text-muted">{feelLine(feel)}</p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {draft ? "Generate again" : "Generate the world"}
           </button>
@@ -903,6 +1051,8 @@ function PlacesPage(p: {
   setKeep: (fn: (k: Set<ID>) => Set<ID>) => void;
   start: ID | null;
   setStart: (id: ID) => void;
+  /** Changes a place being reviewed (its name or description). */
+  onEdit: (id: ID, patch: Partial<Location>) => void;
   running: string | null;
   onGenerate: () => void;
   onRedo: (parent: Location) => void;
@@ -913,9 +1063,16 @@ function PlacesPage(p: {
   // The top level is one request; the places inside are made several at a time.
   const topLow = Math.min(...opts.top);
   const topHigh = Math.max(...opts.top);
-  const lowSecs = useEstimate([["place", topLow]]) + useEstimate([["place", low - topLow]]) / batchGain(AT_ONCE);
-  const highSecs = useEstimate([["place", topHigh]]) + useEstimate([["place", high - topHigh]]) / batchGain(AT_ONCE);
+  const lowSecs = useEstimate([["place", topLow]]) + useBatchEstimate("place", low - topLow);
+  const highSecs = useEstimate([["place", topHigh]]) + useBatchEstimate("place", high - topHigh);
   const busy = !!p.running;
+  // Places already in the world (saved earlier, here or in the Worlds tab), not the ones being reviewed.
+  const there = useMemo(() => {
+    const drafts = new Set(places.map((l) => l.id));
+    return p.world.locations.filter((l) => !drafts.has(l.id));
+  }, [p.world.locations, places]);
+  const thereTop = there.filter((l) => !l.parentId || !there.some((x) => x.id === l.parentId));
+  const thereLine = `${there.length} place${there.length === 1 ? "" : "s"} in ${p.world.name}${thereTop.length ? ` (${thereTop.map((l) => l.name).join(", ")}${there.length > thereTop.length ? `, and ${there.length - thereTop.length} inside them` : ""})` : ""}`;
   const kids = useMemo(() => {
     const m = new Map<ID | undefined, Location[]>();
     for (const l of places) m.set(l.parentId, [...(m.get(l.parentId) ?? []), l]);
@@ -950,10 +1107,16 @@ function PlacesPage(p: {
           </button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-parchment">
-              <MapPin size={12} className="text-muted" /> {l.name}
+              <MapPin size={12} className="shrink-0 text-muted" />
+              <input className="min-w-0 flex-1 rounded bg-transparent outline-none focus:bg-white/5" title="Click to edit" value={l.name} onChange={(e) => p.onEdit(l.id, { name: e.target.value })} />
               {p.start === l.id && <span className="rounded-full bg-ember/20 px-1.5 text-[10px] font-normal text-amber-200">start</span>}
             </div>
-            <p className="font-serif text-[13px] leading-snug text-parchment/70">{l.description}</p>
+            <textarea
+              className="block w-full resize-none rounded bg-transparent font-serif text-[13px] leading-snug text-parchment/70 outline-none [field-sizing:content] focus:bg-white/5"
+              title="Click to edit"
+              value={l.description}
+              onChange={(e) => p.onEdit(l.id, { description: e.target.value })}
+            />
           </div>
           <div className="flex shrink-0 items-center opacity-0 transition group-hover:opacity-100">
             <button className="icon-btn p-1" title="Adventures start here" disabled={!on} onClick={() => p.setStart(l.id)}>
@@ -1002,24 +1165,25 @@ function PlacesPage(p: {
           <p className="text-xs text-muted">
             {low === high ? low : `${low}–${high}`} places: {durationRange(lowSecs, highSecs)}.
           </p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {places.length ? "Generate again" : "Generate places"}
+            <Wand2 size={14} /> {places.length || there.length ? "Generate more" : "Generate places"}
           </button>
         </>
       }
       right={
         places.length === 0 && !busy ? (
           <Empty icon={<MapPin size={28} className="text-emerald-300" />}>
-            Places for {p.world.name}, from its lore and feel. Untick what you don't want, star where adventures start, and redo the inside of any place. Their pictures come later, from the world editor or the last step.
+            {there.length ? (
+              <>{thereLine}. Generate more, or go on.</>
+            ) : (
+              <>Places for {p.world.name}, from its lore and feel. Untick what you don't want, star where adventures start, and redo the inside of any place. Their pictures come later, from the world editor or the last step.</>
+            )}
           </Empty>
         ) : (
           <div className="space-y-1.5">
+            {there.length > 0 && <p className="mb-3 text-xs text-emerald-300">{thereLine}. New ones below are added to these.</p>}
             {(kids.get(undefined) ?? []).map(node)}
-            {busy && (
-              <div className="flex items-center gap-2 py-2 text-sm text-muted">
-                <Sparkles size={14} className="animate-pulse text-ember" /> {p.running}
-              </div>
-            )}
           </div>
         )
       }
@@ -1034,15 +1198,22 @@ function PlacesPage(p: {
 interface ItemOptions {
   categories: string[];
   mix: RarityMix;
+  /** One exact rarity for every item, instead of the mix. */
+  rarity?: Rarity;
+  /** Categories you added (kept when unticked). */
+  added?: string[];
+  /** How many in each category. */
   count: number;
 }
-const blankItemOpts = (): ItemOptions => ({ categories: ["Weapons", "Armor & clothing", "Consumables", "Trinkets & jewelry"], mix: "mixed", count: 10 });
+const blankItemOpts = (): ItemOptions => ({ categories: ["Weapons", "Armor & clothing", "Consumables", "Trinkets & jewelry"], mix: "mixed", count: 3 });
+/** Items one run makes: per category, times the categories (three if none are picked). */
+const itemTotal = (o: ItemOptions) => o.count * (o.categories.length || 3);
 type WizItem = ItemDraft & { category: string; key: string; keep: boolean };
 
 function ItemsPage(p: {
   world: World;
   opts: ItemOptions;
-  setOpts: (o: ItemOptions) => void;
+  setOpts: (fn: (o: ItemOptions) => ItemOptions) => void;
   items: WizItem[];
   setItems: (fn: (l: WizItem[]) => WizItem[]) => void;
   /** Names of the world's items already in the catalog. */
@@ -1052,29 +1223,49 @@ function ItemsPage(p: {
   onRedo: (it: WizItem) => void;
 }) {
   const { opts, items } = p;
-  const set = (patch: Partial<ItemOptions>) => p.setOpts({ ...opts, ...patch });
+  const set = (patch: Partial<ItemOptions>) => p.setOpts((o) => ({ ...o, ...patch }));
   const busy = !!p.running;
   const edit = (key: string, patch: Partial<WizItem>) => p.setItems((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const cats = [...new Set(items.map((i) => i.category))];
-  const secs = useEstimate([["item", opts.count]]);
+  const secs = useEstimate([["item", itemTotal(opts)]]);
   return (
     <Split
       left={
         <>
-          <Field label="Categories" hint="Split evenly between the ones picked. Add your own, like daggers or holy relics.">
-            <Chips options={ITEM_CATEGORIES.map((c) => c.label)} value={opts.categories} onChange={(v) => set({ categories: v })} placeholder="daggers…" />
+          <Field label="Categories" hint="Each picked one gets the number below. Add your own, like daggers or holy relics; × removes one you added.">
+            <Chips options={ITEM_CATEGORIES.map((c) => c.label)} value={opts.categories} onChange={(v) => set({ categories: v })} added={opts.added ?? []} onAdded={(v) => set({ added: v })} placeholder="daggers…" />
           </Field>
-          <Field label="Rarity">
+          <Field label="Rarity" hint="A mix, or pick one below so every item is exactly that rarity.">
             <div className="flex rounded-lg bg-ink-950/70 p-0.5 text-xs">
               {(Object.keys(RARITY_MIX) as RarityMix[]).map((m) => (
-                <button key={m} title={RARITY_MIX[m].ask} onClick={() => set({ mix: m })} className={`flex-1 rounded-md px-3 py-1 transition-colors ${opts.mix === m ? "bg-ember text-ink-950" : "text-muted hover:text-parchment"}`}>
+                <button
+                  key={m}
+                  title={RARITY_MIX[m].ask}
+                  onClick={() => set({ mix: m, rarity: undefined })}
+                  className={`flex-1 rounded-md px-3 py-1 transition-colors ${!opts.rarity && opts.mix === m ? "bg-ember text-ink-950" : "text-muted hover:text-parchment"}`}
+                >
                   {RARITY_MIX[m].label}
                 </button>
               ))}
             </div>
+            <div className="mt-1 grid grid-cols-3 gap-0.5 rounded-lg bg-ink-950/70 p-0.5 text-[11px]">
+              {RARITIES.map((r) => (
+                <button
+                  key={r.key}
+                  title={`Every item ${r.label.toLowerCase()} (about ${coins(r.value)})`}
+                  onClick={() => set({ rarity: opts.rarity === r.key ? undefined : r.key })}
+                  className={`rounded-md px-2 py-1 transition-colors ${opts.rarity === r.key ? `${r.bg} ${r.text} ring-1 ring-current` : `${r.text} opacity-60 hover:opacity-100`}`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
           </Field>
-          <Count label="How many" value={opts.count} onChange={(n) => set({ count: n })} max={40} />
-          <p className="text-xs text-muted">Characters made in the next step carry these where they fit. {cap(duration(secs))}.</p>
+          <Count label="How many in each category" value={opts.count} onChange={(n) => set({ count: n })} max={20} />
+          <p className="text-xs text-muted">
+            {itemTotal(opts)} items. Characters made in the next step carry these where they fit. {cap(duration(secs))}.
+          </p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {items.length || p.saved.length ? "Generate more" : "Generate items"}
           </button>
@@ -1098,9 +1289,10 @@ function ItemsPage(p: {
                 In the catalog ({p.saved.length}): {p.saved.join(", ")}. New ones below are added to these.
               </p>
             )}
-            {cats.map((c) => (
-              <div key={c}>
-                <div className="mb-1.5 text-xs uppercase tracking-wider text-muted">{c}</div>
+            {cats.map((c) => {
+              const inCat = items.filter((i) => i.category === c);
+              return (
+              <FoldSection key={c} title={c} count={inCat.length} kept={inCat.filter((i) => i.keep).length}>
                 <div className="grid grid-cols-2 gap-1.5">
                   {items
                     .filter((i) => i.category === c)
@@ -1127,13 +1319,9 @@ function ItemsPage(p: {
                       );
                     })}
                 </div>
-              </div>
-            ))}
-            {busy && (
-              <div className="flex items-center gap-2 py-2 text-sm text-muted">
-                <Sparkles size={14} className="animate-pulse text-ember" /> {p.running}
-              </div>
-            )}
+              </FoldSection>
+              );
+            })}
           </div>
         )
       }
@@ -1146,17 +1334,18 @@ function ItemsPage(p: {
 // ---------------------------------------------------------------------------
 
 interface CharOptions {
-  count: number;
+  /** How many ideas: a number in this range. */
+  count: [number, number];
   roles: string[];
   places: ID[];
   direction: string;
 }
-const blankCharOpts = (): CharOptions => ({ count: 8, roles: ["Merchants", "Innkeepers", "Guards", "Possible companions"], places: [], direction: "" });
+const blankCharOpts = (): CharOptions => ({ count: [6, 10], roles: ["Merchants", "Innkeepers", "Guards", "Possible companions"], places: [], direction: "" });
 type WizIdea = CharacterIdea & { key: string; keep: boolean };
 
 /** The options as one request for the idea writer. */
 function charDirection(o: CharOptions) {
-  return [o.roles.length ? `Include these kinds of people, spread over the places: ${o.roles.join(", ")}. A merchant's title says what they sell.` : "", o.direction.trim()].filter(Boolean).join("\n") || "A varied cast the player could meet.";
+  return o.direction.trim() || "A varied cast the player could meet.";
 }
 
 function CharactersPage(p: {
@@ -1174,31 +1363,47 @@ function CharactersPage(p: {
   const set = (patch: Partial<CharOptions>) => p.setOpts({ ...opts, ...patch });
   const busy = !!p.running;
   const edit = (key: string, patch: Partial<WizIdea>) => p.setIdeas((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
-  const placeName = (id?: ID) => world.locations.find((l) => l.id === id)?.name;
-  const byName = new Map(world.locations.map((l) => [l.name, l.id]));
+  // Ideas grouped by where they live, in the world's order of places; anyone without a place last.
+  const groups = useMemo(() => {
+    const byId = new Map(world.locations.map((l) => [l.id, l]));
+    const out: { id?: ID; name: string; note?: string; ideas: WizIdea[] }[] = [];
+    for (const l of world.locations) {
+      const here = ideas.filter((i) => i.locationId === l.id);
+      if (!here.length) continue;
+      const parent = l.parentId ? byId.get(l.parentId) : undefined;
+      out.push({ id: l.id, name: parent ? `${l.name} · in ${parent.name}` : l.name, note: l.description, ideas: here });
+    }
+    const rest = ideas.filter((i) => !i.locationId || !byId.has(i.locationId));
+    if (rest.length) out.push({ name: "Anywhere", ideas: rest });
+    return out;
+  }, [ideas, world.locations]);
   const kept = ideas.filter((i) => i.keep).length;
-  const ideaSecs = useEstimate([["characterIdea", opts.count]]);
+  const ideaSecs = useEstimate([["characterIdea", (opts.count[0] + opts.count[1]) / 2]]);
+  // People already living in each place, to see where the cast is thin.
+  const characterList = useStore((s) => s.characters);
+  const livingIn = useMemo(() => {
+    const m = new Map<ID, number>();
+    for (const c of Object.values(characterList)) for (const h of c.homes ?? []) if (h.worldId === world.id) for (const id of h.locationIds) m.set(id, (m.get(id) ?? 0) + 1);
+    return m;
+  }, [characterList, world.id]);
   const eachSecs = useEstimate([["character", 1]]);
-  const writeSecs = useEstimate([["character", kept]]) / batchGain(kept);
+  const writeSecs = useBatchEstimate("character", kept);
   return (
     <Split
       left={
         <>
-          <Count label="How many" value={opts.count} onChange={(n) => set({ count: n })} max={30} />
-          <Field label="Who" hint="Kinds of people to include.">
+          <Range label="How many" value={opts.count} onChange={(v) => set({ count: v })} max={30} />
+          <Field label="Who" hint={opts.roles.length ? "Everyone made is one of the picked kinds." : "None picked: anyone who fits."}>
             <Chips options={ROLES} value={opts.roles} onChange={(v) => set({ roles: v })} placeholder="pirates…" />
           </Field>
-          <Field label="Where" hint="None picked: spread over the whole world.">
-            <Chips
-              options={world.locations.map((l) => l.name)}
-              value={opts.places.map((id) => placeName(id)).filter(Boolean) as string[]}
-              onChange={(v) => set({ places: v.map((n) => byName.get(n)).filter(Boolean) as ID[] })}
-            />
+          <Field label="Where" hint={opts.places.length ? "They're spread over the picked places." : "None picked: spread over the whole world."}>
+            <LocationTreePicker locations={world.locations} selected={opts.places} onChange={(v) => set({ places: v })} counts={livingIn} note={(n) => `${n} character${n === 1 ? "" : "s"}`} />
           </Field>
           <Field label="Anything else">
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. a rival for the player, someone hiding a secret…" />
           </Field>
           <p className="text-xs text-muted">Ideas first: {duration(ideaSecs)}. Their full sheets (stats, gear from the catalog, a greeting) are written when you save: {duration(eachSecs)} each.</p>
+          <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {ideas.length ? "Generate more" : "Generate ideas"}
           </button>
@@ -1216,8 +1421,10 @@ function CharactersPage(p: {
         ) : (
           <div className="space-y-1.5">
             {p.written.length > 0 && <p className="text-xs text-emerald-300">Saved: {p.written.join(", ")}</p>}
+            {groups.map((g) => (
+            <FoldSection key={g.id ?? "anywhere"} title={g.name} note={g.note} count={g.ideas.length} kept={g.ideas.filter((i) => i.keep).length}>
             <div className="grid grid-cols-2 gap-1.5">
-              {ideas.map((i) => (
+              {g.ideas.map((i) => (
                 <div key={i.key} className={`group flex items-start gap-2.5 rounded-xl border p-2.5 transition ${i.keep ? "border-ember/25 bg-ink-950/40" : "border-white/5 opacity-45"}`}>
                   <Tick on={i.keep} onClick={() => edit(i.key, { keep: !i.keep })} />
                   <div className="min-w-0 flex-1">
@@ -1227,25 +1434,15 @@ function CharactersPage(p: {
                       <span>
                         {i.age} {i.gender}
                       </span>
-                      {placeName(i.locationId) && (
-                        <span className="flex items-center gap-0.5">
-                          <MapPin size={10} /> {placeName(i.locationId)}
-                        </span>
-                      )}
                     </div>
                     <p className="mt-0.5 font-serif text-[13px] leading-snug text-parchment/70">{i.summary}</p>
                   </div>
-                  <button className="icon-btn shrink-0 p-1 opacity-0 transition group-hover:opacity-100" title={`Replace ${i.name}`} disabled={busy} onClick={() => p.onRedo(i)}>
-                    <RefreshCw size={13} />
-                  </button>
+                  <CardButtons name={i.name} busy={busy} onRedo={() => p.onRedo(i)} onDelete={() => p.setIdeas((l) => l.filter((x) => x.key !== i.key))} />
                 </div>
               ))}
             </div>
-            {busy && (
-              <div className="flex items-center gap-2 py-2 text-sm text-muted">
-                <Sparkles size={14} className="animate-pulse text-ember" /> {p.running}
-              </div>
-            )}
+            </FoldSection>
+            ))}
             {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} character{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
@@ -1259,23 +1456,92 @@ function CharactersPage(p: {
 // Done
 // ---------------------------------------------------------------------------
 
-function DonePage({ world, onOpen }: { world: World; onOpen: () => void }) {
+/** 87 s → "1m27s"; 45 s → "45s"; 2 h 3 min → "2h03m". */
+function clock(ms: number): string {
+  const secs = Math.round(ms / 1000);
+  if (secs < 60) return `${secs}s`;
+  const m = Math.floor(secs / 60);
+  if (m < 60) return `${m}m${String(secs % 60).padStart(2, "0")}s`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+}
+
+/** The time spent generating on a page, ticking while a run goes. */
+function Elapsed({ base, since }: { base: number; since: number | null }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!since) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [since]);
+  const ms = base + (since ? Date.now() - since : 0);
+  return (
+    <span className={`flex items-center gap-1 text-xs tabular-nums ${since ? "text-ember" : "text-muted"}`} title="Time spent generating on this page, all runs added up">
+      <Clock size={12} /> {clock(ms)}
+    </span>
+  );
+}
+
+/** Tokens a second, all requests together, while generating. */
+function LiveRate() {
+  const rate = useLiveRate(true);
+  return (
+    <span className="text-xs tabular-nums text-muted" title="Tokens a second right now, all requests together">
+      {rate ? `${Math.round(rate)} tok/s` : "– tok/s"}
+    </span>
+  );
+}
+
+function DonePage({ world, times, onOpen }: { world: World; times: Record<string, number>; onOpen: () => void }) {
   const top = world.locations.filter((l) => !l.parentId).length;
-  const itemCount = useStore((s) => itemsForWorld(Object.values(s.items), world.id).length);
-  const people = useStore((s) => Object.values(s.characters).filter((c) => c.homes?.some((h) => h.worldId === world.id)).length);
-  const beasts = useStore((s) => Object.values(s.monsters).filter((m) => m.worldIds.includes(world.id)).length);
-  const questCount = useStore((s) => Object.values(s.quests).filter((q) => q.worldId === world.id).length);
+  const itemList = useStore((s) => s.items);
+  const characterList = useStore((s) => s.characters);
+  const monsterList = useStore((s) => s.monsters);
+  const questList = useStore((s) => s.quests);
+  const items = itemsForWorld(Object.values(itemList), world.id).filter((i) => i.worldIds?.includes(world.id));
+  const people = Object.values(characterList).filter((c) => c.homes?.some((h) => h.worldId === world.id));
+  const beasts = Object.values(monsterList).filter((m) => m.worldIds.includes(world.id));
+  const quests = Object.values(questList).filter((q) => q.worldId === world.id);
+  const pictures = (world.image ? 1 : 0) + world.locations.filter((l) => l.image).length + people.filter((c) => c.avatar).length + beasts.filter((m) => m.image).length + items.filter((i) => i.icon).length;
   const start = world.locations.find((l) => l.id === world.startingLocationId);
+  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  const rows: { key: string; label: string; made: string }[] = [
+    { key: "world", label: "World", made: `${world.name}, its pitch and lore` },
+    { key: "places", label: "Places", made: `${n(world.locations.length, "place")} (${top} top-level), ${n(world.roads?.length ?? 0, "road")}` },
+    { key: "items", label: "Items", made: n(items.length, "item") },
+    { key: "characters", label: "Characters", made: n(people.length, "character") },
+    { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },
+    { key: "quests", label: "Quests", made: n(quests.length, "quest") },
+    { key: "pictures", label: "Pictures", made: n(pictures, "picture") },
+  ];
+  const total = rows.reduce((t, r) => t + (times[r.key] ?? 0), 0);
   return (
     <Empty icon={<Globe2 size={36} className="text-arcane" />}>
       <div className="font-display text-2xl text-parchment">{world.name}</div>
       <p className="mt-1 font-serif text-parchment/75">{world.description}</p>
-      <p className="mt-3 text-xs">
-        {world.locations.length} places ({top} top-level){start ? ` · adventures start at ${start.name}` : ""}
-      </p>
-      <p className="mt-1 text-xs">
-        {itemCount} item{itemCount === 1 ? "" : "s"} · {people} character{people === 1 ? "" : "s"} · {beasts} creature{beasts === 1 ? "" : "s"} · {questCount} quest{questCount === 1 ? "" : "s"}
-      </p>
+      <table className="mx-auto mt-4 text-left text-xs">
+        <thead>
+          <tr className="text-muted">
+            <th className="pr-6 pb-1 font-normal">Step</th>
+            <th className="pr-6 pb-1 font-normal">Made</th>
+            <th className="pb-1 text-right font-normal">Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-t border-white/5">
+              <td className="py-1 pr-6 text-parchment">{r.label}</td>
+              <td className="py-1 pr-6 text-parchment/80">{r.made}</td>
+              <td className="py-1 text-right tabular-nums text-parchment/80">{times[r.key] ? clock(times[r.key]) : "–"}</td>
+            </tr>
+          ))}
+          <tr className="border-t border-white/10">
+            <td className="pt-1.5 pr-6 font-semibold text-parchment">Total</td>
+            <td className="pt-1.5 pr-6" />
+            <td className="pt-1.5 text-right font-semibold tabular-nums text-parchment">{total ? clock(total) : "–"}</td>
+          </tr>
+        </tbody>
+      </table>
+      {start && <p className="mt-3 text-xs">Adventures start at {start.name}.</p>}
       <p className="mt-1 text-xs">Everything can be changed or added to in its own tab. Start an adventure in {world.name} from the Adventures tab.</p>
       <button className="btn-primary mt-4" onClick={onOpen}>
         Open {world.name}

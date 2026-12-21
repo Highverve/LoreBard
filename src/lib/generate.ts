@@ -102,6 +102,8 @@ export interface CharacterIdeasArgs {
   world: World;
   /** Places to spread them over; none means anywhere in the world. */
   locationIds: ID[];
+  /** Kinds of people allowed ("Merchants", "Guards"); each one made is one of these. None: anyone. */
+  roles?: string[];
   direction: string;
   count: number;
   existingNames: string[];
@@ -109,80 +111,114 @@ export interface CharacterIdeasArgs {
   onBatch?: (ideas: CharacterIdea[]) => void;
 }
 
+/** `list` shuffled (a copy). */
+const shuffled = <T,>(list: T[]) => {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+};
+
 /**
  * "Generate characters", first pass: a name, role, age, gender and one line
  * each, spread over the chosen places. `generateCharacter` fleshes out the
  * ones kept.
+ *
+ * Where each one lives is decided here, not by the model: the places are dealt
+ * out evenly in a shuffled order and the model writes one person for each, in
+ * order. Picked roles are a fixed list the model must choose from.
  */
 export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<CharacterIdea[]> {
   const { settings, world, direction, count, signal } = args;
   const places = args.locationIds.map((id) => world.locations.find((l) => l.id === id)).filter(Boolean) as Location[];
+  const roles = (args.roles ?? []).map((r) => r.trim()).filter(Boolean);
   const parentOf = (l: Location) => (l.parentId ? world.locations.find((p) => p.id === l.parentId) : undefined);
+  const placeLine = (l: Location) => `${l.name}${parentOf(l) ? ` (in ${parentOf(l)!.name})` : ""}`;
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
+  // Every place gets one before any gets two.
+  const order: Location[] = [];
+  while (places.length && order.length < count) order.push(...shuffled(places));
   const out: CharacterIdea[] = [];
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(IDEA_CHARS, count - out.length);
-    const res = await completeJSON<{ characters: { name: string; title: string; gender: string; age: string; summary: string; place: string }[] }>({
-      profile: settings.chatModel,
-      signal,
-      schemaName: "character_ideas",
-      maxTokens: 140 * n + 200,
-      temperature: 0.95,
-      schema: {
-        type: "object",
-        properties: {
-          characters: {
-            type: "array",
-            minItems: n,
-            maxItems: n,
-            items: {
-              type: "object",
-              properties: {
-                name: str,
-                title: str,
-                gender: { type: "string", enum: ["female", "male", "nonbinary"] },
-                age: { type: "string", enum: ["young adult", "adult", "middle-aged", "old"] },
-                summary: str,
-                place: places.length ? { type: "string", enum: places.map((l) => l.name) } : str,
+    const slots = places.length ? order.slice(out.length, out.length + n) : [];
+    const here = [...new Set(slots)];
+    let res: { characters: { name: string; kind?: string; title: string; gender: string; age: string; summary: string }[] };
+    try {
+      res = await completeJSON({
+        profile: settings.chatModel,
+        signal,
+        schemaName: "character_ideas",
+        maxTokens: 160 * n + 300,
+        temperature: 0.9,
+        schema: {
+          type: "object",
+          properties: {
+            characters: {
+              type: "array",
+              minItems: n,
+              maxItems: n,
+              items: {
+                type: "object",
+                properties: {
+                  name: str,
+                  ...(roles.length ? { kind: { type: "string", enum: roles } } : {}),
+                  title: str,
+                  gender: { type: "string", enum: ["female", "male", "nonbinary"] },
+                  age: { type: "string", enum: ["young adult", "adult", "middle-aged", "old"] },
+                  summary: str,
+                },
+                required: ["name", ...(roles.length ? ["kind"] : []), "title", "gender", "age", "summary"],
               },
-              required: ["name", "title", "gender", "age", "summary", "place"],
             },
           },
+          required: ["characters"],
         },
-        required: ["characters"],
-      },
-      messages: [
-        {
-          role: "system",
-          content: `You create characters for a tabletop-style roleplay game. List ${n} distinct, original people who belong in the world below${direction.trim() ? " and match the request" : ""}.
+        messages: [
+          {
+            role: "system",
+            content: `You create characters for a tabletop-style roleplay game. List ${n} distinct, original people who belong in the world below${direction.trim() ? " and match the request" : ""}.
 - name: a full name that fits the world's cultures. Vary the naming styles and initials.
-- title: their role or occupation in this world, 1-3 words ("Hedge-mage", "Gate Warden", "Ash Smuggler").
+${roles.length ? `- kind: what sort of person they are. Every one MUST be one of: ${roles.join(", ")}. No one outside these kinds.${roles.length > 1 ? " Mix the kinds." : ""}\n` : ""}- title: their role or occupation in this world, 1-3 words ("Hedge-mage", "Gate Warden", "Ash Smuggler")${roles.length ? ", a job of their kind" : ""}. A merchant's title says what they sell.
 - summary: ONE short sentence: who they are and what makes them interesting.
-- place: ${places.length ? `where they're found, one of: ${places.map((l) => l.name).join(", ")}. Spread them over these places, and make each fit their place.` : "\"\" (anywhere)"}
+${slots.length ? `Write them in this order; each lives in the place given and fits it:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}`).join("\n")}` : "They can be from anywhere in the world."}
 Mix genders, ages and walks of life unless the request says otherwise.
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}`,
-        },
-        {
-          role: "user",
-          content:
-            `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}` +
-            (places.length ? `\n\n## Places\n${places.map((l) => `- ${l.name}${parentOf(l) ? ` (in ${parentOf(l)!.name})` : ""}: ${l.description}`).join("\n")}` : "") +
-            `\n\n## Request\n${direction.trim() || "Anyone interesting the player could meet."}`,
-        },
-      ],
-    });
-    const fresh: CharacterIdea[] = [];
-    for (const r of res.characters ?? []) {
-      const name = r.name?.trim();
-      if (!name || taken.has(name.toLowerCase())) continue;
-      taken.add(name.toLowerCase());
-      const place = places.find((l) => l.name === r.place?.trim()) ?? (places.length ? places[(out.length + fresh.length) % places.length] : undefined);
-      fresh.push({ name, title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: place?.id });
+          },
+          {
+            role: "user",
+            content:
+              `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}` +
+              (here.length ? `\n\n## Places\n${here.map((l) => `- ${placeLine(l)}: ${l.description}`).join("\n")}` : "") +
+              `\n\n## Request\n${direction.trim() || "Anyone interesting the player could meet."}`,
+          },
+        ],
+      });
+    } catch (err) {
+      // A reply cut short or garbled: try the batch again, then give up.
+      if (signal?.aborted || ++failures >= 3) throw err;
+      continue;
     }
-    if (!fresh.length && ++failures >= 2) break;
+    const fresh: CharacterIdea[] = [];
+    (res.characters ?? []).forEach((r, i) => {
+      const name = r.name?.trim();
+      if (!name || taken.has(name.toLowerCase())) return;
+      if (roles.length && !roles.includes(r.kind ?? "")) return;
+      taken.add(name.toLowerCase());
+      fresh.push({ name, title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[i]?.id });
+    });
+    if (!fresh.length && ++failures >= 3) break;
     const keep = fresh.slice(0, count - out.length);
+    // A skipped one leaves its place for the next batch.
+    if (slots.length) {
+      const used = keep.map((k) => slots.findIndex((l) => l.id === k.locationId));
+      const skipped = slots.filter((_, i) => !used.includes(i));
+      order.splice(out.length, n, ...slots.filter((_, i) => used.includes(i)), ...skipped);
+    }
     out.push(...keep);
     if (keep.length) args.onBatch?.(keep);
   }
@@ -531,6 +567,10 @@ export interface MonsterIdeasArgs {
   world?: World;
   threat?: Threat;
   type?: string;
+  /** Threats allowed; each one made has one of these. */
+  threats?: Threat[];
+  /** Kinds allowed; each one made is one of these. */
+  types?: string[];
   existingNames: string[];
   signal?: AbortSignal;
   onBatch?: (ideas: MonsterIdea[]) => void;
@@ -542,19 +582,27 @@ export interface MonsterIdeasArgs {
  * from `writeMonster`, only for the ones kept.
  */
 export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<MonsterIdea[]> {
-  const { settings, direction, count, world, threat, type, signal } = args;
+  const { settings, direction, count, world, signal } = args;
+  // One allowed is the same as "always that one".
+  const threats = args.threat ? [args.threat] : (args.threats ?? []).filter((t) => THREATS.some((x) => x.key === t));
+  const types = args.type ? [args.type] : (args.types ?? []).map((t) => t.trim()).filter(Boolean);
+  const threat = threats.length === 1 ? threats[0] : undefined;
+  const type = types.length === 1 ? types[0] : undefined;
   const out: MonsterIdea[] = [];
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(IDEA_BATCH, count - out.length);
     const avoid = [...taken].slice(-60);
-    const res = await completeJSON<{ monsters: { name: string; threat: string; type: string; description: string }[] }>({
+    let res: { monsters: { name: string; threat: string; type: string; description: string }[] };
+    try {
+    res = await completeJSON<{ monsters: { name: string; threat: string; type: string; description: string }[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "monster_ideas",
-      maxTokens: 70 * n + 80,
-      temperature: 0.95,
+      // Room to finish: a reply cut short loses the whole batch.
+      maxTokens: 130 * n + 250,
+      temperature: 0.9,
       schema: {
         type: "object",
         properties: {
@@ -564,7 +612,12 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
             maxItems: n,
             items: {
               type: "object",
-              properties: { name: str, threat: { type: "string", enum: THREATS.map((t) => t.key) }, type: str, description: str },
+              properties: {
+                name: str,
+                threat: { type: "string", enum: threats.length ? threats : THREATS.map((t) => t.key) },
+                type: types.length ? { type: "string", enum: types } : str,
+                description: str,
+              },
               required: ["name", "threat", "type", "description"],
             },
           },
@@ -574,16 +627,21 @@ export async function generateMonsterIdeas(args: MonsterIdeasArgs): Promise<Mons
       messages: [
         {
           role: "system",
-          content: `You invent monsters for a tabletop-style fantasy roleplay game. List ${n} distinct creatures that match the request${world ? " and belong in the world below, drawn from its lore and tone" : ""}.
+          content: `You invent monsters for a tabletop-style fantasy roleplay game. List ${n} distinct creatures that match the request${world ? " and belong in the world below, drawn from its lore and tone" : ""}. The request comes first: when it names or describes particular creatures, make those.
 - name: what people call this kind of creature, 1-3 words, Title Case (a kind, not a personal name: "Ash Wraith", not "Morgath"). Vary the naming: not every name a compound.
-- threat: ${threat ? `always ${threat}` : "harmless (animals and critters that flee rather than fight), minion, standard, elite, boss or legendary; fits the request, mostly standard if it doesn't say"}.
-- type: ${type ? `always ${type}` : `one of ${MONSTER_TYPES.join(", ")}`}.
+- threat: ${threat ? `always ${threat}` : threats.length ? `one of ${threats.join(", ")}; mostly the lower ones, at most one of the highest` : "harmless (animals and critters that flee rather than fight), minion, standard, elite, boss or legendary; fits the request, mostly standard if it doesn't say"}.
+- type: ${type ? `always ${type}` : `one of ${(types.length ? types : MONSTER_TYPES).join(", ")}`}.
 - description: ONE short sentence, what it looks like and what it does.
 ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
         },
         { role: "user", content: worldBlock(world) + `## Request\n${direction.trim() || "A varied handful of creatures adventurers might fight."}` },
       ],
     });
+    } catch (err) {
+      // A reply cut short or garbled: try the batch again, then give up.
+      if (signal?.aborted || ++failures >= 3) throw err;
+      continue;
+    }
     const fresh: MonsterIdea[] = [];
     for (const r of res.monsters ?? []) {
       const name = r.name?.trim();
@@ -591,12 +649,12 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}`,
       taken.add(name.toLowerCase());
       fresh.push({
         name,
-        threat: threat ?? (THREATS.some((t) => t.key === r.threat) ? (r.threat as Threat) : "standard"),
-        type: type ?? (r.type?.trim() || "Beast"),
+        threat: threat ?? (THREATS.some((t) => t.key === r.threat) && (!threats.length || threats.includes(r.threat as Threat)) ? (r.threat as Threat) : threats[0] ?? "standard"),
+        type: type ?? (r.type?.trim() || types[0] || "Beast"),
         description: r.description?.trim() ?? "",
       });
     }
-    if (!fresh.length && ++failures >= 2) break;
+    if (!fresh.length && ++failures >= 3) break;
     const keep = fresh.slice(0, count - out.length);
     out.push(...keep);
     if (keep.length) args.onBatch?.(keep);

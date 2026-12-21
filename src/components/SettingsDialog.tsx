@@ -315,6 +315,24 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
         ),
     },
     {
+      id: "comfy-folder",
+      section: "pictures",
+      words: "comfyui folder install path start portable",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">ComfyUI folder</label>
+            <input
+              className="field"
+              value={img.comfyFolder ?? ""}
+              placeholder="Blank = %USERPROFILE%\Applications\AI\Software\ComfyUI\ComfyUI_windows_portable"
+              onChange={(e) => setImg({ comfyFolder: e.target.value })}
+            />
+            <p className="mt-1 text-xs text-muted">The portable folder (the one holding python_embeded). LoreBard starts ComfyUI from here when a picture needs it and it isn't running.</p>
+          </div>,
+        ),
+    },
+    {
       id: "checkpoint",
       section: "pictures",
       words: "image model checkpoint",

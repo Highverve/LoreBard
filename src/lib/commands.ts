@@ -12,6 +12,7 @@ export const COMMANDS = [
   { cmd: "/action", args: "<action> [@who] [details]", hint: "Use one of your character's actions or spells, e.g. /action Convince @Serra hand over the ledger" },
   { cmd: "/item", args: "<item> [@who] [details]", hint: "Use, wield, put on or take off an item" },
   { cmd: "/check", args: "<ability>", hint: "Make an ability check, e.g. /check dex" },
+  { cmd: "/trade", args: "@who", hint: "See what someone has for sale, and buy or sell with them" },
   { cmd: "/roll", args: "<dice> [label]", hint: "Roll dice, e.g. /roll 1d20+3 Perception" },
   { cmd: "/narrate", args: "[instruction]", hint: "Ask the narrator to describe what happens (blank = continue the scene)" },
   { cmd: "/describe", args: "<thing>", hint: "Narrator describes a place, item, creature or person" },
@@ -28,6 +29,9 @@ export const ALIASES: Record<string, string> = {
   checks: "check",
   c: "check",
   r: "roll",
+  shop: "trade",
+  buy: "trade",
+  sell: "trade",
   n: "narrate",
   d: "describe",
 };
@@ -118,6 +122,14 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
   const m = text.match(/^\/(\w+)\s+(.*)$/);
   if (!m) return null;
   const name = ALIASES[m[1].toLowerCase()] ?? m[1].toLowerCase();
+  if (name === "trade") {
+    // Who to trade with: anyone else in the scene.
+    const { character } = playerOf(ctx.chat, ctx.characters, ctx.settings);
+    const q = norm(m[2].replace(/^@/, ""));
+    return targetsFor(ctx.chat, ctx.characters)
+      .filter((c) => c.id !== character?.id && (!q || norm(c.name).split(/\s+/).some((w) => w.startsWith(q)) || norm(c.name).startsWith(q)))
+      .map((c) => ({ fill: `/trade @${c.name}`, label: c.name, detail: "trade with" }));
+  }
   if (!["action", "item", "check"].includes(name)) return null;
   const { character } = playerOf(ctx.chat, ctx.characters, ctx.settings);
   if (!character) return [{ fill: text, label: "You aren't playing a character in this adventure", disabled: "Pick who you play in the party panel" }];

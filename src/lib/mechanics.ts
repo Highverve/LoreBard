@@ -9,6 +9,7 @@ import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
+import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
@@ -182,6 +183,8 @@ export type Action =
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
   /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
   | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string }
+  /** A present character shows their wares: opens a trade card. actor = the seller. */
+  | { kind: "trade"; actor: string }
   | { kind: "roll"; actor?: string; expression: string; label: string }
   | { kind: "damage"; target: string; amount: string | number; reason: string }
   /** An NPC/monster attacks a party member: attack roll vs AC, damage only on a hit. */
@@ -548,7 +551,7 @@ const contestAbility = (c: Character, resist: Ability): Ability => {
 };
 
 /** Rolls a contest and records it. True when the actor wins. */
-function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[]): boolean {
+export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[]): boolean {
   const side = (c: Character, ab: Ability) => {
     const mod = abilityMod(c.stats.abilities[ab]);
     const r = roll("1d20");
@@ -877,6 +880,16 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "trade": {
+      const seller = who(a.actor);
+      if (!seller || openVisit(ctx.chat, seller.id, ctx.states)) return;
+      // A merchant with an empty till gets one, so they can buy what you sell.
+      if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
+        push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? []) });
+      return;
+    }
+
     case "coins": {
       const actor = who(a.actor)!;
       const raw = String(a.amount).trim();
@@ -970,6 +983,16 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return describeQuestEvent(e);
     case "note":
       return e.text;
+    case "shop": {
+      const m = characters[e.merchantId]?.name ?? "The merchant";
+      return e.change === "open" ? `${m} shows their wares` : e.change === "close" ? `Done trading with ${m}` : `Haggling with ${m}: ${e.won ? "a better price" : "a worse price"}`;
+    }
+    case "trade": {
+      const m = characters[e.merchantId]?.name ?? "the merchant";
+      const b = characters[e.buyerId]?.name ?? "Someone";
+      const parts = [e.bought.length ? `buys ${lineList(e.bought)}` : "", e.sold.length ? `sells ${lineList(e.sold)}` : ""].filter(Boolean).join(" and ");
+      return `${b} ${parts} (${m}): ${e.net < 0 ? `pays ${-e.net}` : e.net > 0 ? `gets ${e.net}` : "even"}`;
+    }
   }
 }
 

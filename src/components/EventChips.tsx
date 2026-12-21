@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X } from "lucide-react";
+import { AlertCircle, Backpack, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store } from "lucide-react";
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
@@ -8,6 +8,7 @@ import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mec
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
+import { ShopCard } from "./ShopCard";
 import { ContestCard } from "./ContestCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -28,6 +29,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   relation: { icon: HeartHandshake, cls: "border-pink-300/25 bg-pink-400/10 text-pink-100" },
   quest: { icon: ScrollText, cls: "border-orange-300/30 bg-orange-400/10 text-orange-100" },
   note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
+  shop: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
+  trade: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
 };
 
 /** Counts through random values before landing on the real total. */
@@ -101,6 +104,8 @@ export function EventChips({
         // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
         if (e.type === "contest") return null;
+        // The shop card shows the visit; a trade's coins and items have their own chips.
+        if ((e.type === "shop" && e.change === "open" && chatId && messageId) || e.type === "trade") return null;
         const { icon: Icon, cls } = STYLE[e.type];
         const text = describeEvent(e, characters);
         // Custom bars use their own color.
@@ -141,7 +146,11 @@ export function EventChips({
     {chatId &&
       messageId &&
       events.map((e, i) =>
-        e.type === "quest" && e.change === "offer" ? <QuestOfferCard key={`offer-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} /> : null,
+        e.type === "quest" && e.change === "offer" ? (
+          <QuestOfferCard key={`offer-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
+        ) : e.type === "shop" && e.change === "open" ? (
+          <ShopCard key={`shop-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
+        ) : null,
       )}
     {events.map((e, i) =>
       e.type === "contest" ? (

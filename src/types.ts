@@ -404,6 +404,18 @@ export interface Message {
  * mechanics engine) from player actions or DM-detected actions; never written
  * by the LLM directly.
  */
+/** Something a merchant sells on this visit, beyond their own inventory. */
+export interface Ware extends Omit<Item, "id" | "quantity"> {
+  quantity: number;
+}
+
+/** One line of a trade: so many of an item at a price each. */
+export interface TradeLine {
+  name: string;
+  quantity: number;
+  price: number;
+}
+
 /** One side of a contest: the d20, the ability and its modifier, the total. */
 export interface ContestSide {
   ability: Ability;
@@ -442,7 +454,14 @@ export type GameEvent =
   /** Quest progress in this adventure (see lib/questlog.ts). */
   | QuestEvent
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
-  | { type: "note"; text: string };
+  | { type: "note"; text: string }
+  /** A merchant shows their wares: what they have beyond their own inventory, fixed for this visit. */
+  | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[] }
+  /** Haggling: won gets better prices for the rest of the visit, lost makes them worse. */
+  | { type: "shop"; change: "haggle"; merchantId: ID; buyerId: ID; won: boolean }
+  | { type: "shop"; change: "close"; merchantId: ID }
+  /** A settled trade (its coins and items are separate events beside it). */
+  | { type: "trade"; merchantId: ID; buyerId: ID; bought: TradeLine[]; sold: TradeLine[]; net: number };
 
 /**
  * What happens to a quest in an adventure. Replayed like everything else, so

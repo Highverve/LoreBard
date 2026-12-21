@@ -3,11 +3,12 @@
  * UI components call these; they read/write state through the store.
  */
 import { useStore } from "../store";
-import type { Chat, Character, GameEvent, ID, Message, MessageRole, Quest, QuestEvent, TurnMode, World } from "../types";
+import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, TradeLine, TurnMode, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { applyEvent, deriveStates, findParticipant, isDown, resolveActions, type Action, type States } from "./mechanics";
+import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, type Action, type States } from "./mechanics";
+import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
 import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
@@ -215,7 +216,18 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       .slice(Math.max(0, idx - 3), idx)
       .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
       .flatMap((e) => (e.type === "hp" && e.delta < 0 ? [{ id: e.actorId, words: words(e.reason) }] : []));
+    const traded = chat.messages
+      .slice(Math.max(0, idx - 2), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => (e.type === "trade" ? [e.buyerId, e.merchantId] : []));
+    const said = (msg.swipes[msg.activeSwipe]?.content ?? "").toLowerCase();
     const fresh = actions.filter((a) => {
+      // Joining the group takes words to that effect (a merchant pitching wares isn't joining anyone).
+      if (a.kind === "join_group" && !/\b(join|come with|coming with|come along|travel(?:ling|ing)? with|go with|with you|follow|accompany|tag along|count me in|i'?m in|lead the way)\b/.test(said)) return false;
+      if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
+        const c = findParticipant({ chat, characters }, a.actor);
+        if (c && traded.includes(c.id)) return false;
+      }
       if (a.kind === "damage") {
         const id = findParticipant({ chat, characters }, a.target)?.id;
         const w = words(a.reason);
@@ -462,7 +474,7 @@ export function keepQuest(chatId: ID, questId: ID) {
   state().saveQuest({ ...structuredClone(q.quest), createdAt: now, updatedAt: now });
 }
 
-async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string) {
+async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, recordDirection = true) {
   const crowdName = ref.kind === "crowd" ? state().chats[chatId]?.crowd?.find((m) => m.id === ref.id)?.name : undefined;
   if (ref.kind === "crowd" && !crowdName) return;
   const message = appendMessage(
@@ -472,7 +484,7 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string) {
     ref.kind === "narrator" ? { instruction } : ref.kind === "crowd" ? { crowdId: ref.id, speakerName: crowdName } : { characterId: ref.id },
   );
   // A character's turn written with a direction keeps it, so regenerating it reuses it.
-  if (ref.kind !== "narrator" && instruction?.trim())
+  if (ref.kind !== "narrator" && recordDirection && instruction?.trim())
     patchMessage(chatId, message.id, (m) => ({ ...m, swipes: m.swipes.map((s, i) => (i === 0 ? { ...s, direction: instruction.trim() } : s)) }));
   await streamInto(chatId, message.id, 0, ref, instruction);
 }
@@ -589,6 +601,13 @@ async function exchange(chatId: ID, text: string) {
         return characterCommand(chatId, name, rest);
       case "roll":
         return playerRoll(chatId, rest);
+      case "trade": {
+        const { chat, characters } = context(chatId);
+        const who = rest.trim().replace(/^@/, "");
+        const m = chat && who ? targetsFor(chat, characters).find((c) => c.name.toLowerCase() === who.toLowerCase() || c.name.toLowerCase().split(/\s+/)[0] === who.toLowerCase().split(/\s+/)[0]) : undefined;
+        if (!m) return state().setError(who ? `"${who}" isn't here to trade with.` : "Usage: /trade @name");
+        return openShop(chatId, m.id);
+      }
       case "narrate":
         return newTurn(chatId, { kind: "narrator" }, rest.trim() || undefined);
       case "describe":
@@ -813,6 +832,124 @@ export function dismissMonster(chatId: ID, id: ID) {
 }
 
 /** Manually prompt one character to take a turn (for "manual" characters, or anyone). */
+// ---------------------------------------------------------------------------
+// Trading
+// ---------------------------------------------------------------------------
+
+/** Who buys and sells: the character the player plays. */
+function shopper(chatId: ID): Character | null {
+  const { chat, characters, settings } = context(chatId);
+  const c = playerOf(chat, characters, settings).character ?? null;
+  if (!c) state().setError("Pick who you play in the party panel first: they do the buying and selling.");
+  return c;
+}
+
+/** A present character shows their wares (the Trade button, /trade), then says something about them. */
+export async function openShop(chatId: ID, merchantId: ID) {
+  if (isBusy()) return;
+  const { characters } = context(chatId);
+  const m = characters[merchantId];
+  if (!m || !shopper(chatId)) return;
+  performAction(chatId, { kind: "trade", actor: m.id }, `${m.name} shows what they have for sale.`);
+  // What's really on offer, so the pitch doesn't invent stock.
+  const { chat } = context(chatId);
+  const v = chat && openVisit(chat, m.id, deriveStates(chat, context(chatId).characters));
+  const goods = v?.wares.slice(0, 6).map((w) => w.name) ?? [];
+  stopRequested = false;
+  await newTurn(
+    chatId,
+    { kind: "character", id: m.id },
+    `Offer your wares in a line or two, in character, and wait for an answer.${goods.length ? ` You have, among other things: ${goods.join(", ")}. Mention a thing or two of these at most; no prices or deals.` : " You have only what you carry."}`,
+    false,
+  );
+  void rememberSoon(chatId);
+}
+
+/** The visit opened by this message, as it stands now. */
+function visitAt(chatId: ID, openMessageId: ID) {
+  const { chat, characters } = context(chatId);
+  if (!chat) return null;
+  const at = chat.messages.findIndex((m) => m.id === openMessageId);
+  const states = deriveStates(chat, characters);
+  const v = at >= 0 ? shopVisit(chat, at, states) : null;
+  return v?.open ? { v, states, chat, characters } : null;
+}
+
+/** Settles a trade from the shop card: coins and items both ways, then the merchant answers. */
+export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: string; quantity: number }[], sell: { name: string; quantity: number }[]) {
+  if (isBusy()) return;
+  const found = visitAt(chatId, openMessageId);
+  const buyer = shopper(chatId);
+  if (!found || !buyer) return;
+  const { v, states, characters } = found;
+  const merchant = characters[v.merchantId];
+  const mine = states[buyer.id]?.inventory ?? [];
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const bought: TradeLine[] = [];
+  const sold: TradeLine[] = [];
+  const events: GameEvent[] = [];
+  const fields = ({ id: _i, quantity: _q, equipped: _e, own: _o, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;
+  for (const b of buy) {
+    const w = v.wares.find((x) => same(x.name, b.name));
+    if (!w || b.quantity < 1 || b.quantity > w.quantity) return state().setError(`${merchant.name} doesn't have ${b.quantity} ${b.name}.`);
+    bought.push({ name: w.name, quantity: b.quantity, price: buyPrice(w, v.haggled) });
+    events.push({ type: "item", actorId: buyer.id, itemName: w.name, delta: b.quantity, reason: `bought from ${merchant.name}`, item: fields(w) });
+    if (w.own) events.push({ type: "item", actorId: merchant.id, itemName: w.name, delta: -b.quantity, reason: `sold to ${buyer.name}` });
+  }
+  for (const s of sell) {
+    const it = mine.find((x) => same(x.name, s.name));
+    if (!it || s.quantity < 1 || s.quantity > it.quantity) return state().setError(`${buyer.name} doesn't have ${s.quantity} ${s.name}.`);
+    if (it.kind === "quest") return state().setError(`${merchant.name} won't buy ${it.name}.`);
+    sold.push({ name: it.name, quantity: s.quantity, price: sellPrice(it, v.haggled) });
+    events.push({ type: "item", actorId: buyer.id, itemName: it.name, delta: -s.quantity, reason: `sold to ${merchant.name}` });
+    events.push({ type: "item", actorId: merchant.id, itemName: it.name, delta: s.quantity, reason: `bought from ${buyer.name}`, item: fields(it) });
+  }
+  if (!bought.length && !sold.length) return;
+  const net = sold.reduce((n, l) => n + l.price * l.quantity, 0) - bought.reduce((n, l) => n + l.price * l.quantity, 0);
+  const purse = states[buyer.id]?.coins ?? 0;
+  const till = states[merchant.id]?.coins ?? 0;
+  if (net < 0 && -net > purse) return state().setError(`${buyer.name} has ${purse} coins, not ${-net}.`);
+  if (net > 0 && net > till) return state().setError(`${merchant.name} has only ${till} coins to pay with, not ${net}.`);
+  if (net)
+    events.unshift(
+      { type: "coins", actorId: buyer.id, delta: net, reason: net < 0 ? `paid ${merchant.name}` : `paid by ${merchant.name}` },
+      { type: "coins", actorId: merchant.id, delta: -net, reason: net < 0 ? `paid by ${buyer.name}` : `paid ${buyer.name}` },
+    );
+  events.push({ type: "trade", merchantId: merchant.id, buyerId: buyer.id, bought, sold, net });
+  const what = [bought.length ? `buys ${lineList(bought)} from ${merchant.name}` : "", sold.length ? `sells ${lineList(sold)} to ${bought.length ? "them" : merchant.name}` : ""].filter(Boolean).join(" and ");
+  const pay = net < 0 ? `, paying ${-net} coin${net === -1 ? "" : "s"}` : net > 0 ? ` for ${net} coin${net === 1 ? "" : "s"}` : ", an even swap";
+  appendMessage(chatId, "system", `${buyer.name} ${what}${pay}.`, {}, events);
+  stopRequested = false;
+  await letSceneAnswer(chatId);
+  void rememberSoon(chatId);
+}
+
+/** Haggling, once a visit: Charisma against the merchant's best of Wisdom or Charisma. */
+export async function haggle(chatId: ID, openMessageId: ID) {
+  if (isBusy()) return;
+  const found = visitAt(chatId, openMessageId);
+  const buyer = shopper(chatId);
+  if (!found || !buyer || found.v.haggled !== undefined) return;
+  const merchant = found.characters[found.v.merchantId];
+  const events: GameEvent[] = [];
+  const resist = merchant.stats.abilities.wis > merchant.stats.abilities.cha ? "wis" : "cha";
+  const won = contest(buyer, "cha", merchant, resist, "Haggle", events);
+  events.push({ type: "shop", change: "haggle", merchantId: merchant.id, buyerId: buyer.id, won });
+  appendMessage(chatId, "system", `${buyer.name} haggles with ${merchant.name} over the prices.`, {}, events);
+  stopRequested = false;
+  await letSceneAnswer(chatId);
+  void rememberSoon(chatId);
+}
+
+/** Done trading: the card closes. */
+export function leaveShop(chatId: ID, openMessageId: ID) {
+  if (isBusy()) return;
+  const found = visitAt(chatId, openMessageId);
+  if (!found) return;
+  const merchant = found.characters[found.v.merchantId];
+  appendMessage(chatId, "system", `${youName(chatId)} is done trading with ${merchant.name}.`, {}, [{ type: "shop", change: "close", merchantId: merchant.id }]);
+}
+
 export async function promptCharacter(chatId: ID, characterId: ID) {
   if (isBusy()) return;
   stopRequested = false;

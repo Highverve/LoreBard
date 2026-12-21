@@ -40,7 +40,8 @@ function workflow(img: ImageSettings, prompt: string, negative: string, size: Im
       },
     },
     "8": { class_type: "VAEDecode", inputs: { samples: ["3", 0], vae: ["4", 2] } },
-    "9": { class_type: "SaveImage", inputs: { filename_prefix: "lorebard", images: ["8", 0] } },
+    // PreviewImage writes to ComfyUI's temp folder, which it empties itself: LoreBard keeps its own copy.
+    "9": { class_type: "PreviewImage", inputs: { images: ["8", 0] } },
   };
 }
 

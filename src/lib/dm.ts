@@ -138,6 +138,7 @@ const ACTION_KINDS = [
   "move",
   "leave",
   "join_group",
+  "trade",
   "leave_group",
   "dies",
   "crowd_leave",
@@ -253,6 +254,7 @@ Action kinds:
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
 - add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
+- trade: shopping starts with a present character who could sell: the player asks what they have for sale, or wants to buy or sell something with them, or they show or offer their wares. actor = the seller. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.
 
 Who is in the scene (only when the latest message makes it clear):
@@ -458,6 +460,8 @@ function toAction(r: RawAction): Action | null {
       return actor && name ? { kind: "use_item", actor, item: name, target: r.target || undefined } : null;
     case "check":
       return { kind: "check", actor: actor || undefined, ability: r.ability, label: name || "Check", dc: r.dc };
+    case "trade":
+      return actor ? { kind: "trade", actor } : null;
     case "contest":
       // A contest has to say what's being tried ("Grapple", "Intimidate").
       return actor && r.target && r.ability && r.resist && name && norm(name) !== "contest" ? { kind: "contest", actor, target: r.target, ability: r.ability, resist: r.resist, label: name } : null;

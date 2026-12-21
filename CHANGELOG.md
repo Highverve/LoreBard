@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Trading: a merchant card in the story with their wares in a grid and your pack beside it. Click things into a basket (buy and sell in one trade), see what you pay or get, and confirm. Coins and items move both ways, and the merchant answers.
+- Merchants stock catalog items that suit their trade, mostly common ones, plus anything of their own they aren't wearing (including what you sold them). A merchant with an empty till gets one.
+- Haggling, once a visit: your Charisma against their Wisdom or Charisma. Winning means better prices for the visit, losing means worse ones.
+- A trade closes by itself when the group moves on, when anything more dangerous than a harmless creature turns up, or when the merchant leaves. The closed card says why.
+- Start trading with the new Trade button on a character in the scene, with /trade @name, or when the story gets to shopping (the DM opens the card).
 - Roll again: an action's game line (from the party panel or /action) has a re-roll button on hover. It resolves the action again from the state just before it, and if characters had already answered, their replies are written again. Available until you post something after it.
 - **Typed actions take a target and details**: `/action Convince @Serra hand over the ledger` (or `/item … @who …`). Typing @ lists who's present, and picking an action already offers them. Full or first names work, and what follows the name is the details, used like the party panel's details box. `/action Dash: to the gate` gives details without a target, and the older "… on Lyra" still works. A typed action aimed at someone applies its effect when it takes hold, like a panel cast.
 - **Details for an action.** A box under the party panel's Target says what exactly you do with the next action or item ("convince her to hand over the ledger"). It goes into the game log in place of the action's generic description, helps decide what resists it, and decides what a resisted action does when it takes hold. It clears after use.
@@ -89,6 +94,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Pictures from ComfyUI are no longer left in its output folder: it now draws into its temp folder, which it clears itself. LoreBard keeps its own copy as before.
 - Settings is now a wide window with sections on the left (Language model, Story, Dungeon Master, Pictures, Sound) and a search bar that finds settings across every section. It remembers the last section you opened.
 - **Characters page**: every character is a card in a grid on the main panel; the side panel lists the worlds (with counts, plus "No world") and picking one shows only who lives there. A character opens in a modal, like items and creatures. A new character made while a world is picked lives in that world.
 - **Every delete takes two clicks.** A small trash icon turns into a checkmark, and a "Delete" button turns into "Confirm", for 3 seconds; the second click deletes. This covers characters, worlds, items, creatures, quests, quest steps, pictures, icons, portraits, memories, sounds, adventures and messages.
@@ -121,6 +127,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The DM put a merchant into your group while they pitched their wares. Joining the group now takes words to that effect.
 - A resisted attack (like Subdue, resisted by Strength) rolled the opposed roll and then an armor roll on top, so it could win and still miss. Winning the opposed roll is the hit now: straight to damage.
 - Subdue ("tackle her and pin her") undressed Lyra: the spell-effect pass reached for unequips on anything. Gear only comes off now when the action says so; a tackle gives conditions like pinned and prone.
 - The opposed-roll outcome said "it takes hold", which read as magic, so a tackle was played as another compulsion. It now says the action succeeds, and the reply is told to show this action as described, not earlier ones.

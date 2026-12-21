@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
 import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -390,6 +390,9 @@ function MemberCard({
               onClick={() => setInGroup(chatId, c.id, status !== "group")}
             >
               {status === "group" ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
+            </button>
+            <button className="icon-btn p-1 opacity-0 group-hover:opacity-100" title={`Trade with ${c.name}`} disabled={busy} onClick={() => void openShop(chatId, c.id)}>
+              <Store size={14} />
             </button>
             <button className="icon-btn p-1 opacity-0 group-hover:opacity-100" title="Leave the scene" disabled={busy} onClick={() => sendAway(chatId, c.id)}>
               <LogOut size={14} />

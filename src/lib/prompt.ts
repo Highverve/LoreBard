@@ -302,6 +302,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     // What it did, past the cost: a contest, and what a spell that took hold changed.
     const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note");
     const text = activeText(m).trim();
+    // A trade from the shop card is settled: nobody should treat it as an offer still open.
+    if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     return did.some((e) => e.type === "contest") ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
   };
   const turns: ChatMessage[] = [];

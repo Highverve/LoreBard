@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeftRight, CheckCircle2, Loader2, PlugZap, X, XCircle } from "lucide-react";
+import { ArrowLeftRight, AudioLines, BookOpen, Brain, CheckCircle2, Cpu, Image as ImageIcon, Loader2, PlugZap, Search, X, XCircle } from "lucide-react";
 import type { ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
 import { generationSize, listCheckpoints } from "../lib/comfy";
 import { STYLE_PRESETS } from "../lib/styles";
@@ -11,21 +11,56 @@ import { isDesktop } from "../lib/storage";
 
 type Status = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; models: string[] } | { kind: "error"; message: string };
 
+type SectionKey = "model" | "story" | "dm" | "pictures" | "sound";
+const SECTIONS: { key: SectionKey; label: string; about: string; icon: typeof Cpu }[] = [
+  { key: "model", label: "Language model", about: "The LM Studio server and the model that writes the story.", icon: Cpu },
+  { key: "story", label: "Story", about: "How long replies are, what's allowed, and who you can play.", icon: BookOpen },
+  { key: "dm", label: "Dungeon Master", about: "The pass after each reply that spots actions, rolls dice and runs the scene.", icon: Brain },
+  { key: "pictures", label: "Pictures", about: "Portraits, icons, places and scenes, drawn by a local ComfyUI.", icon: ImageIcon },
+  { key: "sound", label: "Sound", about: "Background sound for each place.", icon: AudioLines },
+];
+
+/** One setting: where it lives, the words a search matches, and how it draws. */
+interface Item {
+  id: string;
+  section: SectionKey;
+  /** Title, hint and other words to search by. */
+  words: string;
+  render: () => ReactNode;
+}
+
+const SECTION_KEY = "lorebard.settingsSection";
+
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
   const [draft, setDraft] = useState<Settings>(settings);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [section, setSectionState] = useState<SectionKey>(() => (localStorage.getItem(SECTION_KEY) as SectionKey) || "model");
+  const setSection = (s: SectionKey) => {
+    setSectionState(s);
+    localStorage.setItem(SECTION_KEY, s);
+    setQ("");
+  };
+  const [q, setQ] = useState("");
+  // Pictures: ComfyUI's checkpoints once tested.
+  const [checkpoints, setCheckpoints] = useState<string[] | null>(null);
+  const [comfyErr, setComfyErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
       setDraft(settings);
       setStatus({ kind: "idle" });
+      setQ("");
     }
   }, [open, settings]);
 
   const model = draft.chatModel;
   const setModel = (patch: Partial<ModelProfile>) => setDraft((d) => ({ ...d, chatModel: { ...d.chatModel, ...patch } }));
+  const img = draft.images;
+  const setImg = (patch: Partial<ImageSettings>) => setDraft((d) => ({ ...d, images: { ...d.images, ...patch } }));
+  const setSize = (k: ImageKind, w: number, h: number) =>
+    setImg({ sizes: { ...img.sizes, [k]: { width: Math.max(64, Math.min(2048, w || 64)), height: Math.max(64, Math.min(2048, h || 64)) } } });
 
   const test = async () => {
     setStatus({ kind: "testing" });
@@ -35,10 +70,17 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     } catch (e) {
       setStatus({
         kind: "error",
-        message:
-          (e instanceof Error ? e.message : String(e)) +
-          (isDesktop ? "" : " (In a plain browser, turn on CORS in LM Studio's server settings.)"),
+        message: (e instanceof Error ? e.message : String(e)) + (isDesktop ? "" : " (In a plain browser, turn on CORS in LM Studio's server settings.)"),
       });
+    }
+  };
+  const testComfy = async () => {
+    setComfyErr(null);
+    try {
+      setCheckpoints(await listCheckpoints(img.url));
+    } catch (e) {
+      setCheckpoints(null);
+      setComfyErr((e instanceof Error ? e.message : String(e)) + " (Is ComfyUI running? launch.bat starts it.)");
     }
   };
 
@@ -46,6 +88,396 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     setSettings(draft);
     onClose();
   };
+
+  const modelList = status.kind === "ok" && status.models.length > 0 ? status.models : null;
+  const picturesOff = !img.enabled;
+  const needsPictures = (node: ReactNode) => (picturesOff ? <Disabled>Turn on “Make pictures” to set this.</Disabled> : node);
+
+  const items: Item[] = [
+    // Language model
+    {
+      id: "server",
+      section: "model",
+      words: "server url address lm studio test connect",
+      render: () => (
+        <div>
+          <label className="label">LM Studio server URL</label>
+          <div className="flex gap-2">
+            <input className="field" value={model.baseUrl} onChange={(e) => setModel({ baseUrl: e.target.value })} />
+            <button className="btn-ghost shrink-0 border border-white/8" onClick={test}>
+              {status.kind === "testing" ? <Loader2 size={14} className="animate-spin" /> : <PlugZap size={14} />} Test
+            </button>
+          </div>
+          {status.kind === "ok" && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400">
+              <CheckCircle2 size={13} /> Connected: {status.models.length} model(s) available
+            </div>
+          )}
+          {status.kind === "error" && (
+            <div className="mt-1.5 flex items-start gap-1.5 text-xs text-rose-300">
+              <XCircle size={13} className="mt-0.5 shrink-0" /> {status.message}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "model",
+      section: "model",
+      words: "model chat model identifier loaded",
+      render: () => (
+        <div>
+          <label className="label">Model</label>
+          {modelList ? (
+            <select className="field" value={model.model} onChange={(e) => setModel({ model: e.target.value })}>
+              <option value="">Whatever is loaded</option>
+              {modelList.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input className="field" placeholder="Blank = whatever is loaded (press Test to list models)" value={model.model} onChange={(e) => setModel({ model: e.target.value })} />
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "sampling",
+      section: "model",
+      words: "temperature top p context size sampling tokens",
+      render: () => (
+        <div>
+          <div className="grid grid-cols-3 gap-3">
+            <NumberField label="Temperature" step={0.05} value={model.temperature} onChange={(v) => setModel({ temperature: v })} />
+            <NumberField label="Top P" step={0.05} value={model.topP} onChange={(v) => setModel({ topP: v })} />
+            <NumberField label="Context size" step={1024} value={model.contextSize} onChange={(v) => setModel({ contextSize: v })} />
+          </div>
+          <p className="mt-1.5 text-xs text-muted">Set Context size to match the context length you load the model with in LM Studio.</p>
+        </div>
+      ),
+    },
+
+    // Story
+    {
+      id: "length-characters",
+      section: "story",
+      words: "response length reply characters brief moderate long tokens",
+      render: () => <LengthPicker label="Character replies" value={draft.characterLength} onChange={(v) => setDraft((d) => ({ ...d, characterLength: v }))} />,
+    },
+    {
+      id: "length-narrator",
+      section: "story",
+      words: "response length narrator brief moderate long tokens",
+      render: () => <LengthPicker label="Narrator" value={draft.narratorLength} onChange={(v) => setDraft((d) => ({ ...d, narratorLength: v }))} />,
+    },
+    {
+      id: "nsfw",
+      section: "story",
+      words: "mature nsfw explicit content adult",
+      render: () => (
+        <ToggleRow title="Allow mature / NSFW content" hint="Tells the model explicit content is allowed when the story leads there." checked={draft.allowNsfw} onChange={(v) => setDraft((d) => ({ ...d, allowNsfw: v }))} />
+      ),
+    },
+    {
+      id: "play-anyone",
+      section: "story",
+      words: "play as anyone take over characters group player",
+      render: () => (
+        <ToggleRow title="Play as anyone" hint="Off = you can only take over characters in your group." checked={draft.playAnyone} onChange={(v) => setDraft((d) => ({ ...d, playAnyone: v }))} />
+      ),
+    },
+
+    // Dungeon Master
+    {
+      id: "dm-resolve",
+      section: "dm",
+      words: "resolve actions automatically spells items damage checks dice rolls engine",
+      render: () => (
+        <ToggleRow
+          title="Resolve actions automatically"
+          hint="After each reply, the DM spots spells, items, damage and checks; the engine rolls and applies them."
+          checked={draft.dmResolveActions}
+          onChange={(v) => setDraft((d) => ({ ...d, dmResolveActions: v }))}
+        />
+      ),
+    },
+    {
+      id: "dm-turns",
+      section: "dm",
+      words: "dm decides who speaks turns context characters",
+      render: () => (
+        <ToggleRow
+          title="DM decides who speaks"
+          hint="For “Context” characters when several are in a scene. Off = they reply only when named."
+          checked={draft.dmDecideTurns}
+          onChange={(v) => setDraft((d) => ({ ...d, dmDecideTurns: v }))}
+        />
+      ),
+    },
+    {
+      id: "dm-promote",
+      section: "dm",
+      words: "promote crowd members background figures save as character details",
+      render: () => (
+        <div className="space-y-1">
+          <ToggleRow
+            title="Promote crowd members"
+            hint="Once the story has fleshed out a background figure, save them as a full character of the world."
+            checked={draft.promoteCrowd}
+            onChange={(v) => setDraft((d) => ({ ...d, promoteCrowd: v }))}
+          />
+          {draft.promoteCrowd && (
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2 text-xs text-muted">
+              Known details needed before promoting
+              <input
+                type="number"
+                min={1}
+                max={20}
+                className="field w-16 px-2 py-1 text-center tabular-nums"
+                value={draft.promoteAt ?? 5}
+                onChange={(e) => setDraft((d) => ({ ...d, promoteAt: Math.max(1, Math.min(20, Number(e.target.value) || 5)) }))}
+              />
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "dm-model",
+      section: "dm",
+      words: "separate dm model mistral nemo identifier second model",
+      render: () => (
+        <div className="space-y-2">
+          <ToggleRow
+            title="Separate DM model"
+            hint="e.g. a Mistral Nemo 12B loaded alongside. Off = the chat model also plays DM."
+            checked={draft.dmModel !== null}
+            onChange={(v) => setDraft((d) => ({ ...d, dmModel: v ? { ...d.chatModel, model: "", maxTokens: 500 } : null }))}
+          />
+          {draft.dmModel && (
+            <div className="pl-3">
+              <label className="label">DM model identifier</label>
+              {modelList ? (
+                <select className="field" value={draft.dmModel.model} onChange={(e) => setDraft((d) => ({ ...d, dmModel: d.dmModel && { ...d.dmModel, model: e.target.value } }))}>
+                  <option value="">Same as loaded</option>
+                  {modelList.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="field"
+                  placeholder="Press Test under Language model to pick from LM Studio's models"
+                  value={draft.dmModel.model}
+                  onChange={(e) => setDraft((d) => ({ ...d, dmModel: d.dmModel && { ...d.dmModel, model: e.target.value } }))}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      ),
+    },
+
+    // Pictures
+    {
+      id: "pictures-on",
+      section: "pictures",
+      words: "make pictures images comfyui gpu portraits icons enable",
+      render: () => (
+        <ToggleRow title="Make pictures" hint="Portraits, item icons, places and scenes, made on your GPU by a local ComfyUI." checked={img.enabled} onChange={(v) => setImg({ enabled: v })} />
+      ),
+    },
+    {
+      id: "comfy-url",
+      section: "pictures",
+      words: "comfyui address url test connect",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">ComfyUI address</label>
+            <div className="flex gap-2">
+              <input className="field" value={img.url} onChange={(e) => setImg({ url: e.target.value })} />
+              <button className="btn-ghost shrink-0 border border-white/8" onClick={testComfy}>
+                <PlugZap size={14} /> Test
+              </button>
+            </div>
+            {comfyErr && <p className="mt-1 text-xs text-red-300">{comfyErr}</p>}
+            {checkpoints && !comfyErr && (
+              <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400">
+                <CheckCircle2 size={13} /> Connected: {checkpoints.length} checkpoint(s)
+              </div>
+            )}
+          </div>,
+        ),
+    },
+    {
+      id: "checkpoint",
+      section: "pictures",
+      words: "image model checkpoint",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">Image model (checkpoint)</label>
+            {checkpoints ? (
+              <select className="field" value={img.checkpoint} onChange={(e) => setImg({ checkpoint: e.target.value })}>
+                {!checkpoints.includes(img.checkpoint) && <option value={img.checkpoint}>{img.checkpoint} (not found)</option>}
+                {checkpoints.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input className="field" placeholder="Press Test to pick from ComfyUI's models" value={img.checkpoint} onChange={(e) => setImg({ checkpoint: e.target.value })} />
+            )}
+          </div>,
+        ),
+    },
+    {
+      id: "style",
+      section: "pictures",
+      words: "style art preset look prompt",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">Style</label>
+            <div className="mb-2 grid grid-cols-6 gap-2">
+              {STYLE_PRESETS.map((p) => {
+                const active = img.style.trim() === p.style;
+                return (
+                  <button
+                    key={p.id}
+                    title={p.style}
+                    onClick={() => setImg({ style: p.style, avoid: p.avoid })}
+                    className={`overflow-hidden rounded-xl bg-ink-950/60 text-left ring-2 transition ${active ? "ring-ember" : "ring-transparent hover:ring-white/15"}`}
+                  >
+                    <img src={`/styles/${p.id}.webp`} alt="" className="aspect-square w-full object-cover" />
+                    <div className={`truncate px-1.5 py-1 text-center text-[11px] ${active ? "text-ember" : "text-muted"}`}>{p.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <textarea className="field min-h-16" value={img.style} onChange={(e) => setImg({ style: e.target.value })} />
+          </div>,
+        ),
+    },
+    {
+      id: "avoid",
+      section: "pictures",
+      words: "avoid negative prompt",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">Avoid</label>
+            <textarea className="field min-h-12" value={img.avoid} onChange={(e) => setImg({ avoid: e.target.value })} />
+          </div>,
+        ),
+    },
+    {
+      id: "image-sampling",
+      section: "pictures",
+      words: "steps cfg sampler scheduler",
+      render: () =>
+        needsPictures(
+          <div className="grid grid-cols-4 gap-2">
+            <NumberField label="Steps" value={img.steps} step={1} onChange={(v) => setImg({ steps: Math.max(1, Math.round(v)) })} />
+            <NumberField label="CFG" value={img.cfg} step={0.5} onChange={(v) => setImg({ cfg: v })} />
+            <div>
+              <label className="label">Sampler</label>
+              <input className="field" value={img.sampler} onChange={(e) => setImg({ sampler: e.target.value })} />
+            </div>
+            <div>
+              <label className="label">Scheduler</label>
+              <input className="field" value={img.scheduler} onChange={(e) => setImg({ scheduler: e.target.value })} />
+            </div>
+          </div>,
+        ),
+    },
+    {
+      id: "sizes",
+      section: "pictures",
+      words: "sizes width height portraits icons places scenes resolution",
+      render: () =>
+        needsPictures(
+          <div>
+            <label className="label">Sizes (width × height)</label>
+            <div className="space-y-1.5 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+              {(Object.keys(KIND_LABEL) as ImageKind[]).map((k) => {
+                const s = img.sizes[k];
+                const g = generationSize(s);
+                return (
+                  <div key={k} className="flex items-center gap-2 text-sm">
+                    <span className="flex-1">{KIND_LABEL[k]}</span>
+                    <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.width} onChange={(e) => setSize(k, Number(e.target.value), s.height)} />
+                    <span className="text-muted">×</span>
+                    <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.height} onChange={(e) => setSize(k, s.width, Number(e.target.value))} />
+                    <button className="icon-btn" title="Swap landscape / portrait" onClick={() => setSize(k, s.height, s.width)}>
+                      <ArrowLeftRight size={14} />
+                    </button>
+                    <span className="w-28 whitespace-nowrap text-right text-[11px] text-muted tabular-nums" title="Made at this size, then shrunk: the image model needs about 1024 px to draw well">
+                      made at {g.width}×{g.height}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>,
+        ),
+    },
+    {
+      id: "blur",
+      section: "pictures",
+      words: "backdrop blur background soft",
+      render: () =>
+        needsPictures(
+          <SliderRow title="Backdrop blur" hint="How soft the place's picture is behind the story. 0 = sharp." min={0} max={24} step={1} value={img.backdropBlur} shown={`${img.backdropBlur}px`} onChange={(v) => setImg({ backdropBlur: v })} />,
+        ),
+    },
+    {
+      id: "swap",
+      section: "pictures",
+      words: "swap unload chat model while drawing gpu vram memory",
+      render: () =>
+        needsPictures(
+          <ToggleRow
+            title="Swap the chat model out while drawing"
+            hint="Unloads the chat model in LM Studio while pictures are made, then loads it back. Needed when the GPU can't hold both."
+            checked={img.swapChatModel}
+            onChange={(v) => setImg({ swapChatModel: v })}
+          />,
+        ),
+    },
+
+    // Sound
+    {
+      id: "ambience",
+      section: "sound",
+      words: "ambience background sound volume audio music loop",
+      render: () => (
+        <SliderRow
+          title="Background sound volume"
+          hint="Each place plays a looping sound that fits it (tavern, forest, rain...). 0 turns it off."
+          min={0}
+          max={1}
+          step={0.05}
+          value={draft.ambienceVolume}
+          shown={`${Math.round(draft.ambienceVolume * 100)}%`}
+          onChange={(v) => setDraft((d) => ({ ...d, ambienceVolume: v }))}
+        />
+      ),
+    },
+  ];
+
+  // A search shows matches from every section; otherwise the picked section.
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (it: Item) => words.every((w) => `${it.words} ${SECTIONS.find((s) => s.key === it.section)?.label ?? ""}`.toLowerCase().includes(w));
+  const found = useMemo(() => (words.length ? items.filter(matches) : []), [q, draft, status, checkpoints, comfyErr]); // eslint-disable-line react-hooks/exhaustive-deps
+  const counts = (key: SectionKey) => found.filter((i) => i.section === key).length;
+  const shownSections = words.length ? SECTIONS.filter((s) => counts(s.key) > 0) : SECTIONS.filter((s) => s.key === section);
 
   return (
     <AnimatePresence>
@@ -58,197 +490,114 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           onMouseDown={(e) => e.target === e.currentTarget && onClose()}
         >
           <motion.div
-            className="panel max-h-full w-full max-w-xl overflow-y-auto rounded-2xl p-6 shadow-2xl"
+            className="panel flex h-[min(780px,100%)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl shadow-2xl"
             initial={{ opacity: 0, y: 20, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 400, damping: 32 }}
           >
-            <div className="mb-5 flex items-center justify-between">
+            <header className="flex items-center gap-4 border-b border-white/6 px-5 py-3">
               <h2 className="font-display text-xl">Settings</h2>
-              <button className="icon-btn" onClick={onClose}>
+              <div className="relative ml-auto w-72">
+                <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
+                <input autoFocus className="field py-1.5 pl-7 text-sm" placeholder="Search settings…" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
+              <button className="icon-btn" onClick={onClose} title="Close without saving">
                 <X size={16} />
               </button>
-            </div>
+            </header>
 
-            <h3 className="mb-3 text-sm font-semibold text-ember">LM Studio</h3>
-            <div className="space-y-3">
-              <div>
-                <label className="label">Server URL</label>
-                <div className="flex gap-2">
-                  <input className="field" value={model.baseUrl} onChange={(e) => setModel({ baseUrl: e.target.value })} />
-                  <button className="btn-ghost shrink-0 border border-white/8" onClick={test}>
-                    {status.kind === "testing" ? <Loader2 size={14} className="animate-spin" /> : <PlugZap size={14} />} Test
-                  </button>
-                </div>
-                {status.kind === "ok" && (
-                  <div className="mt-1.5 flex items-center gap-1.5 text-xs text-emerald-400">
-                    <CheckCircle2 size={13} /> Connected: {status.models.length} model(s) available
-                  </div>
-                )}
-                {status.kind === "error" && (
-                  <div className="mt-1.5 flex items-start gap-1.5 text-xs text-rose-300">
-                    <XCircle size={13} className="mt-0.5 shrink-0" /> {status.message}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="label">Model</label>
-                {status.kind === "ok" && status.models.length > 0 ? (
-                  <select className="field" value={model.model} onChange={(e) => setModel({ model: e.target.value })}>
-                    <option value="">Whatever is loaded</option>
-                    {status.models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="field"
-                    placeholder="Blank = whatever is loaded (press Test to list models)"
-                    value={model.model}
-                    onChange={(e) => setModel({ model: e.target.value })}
-                  />
-                )}
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <NumberField label="Temperature" step={0.05} value={model.temperature} onChange={(v) => setModel({ temperature: v })} />
-                <NumberField label="Top P" step={0.05} value={model.topP} onChange={(v) => setModel({ topP: v })} />
-                <NumberField label="Context size" step={1024} value={model.contextSize} onChange={(v) => setModel({ contextSize: v })} />
-              </div>
-              <p className="text-xs text-muted">Set Context size to match the context length you load the model with in LM Studio.</p>
-            </div>
-
-            <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Response length</h3>
-            <div className="space-y-2">
-              <LengthPicker label="Characters" value={draft.characterLength} onChange={(v) => setDraft((d) => ({ ...d, characterLength: v }))} />
-              <LengthPicker label="Narrator" value={draft.narratorLength} onChange={(v) => setDraft((d) => ({ ...d, narratorLength: v }))} />
-            </div>
-
-            <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Content</h3>
-            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-              <div>
-                <div className="text-sm">Allow mature / NSFW content</div>
-                <div className="text-xs text-muted">Tells the model explicit content is allowed when the story leads there.</div>
-              </div>
-              <Toggle checked={draft.allowNsfw} onChange={(v) => setDraft((d) => ({ ...d, allowNsfw: v }))} />
-            </label>
-
-            <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Dungeon Master</h3>
-            <div className="space-y-2">
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                <div>
-                  <div className="text-sm">Resolve actions automatically</div>
-                  <div className="text-xs text-muted">After each reply, the DM spots spells, items, damage and checks; the engine rolls and applies them.</div>
-                </div>
-                <Toggle checked={draft.dmResolveActions} onChange={(v) => setDraft((d) => ({ ...d, dmResolveActions: v }))} />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                <div>
-                  <div className="text-sm">DM decides who speaks</div>
-                  <div className="text-xs text-muted">For “Context” characters when several are in a scene. Off = they reply only when named.</div>
-                </div>
-                <Toggle checked={draft.dmDecideTurns} onChange={(v) => setDraft((d) => ({ ...d, dmDecideTurns: v }))} />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                <div>
-                  <div className="text-sm">Promote crowd members</div>
-                  <div className="text-xs text-muted">Once the story has fleshed out a background figure, save them as a full character of the world.</div>
-                </div>
-                <Toggle checked={draft.promoteCrowd} onChange={(v) => setDraft((d) => ({ ...d, promoteCrowd: v }))} />
-              </label>
-              {draft.promoteCrowd && (
-                <div className="-mt-1 flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2 text-xs text-muted">
-                  Known details needed before promoting
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    className="field w-16 px-2 py-1 text-center tabular-nums"
-                    value={draft.promoteAt ?? 5}
-                    onChange={(e) => setDraft((d) => ({ ...d, promoteAt: Math.max(1, Math.min(20, Number(e.target.value) || 5)) }))}
-                  />
-                </div>
-              )}
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                <div>
-                  <div className="text-sm">Play as anyone</div>
-                  <div className="text-xs text-muted">Off = you can only take over characters in your group.</div>
-                </div>
-                <Toggle checked={draft.playAnyone} onChange={(v) => setDraft((d) => ({ ...d, playAnyone: v }))} />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                <div>
-                  <div className="text-sm">Separate DM model</div>
-                  <div className="text-xs text-muted">e.g. a Mistral Nemo 12B loaded alongside. Off = the chat model also plays DM.</div>
-                </div>
-                <Toggle
-                  checked={draft.dmModel !== null}
-                  onChange={(v) => setDraft((d) => ({ ...d, dmModel: v ? { ...d.chatModel, model: "", maxTokens: 500 } : null }))}
-                />
-              </label>
-              {draft.dmModel && (
-                <div className="pl-3">
-                  <label className="label">DM model identifier</label>
-                  {status.kind === "ok" && status.models.length > 0 ? (
-                    <select
-                      className="field"
-                      value={draft.dmModel.model}
-                      onChange={(e) => setDraft((d) => ({ ...d, dmModel: d.dmModel && { ...d.dmModel, model: e.target.value } }))}
+            <div className="flex min-h-0 flex-1">
+              <nav className="w-56 shrink-0 space-y-0.5 border-r border-white/6 p-2">
+                {SECTIONS.map((s) => {
+                  const Icon = s.icon;
+                  const active = !words.length && section === s.key;
+                  const n = counts(s.key);
+                  return (
+                    <button
+                      key={s.key}
+                      onClick={() => setSection(s.key)}
+                      className={`relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm transition ${active ? "bg-white/7 text-parchment" : "text-muted hover:bg-white/4 hover:text-parchment"} ${words.length && !n ? "opacity-40" : ""}`}
                     >
-                      <option value="">Same as loaded</option>
-                      {status.models.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      className="field"
-                      placeholder="Press Test above to pick from LM Studio's models"
-                      value={draft.dmModel.model}
-                      onChange={(e) => setDraft((d) => ({ ...d, dmModel: d.dmModel && { ...d.dmModel, model: e.target.value } }))}
-                    />
-                  )}
-                </div>
-              )}
-            </div>
+                      {active && <motion.div layoutId="settings-section" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+                      <Icon size={15} className={active ? "text-ember" : ""} />
+                      <span className="flex-1">{s.label}</span>
+                      {words.length > 0 && n > 0 && <span className="text-xs tabular-nums text-ember">{n}</span>}
+                    </button>
+                  );
+                })}
+              </nav>
 
-            <ImageSection draft={draft.images} onChange={(images) => setDraft((d) => ({ ...d, images }))} />
-
-            <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Ambience</h3>
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-              <div>
-                <div className="text-sm">Background sound volume</div>
-                <div className="text-xs text-muted">Each place plays a looping sound that fits it (tavern, forest, rain...). 0 turns it off.</div>
+              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+                {shownSections.length === 0 ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
+                    <Search size={24} />
+                    <p>No settings match “{q.trim()}”.</p>
+                  </div>
+                ) : (
+                  shownSections.map((s) => (
+                    <section key={s.key} className="mb-8 last:mb-0">
+                      <h3 className="font-display text-lg text-parchment">{s.label}</h3>
+                      <p className="mb-4 text-xs text-muted">{s.about}</p>
+                      <div className="space-y-3">
+                        {(words.length ? found : items)
+                          .filter((i) => i.section === s.key)
+                          .map((i) => (
+                            <div key={i.id}>{i.render()}</div>
+                          ))}
+                      </div>
+                    </section>
+                  ))
+                )}
               </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                className="w-32 accent-amber-500"
-                value={draft.ambienceVolume}
-                onChange={(e) => setDraft((d) => ({ ...d, ambienceVolume: Number(e.target.value) }))}
-              />
             </div>
 
-            <div className="mt-6 flex justify-end gap-2">
+            <footer className="flex justify-end gap-2 border-t border-white/6 px-5 py-3">
               <button className="btn-ghost" onClick={onClose}>
                 Cancel
               </button>
               <button className="btn-primary" onClick={save}>
                 Save
               </button>
-            </div>
+            </footer>
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+const KIND_LABEL: Record<ImageKind, string> = { portrait: "Character portraits", icon: "Item icons", location: "Places", scene: "Scenes" };
+
+/** A setting greyed out until another one turns it on. */
+function Disabled({ children }: { children: ReactNode }) {
+  return <div className="rounded-xl border border-dashed border-white/8 px-3 py-2 text-xs text-muted">{children}</div>;
+}
+
+function ToggleRow({ title, hint, checked, onChange }: { title: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+      <div>
+        <div className="text-sm">{title}</div>
+        <div className="text-xs text-muted">{hint}</div>
+      </div>
+      <Toggle checked={checked} onChange={onChange} />
+    </label>
+  );
+}
+
+function SliderRow({ title, hint, min, max, step, value, shown, onChange }: { title: string; hint: string; min: number; max: number; step: number; value: number; shown: string; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+      <div>
+        <div className="text-sm">{title}</div>
+        <div className="text-xs text-muted">{hint}</div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <input type="range" min={min} max={max} step={step} className="w-36 accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
+        <span className="w-10 text-right text-xs text-muted tabular-nums">{shown}</span>
+      </div>
+    </div>
   );
 }
 
@@ -277,7 +626,9 @@ function LengthPicker({ label, value, onChange }: { label: string; value: Respon
     <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
       <div>
         <div className="text-sm">{label}</div>
-        <div className="text-xs text-muted">{LENGTHS[value].hint} · up to {LENGTHS[value].maxTokens} tokens</div>
+        <div className="text-xs text-muted">
+          {LENGTHS[value].hint} · up to {LENGTHS[value].maxTokens} tokens
+        </div>
       </div>
       <div className="flex shrink-0 rounded-lg bg-ink-950/70 p-0.5 text-xs">
         {LENGTH_ORDER.map((l) => (
@@ -287,9 +638,7 @@ function LengthPicker({ label, value, onChange }: { label: string; value: Respon
             onClick={() => onChange(l)}
             className={`relative rounded-md px-3 py-1 transition ${value === l ? "text-ink-950" : "text-muted hover:text-parchment"}`}
           >
-            {value === l && (
-              <motion.span layoutId={`length-${label}`} className="absolute inset-0 rounded-md bg-ember" transition={{ type: "spring", stiffness: 500, damping: 35 }} />
-            )}
+            {value === l && <motion.span layoutId={`length-${label}`} className="absolute inset-0 rounded-md bg-ember" transition={{ type: "spring", stiffness: 500, damping: 35 }} />}
             <span className="relative">{LENGTHS[l].label}</span>
           </button>
         ))}
@@ -307,162 +656,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
       onClick={() => onChange(!checked)}
       className={`relative h-6 w-11 shrink-0 rounded-full transition ${checked ? "bg-ember" : "bg-ink-600"}`}
     >
-      <motion.span
-        className="absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow"
-        animate={{ x: checked ? 20 : 0 }}
-        transition={{ type: "spring", stiffness: 600, damping: 35 }}
-      />
+      <motion.span className="absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow" animate={{ x: checked ? 20 : 0 }} transition={{ type: "spring", stiffness: 600, damping: 35 }} />
     </button>
-  );
-}
-
-const KIND_LABEL: Record<ImageKind, string> = { portrait: "Character portraits", icon: "Item icons", location: "Places", scene: "Scenes" };
-
-function ImageSection({ draft, onChange }: { draft: ImageSettings; onChange: (v: ImageSettings) => void }) {
-  const [checkpoints, setCheckpoints] = useState<string[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const set = (patch: Partial<ImageSettings>) => onChange({ ...draft, ...patch });
-  const setSize = (k: ImageKind, w: number, h: number) =>
-    set({ sizes: { ...draft.sizes, [k]: { width: Math.max(64, Math.min(2048, w || 64)), height: Math.max(64, Math.min(2048, h || 64)) } } });
-
-  const test = async () => {
-    setErr(null);
-    try {
-      setCheckpoints(await listCheckpoints(draft.url));
-    } catch (e) {
-      setCheckpoints(null);
-      setErr((e instanceof Error ? e.message : String(e)) + " (Is ComfyUI running? launch.bat starts it.)");
-    }
-  };
-
-  return (
-    <>
-      <h3 className="mt-6 mb-3 text-sm font-semibold text-ember">Pictures (ComfyUI)</h3>
-      <div className="space-y-3">
-        <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-          <div>
-            <div className="text-sm">Make pictures</div>
-            <div className="text-xs text-muted">Portraits, item icons, places and scenes, made on your GPU by a local ComfyUI.</div>
-          </div>
-          <Toggle checked={draft.enabled} onChange={(v) => set({ enabled: v })} />
-        </label>
-        {draft.enabled && (
-          <>
-            <div>
-              <label className="label">ComfyUI address</label>
-              <div className="flex gap-2">
-                <input className="field" value={draft.url} onChange={(e) => set({ url: e.target.value })} />
-                <button className="btn-ghost shrink-0" onClick={test}>
-                  <PlugZap size={14} /> Test
-                </button>
-              </div>
-              {err && <p className="mt-1 text-xs text-red-300">{err}</p>}
-            </div>
-            <div>
-              <label className="label">Image model (checkpoint)</label>
-              {checkpoints ? (
-                <select className="field" value={draft.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })}>
-                  {!checkpoints.includes(draft.checkpoint) && <option value={draft.checkpoint}>{draft.checkpoint} (not found)</option>}
-                  {checkpoints.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input className="field" placeholder="Press Test to pick from ComfyUI's models" value={draft.checkpoint} onChange={(e) => set({ checkpoint: e.target.value })} />
-              )}
-            </div>
-            <div>
-              <label className="label">Style</label>
-              <div className="mb-2 grid grid-cols-4 gap-2">
-                {STYLE_PRESETS.map((p) => {
-                  const active = draft.style.trim() === p.style;
-                  return (
-                    <button
-                      key={p.id}
-                      title={p.style}
-                      onClick={() => set({ style: p.style, avoid: p.avoid })}
-                      className={`overflow-hidden rounded-xl bg-ink-950/60 text-left ring-2 transition ${active ? "ring-ember" : "ring-transparent hover:ring-white/15"}`}
-                    >
-                      <img src={`/styles/${p.id}.webp`} alt="" className="aspect-square w-full object-cover" />
-                      <div className={`truncate px-1.5 py-1 text-center text-[11px] ${active ? "text-ember" : "text-muted"}`}>{p.title}</div>
-                    </button>
-                  );
-                })}
-              </div>
-              <textarea className="field min-h-16" value={draft.style} onChange={(e) => set({ style: e.target.value })} />
-            </div>
-            <div>
-              <label className="label">Avoid</label>
-              <textarea className="field min-h-12" value={draft.avoid} onChange={(e) => set({ avoid: e.target.value })} />
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              <NumberField label="Steps" value={draft.steps} step={1} onChange={(v) => set({ steps: Math.max(1, Math.round(v)) })} />
-              <NumberField label="CFG" value={draft.cfg} step={0.5} onChange={(v) => set({ cfg: v })} />
-              <div>
-                <label className="label">Sampler</label>
-                <input className="field" value={draft.sampler} onChange={(e) => set({ sampler: e.target.value })} />
-              </div>
-              <div>
-                <label className="label">Scheduler</label>
-                <input className="field" value={draft.scheduler} onChange={(e) => set({ scheduler: e.target.value })} />
-              </div>
-            </div>
-
-            <div>
-              <label className="label">Sizes (width × height)</label>
-              <div className="space-y-1.5 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                {(Object.keys(KIND_LABEL) as ImageKind[]).map((k) => {
-                  const s = draft.sizes[k];
-                  const g = generationSize(s);
-                  return (
-                    <div key={k} className="flex items-center gap-2 text-sm">
-                      <span className="flex-1">{KIND_LABEL[k]}</span>
-                      <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.width} onChange={(e) => setSize(k, Number(e.target.value), s.height)} />
-                      <span className="text-muted">×</span>
-                      <input type="number" className="field w-20 px-2 py-1 text-center tabular-nums" value={s.height} onChange={(e) => setSize(k, s.width, Number(e.target.value))} />
-                      <button className="icon-btn" title="Swap landscape / portrait" onClick={() => setSize(k, s.height, s.width)}>
-                        <ArrowLeftRight size={14} />
-                      </button>
-                      <span className="w-28 whitespace-nowrap text-right text-[11px] text-muted tabular-nums" title="Made at this size, then shrunk: the image model needs about 1024 px to draw well">
-                        made at {g.width}×{g.height}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-              <div>
-                <div className="text-sm">Backdrop blur</div>
-                <div className="text-xs text-muted">How soft the place's picture is behind the story. 0 = sharp.</div>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={24}
-                  step={1}
-                  className="w-32 accent-amber-500"
-                  value={draft.backdropBlur}
-                  onChange={(e) => set({ backdropBlur: Number(e.target.value) })}
-                />
-                <span className="w-9 text-right text-xs text-muted tabular-nums">{draft.backdropBlur}px</span>
-              </div>
-            </div>
-
-            <label className="flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
-              <div>
-                <div className="text-sm">Swap the chat model out while drawing</div>
-                <div className="text-xs text-muted">Unloads the chat model in LM Studio while pictures are made, then loads it back. Needed when the GPU can't hold both.</div>
-              </div>
-              <Toggle checked={draft.swapChatModel} onChange={(v) => set({ swapChatModel: v })} />
-            </label>
-          </>
-        )}
-      </div>
-    </>
   );
 }

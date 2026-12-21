@@ -88,6 +88,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Settings is now a wide window with sections on the left (Language model, Story, Dungeon Master, Pictures, Sound) and a search bar that finds settings across every section. It remembers the last section you opened.
 - **Characters page**: every character is a card in a grid on the main panel; the side panel lists the worlds (with counts, plus "No world") and picking one shows only who lives there. A character opens in a modal, like items and creatures. A new character made while a world is picked lives in that world.
 - **Every delete takes two clicks.** A small trash icon turns into a checkmark, and a "Delete" button turns into "Confirm", for 3 seconds; the second click deletes. This covers characters, worlds, items, creatures, quests, quest steps, pictures, icons, portraits, memories, sounds, adventures and messages.
 - Casting a spell on someone else from the party panel names them and what the spell does in the game log ("Bram casts Coerce on Lyra: …"). They answer, and their reply shows its effect.

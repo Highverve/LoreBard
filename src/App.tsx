@@ -8,6 +8,7 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { CharacterEditor } from "./components/CharacterEditor";
 import { WorldEditor } from "./components/WorldEditor";
 import { LibraryView } from "./components/LibraryView";
+import { QuestsView } from "./components/QuestsView";
 import { AmbiencesView } from "./components/AmbiencesView";
 import { ItemsView } from "./components/ItemsView";
 import { MonstersView } from "./components/MonstersView";
@@ -65,6 +66,8 @@ export default function App() {
     );
   } else if (view.kind === "monsters") {
     content = <MonstersView />;
+  } else if (view.kind === "quests") {
+    content = <QuestsView />;
   } else if (view.kind === "items") {
     content = <ItemsView />;
   } else if (view.kind === "library") {

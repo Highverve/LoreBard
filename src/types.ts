@@ -212,6 +212,52 @@ export interface Home {
 // Worlds & locations
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Quests
+// ---------------------------------------------------------------------------
+
+/** main: the world's big story; side: a story of its own; errand: a small favour. */
+export type QuestTier = "main" | "side" | "errand";
+export type StepKind = "go" | "talk" | "fetch" | "deliver" | "defeat" | "discover" | "other";
+
+/** One step of a quest: a goal, which may have several ways through. */
+export interface QuestStep {
+  id: ID;
+  kind: StepKind;
+  /** What has to happen: "Get into the Vault", "Ask Mira about the ledger". */
+  goal: string;
+  /** Known ways to do it ("bribe the guard", "the sewers"); any way the story finds counts. */
+  approaches: string[];
+  locationId?: ID;
+  characterId?: ID;
+  /** A catalog item to find or deliver. */
+  itemId?: ID;
+  /** A bestiary creature to defeat. */
+  monsterId?: ID;
+}
+
+export interface Quest {
+  id: ID;
+  worldId: ID;
+  tier: QuestTier;
+  title: string;
+  /** What the giver asks, as the player first hears it. */
+  hook: string;
+  /** For the DM: what's really going on, secrets and twists. */
+  notes: string;
+  giverId?: ID;
+  /** Where it starts (usually where the giver is). */
+  locationId?: ID;
+  steps: QuestStep[];
+  reward: { coins: number; xp: number; itemIds: ID[] };
+  /** Quests that must be finished before this one is offered. */
+  requires: ID[];
+  /** A quest line this is a part of, by name. */
+  arc?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Location {
   id: ID;
   name: string;

@@ -73,8 +73,9 @@ async function rawCompleteJSON<T>(opts: {
     const detail = await res.text().catch(() => "");
     throw new Error(`LM Studio error ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
   }
-  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[] };
   const content = json.choices?.[0]?.message?.content ?? "";
+  if (json.choices?.[0]?.finish_reason === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
   // Be forgiving if a model wraps JSON in prose or code fences.
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");

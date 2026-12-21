@@ -11,9 +11,9 @@ import { ModelStatus } from "./ModelStatus";
 
 type Tab = View["kind"];
 
-type NavTab = { kind: Exclude<Tab, "library" | "ambiences"> | "quests"; label: string; icon: typeof Users; soon?: boolean };
+type NavTab = { kind: Exclude<Tab, "library" | "ambiences">; label: string; icon: typeof Users; soon?: boolean };
 
-/** Two rows of three. Quests is still to come. */
+/** Two rows of three. */
 const TAB_ROWS: NavTab[][] = [
   [
     { kind: "chat", label: "Adventures", icon: MessagesSquare },
@@ -23,12 +23,12 @@ const TAB_ROWS: NavTab[][] = [
   [
     { kind: "items", label: "Items", icon: Gem },
     { kind: "monsters", label: "Creatures", icon: Skull },
-    { kind: "quests", label: "Quests", icon: ScrollText, soon: true },
+    { kind: "quests", label: "Quests", icon: ScrollText },
   ],
 ];
 
 const openTab = (kind: NavTab["kind"]): View | null =>
-  kind === "chat" ? { kind: "chat" } : kind === "items" || kind === "monsters" ? { kind } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
+  kind === "chat" ? { kind: "chat" } : kind === "items" || kind === "monsters" || kind === "quests" ? { kind } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const view = useStore((s) => s.view);
@@ -80,7 +80,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <ChatList />}
           {view.kind === "characters" && <CharacterList editingId={view.editingId} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>

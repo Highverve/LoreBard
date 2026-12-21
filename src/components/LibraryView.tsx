@@ -7,6 +7,7 @@ import type { LibraryEntry } from "../types";
 import { useImage } from "../lib/images";
 import { listCheckpoints } from "../lib/comfy";
 import { runBatch, usePaintQueue as useJob, type Spec } from "../lib/paintQueue";
+import { duration, usePictureEstimate } from "../lib/pace";
 import { starterIcons, starterPortraits } from "../lib/library";
 import { PictureGrid, useCreaturePictures, useLocationPictures, useScenePictures } from "./GalleryPictures";
 import { pictureInUse } from "../store";
@@ -27,6 +28,10 @@ export function LibraryView() {
   const library = useStore((s) => s.library);
   const settings = useStore((s) => s.settings);
   const job = useJob();
+  // Time left: the picture being made and the ones waiting, icons and portraits timed apart.
+  const leftSecs = usePictureEstimate(
+    [job.current, ...job.queue].filter((s): s is Spec => !!s).map((s) => [s.kind === "icon" ? "pictureItem" : "pictureCreature", 1]),
+  );
   const [tab, setTab] = useState<GalleryTab>("portrait");
   const places = useLocationPictures();
   const scenes = useScenePictures();
@@ -137,7 +142,7 @@ export function LibraryView() {
                 <div className="flex items-center gap-2 text-parchment">
                   <Loader2 size={14} className="animate-spin" />
                   {job.done + 1} of {job.total}: {job.current?.label}
-                  <span className="ml-auto text-muted">about {Math.ceil(((job.total - job.done) * 10) / 60)} min left</span>
+                  <span className="ml-auto text-muted">{duration(leftSecs)} left</span>
                 </div>
                 <div className="mt-2 h-1 overflow-hidden rounded bg-white/8">
                   <div className="h-full bg-ember transition-all" style={{ width: `${(job.done / job.total) * 100}%` }} />

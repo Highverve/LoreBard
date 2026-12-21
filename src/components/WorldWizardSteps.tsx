@@ -15,6 +15,7 @@ import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
 import { Chips, Count, Empty, Split, Tick } from "./wizardParts";
+import { duration, pictureEstimate, timedPicture, usePictureEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
 
@@ -61,6 +62,9 @@ export function CreaturesPage(p: {
   const edit = (key: string, patch: Partial<WizCreature>) => p.setIdeas((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const labelOf = new Map(THREATS.map((t) => [t.label, t.key]));
   const kept = ideas.filter((i) => i.keep).length;
+  const ideaSecs = useEstimate([["creatureIdea", opts.count]]);
+  const eachSecs = useEstimate([["creature", 1]]);
+  const writeSecs = useEstimate([["creature", kept]]);
   return (
     <Split
       left={
@@ -75,9 +79,9 @@ export function CreaturesPage(p: {
           <Field label="Anything else">
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. what the Unlight makes of the drowned…" />
           </Field>
-          <p className="text-xs text-muted">Ideas first; their stat blocks are written when you save, about 20 seconds each.</p>
+          <p className="text-xs text-muted">Ideas first: {duration(ideaSecs)}. Their stat blocks are written when you save: {duration(eachSecs)} each.</p>
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {ideas.length ? "Generate again" : "Generate ideas"}
+            <Wand2 size={14} /> {ideas.length ? "Generate more" : "Generate ideas"}
           </button>
         </>
       }
@@ -111,7 +115,7 @@ export function CreaturesPage(p: {
               })}
             </div>
             <Working running={p.running} />
-            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} stat block{kept === 1 ? "" : "s"}. Stop keeps the ones already written.</p>}
+            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} stat block{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
       }
@@ -160,6 +164,9 @@ export function QuestsPage(p: {
   const edit = (key: string, patch: Partial<WizQuest>) => p.setIdeas((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const people = useStore((s) => s.characters);
   const kept = ideas.filter((i) => i.keep).length;
+  const ideaSecs = useEstimate([["questIdea", opts.count]]);
+  const eachSecs = useEstimate([["quest", 1]]);
+  const writeSecs = useEstimate([["quest", kept]]);
   return (
     <Split
       left={
@@ -203,9 +210,9 @@ export function QuestsPage(p: {
           <Field label="About">
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. the failing lighthouses, a feud between oil houses…" />
           </Field>
-          <p className="text-xs text-muted">Built from the world's places, people, items and creatures. Ideas first; each quest's steps are written when you save, about half a minute each.</p>
+          <p className="text-xs text-muted">Built from the world's places, people, items and creatures. Ideas first: {duration(ideaSecs)}. Each quest's steps are written when you save: {duration(eachSecs)} each.</p>
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {ideas.length ? "Generate again" : "Generate ideas"}
+            <Wand2 size={14} /> {ideas.length ? (opts.line ? "New quest line" : "Generate more") : "Generate ideas"}
           </button>
         </>
       }
@@ -249,7 +256,7 @@ export function QuestsPage(p: {
               );
             })}
             <Working running={p.running} />
-            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} quest{kept === 1 ? "" : "s"}. Stop keeps the ones already written.</p>}
+            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} quest{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
       }
@@ -262,12 +269,12 @@ export function QuestsPage(p: {
 // ---------------------------------------------------------------------------
 
 export type PictureKind = "world" | "places" | "characters" | "creatures" | "items";
-export const PICTURE_KINDS: { key: PictureKind; label: string; each: number }[] = [
-  { key: "world", label: "The world's picture", each: 30 },
-  { key: "places", label: "Places", each: 30 },
-  { key: "characters", label: "Character portraits", each: 30 },
-  { key: "creatures", label: "Creature portraits", each: 20 },
-  { key: "items", label: "Item icons", each: 12 },
+export const PICTURE_KINDS: { key: PictureKind; label: string; timed: PictureTimeKind }[] = [
+  { key: "world", label: "The world's picture", timed: "pictureWorld" },
+  { key: "places", label: "Places", timed: "picturePlace" },
+  { key: "characters", label: "Character portraits", timed: "pictureCharacter" },
+  { key: "creatures", label: "Creature portraits", timed: "pictureCreature" },
+  { key: "items", label: "Item icons", timed: "pictureItem" },
 ];
 
 /** What in this world still has no picture, by kind. */
@@ -287,20 +294,21 @@ export async function drawPictures(
   worldId: ID,
   kinds: PictureKind[],
   signal: AbortSignal,
-  onPicture: (label: string, done: number, total: number) => void,
+  onPicture: (label: string, done: number, total: number, secondsLeft: number) => void,
   onDrawn: (image: string, label: string) => void,
 ) {
   const st = () => useStore.getState();
   const world = () => st().worlds[worldId];
   const todo = missingPictures(world());
   /** Each job draws one picture and returns it; `model` ones ask the language model first (to describe what to draw). */
-  const jobs: { label: string; model: boolean; run: () => Promise<string | undefined> }[] = [];
+  const jobs: { label: string; model: boolean; timed: PictureTimeKind; run: () => Promise<string | undefined> }[] = [];
   const worldText = () => [world().description, world().lore].filter(Boolean).join("\n");
   if (kinds.includes("world"))
     for (const _ of todo.world)
       jobs.push({
         label: world().name,
         model: true,
+        timed: "pictureWorld",
         run: async () => {
           const pic = await paintWorld(st().settings, world(), signal);
           st().saveWorld({ ...world(), ...pic, updatedAt: Date.now() });
@@ -312,6 +320,7 @@ export async function drawPictures(
       jobs.push({
         label: placeNameIn(world(), id) ?? "a place",
         model: true,
+        timed: "picturePlace",
         run: async () => {
           const w = world();
           const loc = w.locations.find((l) => l.id === id);
@@ -328,6 +337,7 @@ export async function drawPictures(
       jobs.push({
         label: st().characters[id]?.name ?? "someone",
         model: true,
+        timed: "pictureCharacter",
         run: async () => {
           const c = st().characters[id];
           if (!c) return undefined;
@@ -342,6 +352,7 @@ export async function drawPictures(
       jobs.push({
         label: st().monsters[id]?.name ?? "a creature",
         model: false,
+        timed: "pictureCreature",
         run: async () => {
           const m = st().monsters[id];
           if (!m) return undefined;
@@ -357,6 +368,7 @@ export async function drawPictures(
       jobs.push({
         label: st().items[id]?.name ?? "an item",
         model: false,
+        timed: "pictureItem",
         run: async () => {
           const it = st().items[id];
           if (!it) return undefined;
@@ -378,9 +390,13 @@ export async function drawPictures(
     for (const [n, job] of ordered.entries()) {
       if (signal.aborted) return;
       if (!job.model && !release) release = holdGpu();
-      onPicture(job.label, n, ordered.length);
+      onPicture(job.label, n, ordered.length, pictureEstimate(ordered.slice(n).map((j) => [j.timed, 1])));
+      const started = performance.now();
       const image = await job.run();
-      if (image) onDrawn(image, job.label);
+      if (image) {
+        timedPicture(job.timed, (performance.now() - started) / 1000);
+        onDrawn(image, job.label);
+      }
     }
   } finally {
     release?.();
@@ -406,7 +422,7 @@ export function PicturesPage(p: {
   const missing = missingPictures(p.world);
   const picked = PICTURE_KINDS.filter((k) => p.kinds.includes(k.key));
   const count = picked.reduce((n, k) => n + missing[k.key].length, 0);
-  const seconds = picked.reduce((n, k) => n + missing[k.key].length * k.each, 0);
+  const seconds = usePictureEstimate(picked.map((k) => [k.timed, missing[k.key].length]));
   const comfy = useStore((s) => s.settings.images.enabled);
   return (
     <Split
@@ -433,7 +449,7 @@ export function PicturesPage(p: {
             </div>
           </Field>
           <p className="text-xs text-muted">
-            {count} picture{count === 1 ? "" : "s"}: roughly {Math.max(1, Math.round(seconds / 60))} minute{seconds < 90 ? "" : "s"}. Stop keeps the ones already drawn.
+            {count} picture{count === 1 ? "" : "s"}: {count ? duration(seconds) : "none to draw"}. Stop keeps the ones already drawn.
           </p>
           <button className="btn-primary w-full justify-center" disabled={busy || !count || comfy === false} onClick={p.onDraw}>
             <Image size={14} /> Draw {count} picture{count === 1 ? "" : "s"}

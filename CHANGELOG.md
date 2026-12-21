@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Time estimates from your own runs.** Each kind of thing generated (a world, a place, an item, character and creature ideas and sheets, quest ideas and quests) learns how many tokens one usually takes; estimates are that times how many are left, over the model's current speed. Pictures learn their own times. Used across the world generator, the Places and Characters dialogs and the Gallery's picture queue, and busy lines show the time left as it goes.
+- The world generator's Places estimate now gives a range from the fewest to the most places the options can make, counting every level of places inside.
 - World generator (phase 1): a Generate button beside New world opens a step-by-step wizard with Back/Next and page dots. Each step saves into the world, so closing halfway keeps the work, and Generate offers to pick an unfinished world up again.
 - Its World step: an idea, a genre, sliders for Light↔Heavy, magic, danger and hope, themes, and a naming style. It makes three name choices, a pitch, and lore in sections (history, powers and factions, magic, beliefs, the trouble now), each rewritable or editable. It avoids names already used by your other worlds and characters, and the feel is saved on the world.
 - Its Places step: how many top-level places, 1-3 levels, how many inside each, must-include places and lands. They fill in level by level as a tree: untick what you don't want, star where adventures start, or redo the inside of any place.
@@ -138,6 +140,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- World generator: "Generate again" on Items, Characters and Creatures cleared the list, and saving Items again deleted the items it had saved before, so only the last round was kept. Generating now adds to the list ("Generate more"), saving only adds, and each step shows what's already saved for the world (also after resuming). Quests add up too, except a new quest line, which replaces the old one.
 - Character ideas could be cut off ("ran past its 400-token limit") when asked for several at once.
 - Item names no longer copy the prompt's example ("Cinderhold Shiv") into other worlds.
 - The DM put a merchant into your group while they pitched their wares. Joining the group now takes words to that effect.

@@ -151,17 +151,21 @@ export const blankPlaces = (): PlaceOptions => ({ top: [4, 6], depth: 2, inside:
 
 const between = ([a, b]: [number, number]) => a + Math.floor(Math.random() * (Math.max(a, b) - a + 1));
 
-/** About how many generation calls (one per place that gets places inside, plus the top level). */
-export function placeCalls(o: PlaceOptions): number {
-  const avgTop = (o.top[0] + o.top[1]) / 2;
-  const avgIn = (o.inside[0] + o.inside[1]) / 2;
-  let calls = 1;
-  let level = avgTop;
-  for (let d = 2; d <= o.depth; d++) {
-    calls += level;
-    level *= avgIn;
-  }
-  return Math.round(calls);
+/**
+ * How many places a run makes, fewest and most: the top level (at least what
+ * must be there), then each level's places times the places inside each.
+ */
+export function placeCounts(o: PlaceOptions): [number, number] {
+  const count = (top: number, inside: number) => {
+    let level = Math.max(1, Math.min(10, Math.max(top, o.include.length)));
+    let total = level;
+    for (let d = 2; d <= o.depth; d++) {
+      level *= Math.max(1, inside);
+      total += level;
+    }
+    return total;
+  };
+  return [count(Math.min(...o.top), Math.min(...o.inside)), count(Math.max(...o.top), Math.max(...o.inside))];
 }
 
 /**

@@ -10,6 +10,7 @@ import { generateImage, holdGpu } from "./comfy";
 import { deleteImage, saveImage } from "./images";
 import { pictureInUse } from "../store";
 import { makeLibraryEntry } from "./imagegen";
+import { timedPicture } from "./pace";
 
 export type Spec = {
   kind: "portrait" | "icon";
@@ -73,12 +74,16 @@ async function work() {
       usePaintQueue.setState({ current: spec, queue: rest });
       // Read settings each time, so a style changed mid-queue applies to what's left.
       const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
+      const started = performance.now();
+      /** Learns this picture's time, for estimates (icons and portraits apart). */
+      const timed = () => timedPicture(spec.kind === "icon" ? "pictureItem" : "pictureCreature", (performance.now() - started) / 1000);
       try {
         if (spec.monsterId) {
           const { image } = await generateImage(settings, { kind: "portrait", prompt: spec.prompt, signal: abort.signal, creature: { avoid: spec.avoid ?? "" } });
           const ref = await saveImage(image);
           const m = useStore.getState().monsters[spec.monsterId];
           if (m) useStore.getState().saveMonster({ ...m, image: ref });
+          timed();
           usePaintQueue.setState((s) => ({ done: s.done + 1 }));
           continue;
         }
@@ -92,6 +97,7 @@ async function work() {
             useStore.getState().saveItem({ ...it, icon: ref });
             if (it.icon && !pictureInUse(it.icon)) deleteImage(it.icon);
           }
+          timed();
           usePaintQueue.setState((s) => ({ done: s.done + 1 }));
           continue;
         }
@@ -102,6 +108,7 @@ async function work() {
         const { items, saveItem } = useStore.getState();
         for (const i of Object.values(items)) if (i.id === spec.itemId || (old && i.icon === old)) saveItem({ ...i, icon: entry.image });
         if (spec.replaces) deleteLibraryEntry(spec.replaces);
+        timed();
       } catch (err) {
         if (abort.signal.aborted) break;
         console.error(err);

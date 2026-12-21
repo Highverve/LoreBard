@@ -16,12 +16,13 @@ import { useStore } from "../store";
 import { blankWorld, newId } from "../lib/defaults";
 import { nearestRoads, placesOn } from "../lib/map";
 import {
-  BIOMES, GENRES, ITEM_CATEGORIES, LORE_PARTS, NAMING, RARITY_MIX, ROLES, THEMES, generateItemSet, blankFeel, blankPlaces, feelLine, generatePlaceTree, generateWorld, loreText, namesInUse, placeCalls, placesInside, rewriteWorldPart, withFeel,
+  BIOMES, GENRES, ITEM_CATEGORIES, LORE_PARTS, NAMING, RARITY_MIX, ROLES, THEMES, generateItemSet, blankFeel, blankPlaces, feelLine, generatePlaceTree, generateWorld, loreText, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
   type LorePart, type PlaceOptions, type RarityMix, type WorldDraft,
 } from "../lib/worldgen";
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
 import { Chips, Count, Empty, Range, Slider, Split, Tick } from "./wizardParts";
+import { duration, durationRange, estimate, left, measured, tally, useEstimate } from "../lib/pace";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -34,6 +35,9 @@ const STEPS = [
   { key: "pictures", title: "Pictures", hint: "Optional: draw it all" },
   { key: "done", title: "Done", hint: "What was made" },
 ] as const;
+
+/** "about 2 minutes" → "About 2 minutes". */
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** Lore saved as "## History …" sections, back into parts (for resuming). */
 function loreParts(text: string): Record<LorePart, string> {
@@ -78,27 +82,36 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   // Step 3
   const [itemOpts, setItemOpts] = useState<ItemOptions>(blankItemOpts);
   const [items, setItems] = useState<WizItem[]>([]);
-  /** Items this wizard saved last time, replaced if Items is saved again. */
-  const [savedItems, setSavedItems] = useState<ID[]>([]);
   // Step 4
   const [charOpts, setCharOpts] = useState<CharOptions>(blankCharOpts);
   const [ideas, setIdeas] = useState<WizIdea[]>([]);
-  const [written, setWritten] = useState<string[]>([]);
   // Step 5
   const [creatureOpts, setCreatureOpts] = useState<CreatureOptions>(blankCreatureOpts);
   const [creatures, setCreatures] = useState<WizCreature[]>([]);
-  const [writtenCreatures, setWrittenCreatures] = useState<string[]>([]);
   // Step 6
   const [questOpts, setQuestOpts] = useState<QuestOptions>(blankQuestOpts);
   const [quests, setQuests] = useState<WizQuest[]>([]);
   const [arc, setArc] = useState<string | undefined>();
-  const [writtenQuests, setWrittenQuests] = useState<string[]>([]);
   /** The quest line so far: the parts saved and the last one's id. */
   const chain = useRef<{ ideas: QuestIdea[]; lastId?: ID }>({ ideas: [] });
   // Step 7
   const [pictureKinds, setPictureKinds] = useState<PictureKind[]>(["world", "places", "characters", "creatures", "items"]);
   const [drawn, setDrawn] = useState(0);
   const [lastPicture, setLastPicture] = useState<{ image: string; label: string } | undefined>();
+
+  // What this world already has, saved (also from before a resume).
+  const allItems = useStore((s) => s.items);
+  const allMonsters = useStore((s) => s.monsters);
+  const allQuests = useStore((s) => s.quests);
+  const saved = useMemo(() => {
+    if (!worldId) return { items: [], characters: [], creatures: [], quests: [] };
+    return {
+      items: itemsForWorld(Object.values(allItems), worldId).filter((i) => i.worldIds?.includes(worldId)).map((i) => i.name),
+      characters: Object.values(characters).filter((c) => c.homes?.some((h) => h.worldId === worldId)).map((c) => c.name),
+      creatures: Object.values(allMonsters).filter((m) => m.worldIds.includes(worldId)).map((m) => m.name),
+      quests: Object.values(allQuests).filter((q) => q.worldId === worldId).map((q) => q.title),
+    };
+  }, [worldId, allItems, characters, allMonsters, allQuests]);
 
   const [running, setRunning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,17 +131,13 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     setSavedPlaces([]);
     setItemOpts(blankItemOpts());
     setItems([]);
-    setSavedItems([]);
     setCharOpts(blankCharOpts());
     setIdeas([]);
-    setWritten([]);
     setCreatureOpts(blankCreatureOpts());
     setCreatures([]);
-    setWrittenCreatures([]);
     setQuestOpts(blankQuestOpts());
     setQuests([]);
     setArc(undefined);
-    setWrittenQuests([]);
     chain.current = { ideas: [] };
     setDrawn(0);
     setLastPicture(undefined);
@@ -197,11 +206,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const saveItemsStep = () => {
     if (!world) return;
     const st = useStore.getState();
-    for (const id of savedItems) st.deleteItem(id);
     const now = Date.now();
     const kept = items.filter((i) => i.keep).map((d, i) => ({ ...blankItem([world.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, createdAt: now + i, updatedAt: now + i }));
     if (kept.length) st.saveItems(kept);
-    setSavedItems(kept.map((k) => k.id));
+    // Saved items are in the catalog now (listed above the new ones); what's left was unticked.
+    setItems([]);
     bumpStep(3);
   };
   /** Writes each kept idea out as a full character; each leaves the list once saved. */
@@ -211,9 +220,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const picked = ideas.filter((i) => i.keep);
     for (const [n, idea] of picked.entries()) {
       if (signal.aborted) return false;
-      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})…`);
+      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})${left(estimate([["character", picked.length - n]]))}…`);
       const st = useStore.getState();
-      const c = await generateCharacter({
+      const c = await measured("character", () => generateCharacter({
         world: withFeel(w),
         locationId: idea.locationId,
         idea,
@@ -222,9 +231,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         existingNames: Object.values(st.characters).map((x) => x.name),
         catalog: itemsForWorld(Object.values(st.items), w.id),
         signal,
-      });
+      }));
       st.saveCharacter(c);
-      setWritten((x) => [...x, c.name]);
       setIdeas((list) => list.filter((x) => x.key !== idea.key));
     }
     bumpStep(4);
@@ -237,11 +245,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const picked = creatures.filter((i) => i.keep);
     for (const [n, idea] of picked.entries()) {
       if (signal.aborted) return false;
-      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})…`);
-      const d = await writeMonster(settings, idea, withFeel(w), signal);
+      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})${left(estimate([["creature", picked.length - n]]))}…`);
+      const d = await measured("creature", () => writeMonster(settings, idea, withFeel(w), signal));
       const now = Date.now();
       useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
-      setWrittenCreatures((x) => [...x, d.name]);
       setCreatures((list) => list.filter((x) => x.key !== idea.key));
     }
     bumpStep(5);
@@ -266,8 +273,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const m = materials(w);
     for (const [n, idea] of picked.entries()) {
       if (signal.aborted) return false;
-      setRunning(`Writing ${idea.title} (${n + 1} of ${picked.length})…`);
-      const body = await writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal });
+      setRunning(`Writing ${idea.title} (${n + 1} of ${picked.length})${left(estimate([["quest", picked.length - n]]))}…`);
+      const body = await measured("quest", () => writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal }));
       const q = {
         ...blankQuest(w.id, idea.tier),
         title: idea.title,
@@ -280,7 +287,6 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       };
       useStore.getState().saveQuest(q);
       if (questOpts.line) chain.current = { ideas: [...chain.current.ideas, idea], lastId: q.id };
-      setWrittenQuests((x) => [...x, idea.title]);
       setQuests((list) => list.filter((x) => x.key !== idea.key));
     }
     bumpStep(6);
@@ -349,7 +355,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   onResume={resume}
                   onGenerate={() =>
                     work("Imagining the world…", async (signal) => {
-                      const d = await generateWorld(settings, feel, signal, avoid());
+                      const d = await measured("world", () => generateWorld(settings, feel, signal, avoid()));
                       setDraft(d);
                       setName(d.names[0] ?? "");
                     })
@@ -381,19 +387,22 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       setStart(null);
                       // Places saved by this wizard before are replaced, so leave them out of what's "already there".
                       const base = { ...world, locations: world.locations.filter((l) => !savedPlaces.includes(l.id)) };
-                      await generatePlaceTree({
+                      const [low, high] = placeCounts(placeOpts);
+                      let made = 0;
+                      await measured("place", () => generatePlaceTree({
                         settings,
                         world: base,
                         options: placeOpts,
                         signal,
                         onBatch: (got, doing) => {
-                          if (doing) setRunning(doing === "the world map" ? "Laying out the world map…" : `Imagining ${doing === "the lands of the world" ? doing : `places inside ${doing}`}…`);
+                          made += got.length;
+                          if (doing) setRunning(`${doing === "the world map" ? "Laying out the world map" : `Imagining ${doing === "the lands of the world" ? doing : `places inside ${doing}`}`}${left(estimate([["place", Math.max(1, (low + high) / 2 - made)]]))}…`);
                           if (!got.length) return;
                           setPlaces((p) => [...p, ...got]);
                           setKeep((k) => new Set([...k, ...got.map((g) => g.id)]));
                           setStart((s) => s ?? got.find((g) => !g.parentId)?.id ?? null);
                         },
-                      });
+                      }), (all) => all.length);
                     })
                   }
                   onRedo={(parent) =>
@@ -402,10 +411,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const gone = new Set<ID>();
                       const walk = (id: ID) => places.filter((p) => p.parentId === id).forEach((p) => (gone.add(p.id), walk(p.id)));
                       walk(parent.id);
-                      const left = places.filter((p) => !gone.has(p.id));
+                      const rest = places.filter((p) => !gone.has(p.id));
                       const n = Math.max(placeOpts.inside[0], places.filter((p) => p.parentId === parent.id).length || placeOpts.inside[1]);
-                      const kids = await placesInside({ settings, world: { ...withFeel(world), locations: [...world.locations.filter((l) => !savedPlaces.includes(l.id)), ...left] }, parent, count: n, avoid: [...gone].map((id) => places.find((p) => p.id === id)!.name), signal });
-                      setPlaces([...left, ...kids]);
+                      const kids = await measured("place", () => placesInside({ settings, world: { ...withFeel(world), locations: [...world.locations.filter((l) => !savedPlaces.includes(l.id)), ...rest] }, parent, count: n, avoid: [...gone].map((id) => places.find((p) => p.id === id)!.name), signal }), (k) => k.length);
+                      setPlaces([...rest, ...kids]);
                       setKeep((k) => new Set([...[...k].filter((id) => !gone.has(id)), ...kids.map((x) => x.id)]));
                     })
                   }
@@ -418,12 +427,14 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   setOpts={setItemOpts}
                   items={items}
                   setItems={setItems}
+                  saved={saved.items}
                   running={running}
                   onGenerate={() =>
-                    work("Making items…", async (signal) => {
-                      setItems([]);
+                    work(`Making items${left(estimate([["item", itemOpts.count]]))}…`, async (signal) => {
                       const st = useStore.getState();
-                      const existing = itemsForWorld(Object.values(st.items), world.id).filter((i) => !savedItems.includes(i.id)).map((i) => i.name);
+                      const existing = [...itemsForWorld(Object.values(st.items), world.id).map((i) => i.name), ...items.map((i) => i.name)];
+                      const learn = tally("item");
+                      let made = 0;
                       await generateItemSet({
                         settings,
                         world,
@@ -433,16 +444,18 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         existingNames: existing,
                         signal,
                         onBatch: (got, doing) => {
-                          if (doing) setRunning(`Making ${doing.toLowerCase()}…`);
+                          made += got.length;
+                          if (doing) setRunning(`Making ${doing.toLowerCase()}${left(estimate([["item", itemOpts.count - made]]))}…`);
                           if (got.length) setItems((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]);
                         },
                       });
+                      learn(made);
                     })
                   }
                   onRedo={(it) =>
                     work(`Replacing ${it.name}…`, async (signal) => {
                       const cat = ITEM_CATEGORIES.find((c) => c.label === it.category);
-                      const [got] = await generateItems({
+                      const [got] = await measured("item", () => generateItems({
                         settings,
                         world: withFeel(world),
                         direction: `One of: ${cat?.ask ?? it.category}, that belongs in this world. Something different from ${it.name}. Rarity: ${it.rarity.replace("_", " ")}.`,
@@ -451,7 +464,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         rarity: it.rarity,
                         existingNames: items.map((i) => i.name),
                         signal,
-                      });
+                      }), (g) => g.length);
                       if (got) setItems((l) => l.map((x) => (x.key === it.key ? { ...got, category: it.category, key: it.key, keep: true } : x)));
                     })
                   }
@@ -464,12 +477,13 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   setOpts={setCharOpts}
                   ideas={ideas}
                   setIdeas={setIdeas}
-                  written={written}
+                  written={saved.characters}
                   running={running}
                   onGenerate={() =>
-                    work("Thinking of people…", async (signal) => {
-                      setIdeas([]);
+                    work(`Thinking of people${left(estimate([["characterIdea", charOpts.count]]))}…`, async (signal) => {
                       const st = useStore.getState();
+                      const learn = tally("characterIdea");
+                      let made = 0;
                       const where = charOpts.places.length ? charOpts.places : world.locations.map((l) => l.id);
                       await generateCharacterIdeas({
                         settings,
@@ -477,10 +491,14 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         locationIds: where,
                         direction: charDirection(charOpts),
                         count: charOpts.count,
-                        existingNames: Object.values(st.characters).map((c) => c.name),
+                        existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
                         signal,
-                        onBatch: (got) => setIdeas((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]),
+                        onBatch: (got) => {
+                          made += got.length;
+                          setIdeas((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]);
+                        },
                       });
+                      learn(made);
                     })
                   }
                   onRedo={(idea) =>
@@ -507,12 +525,13 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   setOpts={setCreatureOpts}
                   ideas={creatures}
                   setIdeas={setCreatures}
-                  written={writtenCreatures}
+                  written={saved.creatures}
                   running={running}
                   onGenerate={() =>
-                    work("Thinking of creatures…", async (signal) => {
-                      setCreatures([]);
+                    work(`Thinking of creatures${left(estimate([["creatureIdea", creatureOpts.count]]))}…`, async (signal) => {
                       const st = useStore.getState();
+                      const learn = tally("creatureIdea");
+                      let made = 0;
                       await generateMonsterIdeas({
                         settings,
                         world: withFeel(world),
@@ -520,10 +539,14 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         count: creatureOpts.count,
                         threat: creatureOpts.threats.length === 1 ? creatureOpts.threats[0] : undefined,
                         type: creatureOpts.types.length === 1 ? creatureOpts.types[0] : undefined,
-                        existingNames: monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name),
+                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((c) => c.name)],
                         signal,
-                        onBatch: (got) => setCreatures((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]),
+                        onBatch: (got) => {
+                          made += got.length;
+                          setCreatures((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]);
+                        },
                       });
+                      learn(made);
                     })
                   }
                   onRedo={(c) =>
@@ -551,25 +574,26 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   ideas={quests}
                   setIdeas={setQuests}
                   arc={arc}
-                  written={writtenQuests}
+                  written={saved.quests}
                   running={running}
                   onGenerate={() =>
-                    work("Thinking of quests…", async (signal) => {
+                    work(`Thinking of quests${left(estimate([["questIdea", questOpts.count]]))}…`, async (signal) => {
                       if (questOpts.line) chain.current = { ideas: [] };
-                      setQuests([]);
                       const st = useStore.getState();
-                      const res = await generateQuestIdeas({
+                      const res = await measured("questIdea", () => generateQuestIdeas({
                         settings,
                         materials: materials(withFeel(world)),
                         direction: questOpts.direction,
                         tier: questOpts.tier || undefined,
                         count: Math.max(questOpts.line ? 2 : 1, questOpts.count),
                         line: questOpts.line,
-                        existingTitles: Object.values(st.quests).filter((q) => q.worldId === world.id).map((q) => q.title),
+                        existingTitles: [...Object.values(st.quests).filter((q) => q.worldId === world.id).map((q) => q.title), ...(questOpts.line ? [] : quests.map((q) => q.title))],
                         signal,
-                      });
+                      }), (r) => r.ideas.length);
                       setArc(res.arc);
-                      setQuests(res.ideas.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true })));
+                      const fresh = res.ideas.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }));
+                      // A quest line is one story, so a new one replaces it; other quests add to the list.
+                      setQuests((l) => (questOpts.line ? fresh : [...l, ...fresh]));
                     })
                   }
                   onRedo={(q) =>
@@ -606,7 +630,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         world.id,
                         pictureKinds,
                         signal,
-                        (label, n, total) => setRunning(`Drawing ${label} (${n + 1} of ${total})…`),
+                        (label, n, total, secs) => setRunning(`Drawing ${label} (${n + 1} of ${total})${left(secs)}…`),
                         (image, label) => {
                           setDrawn((d) => d + 1);
                           setLastPicture({ image, label });
@@ -700,6 +724,7 @@ function WorldPage(p: {
 }) {
   const { feel, draft } = p;
   const set = (patch: Partial<WorldFeel>) => p.setFeel({ ...feel, ...patch });
+  const worldSecs = useEstimate([["world", 1]]);
   const busy = !!p.running;
   return (
     <Split
@@ -752,7 +777,7 @@ function WorldPage(p: {
       }
       right={
         !draft ? (
-          <Empty icon={<Globe2 size={28} className="text-arcane" />}>Set the feel on the left, then generate. You can rewrite any part, or edit it yourself, before saving. About 30 seconds.</Empty>
+          <Empty icon={<Globe2 size={28} className="text-arcane" />}>Set the feel on the left, then generate. You can rewrite any part, or edit it yourself, before saving. {cap(duration(worldSecs))}.</Empty>
         ) : (
           <div className="space-y-5">
             <Field label="Name">
@@ -818,7 +843,9 @@ function PlacesPage(p: {
 }) {
   const { opts, places } = p;
   const set = (patch: Partial<PlaceOptions>) => p.setOpts({ ...opts, ...patch });
-  const calls = placeCalls(opts);
+  const [low, high] = placeCounts(opts);
+  const lowSecs = useEstimate([["place", low]]);
+  const highSecs = useEstimate([["place", high]]);
   const busy = !!p.running;
   const kids = useMemo(() => {
     const m = new Map<ID | undefined, Location[]>();
@@ -904,7 +931,7 @@ function PlacesPage(p: {
             Roads joining each place to its nearest, on every map
           </label>
           <p className="text-xs text-muted">
-            About {calls} step{calls === 1 ? "" : "s"} of about half a minute each: roughly {Math.max(1, Math.round((calls * 30) / 60))} minute{calls * 30 < 90 ? "" : "s"}.
+            {low === high ? low : `${low}–${high}`} places: {durationRange(lowSecs, highSecs)}.
           </p>
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {places.length ? "Generate again" : "Generate places"}
@@ -949,6 +976,8 @@ function ItemsPage(p: {
   setOpts: (o: ItemOptions) => void;
   items: WizItem[];
   setItems: (fn: (l: WizItem[]) => WizItem[]) => void;
+  /** Names of the world's items already in the catalog. */
+  saved: string[];
   running: string | null;
   onGenerate: () => void;
   onRedo: (it: WizItem) => void;
@@ -958,6 +987,7 @@ function ItemsPage(p: {
   const busy = !!p.running;
   const edit = (key: string, patch: Partial<WizItem>) => p.setItems((l) => l.map((x) => (x.key === key ? { ...x, ...patch } : x)));
   const cats = [...new Set(items.map((i) => i.category))];
+  const secs = useEstimate([["item", opts.count]]);
   return (
     <Split
       left={
@@ -975,19 +1005,30 @@ function ItemsPage(p: {
             </div>
           </Field>
           <Count label="How many" value={opts.count} onChange={(n) => set({ count: n })} max={40} />
-          <p className="text-xs text-muted">Characters made in the next step carry these where they fit. Roughly {Math.max(1, Math.round((opts.count * 8) / 60))} minute{opts.count * 8 < 90 ? "" : "s"}.</p>
+          <p className="text-xs text-muted">Characters made in the next step carry these where they fit. {cap(duration(secs))}.</p>
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {items.length ? "Generate again" : "Generate items"}
+            <Wand2 size={14} /> {items.length || p.saved.length ? "Generate more" : "Generate items"}
           </button>
         </>
       }
       right={
         items.length === 0 && !busy ? (
           <Empty icon={<Gem size={28} className="text-sky-300" />}>
-            Items for {p.world.name}'s catalog: what its people wear, carry and trade. Untick what you don't want, edit names, or replace one. Icons come later, from the Items tab.
+            {p.saved.length ? (
+              <>
+                {p.saved.length} item{p.saved.length === 1 ? "" : "s"} in the catalog. Generate more, or go on.
+              </>
+            ) : (
+              <>Items for {p.world.name}'s catalog: what its people wear, carry and trade. Untick what you don't want, edit names, or replace one. Icons come later, from the Items tab.</>
+            )}
           </Empty>
         ) : (
           <div className="space-y-4">
+            {p.saved.length > 0 && (
+              <p className="text-xs text-emerald-300">
+                In the catalog ({p.saved.length}): {p.saved.join(", ")}. New ones below are added to these.
+              </p>
+            )}
             {cats.map((c) => (
               <div key={c}>
                 <div className="mb-1.5 text-xs uppercase tracking-wider text-muted">{c}</div>
@@ -1067,6 +1108,9 @@ function CharactersPage(p: {
   const placeName = (id?: ID) => world.locations.find((l) => l.id === id)?.name;
   const byName = new Map(world.locations.map((l) => [l.name, l.id]));
   const kept = ideas.filter((i) => i.keep).length;
+  const ideaSecs = useEstimate([["characterIdea", opts.count]]);
+  const eachSecs = useEstimate([["character", 1]]);
+  const writeSecs = useEstimate([["character", kept]]);
   return (
     <Split
       left={
@@ -1085,9 +1129,9 @@ function CharactersPage(p: {
           <Field label="Anything else">
             <TextArea value={opts.direction} onChange={(v) => set({ direction: v })} minRows={2} placeholder="e.g. a rival for the player, someone hiding a secret…" />
           </Field>
-          <p className="text-xs text-muted">Ideas first, which is quick. Their full sheets (stats, gear from the catalog, a greeting) are written when you save: about half a minute each.</p>
+          <p className="text-xs text-muted">Ideas first: {duration(ideaSecs)}. Their full sheets (stats, gear from the catalog, a greeting) are written when you save: {duration(eachSecs)} each.</p>
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
-            <Wand2 size={14} /> {ideas.length ? "Generate again" : "Generate ideas"}
+            <Wand2 size={14} /> {ideas.length ? "Generate more" : "Generate ideas"}
           </button>
         </>
       }
@@ -1133,7 +1177,7 @@ function CharactersPage(p: {
                 <Sparkles size={14} className="animate-pulse text-ember" /> {p.running}
               </div>
             )}
-            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} character{kept === 1 ? "" : "s"}: about {Math.max(1, Math.round((kept * 30) / 60))} minute{kept * 30 < 90 ? "" : "s"}. Stop keeps the ones already written.</p>}
+            {!busy && kept > 0 && <p className="pt-1 text-xs text-muted">Saving writes {kept} character{kept === 1 ? "" : "s"}: {duration(writeSecs)}. Stop keeps the ones already written.</p>}
           </div>
         )
       }

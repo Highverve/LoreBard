@@ -7,6 +7,7 @@ import { Field } from "./form";
 import { generateCharacter, generateCharacterIdeas, type CharacterIdea } from "../lib/generate";
 import { itemsForWorld } from "../lib/items";
 import { LocationTreePicker } from "./LocationTreePicker";
+import { duration, estimate, measured, tally } from "../lib/pace";
 
 const MAX = 20;
 
@@ -79,6 +80,8 @@ export function GenerateCharacterDialog({
     setError(null);
     let seen = drafts.length;
     try {
+      let made = 0;
+      const learn = tally("characterIdea");
       await generateCharacterIdeas({
         settings,
         world,
@@ -91,6 +94,7 @@ export function GenerateCharacterDialog({
           // State updaters run later, so take this batch's first index now.
           const first = seen;
           seen += batch.length;
+          made += batch.length;
           setDrafts((d) => [...d, ...batch]);
           setKeep((k) => {
             const n = new Set(k);
@@ -99,6 +103,7 @@ export function GenerateCharacterDialog({
           });
         },
       });
+      learn(made);
     } catch (err) {
       if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -121,7 +126,7 @@ export function GenerateCharacterDialog({
       if (signal.aborted) break;
       setWriting({ done: i, total: picked.length, name: idea.name });
       try {
-        const c = await generateCharacter({
+        const c = await measured("character", () => generateCharacter({
           world,
           locationId: idea.locationId,
           idea,
@@ -130,7 +135,7 @@ export function GenerateCharacterDialog({
           existingNames: Object.values(useStore.getState().characters).map((x) => x.name),
           catalog: itemsForWorld(Object.values(useStore.getState().items), world.id),
           signal,
-        });
+        }));
         saveCharacter(c);
         firstId ??= c.id;
         setDrafts((list) => list.filter((x) => x !== idea));
@@ -283,7 +288,7 @@ export function GenerateCharacterDialog({
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing ${writing.name} (${writing.done + 1} of ${writing.total}), about 30 seconds each…` : `Thinking up people… ${drafts.length} so far`}
+              {writing ? `Writing ${writing.name} (${writing.done + 1} of ${writing.total}), ${duration(estimate([["character", writing.total - writing.done]]))} left…` : `Thinking up people… ${drafts.length} so far`}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

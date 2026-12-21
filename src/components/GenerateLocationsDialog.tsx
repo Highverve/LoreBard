@@ -5,6 +5,7 @@ import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
 import { generateLocations, type LocationDraft } from "../lib/generate";
+import { duration, measured, useEstimate } from "../lib/pace";
 
 const MAX = 10;
 
@@ -29,6 +30,7 @@ export function GenerateLocationsDialog({
   const settings = useStore((s) => s.settings);
   const [direction, setDirection] = useState("");
   const [count, setCount] = useState(3);
+  const secs = useEstimate([["place", count]]);
   const [inside, setInside] = useState<ID | "">(parentId ?? "");
   const [drafts, setDrafts] = useState<LocationDraft[]>([]);
   const [keep, setKeep] = useState<Set<number>>(new Set());
@@ -54,19 +56,19 @@ export function GenerateLocationsDialog({
   };
 
   const run = async () => {
-    abort.current = new AbortController();
+    const ctl = (abort.current = new AbortController());
     setRunning(true);
     setError(null);
     try {
-      const got = await generateLocations({
+      const got = await measured("place", () => generateLocations({
         settings,
         world,
         parentId: inside || undefined,
         direction,
         count,
         avoid: drafts.map((d) => d.name),
-        signal: abort.current.signal,
-      });
+        signal: ctl.signal,
+      }), (g) => g.length);
       const first = drafts.length;
       setDrafts((d) => [...d, ...got]);
       setKeep((k) => {
@@ -151,7 +153,7 @@ export function GenerateLocationsDialog({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
-          {!reviewing && !running && <p className="py-8 text-center text-sm text-muted">Text only: paint their pictures afterwards from the list. About 10 seconds.</p>}
+          {!reviewing && !running && <p className="py-8 text-center text-sm text-muted">Text only: paint their pictures afterwards from the list. {duration(secs).replace(/^a/, "A")}.</p>}
           <div className="space-y-1.5">
             {drafts.map((d, i) => {
               const on = keep.has(i);

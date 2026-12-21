@@ -10,6 +10,7 @@ import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
 import { recoverSpeed, SLOW, withChatModel } from "./comfy";
 import { reportSpeed } from "./status";
+import { countTokens } from "./pace";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 
@@ -73,8 +74,10 @@ async function rawCompleteJSON<T>(opts: {
     const detail = await res.text().catch(() => "");
     throw new Error(`LM Studio error ${res.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
   }
-  const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[] };
+  const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { completion_tokens?: number } };
   const content = json.choices?.[0]?.message?.content ?? "";
+  // For time estimates (a rough count from the text if the server doesn't say).
+  countTokens(json.usage?.completion_tokens ?? Math.ceil(content.length / 3.5));
   if (json.choices?.[0]?.finish_reason === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
   // Be forgiving if a model wraps JSON in prose or code fences.
   const start = content.indexOf("{");
@@ -150,6 +153,7 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
           const token: string | undefined = JSON.parse(data).choices?.[0]?.delta?.content;
           if (token) {
             if (!chunks++) first = performance.now();
+            countTokens(1);
             full += token;
             onToken(token);
           }

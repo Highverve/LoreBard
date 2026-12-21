@@ -307,8 +307,29 @@ export interface World {
   /** Picture of the world (an image ref); places without their own use it. */
   image?: string;
   backdrop?: string;
+  /** How the world feels, from the world generator: steers everything generated for it. */
+  feel?: WorldFeel;
+  /** The world generator's last finished step, while it's still being made (unset once done or made by hand). */
+  wizardStep?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** A world's feel. The scales run 0-100. */
+export interface WorldFeel {
+  premise: string;
+  genre: string;
+  /** Light and whimsical (0) to heavy and grim (100). */
+  weight: number;
+  /** Little or rare magic (0) to magic everywhere (100). */
+  magic: number;
+  /** Safe roads (0) to deadly at every turn (100). */
+  danger: number;
+  /** Hopeful (0) to bleak (100). */
+  bleak: number;
+  themes: string[];
+  /** Naming style: "Norse-inspired", "invented"... */
+  naming: string;
 }
 
 // ---------------------------------------------------------------------------

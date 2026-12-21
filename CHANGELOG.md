@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- World generator (phase 1): a Generate button beside New world opens a step-by-step wizard with Back/Next and page dots. Each step saves into the world, so closing halfway keeps the work, and Generate offers to pick an unfinished world up again.
+- Its World step: an idea, a genre, sliders for Light↔Heavy, magic, danger and hope, themes, and a naming style. It makes three name choices, a pitch, and lore in sections (history, powers and factions, magic, beliefs, the trouble now), each rewritable or editable. It avoids names already used by your other worlds and characters, and the feel is saved on the world.
+- Its Places step: how many top-level places, 1-3 levels, how many inside each, must-include places and lands. They fill in level by level as a tree: untick what you don't want, star where adventures start, or redo the inside of any place.
 - Trading: a merchant card in the story with their wares in a grid and your pack beside it. Click things into a basket (buy and sell in one trade), see what you pay or get, and confirm. Coins and items move both ways, and the merchant answers.
 - Merchants stock catalog items that suit their trade, mostly common ones, plus anything of their own they aren't wearing (including what you sold them). A merchant with an empty till gets one.
 - Haggling, once a visit: your Charisma against their Wisdom or Charisma. Winning means better prices for the visit, losing means worse ones.

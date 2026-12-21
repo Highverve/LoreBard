@@ -1,6 +1,6 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, type ReactNode, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users } from "lucide-react";
+import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
 import { DeleteIcon } from "./form";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
@@ -8,6 +8,7 @@ import { inWorld } from "./CharactersView";
 import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { blankWorld } from "../lib/defaults";
+import { WorldWizard } from "./WorldWizard";
 import { ModelStatus } from "./ModelStatus";
 
 type Tab = View["kind"];
@@ -215,11 +216,13 @@ function WorldList({ editingId }: { editingId: string | null }) {
   const saveWorld = useStore((s) => s.saveWorld);
   const setView = useStore((s) => s.setView);
   const sorted = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
+  const [wizard, setWizard] = useState(false);
   return (
     <>
-      <div className="px-3">
+      <WorldWizard open={wizard} onClose={() => setWizard(false)} />
+      <div className="flex gap-2 px-3">
         <button
-          className="btn-primary w-full"
+          className="btn-primary flex-1"
           onClick={() => {
             const w = blankWorld();
             saveWorld(w);
@@ -227,6 +230,9 @@ function WorldList({ editingId }: { editingId: string | null }) {
           }}
         >
           <Plus size={16} /> New world
+        </button>
+        <button className="btn-ghost shrink-0 border border-white/8" title="Generate a whole world, step by step" onClick={() => setWizard(true)}>
+          <Wand2 size={15} /> Generate
         </button>
       </div>
       <div className="mt-4 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">

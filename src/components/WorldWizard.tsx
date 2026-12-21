@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Gem, Globe2, Loader2, MapPin, Plus, RefreshCw, Sparkles, Square, Star, Users, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Gem, Globe2, Loader2, MapPin, RefreshCw, Sparkles, Square, Star, Users, Wand2, X } from "lucide-react";
 import type { ID, Location, Road, World, WorldFeel } from "../types";
 import { blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
-import { generateCharacter, generateCharacterIdeas, generateItems, type CharacterIdea, type ItemDraft } from "../lib/generate";
+import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
+import { blankMonster, monstersForWorld } from "../lib/monsters";
+import { blankQuest } from "../lib/quests";
+import { generateQuestIdeas, questMaterials, writeQuest, type QuestIdea } from "../lib/questgen";
+import { PALETTE } from "../lib/defaults";
+import {
+  CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection, drawPictures,
+  type CreatureOptions, type PictureKind, type QuestOptions, type WizCreature, type WizQuest,
+} from "./WorldWizardSteps";
 import { useStore } from "../store";
 import { blankWorld, newId } from "../lib/defaults";
 import { nearestRoads, placesOn } from "../lib/map";
@@ -13,6 +21,7 @@ import {
 } from "../lib/worldgen";
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
+import { Chips, Count, Empty, Range, Slider, Split, Tick } from "./wizardParts";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -20,6 +29,9 @@ const STEPS = [
   { key: "places", title: "Places", hint: "Lands, towns and what's inside them" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
+  { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
+  { key: "quests", title: "Quests", hint: "Stories to play" },
+  { key: "pictures", title: "Pictures", hint: "Optional: draw it all" },
   { key: "done", title: "Done", hint: "What was made" },
 ] as const;
 
@@ -72,6 +84,21 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [charOpts, setCharOpts] = useState<CharOptions>(blankCharOpts);
   const [ideas, setIdeas] = useState<WizIdea[]>([]);
   const [written, setWritten] = useState<string[]>([]);
+  // Step 5
+  const [creatureOpts, setCreatureOpts] = useState<CreatureOptions>(blankCreatureOpts);
+  const [creatures, setCreatures] = useState<WizCreature[]>([]);
+  const [writtenCreatures, setWrittenCreatures] = useState<string[]>([]);
+  // Step 6
+  const [questOpts, setQuestOpts] = useState<QuestOptions>(blankQuestOpts);
+  const [quests, setQuests] = useState<WizQuest[]>([]);
+  const [arc, setArc] = useState<string | undefined>();
+  const [writtenQuests, setWrittenQuests] = useState<string[]>([]);
+  /** The quest line so far: the parts saved and the last one's id. */
+  const chain = useRef<{ ideas: QuestIdea[]; lastId?: ID }>({ ideas: [] });
+  // Step 7
+  const [pictureKinds, setPictureKinds] = useState<PictureKind[]>(["world", "places", "characters", "creatures", "items"]);
+  const [drawn, setDrawn] = useState(0);
+  const [lastPicture, setLastPicture] = useState<{ image: string; label: string } | undefined>();
 
   const [running, setRunning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,6 +122,16 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     setCharOpts(blankCharOpts());
     setIdeas([]);
     setWritten([]);
+    setCreatureOpts(blankCreatureOpts());
+    setCreatures([]);
+    setWrittenCreatures([]);
+    setQuestOpts(blankQuestOpts());
+    setQuests([]);
+    setArc(undefined);
+    setWrittenQuests([]);
+    chain.current = { ideas: [] };
+    setDrawn(0);
+    setLastPicture(undefined);
     setRunning(null);
     setError(null);
   };
@@ -193,6 +230,62 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     bumpStep(4);
     return true;
   };
+  /** Writes each kept creature idea out as a stat block. */
+  const saveCreaturesStep = async (signal: AbortSignal) => {
+    const w = worldId ? useStore.getState().worlds[worldId] : undefined;
+    if (!w) return false;
+    const picked = creatures.filter((i) => i.keep);
+    for (const [n, idea] of picked.entries()) {
+      if (signal.aborted) return false;
+      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})…`);
+      const d = await writeMonster(settings, idea, withFeel(w), signal);
+      const now = Date.now();
+      useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
+      setWrittenCreatures((x) => [...x, d.name]);
+      setCreatures((list) => list.filter((x) => x.key !== idea.key));
+    }
+    bumpStep(5);
+    return true;
+  };
+  /** The world's places, people, items and creatures, for quests. */
+  const materials = (w: World) => {
+    const s = useStore.getState();
+    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    return questMaterials(
+      w,
+      Object.values(s.characters).filter((c) => !players.has(c.id)),
+      itemsForWorld(Object.values(s.items), w.id),
+      monstersForWorld(Object.values(s.monsters), w.id),
+    );
+  };
+  /** Writes each kept quest idea out with its steps; a quest line's parts wait for the part before. */
+  const saveQuestsStep = async (signal: AbortSignal) => {
+    const w = worldId ? useStore.getState().worlds[worldId] : undefined;
+    if (!w) return false;
+    const picked = quests.filter((q) => q.keep);
+    const m = materials(w);
+    for (const [n, idea] of picked.entries()) {
+      if (signal.aborted) return false;
+      setRunning(`Writing ${idea.title} (${n + 1} of ${picked.length})…`);
+      const body = await writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal });
+      const q = {
+        ...blankQuest(w.id, idea.tier),
+        title: idea.title,
+        hook: idea.hook,
+        giverId: idea.giverId,
+        locationId: idea.locationId,
+        ...body,
+        requires: questOpts.line && chain.current.lastId ? [chain.current.lastId] : [],
+        arc: questOpts.line ? arc : undefined,
+      };
+      useStore.getState().saveQuest(q);
+      if (questOpts.line) chain.current = { ideas: [...chain.current.ideas, idea], lastId: q.id };
+      setWrittenQuests((x) => [...x, idea.title]);
+      setQuests((list) => list.filter((x) => x.key !== idea.key));
+    }
+    bumpStep(6);
+    return true;
+  };
   /** Records that steps up to `n` are saved, on the latest copy of the world. */
   const bumpStep = (n: number) => {
     const w = worldId ? useStore.getState().worlds[worldId] : undefined;
@@ -206,18 +299,20 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 
   const step = STEPS[page];
   const canNext = !running && (step.key === "world" ? !!draft && !!(name.trim() || draft.names[0]) : true);
-  const keptIdeas = ideas.filter((i) => i.keep).length;
+  const keptIdeas = (step.key === "creatures" ? creatures : step.key === "quests" ? quests : ideas).filter((i) => i.keep).length;
   const next = async () => {
     if (step.key === "world") saveWorldStep();
     if (step.key === "places") savePlacesStep();
     if (step.key === "items") saveItemsStep();
-    if (step.key === "characters") {
+    const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
+    if (writer) {
       let ok = false;
-      await work("Writing characters…", async (signal) => {
-        ok = await saveCharactersStep(signal);
+      await work("Writing…", async (signal) => {
+        ok = await writer(signal);
       });
       if (!ok) return;
     }
+    if (step.key === "pictures") bumpStep(7);
     const to = page + 1;
     if (STEPS[to]?.key === "done") finish();
     setPage(to);
@@ -405,6 +500,122 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   }
                 />
               )}
+              {step.key === "creatures" && world && (
+                <CreaturesPage
+                  world={world}
+                  opts={creatureOpts}
+                  setOpts={setCreatureOpts}
+                  ideas={creatures}
+                  setIdeas={setCreatures}
+                  written={writtenCreatures}
+                  running={running}
+                  onGenerate={() =>
+                    work("Thinking of creatures…", async (signal) => {
+                      setCreatures([]);
+                      const st = useStore.getState();
+                      await generateMonsterIdeas({
+                        settings,
+                        world: withFeel(world),
+                        direction: creatureDirection(creatureOpts, world),
+                        count: creatureOpts.count,
+                        threat: creatureOpts.threats.length === 1 ? creatureOpts.threats[0] : undefined,
+                        type: creatureOpts.types.length === 1 ? creatureOpts.types[0] : undefined,
+                        existingNames: monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name),
+                        signal,
+                        onBatch: (got) => setCreatures((l) => [...l, ...got.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true }))]),
+                      });
+                    })
+                  }
+                  onRedo={(c) =>
+                    work(`Replacing ${c.name}…`, async (signal) => {
+                      const st = useStore.getState();
+                      const [got] = await generateMonsterIdeas({
+                        settings,
+                        world: withFeel(world),
+                        direction: `${creatureDirection(creatureOpts, world)}\nSomething different from ${c.name} (${c.type}).`,
+                        count: 1,
+                        threat: c.threat,
+                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((x) => x.name)],
+                        signal,
+                      });
+                      if (got) setCreatures((l) => l.map((x) => (x.key === c.key ? { ...got, key: c.key, keep: true } : x)));
+                    })
+                  }
+                />
+              )}
+              {step.key === "quests" && world && (
+                <QuestsPage
+                  world={world}
+                  opts={questOpts}
+                  setOpts={setQuestOpts}
+                  ideas={quests}
+                  setIdeas={setQuests}
+                  arc={arc}
+                  written={writtenQuests}
+                  running={running}
+                  onGenerate={() =>
+                    work("Thinking of quests…", async (signal) => {
+                      if (questOpts.line) chain.current = { ideas: [] };
+                      setQuests([]);
+                      const st = useStore.getState();
+                      const res = await generateQuestIdeas({
+                        settings,
+                        materials: materials(withFeel(world)),
+                        direction: questOpts.direction,
+                        tier: questOpts.tier || undefined,
+                        count: Math.max(questOpts.line ? 2 : 1, questOpts.count),
+                        line: questOpts.line,
+                        existingTitles: Object.values(st.quests).filter((q) => q.worldId === world.id).map((q) => q.title),
+                        signal,
+                      });
+                      setArc(res.arc);
+                      setQuests(res.ideas.map((g) => ({ ...g, key: crypto.randomUUID(), keep: true })));
+                    })
+                  }
+                  onRedo={(q) =>
+                    work(`Replacing ${q.title}…`, async (signal) => {
+                      const st = useStore.getState();
+                      const res = await generateQuestIdeas({
+                        settings,
+                        materials: materials(withFeel(world)),
+                        direction: `${questOpts.direction}\nSomething different from "${q.title}".`.trim(),
+                        tier: q.tier,
+                        count: 1,
+                        line: false,
+                        existingTitles: [...Object.values(st.quests).filter((x) => x.worldId === world.id).map((x) => x.title), ...quests.map((x) => x.title)],
+                        signal,
+                      });
+                      const got = res.ideas[0];
+                      if (got) setQuests((l) => l.map((x) => (x.key === q.key ? { ...got, key: q.key, keep: true } : x)));
+                    })
+                  }
+                />
+              )}
+              {step.key === "pictures" && world && (
+                <PicturesPage
+                  world={world}
+                  kinds={pictureKinds}
+                  setKinds={setPictureKinds}
+                  running={running}
+                  drawn={drawn}
+                  last={lastPicture}
+                  onDraw={() =>
+                    work("Drawing…", async (signal) => {
+                      setDrawn(0);
+                      await drawPictures(
+                        world.id,
+                        pictureKinds,
+                        signal,
+                        (label, n, total) => setRunning(`Drawing ${label} (${n + 1} of ${total})…`),
+                        (image, label) => {
+                          setDrawn((d) => d + 1);
+                          setLastPicture({ image, label });
+                        },
+                      );
+                    })
+                  }
+                />
+              )}
               {step.key === "done" && world && (
                 <DonePage
                   world={world}
@@ -449,10 +660,12 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               </button>
             ) : (
               <button className="btn-primary" disabled={!canNext} onClick={next} title="Saves this step into the world">
-                {(step.key === "places" && places.length === 0) || (step.key === "items" && !items.some((i) => i.keep)) || (step.key === "characters" && !keptIdeas)
+                {(step.key === "places" && places.length === 0) || (step.key === "items" && !items.some((i) => i.keep)) || (["characters", "creatures", "quests"].includes(step.key) && !keptIdeas)
                   ? "Skip"
-                  : step.key === "characters"
+                  : ["characters", "creatures", "quests"].includes(step.key)
                     ? `Write ${keptIdeas} & next`
+                    : step.key === "pictures"
+                      ? "Next"
                     : "Save & next"}{" "}
                 <ArrowRight size={14} />
               </button>
@@ -467,88 +680,6 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 // ---------------------------------------------------------------------------
 // Pieces
 // ---------------------------------------------------------------------------
-
-/** Pick any number from a list, and add your own. */
-function Chips({ options, value, onChange, placeholder }: { options: string[]; value: string[]; onChange: (v: string[]) => void; placeholder?: string }) {
-  const [typed, setTyped] = useState("");
-  const all = [...options, ...value.filter((v) => !options.includes(v))];
-  const flip = (o: string) => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o]);
-  const add = () => {
-    const t = typed.trim();
-    if (t && !value.some((v) => v.toLowerCase() === t.toLowerCase())) onChange([...value, t]);
-    setTyped("");
-  };
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {all.map((o) => (
-        <button
-          key={o}
-          type="button"
-          onClick={() => flip(o)}
-          className={`rounded-full border px-2.5 py-1 text-xs transition ${value.includes(o) ? "border-ember/60 bg-ember/15 text-amber-100" : "border-white/10 text-muted hover:border-white/20 hover:text-parchment"}`}
-        >
-          {o}
-        </button>
-      ))}
-      <span className="flex items-center rounded-full border border-dashed border-white/15 pl-2.5">
-        <input
-          className="w-28 bg-transparent py-1 text-xs outline-none placeholder:text-muted/60"
-          placeholder={placeholder ?? "Add your own"}
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), add())}
-        />
-        <button type="button" className="px-1.5 text-muted hover:text-parchment" onClick={add} title="Add">
-          <Plus size={12} />
-        </button>
-      </span>
-    </div>
-  );
-}
-
-function Slider({ left, right, value, onChange }: { left: string; right: string; value: number; onChange: (v: number) => void }) {
-  return (
-    <div>
-      <input type="range" min={0} max={100} step={5} className="w-full accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
-      <div className="flex justify-between text-[11px] text-muted">
-        <span>{left}</span>
-        <span>{right}</span>
-      </div>
-    </div>
-  );
-}
-
-function Range({ label, value, onChange, min = 1, max = 10 }: { label: string; value: [number, number]; onChange: (v: [number, number]) => void; min?: number; max?: number }) {
-  const set = (i: 0 | 1, n: number) => {
-    const v: [number, number] = [...value];
-    v[i] = Math.max(min, Math.min(max, n || min));
-    if (v[0] > v[1]) v[i === 0 ? 1 : 0] = v[i];
-    onChange(v);
-  };
-  return (
-    <Field label={label}>
-      <div className="flex items-center gap-2 text-xs text-muted">
-        <input type="number" className="field w-16 px-2 py-1 text-center tabular-nums" min={min} max={max} value={value[0]} onChange={(e) => set(0, Number(e.target.value))} />
-        to
-        <input type="number" className="field w-16 px-2 py-1 text-center tabular-nums" min={min} max={max} value={value[1]} onChange={(e) => set(1, Number(e.target.value))} />
-      </div>
-    </Field>
-  );
-}
-
-/** Options on the left, the review on the right. */
-function Split({ left, right }: { left: ReactNode; right: ReactNode }) {
-  return (
-    <div className="grid h-full min-h-0 grid-cols-[22rem_1fr]">
-      <div className="min-h-0 space-y-4 overflow-y-auto border-r border-white/5 p-5">{left}</div>
-      <div className="min-h-0 overflow-y-auto p-5">{right}</div>
-    </div>
-  );
-}
-
-function Empty({ icon, children }: { icon: ReactNode; children: ReactNode }) {
-  return <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-sm text-muted">{icon}<div className="max-w-sm">{children}</div></div>;
-}
 
 // ---------------------------------------------------------------------------
 // Step 1: the world
@@ -812,22 +943,6 @@ interface ItemOptions {
 const blankItemOpts = (): ItemOptions => ({ categories: ["Weapons", "Armor & clothing", "Consumables", "Trinkets & jewelry"], mix: "mixed", count: 10 });
 type WizItem = ItemDraft & { category: string; key: string; keep: boolean };
 
-function Count({ label, value, onChange, max }: { label: string; value: number; onChange: (n: number) => void; max: number }) {
-  return (
-    <Field label={label} action={<span className="text-sm tabular-nums text-parchment">{value}</span>}>
-      <input type="range" min={1} max={max} className="w-full accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
-    </Field>
-  );
-}
-
-function Tick({ on, onClick }: { on: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${on ? "border-ember bg-ember text-ink-950" : "border-white/25"}`}>
-      {on && <Check size={12} strokeWidth={3} />}
-    </button>
-  );
-}
-
 function ItemsPage(p: {
   world: World;
   opts: ItemOptions;
@@ -1035,6 +1150,8 @@ function DonePage({ world, onOpen }: { world: World; onOpen: () => void }) {
   const top = world.locations.filter((l) => !l.parentId).length;
   const itemCount = useStore((s) => itemsForWorld(Object.values(s.items), world.id).length);
   const people = useStore((s) => Object.values(s.characters).filter((c) => c.homes?.some((h) => h.worldId === world.id)).length);
+  const beasts = useStore((s) => Object.values(s.monsters).filter((m) => m.worldIds.includes(world.id)).length);
+  const questCount = useStore((s) => Object.values(s.quests).filter((q) => q.worldId === world.id).length);
   const start = world.locations.find((l) => l.id === world.startingLocationId);
   return (
     <Empty icon={<Globe2 size={36} className="text-arcane" />}>
@@ -1044,9 +1161,9 @@ function DonePage({ world, onOpen }: { world: World; onOpen: () => void }) {
         {world.locations.length} places ({top} top-level){start ? ` · adventures start at ${start.name}` : ""}
       </p>
       <p className="mt-1 text-xs">
-        {itemCount} item{itemCount === 1 ? "" : "s"} · {people} character{people === 1 ? "" : "s"}
+        {itemCount} item{itemCount === 1 ? "" : "s"} · {people} character{people === 1 ? "" : "s"} · {beasts} creature{beasts === 1 ? "" : "s"} · {questCount} quest{questCount === 1 ? "" : "s"}
       </p>
-      <p className="mt-1 text-xs">Creatures and quests come in the next steps of the generator (coming soon). Until then, use the Generate buttons in their tabs.</p>
+      <p className="mt-1 text-xs">Everything can be changed or added to in its own tab. Start an adventure in {world.name} from the Adventures tab.</p>
       <button className="btn-primary mt-4" onClick={onOpen}>
         Open {world.name}
       </button>

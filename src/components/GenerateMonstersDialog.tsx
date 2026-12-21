@@ -7,6 +7,9 @@ import { Field } from "./form";
 import { MONSTER_TYPES, THREATS, blankMonster, monstersForWorld, threatOf } from "../lib/monsters";
 import { generateMonsterIdeas, writeMonster, type MonsterIdea } from "../lib/generate";
 import { PALETTE } from "../lib/defaults";
+import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
+import { duration, estimate, tally } from "../lib/pace";
+
 
 const MAX = 30;
 
@@ -26,7 +29,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
   const [type, setType] = useState("");
   const [drafts, setDrafts] = useState<MonsterIdea[]>([]);
   /** While writing stat blocks: how many of how many. */
-  const [writing, setWriting] = useState<{ done: number; total: number; name: string } | null>(null);
+  const [writing, setWriting] = useState<{ done: number; total: number; names: string[] } | null>(null);
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,21 +93,32 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
     setRunning(true);
     setError(null);
     const failed: string[] = [];
-    for (const [i, idea] of picked.entries()) {
-      if (signal.aborted) break;
-      setWriting({ done: i, total: picked.length, name: idea.name });
+    // Several at a time: together they finish sooner (see lib/pool).
+    const doing = new Set<string>();
+    let done = 0;
+    const show = () => setWriting({ done, total: picked.length, names: [...doing] });
+    const learn = tally("creature", picked.length > 1);
+    await inParallel(picked, AT_ONCE, async (idea, i) => {
+      doing.add(idea.name);
+      show();
       try {
         const d = await writeMonster(settings, idea, world, signal);
+        if (signal.aborted) return;
+        done++;
         const now = Date.now();
         saveMonster({ ...blankMonster(worldId ? [worldId] : []), ...d, color: PALETTE[i % PALETTE.length], createdAt: now, updatedAt: now });
         // Saved: off the list, so stopping or a failure leaves only what's still to write.
         setDrafts((list) => list.filter((x) => x !== idea));
       } catch (err) {
-        if (signal.aborted) break;
+        if (signal.aborted) return;
         failed.push(idea.name);
         setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        doing.delete(idea.name);
+        show();
       }
-    }
+    }, signal);
+    learn(done);
     setWriting(null);
     setRunning(false);
     if (!signal.aborted && !failed.length) close();
@@ -218,7 +232,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
                       <span className="font-semibold text-parchment">{d.name}</span>
                       <span className={`text-xs ${t.text}`}>{t.label}</span>
                       <span className="text-xs text-muted">{d.type}</span>
-                      {writing?.name === d.name && <Loader2 size={12} className="ml-auto animate-spin self-center text-ember" />}
+                      {writing?.names.includes(d.name) && <Loader2 size={12} className="ml-auto animate-spin self-center text-ember" />}
                     </div>
                     <p className="font-serif text-[13px] leading-snug text-parchment/75">{d.description}</p>
                   </div>
@@ -229,7 +243,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing stats for ${writing.name} (${writing.done + 1} of ${writing.total})…` : `Thinking up creatures… ${drafts.length} so far`}
+              {writing ? `Writing stats for ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["creature", writing.total - writing.done]]) / batchGain(writing.total - writing.done))} left…` : `Thinking up creatures… ${drafts.length} so far`}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

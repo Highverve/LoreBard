@@ -6,7 +6,8 @@
 import type { ID, ItemKind, Location, Settings, World, WorldFeel } from "../types";
 import { completeJSON } from "./llm";
 import { generateItems, generateLocations, type ItemDraft } from "./generate";
-import { newId } from "./defaults";
+import { newId } from "./defaults";import { AT_ONCE, inParallel } from "./pool";
+
 
 const str = { type: "string" } as const;
 
@@ -199,16 +200,27 @@ export async function generatePlaceTree(args: {
   made.push(...first);
   args.onBatch(first, "");
   let level = first;
+  // Each level's places are filled in several at a time (see lib/pool).
   for (let d = 2; d <= o.depth && !signal?.aborted; d++) {
     const next: Location[] = [];
-    for (const parent of level) {
-      if (signal?.aborted) break;
-      args.onBatch([], parent.name);
-      const kids = await placesInside({ settings, world: asWorld(), parent, count: between(o.inside), signal });
-      made.push(...kids);
-      next.push(...kids);
-      args.onBatch(kids, "");
-    }
+    const doing = new Set<string>();
+    await inParallel(
+      level,
+      AT_ONCE,
+      async (parent) => {
+        doing.add(parent.name);
+        args.onBatch([], [...doing].join(", "));
+        try {
+          const kids = await placesInside({ settings, world: asWorld(), parent, count: between(o.inside), signal });
+          made.push(...kids);
+          next.push(...kids);
+          args.onBatch(kids, "");
+        } finally {
+          doing.delete(parent.name);
+        }
+      },
+      signal,
+    );
     level = next;
   }
   return made;

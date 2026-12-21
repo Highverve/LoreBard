@@ -15,6 +15,7 @@ import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
 import { Chips, Count, Empty, Split, Tick } from "./wizardParts";
+import { batchGain } from "../lib/pool";
 import { duration, pictureEstimate, timedPicture, usePictureEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
@@ -64,7 +65,7 @@ export function CreaturesPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["creatureIdea", opts.count]]);
   const eachSecs = useEstimate([["creature", 1]]);
-  const writeSecs = useEstimate([["creature", kept]]);
+  const writeSecs = useEstimate([["creature", kept]]) / batchGain(kept);
   return (
     <Split
       left={
@@ -166,7 +167,7 @@ export function QuestsPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["questIdea", opts.count]]);
   const eachSecs = useEstimate([["quest", 1]]);
-  const writeSecs = useEstimate([["quest", kept]]);
+  const writeSecs = useEstimate([["quest", kept]]) / (opts.line ? 1 : batchGain(kept));
   return (
     <Split
       left={

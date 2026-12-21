@@ -7,7 +7,8 @@ import { Field } from "./form";
 import { generateCharacter, generateCharacterIdeas, type CharacterIdea } from "../lib/generate";
 import { itemsForWorld } from "../lib/items";
 import { LocationTreePicker } from "./LocationTreePicker";
-import { duration, estimate, measured, tally } from "../lib/pace";
+import { duration, estimate, tally } from "../lib/pace";
+import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
 
 const MAX = 20;
 
@@ -46,7 +47,7 @@ export function GenerateCharacterDialog({
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [running, setRunning] = useState(false);
   /** While writing full characters: how many of how many. */
-  const [writing, setWriting] = useState<{ done: number; total: number; name: string } | null>(null);
+  const [writing, setWriting] = useState<{ done: number; total: number; names: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
@@ -122,11 +123,16 @@ export function GenerateCharacterDialog({
     setError(null);
     const failed: string[] = [];
     let firstId: ID | undefined;
-    for (const [i, idea] of picked.entries()) {
-      if (signal.aborted) break;
-      setWriting({ done: i, total: picked.length, name: idea.name });
+    // Several at a time: together they finish sooner (see lib/pool).
+    const doing = new Set<string>();
+    let done = 0;
+    const show = () => setWriting({ done, total: picked.length, names: [...doing] });
+    const learn = tally("character", picked.length > 1);
+    await inParallel(picked, AT_ONCE, async (idea) => {
+      doing.add(idea.name);
+      show();
       try {
-        const c = await measured("character", () => generateCharacter({
+        const c = await generateCharacter({
           world,
           locationId: idea.locationId,
           idea,
@@ -135,16 +141,22 @@ export function GenerateCharacterDialog({
           existingNames: Object.values(useStore.getState().characters).map((x) => x.name),
           catalog: itemsForWorld(Object.values(useStore.getState().items), world.id),
           signal,
-        }));
+        });
+        if (signal.aborted) return;
         saveCharacter(c);
         firstId ??= c.id;
+        done++;
         setDrafts((list) => list.filter((x) => x !== idea));
       } catch (err) {
-        if (signal.aborted) break;
+        if (signal.aborted) return;
         failed.push(idea.name);
         setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        doing.delete(idea.name);
+        show();
       }
-    }
+    }, signal);
+    learn(done);
     setWriting(null);
     setRunning(false);
     if (!signal.aborted && !failed.length) {
@@ -277,7 +289,7 @@ export function GenerateCharacterDialog({
                           <MapPin size={11} /> {placeName(d.locationId)}
                         </span>
                       )}
-                      {writing?.name === d.name && <Loader2 size={12} className="animate-spin self-center text-ember" />}
+                      {writing?.names.includes(d.name) && <Loader2 size={12} className="animate-spin self-center text-ember" />}
                     </div>
                     <p className="font-serif text-[13px] leading-snug text-parchment/75">{d.summary}</p>
                   </div>
@@ -288,7 +300,7 @@ export function GenerateCharacterDialog({
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing ${writing.name} (${writing.done + 1} of ${writing.total}), ${duration(estimate([["character", writing.total - writing.done]]))} left…` : `Thinking up people… ${drafts.length} so far`}
+              {writing ? `Writing ${writing.names.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["character", writing.total - writing.done]]) / batchGain(writing.total - writing.done))} left…` : `Thinking up people… ${drafts.length} so far`}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

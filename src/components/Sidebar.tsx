@@ -9,7 +9,8 @@ import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { blankWorld } from "../lib/defaults";
 import { WorldWizard } from "./WorldWizard";
-import { ModelStatus } from "./ModelStatus";
+import { ModelStatus } from "./ModelStatus";import { ImportWorldButton } from "./WorldTransfer";
+
 
 type Tab = View["kind"];
 
@@ -234,6 +235,9 @@ function WorldList({ editingId }: { editingId: string | null }) {
         <button className="btn-ghost shrink-0 border border-white/8" title="Generate a whole world, step by step" onClick={() => setWizard(true)}>
           <Wand2 size={15} /> Generate
         </button>
+      </div>
+      <div className="mt-1.5 px-3">
+        <ImportWorldButton />
       </div>
       <div className="mt-4 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
         {sorted.map((w) => (

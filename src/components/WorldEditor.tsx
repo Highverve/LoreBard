@@ -9,6 +9,7 @@ import { writeLocationDescription } from "../lib/fieldgen";
 import { Empty, SavedBadge, useAutosave } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { GenerateLocationsDialog } from "./GenerateLocationsDialog";
+import { ExportWorldButton } from "./WorldTransfer";
 import type { LocationDraft } from "../lib/generate";
 import { PictureBox } from "./PictureBox";
 import { MapEditor } from "./MapEditor";
@@ -197,6 +198,7 @@ function Editor({ original }: { original: World }) {
         <button className="btn-ghost" title="Draft characters who live in this world" onClick={() => (flush(), setGenerating(true))}>
           <Wand2 size={15} /> Generate characters
         </button>
+        <ExportWorldButton worldId={w.id} onBefore={flush} />
         <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={w.id} />
         <GenerateLocationsDialog world={w} open={genIn !== null} parentId={genIn ?? undefined} onClose={() => setGenIn(null)} onAdd={addGenerated} />
         <DeleteIcon

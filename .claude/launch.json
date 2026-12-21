@@ -3,8 +3,7 @@
   "configurations": [
     {
       "name": "lorebard-web",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "url": "http://localhost:1420",
       "port": 1420
     }
   ]

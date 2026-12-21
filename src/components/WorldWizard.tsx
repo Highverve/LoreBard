@@ -22,7 +22,50 @@ import {
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
 import { Chips, Count, Empty, Range, Slider, Split, Tick } from "./wizardParts";
-import { duration, durationRange, estimate, left, measured, tally, useEstimate } from "../lib/pace";
+import { duration, durationRange, estimate, left, measured, tally, useEstimate, type TextKind } from "../lib/pace";
+import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
+
+/**
+ * Writes the picked ideas several at a time, saving each as it's done, with a
+ * busy line naming the ones being written and the time left.
+ */
+async function writeBatch<T>(args: {
+  picked: T[];
+  kind: TextKind;
+  nameOf: (idea: T) => string;
+  limit?: number;
+  signal: AbortSignal;
+  setRunning: (s: string) => void;
+  write: (idea: T, index: number) => Promise<void>;
+}) {
+  const { picked, kind, nameOf, signal } = args;
+  const limit = args.limit ?? AT_ONCE;
+  const doing = new Set<string>();
+  let done = 0;
+  const show = () => {
+    const rest = picked.length - done;
+    const secs = estimate([[kind, rest]]) / (limit > 1 ? batchGain(rest) : 1);
+    args.setRunning(`Writing ${[...doing].join(", ")} (${done} of ${picked.length} done)${left(secs)}…`);
+  };
+  const learn = tally(kind, limit > 1);
+  await inParallel(
+    picked,
+    limit,
+    async (idea, n) => {
+      doing.add(nameOf(idea));
+      show();
+      try {
+        await args.write(idea, n);
+        done++;
+      } finally {
+        doing.delete(nameOf(idea));
+        if (doing.size) show();
+      }
+    },
+    signal,
+  );
+  learn(done);
+}
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -218,23 +261,30 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const w = worldId ? useStore.getState().worlds[worldId] : undefined;
     if (!w) return false;
     const picked = ideas.filter((i) => i.keep);
-    for (const [n, idea] of picked.entries()) {
-      if (signal.aborted) return false;
-      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})${left(estimate([["character", picked.length - n]]))}…`);
-      const st = useStore.getState();
-      const c = await measured("character", () => generateCharacter({
-        world: withFeel(w),
-        locationId: idea.locationId,
-        idea,
-        direction: charOpts.direction,
-        settings,
-        existingNames: Object.values(st.characters).map((x) => x.name),
-        catalog: itemsForWorld(Object.values(st.items), w.id),
-        signal,
-      }));
-      st.saveCharacter(c);
-      setIdeas((list) => list.filter((x) => x.key !== idea.key));
-    }
+    await writeBatch({
+      picked,
+      kind: "character",
+      nameOf: (i) => i.name,
+      signal,
+      setRunning,
+      write: async (idea) => {
+        const st = useStore.getState();
+        const c = await generateCharacter({
+          world: withFeel(w),
+          locationId: idea.locationId,
+          idea,
+          direction: charOpts.direction,
+          settings,
+          existingNames: Object.values(st.characters).map((x) => x.name),
+          catalog: itemsForWorld(Object.values(st.items), w.id),
+          signal,
+        });
+        if (signal.aborted) return;
+        useStore.getState().saveCharacter(c);
+        setIdeas((list) => list.filter((x) => x.key !== idea.key));
+      },
+    });
+    if (signal.aborted) return false;
     bumpStep(4);
     return true;
   };
@@ -243,14 +293,21 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const w = worldId ? useStore.getState().worlds[worldId] : undefined;
     if (!w) return false;
     const picked = creatures.filter((i) => i.keep);
-    for (const [n, idea] of picked.entries()) {
-      if (signal.aborted) return false;
-      setRunning(`Writing ${idea.name} (${n + 1} of ${picked.length})${left(estimate([["creature", picked.length - n]]))}…`);
-      const d = await measured("creature", () => writeMonster(settings, idea, withFeel(w), signal));
-      const now = Date.now();
-      useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
-      setCreatures((list) => list.filter((x) => x.key !== idea.key));
-    }
+    await writeBatch({
+      picked,
+      kind: "creature",
+      nameOf: (i) => i.name,
+      signal,
+      setRunning,
+      write: async (idea, n) => {
+        const d = await writeMonster(settings, idea, withFeel(w), signal);
+        if (signal.aborted) return;
+        const now = Date.now();
+        useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
+        setCreatures((list) => list.filter((x) => x.key !== idea.key));
+      },
+    });
+    if (signal.aborted) return false;
     bumpStep(5);
     return true;
   };
@@ -271,24 +328,33 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (!w) return false;
     const picked = quests.filter((q) => q.keep);
     const m = materials(w);
-    for (const [n, idea] of picked.entries()) {
-      if (signal.aborted) return false;
-      setRunning(`Writing ${idea.title} (${n + 1} of ${picked.length})${left(estimate([["quest", picked.length - n]]))}…`);
-      const body = await measured("quest", () => writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal }));
-      const q = {
-        ...blankQuest(w.id, idea.tier),
-        title: idea.title,
-        hook: idea.hook,
-        giverId: idea.giverId,
-        locationId: idea.locationId,
-        ...body,
-        requires: questOpts.line && chain.current.lastId ? [chain.current.lastId] : [],
-        arc: questOpts.line ? arc : undefined,
-      };
-      useStore.getState().saveQuest(q);
-      if (questOpts.line) chain.current = { ideas: [...chain.current.ideas, idea], lastId: q.id };
-      setQuests((list) => list.filter((x) => x.key !== idea.key));
-    }
+    // A quest line's parts are written in order, each following the one before; other quests go several at a time.
+    await writeBatch({
+      picked,
+      kind: "quest",
+      nameOf: (q) => q.title,
+      limit: questOpts.line ? 1 : AT_ONCE,
+      signal,
+      setRunning,
+      write: async (idea) => {
+        const body = await writeQuest(settings, idea, m, { before: questOpts.line ? chain.current.ideas : [], length: questOpts.length || undefined, reach: questOpts.reach, signal });
+        if (signal.aborted) return;
+        const q = {
+          ...blankQuest(w.id, idea.tier),
+          title: idea.title,
+          hook: idea.hook,
+          giverId: idea.giverId,
+          locationId: idea.locationId,
+          ...body,
+          requires: questOpts.line && chain.current.lastId ? [chain.current.lastId] : [],
+          arc: questOpts.line ? arc : undefined,
+        };
+        useStore.getState().saveQuest(q);
+        if (questOpts.line) chain.current = { ideas: [...chain.current.ideas, idea], lastId: q.id };
+        setQuests((list) => list.filter((x) => x.key !== idea.key));
+      },
+    });
+    if (signal.aborted) return false;
     bumpStep(6);
     return true;
   };
@@ -402,7 +468,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                           setKeep((k) => new Set([...k, ...got.map((g) => g.id)]));
                           setStart((s) => s ?? got.find((g) => !g.parentId)?.id ?? null);
                         },
-                      }), (all) => all.length);
+                      }), (all) => all.length, true);
                     })
                   }
                   onRedo={(parent) =>
@@ -844,8 +910,11 @@ function PlacesPage(p: {
   const { opts, places } = p;
   const set = (patch: Partial<PlaceOptions>) => p.setOpts({ ...opts, ...patch });
   const [low, high] = placeCounts(opts);
-  const lowSecs = useEstimate([["place", low]]);
-  const highSecs = useEstimate([["place", high]]);
+  // The top level is one request; the places inside are made several at a time.
+  const topLow = Math.min(...opts.top);
+  const topHigh = Math.max(...opts.top);
+  const lowSecs = useEstimate([["place", topLow]]) + useEstimate([["place", low - topLow]]) / batchGain(AT_ONCE);
+  const highSecs = useEstimate([["place", topHigh]]) + useEstimate([["place", high - topHigh]]) / batchGain(AT_ONCE);
   const busy = !!p.running;
   const kids = useMemo(() => {
     const m = new Map<ID | undefined, Location[]>();
@@ -1110,7 +1179,7 @@ function CharactersPage(p: {
   const kept = ideas.filter((i) => i.keep).length;
   const ideaSecs = useEstimate([["characterIdea", opts.count]]);
   const eachSecs = useEstimate([["character", 1]]);
-  const writeSecs = useEstimate([["character", kept]]);
+  const writeSecs = useEstimate([["character", kept]]) / batchGain(kept);
   return (
     <Split
       left={

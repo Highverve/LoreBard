@@ -9,6 +9,9 @@ import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, blankQuest, tierInfo, type Q
 import { generateQuestIdeas, questMaterials, writeQuest, type QuestIdea } from "../lib/questgen";
 import { itemsForWorld } from "../lib/items";
 import { monstersForWorld } from "../lib/monsters";
+import { AT_ONCE, batchGain, inParallel } from "../lib/pool";
+import { duration, estimate, tally } from "../lib/pace";
+
 
 const MAX = 8;
 
@@ -32,7 +35,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
   const [arc, setArc] = useState<string | undefined>();
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [running, setRunning] = useState(false);
-  const [writing, setWriting] = useState<{ done: number; total: number; title: string } | null>(null);
+  const [writing, setWriting] = useState<{ done: number; total: number; titles: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   /** Parts of the current quest line already saved, so a retry carries on from the last one. */
@@ -115,11 +118,18 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
     setError(null);
     const failed: string[] = [];
     let lastError = "";
-    for (const [i, idea] of picked.entries()) {
-      if (signal.aborted) break;
-      setWriting({ done: i, total: picked.length, title: idea.title });
+    // Separate quests go several at a time (see lib/pool); a quest line's parts go in order.
+    const doing = new Set<string>();
+    let done = 0;
+    const show = () => setWriting({ done, total: picked.length, titles: [...doing] });
+    const learn = tally("quest", !line && picked.length > 1);
+    await inParallel(picked, line ? 1 : AT_ONCE, async (idea) => {
+      doing.add(idea.title);
+      show();
       try {
         const body = await writeQuest(settings, idea, m, { before: line ? chain.current.ideas : [], length: length || undefined, reach, signal });
+        if (signal.aborted) return;
+        done++;
         const q = {
           ...blankQuest(worldId, idea.tier),
           title: idea.title,
@@ -137,13 +147,17 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
         // Everything still listed was picked, so all of it stays ticked.
         setKeep((k) => new Set([...Array(Math.max(0, k.size - 1)).keys()]));
       } catch (err) {
-        if (signal.aborted) break;
+        if (signal.aborted) return;
         failed.push(idea.title);
         lastError = err instanceof Error ? err.message : String(err);
         // A quest line can't skip a part: the rest would follow from something that isn't there.
-        if (line) break;
+        if (line) throw err;
+      } finally {
+        doing.delete(idea.title);
+        show();
       }
-    }
+    }, signal).catch(() => {});
+    learn(done);
     setWriting(null);
     setRunning(false);
     if (!signal.aborted && !failed.length) close();
@@ -299,7 +313,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
                           <MapPin size={10} /> {placeName(d.locationId)}
                         </span>
                       )}
-                      {writing?.title === d.title && <Loader2 size={12} className="ml-auto animate-spin self-center text-ember" />}
+                      {writing?.titles.includes(d.title) && <Loader2 size={12} className="ml-auto animate-spin self-center text-ember" />}
                     </div>
                     <p className="font-serif text-[13px] leading-snug text-parchment/75">{d.hook}</p>
                   </div>
@@ -311,7 +325,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
           {running && (
             <div className="flex items-center gap-2 py-3 text-sm text-muted">
               <Loader2 size={14} className="animate-spin" />
-              {writing ? `Writing ${writing.title} (${writing.done + 1} of ${writing.total})…` : line ? "Planning the quest line…" : "Thinking up quests…"}
+              {writing ? `Writing ${writing.titles.join(", ")} (${writing.done} of ${writing.total} done), ${duration(estimate([["quest", writing.total - writing.done]]) / (line ? 1 : batchGain(writing.total - writing.done)))} left…` : line ? "Planning the quest line…" : "Thinking up quests…"}
             </div>
           )}
           {error && <p className="mt-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}

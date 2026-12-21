@@ -54,6 +54,7 @@ async function rawCompleteJSON<T>(opts: {
   /** Default 0.2 (decisions). Raise for creative output. */
   temperature?: number;
 }): Promise<T> {
+  const started = performance.now();
   const res = await doFetch(`${trimSlash(opts.profile.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -77,7 +78,16 @@ async function rawCompleteJSON<T>(opts: {
   const json = (await res.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { completion_tokens?: number } };
   const content = json.choices?.[0]?.message?.content ?? "";
   // For time estimates (a rough count from the text if the server doesn't say).
-  countTokens(json.usage?.completion_tokens ?? Math.ceil(content.length / 3.5));
+  const made = json.usage?.completion_tokens ?? Math.ceil(content.length / 3.5);
+  countTokens(made);
+  // Generation uses these calls, not streams, so watch their speed too. The time includes reading
+  // the prompt, so only longer answers count; far below normal means the model spilled out of VRAM.
+  const secs = (performance.now() - started) / 1000;
+  if (made >= 150 && secs > 0) {
+    const speed = made / secs;
+    reportSpeed(speed);
+    if (speed < SLOW) void recoverSpeed();
+  }
   if (json.choices?.[0]?.finish_reason === "length") throw new Error(`The reply ran past its ${opts.maxTokens ?? 500}-token limit and was cut off`);
   // Be forgiving if a model wraps JSON in prose or code fences.
   const start = content.indexOf("{");

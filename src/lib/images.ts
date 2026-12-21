@@ -1,13 +1,14 @@
 /**
  * Image storage. Pictures are kept apart from the JSON data, which only holds
- * a short ref: "img:<id>". In the desktop app they are files under
- * images/ in the app's data folder; in a browser they live in IndexedDB
- * (localStorage is far too small). Older data URLs and plain URLs still work
+ * a short ref: "img:<id>". They are files under images/ (and sounds/) in the
+ * app's data folder, written by the desktop app or, in a browser, by the dev
+ * server. Only without either do they live in the browser's IndexedDB, and
+ * pictures found there from before are moved to the files when first shown. Older data URLs and plain URLs still work
  * as refs, so uploaded avatars keep showing.
  */
 import { useEffect, useState } from "react";
 import { BaseDirectory, exists, mkdir, readFile, remove, writeFile } from "@tauri-apps/plugin-fs";
-import { isDesktop } from "./storage";
+import { backend, disk } from "./storage";
 import { newId } from "./defaults";
 
 const baseDir = BaseDirectory.AppData;
@@ -52,13 +53,35 @@ async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 /** Stores a picture and returns its ref. */
 async function store(ref: string, blob: Blob): Promise<string> {
   const at = locate(ref);
-  if (isDesktop) {
+  const where = await backend;
+  if (where === "disk") {
+    await disk.write(at.path, blob);
+  } else if (where === "tauri") {
     if (!(await exists(at.dir, { baseDir }))) await mkdir(at.dir, { baseDir, recursive: true });
     await writeFile(at.path, new Uint8Array(await blob.arrayBuffer()), { baseDir });
   } else {
     await idb("readwrite", (s) => s.put(blob, at.key));
   }
   return ref;
+}
+
+/** Stores a picture or sound under a ref it already has (for importing). */
+export const storeRef = (ref: string, blob: Blob) => store(ref, blob);
+
+/** A stored picture or sound's bytes, for exporting (undefined if missing). */
+export async function readRef(ref: string): Promise<Blob | undefined> {
+  const at = locate(ref);
+  try {
+    const where = await backend;
+    if (where === "tauri") return new Blob([await readFile(at.path, { baseDir })], { type: at.type });
+    if (where === "disk") {
+      const blob = await disk.read(at.path);
+      if (blob) return blob;
+    }
+    return (await idb<Blob | undefined>("readonly", (s) => s.get(at.key))) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Stores a picture and returns its ref. */
@@ -71,7 +94,11 @@ export async function deleteImage(ref?: string): Promise<void> {
   const at = locate(ref!);
   urls.delete(ref!);
   try {
-    if (isDesktop) {
+    const where = await backend;
+    if (where === "disk") {
+      await disk.remove(at.path);
+      await idb("readwrite", (s) => s.delete(at.key)).catch(() => {});
+    } else if (where === "tauri") {
       if (await exists(at.path, { baseDir })) await remove(at.path, { baseDir });
     } else {
       await idb("readwrite", (s) => s.delete(at.key));
@@ -92,9 +119,18 @@ export function imageUrl(ref?: string): Promise<string | undefined> {
     const at = locate(ref);
     p = (async () => {
       try {
-        const blob = isDesktop
-          ? new Blob([await readFile(at.path, { baseDir })], { type: at.type })
-          : await idb<Blob | undefined>("readonly", (s) => s.get(at.key));
+        const where = await backend;
+        let blob: Blob | null | undefined;
+        if (where === "tauri") blob = new Blob([await readFile(at.path, { baseDir })], { type: at.type });
+        else if (where === "disk") {
+          blob = await disk.read(at.path);
+          if (blob && at.type) blob = new Blob([blob], { type: at.type });
+          if (!blob) {
+            // Saved in the browser before pictures went to files: move it over.
+            blob = await idb<Blob | undefined>("readonly", (s) => s.get(at.key)).catch(() => undefined);
+            if (blob) await disk.write(at.path, blob);
+          }
+        } else blob = await idb<Blob | undefined>("readonly", (s) => s.get(at.key));
         return blob ? URL.createObjectURL(blob) : undefined;
       } catch {
         return undefined;

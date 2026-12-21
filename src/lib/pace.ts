@@ -73,24 +73,21 @@ export const countTokens = (n: number) => {
 /**
  * Runs `fn`, which makes `count()` things of a kind, and learns how many tokens
  * one took and how fast they came. Calls that make nothing teach nothing.
+ * `batch`: it runs several requests at once, so only the size of each is learned, not the speed.
  */
-export async function measured<T>(kind: TextKind, fn: () => Promise<T>, count: (result: T) => number = () => 1): Promise<T> {
-  const before = produced;
-  const started = performance.now();
+export async function measured<T>(kind: TextKind, fn: () => Promise<T>, count: (result: T) => number = () => 1, batch = false): Promise<T> {
+  const learn = tally(kind, batch);
   const result = await fn();
-  const n = count(result);
-  const tokens = produced - before;
-  const secs = (performance.now() - started) / 1000;
-  if (n > 0 && tokens > 0) {
-    const s = usePace.getState();
-    usePace.setState({ tokens: { ...s.tokens, [kind]: blend(s.tokens[kind], tokens / n) }, rate: secs > 1 ? blend(s.rate, tokens / secs) : s.rate });
-    save();
-  }
+  learn(count(result));
   return result;
 }
 
-/** Like `measured`, for things made over several calls (each reports its own count). */
-export function tally(kind: TextKind) {
+/**
+ * Like `measured`, for things made over several calls: call the result with how
+ * many were made. A batch run several at a time (`batch`) teaches only the size
+ * of each, since its speed isn't the speed of one request.
+ */
+export function tally(kind: TextKind, batch = false) {
   const before = produced;
   const started = performance.now();
   return (made: number) => {
@@ -98,7 +95,7 @@ export function tally(kind: TextKind) {
     const secs = (performance.now() - started) / 1000;
     if (made <= 0 || tokens <= 0) return;
     const s = usePace.getState();
-    usePace.setState({ tokens: { ...s.tokens, [kind]: blend(s.tokens[kind], tokens / made) }, rate: secs > 1 ? blend(s.rate, tokens / secs) : s.rate });
+    usePace.setState({ tokens: { ...s.tokens, [kind]: blend(s.tokens[kind], tokens / made) }, rate: secs > 1 && !batch ? blend(s.rate, tokens / secs) : s.rate });
     save();
   };
 }

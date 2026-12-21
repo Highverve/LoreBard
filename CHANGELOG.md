@@ -119,6 +119,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The DM made a character "cast" someone else's spell when they only talked about it (Voss mentioning "coercive magic"). Only the speaker casts, and only actions they have.
+- Feelings: a reason about someone else ("Serra is embarrassed…" on Voss's change) is dropped, and the sign now follows the reason ("furious at Bram" can't make her warmer).
+- The DM repeated an earlier undressing on a later message that never mentions it. Putting on or taking off now needs the message to name the item, and to change something.
+- Regenerating a message reuses the direction it was written with, so its new versions follow the same steer. A character's turn started with a direction now records it, too.
+- Undressing was read from dialogue too: Magistrate Voss saying "you forced a sorceress to strip naked" took off her own robes. Only what characters do counts now, not what they say, and being told to dress or undress isn't doing it.
+- The DM rolled two contests (one each way, unnamed) on a plain retort ("It's a heart tattoo! Are you blind?!"). Talking, arguing and insults are no longer contests. Only the speaker can start one, it needs a name, and there's at most one per message.
 - Undressing in general words ("strips down to her lingerie", "strips naked", "takes everything off") often took off nothing, or only a weapon. A character's own reply is now read against what they're wearing: a worn piece named after a removal word ("unfastens her drakebone corset", "steps out of her skirt") comes off; "strips naked" or "takes everything off" takes off every worn piece; "strips down to" or "stands in only" something takes off everything else. The DM also sees which items are worn. A character who loses a contest is told the effect takes hold in full.
 - The DM made a "place" out of someone stepping closer to others ("Closer to Bram and Lyra") and moved the group there. Moving around within a place (closer to someone, across the room, to the door) is no longer travel, and names like that are refused even if the DM suggests one.
 - A spell cast on a character from the party panel was ignored: the log line didn't say who it was aimed at or what it did, and nobody took a turn afterwards.

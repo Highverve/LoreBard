@@ -471,6 +471,9 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string) {
     "",
     ref.kind === "narrator" ? { instruction } : ref.kind === "crowd" ? { crowdId: ref.id, speakerName: crowdName } : { characterId: ref.id },
   );
+  // A character's turn written with a direction keeps it, so regenerating it reuses it.
+  if (ref.kind !== "narrator" && instruction?.trim())
+    patchMessage(chatId, message.id, (m) => ({ ...m, swipes: m.swipes.map((s, i) => (i === 0 ? { ...s, direction: instruction.trim() } : s)) }));
   await streamInto(chatId, message.id, 0, ref, instruction);
 }
 
@@ -827,6 +830,8 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string) 
   const msg = state().chats[chatId]?.messages.find((m) => m.id === messageId);
   if (!msg) return;
   let ref: SpeakerRef;
+  // A plain regenerate keeps the direction the shown version was written with.
+  if (!direction?.trim()) direction = msg.swipes[msg.activeSwipe]?.direction;
   let steer = direction?.trim() || undefined;
   if (msg.role === "character" && msg.characterId) ref = { kind: "character", id: msg.characterId };
   else if (msg.role === "character" && msg.crowdId) {

@@ -240,7 +240,7 @@ Action kinds:
 - cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions; for damaging ones, who it's aimed at (a monster, or for a monster, who it attacks).
 - use_item: the speaker uses/drinks/attacks with an item they hold. name = item name. target = who they attack or use it on (always name the monster they attack; the engine rolls to hit).
 - check: an uncertain, risky attempt against the world (climbing, picking a lock, spotting, recalling lore). actor, ability (str/dex/con/int/wis/cha), name = short label like "Athletics", optional dc.
-- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Use it whenever another character opposes the attempt and the text hasn't already settled the outcome (both sides roll; the dice decide what happens next). actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (str to break a grip, dex to dodge, con against poison, int to see through a trick, wis against fear, charm or compulsion, cha against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.
+- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Only the speaker of the latest message can start one, and only when the message shows them actually attempting it, with the outcome left open (both sides roll; the dice decide what happens next). Talking, arguing, shouting, insults, jokes, questions and denials are NOT contests. At most one contest per message. actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (str to break a grip, dex to dodge, con against poison, int to see through a trick, wis against fear, charm or compulsion, cha against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.
 - enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
 - damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = the cause, naming the injury (e.g. "sword cut", "burned by the torch", "punched in the jaw"). One entry per blow that lands, never the same blow twice.
   Only real bodily injury (cuts, burns, blows that land with force). Words, insults, torn clothing, fear, shame, a slap, being groped, shoved, tripped or falling over are NOT damage. amount must be dice or a number.
@@ -249,6 +249,7 @@ Action kinds:
 - lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
 - coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.
 - equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
+  Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
 - add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
@@ -302,8 +303,22 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     // A character's cast has to show in the text: some word of the spell's name ("Scorching Ray": scorch…, ray).
     // The DM otherwise reads magic done TO someone as them casting. Monsters' attacks are often only described.
     .filter((a) => a.kind !== "cast" || monsters.has(norm(a.actor)) || namesSpell(text, a.spell))
+    // Only the speaker casts, and only what they know ("coercive magic" in Voss's mouth isn't Voss casting Bram's spell).
+    .filter((a) => a.kind !== "cast" || (sameName(a.actor, speaker) && knows(ctx, a.actor, a.spell)))
     // No second contest for what was just rolled between the same two (the reply only plays out the result).
-    .filter((a) => a.kind !== "contest" || !justContested(ctx, messageIndex, a.actor, a.target));
+    .filter((a) => a.kind !== "contest" || !justContested(ctx, messageIndex, a.actor, a.target))
+    // Only the speaker starts a contest, and only one per message.
+    .filter((a) => a.kind !== "contest" || sameName(a.actor, speaker))
+    .filter((a, i, list) => a.kind !== "contest" || list.findIndex((b) => b.kind === "contest") === i)
+    // Putting on or taking off: the message has to name the item, and it has to change something
+    // (the DM otherwise repeats an earlier undressing on a message that doesn't mention it).
+    .filter((a) => {
+      if (a.kind !== "equip") return true;
+      const who = Object.values(ctx.characters).find((c) => sameName(c.name, a.actor));
+      const item = who && states[who.id]?.inventory.find((i) => norm(i.name) === norm(a.item) || norm(i.name).includes(norm(a.item)));
+      if (item && !!item.equipped === a.equipped) return false;
+      return namesSpell(text, a.item);
+    })
   // Undressing in general words ("strips down to her lingerie") is read against what the speaker has on.
   const me = msg.characterId ? ctx.characters[msg.characterId] : undefined;
   if (me && msg.role === "character") {
@@ -312,9 +327,18 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     for (const name of undressed(activeText(msg), worn.map((i) => i.name)))
       if (!already.has(norm(name))) actions.push({ kind: "equip", actor: me.name, item: name, equipped: false });
   }
+  const presentNames = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.name).filter(Boolean) as string[];
   for (const f of feeler ? (result.feelings ?? []) : []) {
-    const amount = Math.round(Number(f.change));
+    let amount = Math.round(Number(f.change));
     if (!amount || !f.toward) continue;
+    const why = f.why?.trim() ?? "";
+    // A reason about someone else's feelings ("Serra is embarrassed…" for Voss) was copied from another character: skip it.
+    const feels = "\\s+(?:is|was|feels|felt|seems|grows|becomes|finds|likes|dislikes|resents|appreciates)\\b";
+    const about = presentNames.find((n) => new RegExp(`^(?:${n}|${n.split(/\s+/)[0]})${feels}`, "i").test(why));
+    if (about && !sameName(about, feeler!.name) && !why.toLowerCase().startsWith(feeler!.name.split(/\s+/)[0].toLowerCase())) continue;
+    // The sign follows the reason: "furious at Bram" is never warmer.
+    const mood = moodOf(why);
+    if (mood && Math.sign(amount) !== mood) amount = -amount;
     const target = norm(f.toward) === norm(player.name) ? (player.character?.name ?? PLAYER) : f.toward;
     actions.push({ kind: "relationship", actor: feeler!.name, target, amount, reason: f.why?.trim() || "" });
   }
@@ -322,6 +346,23 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+
+/** -1 for a reason that's plainly bad feeling, +1 for plainly good, 0 when mixed or unclear. */
+export function moodOf(why: string): number {
+  const t = why.toLowerCase();
+  const bad = /\b(furious|angry|anger|annoyed|irritat|disgust|resent|hurt|betray|offend|insult|humiliat|embarrass|appall|outrag|distrust|suspicio|wary|disappoint|frustrat|contempt|hate|hates|hatred|fear|afraid|scared|uneasy|upset|indignan|livid|enraged|violated|disturbed|uncomfortable)/.test(t);
+  const good = /\b(grateful|gratitude|thankful|pleased|delight|happy|warm|fond|admir|impress|amused|touched|relieved|trust|respect|appreciat|charmed|flattered|proud|enjoy|likes|love|affection)/.test(t);
+  return bad && !good ? -1 : good && !bad ? 1 : 0;
+}
+
+/** Whether this character has an action by that name. */
+const knows = (ctx: Ctx, who: string, spell: string) => {
+  const c = Object.values(ctx.characters).find((x) => sameName(x.name, who));
+  const q = norm(spell);
+  return !!c?.spells.some((s) => norm(s.name) === q || norm(s.name).startsWith(q) || q.startsWith(norm(s.name)));
+};
+/** "Lyra" and "Lyra Ashvale" are the same person. */
+const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a) === norm(b).split(/\s+/)[0] || norm(b) === norm(a).split(/\s+/)[0];
 
 /** Words of an item's name that pick it out in prose ("drakebone", "corset"), not filler like "set". */
 const GARMENT_FILLER = new Set(["set", "pair", "the", "of", "and", "with", "fine", "old", "new", "simple", "plain"]);
@@ -334,7 +375,11 @@ const nameWords = (name: string) => name.toLowerCase().split(/[^a-z']+/).filter(
  * in ("strips down to her lingerie", "stands in only the lingerie set").
  */
 export function undressed(text: string, worn: string[]): string[] {
-  const t = text.toLowerCase().replace(/\s+/g, " ");
+  // Only what they do, never what anyone says: "you forced her to strip naked" is talk.
+  const t = text
+    .replace(/"[^"]*"|“[^”]*”/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ");
   const off = new Set<string>();
   // Named: a removal word, then the garment within a few words.
   const removal =
@@ -414,7 +459,8 @@ function toAction(r: RawAction): Action | null {
     case "check":
       return { kind: "check", actor: actor || undefined, ability: r.ability, label: name || "Check", dc: r.dc };
     case "contest":
-      return actor && r.target && r.ability && r.resist ? { kind: "contest", actor, target: r.target, ability: r.ability, resist: r.resist, label: name || "Contest" } : null;
+      // A contest has to say what's being tried ("Grapple", "Intimidate").
+      return actor && r.target && r.ability && r.resist && name && norm(name) !== "contest" ? { kind: "contest", actor, target: r.target, ability: r.ability, resist: r.resist, label: name } : null;
     case "enemy_attack": {
       const target = r.target || actor;
       return target ? { kind: "enemy_attack", attacker: name || "An enemy", target, damage: r.amount || "1d6" } : null;

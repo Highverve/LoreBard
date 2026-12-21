@@ -26,12 +26,12 @@ export interface ThreatInfo {
 
 export const THREATS: ThreatInfo[] = [
   // Animals and critters that aren't a threat: a deer, a cat, a farm horse. They flee rather than fight.
-  { key: "harmless", xp: 5, label: "Harmless", level: [1, 1], hp: [1, 4], ac: [8, 11], dice: "1d2", text: "text-teal-200", border: "border-teal-300/20", bg: "bg-teal-300/10", look: "small, timid, ordinary" },
-  { key: "minion", xp: 15, label: "Minion", level: [1, 2], hp: [4, 12], ac: [10, 12], dice: "1d6", text: "text-zinc-300", border: "border-zinc-400/25", bg: "bg-zinc-400/10", look: "scrawny, ragged" },
-  { key: "standard", xp: 40, label: "Standard", level: [2, 5], hp: [15, 45], ac: [12, 14], dice: "1d8+2", text: "text-sky-300", border: "border-sky-400/35", bg: "bg-sky-400/10", look: "dangerous" },
-  { key: "elite", xp: 120, label: "Elite", level: [5, 9], hp: [50, 110], ac: [14, 16], dice: "2d8+3", text: "text-violet-300", border: "border-violet-400/45", bg: "bg-violet-400/10", look: "powerful, battle-scarred, menacing" },
-  { key: "boss", xp: 400, label: "Boss", level: [9, 14], hp: [120, 220], ac: [16, 18], dice: "3d10+5", text: "text-orange-300", border: "border-orange-400/50", bg: "bg-orange-400/10", look: "huge, terrifying, imposing" },
-  { key: "legendary", xp: 1200, label: "Legendary", level: [15, 20], hp: [250, 450], ac: [18, 21], dice: "4d12+8", text: "text-rose-300", border: "border-rose-400/60", bg: "bg-rose-400/10", look: "colossal, ancient, awe-inspiring, wreathed in power" },
+  { key: "harmless", xp: 2, label: "Harmless", level: [1, 1], hp: [1, 4], ac: [8, 11], dice: "1d2", text: "text-teal-200", border: "border-teal-300/20", bg: "bg-teal-300/10", look: "small, timid, ordinary" },
+  { key: "minion", xp: 5, label: "Minion", level: [1, 2], hp: [4, 12], ac: [10, 12], dice: "1d6", text: "text-zinc-300", border: "border-zinc-400/25", bg: "bg-zinc-400/10", look: "scrawny, ragged" },
+  { key: "standard", xp: 10, label: "Standard", level: [2, 5], hp: [15, 45], ac: [12, 14], dice: "1d8+2", text: "text-sky-300", border: "border-sky-400/35", bg: "bg-sky-400/10", look: "dangerous" },
+  { key: "elite", xp: 30, label: "Elite", level: [5, 9], hp: [50, 110], ac: [14, 16], dice: "2d8+3", text: "text-violet-300", border: "border-violet-400/45", bg: "bg-violet-400/10", look: "powerful, battle-scarred, menacing" },
+  { key: "boss", xp: 100, label: "Boss", level: [9, 14], hp: [120, 220], ac: [16, 18], dice: "3d10+5", text: "text-orange-300", border: "border-orange-400/50", bg: "bg-orange-400/10", look: "huge, terrifying, imposing" },
+  { key: "legendary", xp: 300, label: "Legendary", level: [15, 20], hp: [250, 450], ac: [18, 21], dice: "4d12+8", text: "text-rose-300", border: "border-rose-400/60", bg: "bg-rose-400/10", look: "colossal, ancient, awe-inspiring, wreathed in power" },
 ];
 
 export const threatOf = (t?: Threat): ThreatInfo => THREATS.find((x) => x.key === t) ?? THREATS.find((x) => x.key === "standard")!;

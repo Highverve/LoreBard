@@ -154,7 +154,7 @@ function QuestCard({ quest: x, part, showWorld, onOpen }: { quest: Quest; part?:
           <Coins size={10} /> {x.reward.coins}
         </span>
         <span className="flex items-center gap-1 text-amber-200/80">
-          <Star size={10} /> {x.reward.xp} XP
+          <Star size={10} /> {x.reward.xp} XP/level
         </span>
         {showWorld && w && <span className="ml-auto truncate">{w.name}</span>}
       </div>

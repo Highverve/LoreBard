@@ -257,7 +257,7 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
   item and creature: ONLY when the step is about that very thing (the item is what's fetched or delivered, the creature is what's fought). Never to decorate a step.
 ${within ? `  Keep every step in or near ${within.name}: the places listed are the only ones in reach.\n` : ""}  Use the world's people and places; the giver's own place and people near them make good first steps. Never a step that only repeats the one before.
 - notes: 2-4 sentences for the DM only: what's really going on, a twist or complication, how it can fail softly (it goes on another way) and what would make it fail outright.
-- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${t.xp} XP; scale them to the danger. items: 0-2 from Items, only if they fit.`,
+- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${t.xp} XP (XP is per level of each hero, so keep it near that); scale them to the danger. items: 0-2 from Items, only if they fit.`,
       },
       {
         role: "user",

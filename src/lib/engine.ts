@@ -3,12 +3,27 @@
  * UI components call these; they read/write state through the store.
  */
 import { useStore } from "../store";
-import type { Chat, GameEvent, ID, Message, MessageRole, TurnMode } from "../types";
+import type { Chat, Character, GameEvent, ID, Message, MessageRole, Quest, QuestEvent, TurnMode, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { deriveStates, findParticipant, isDown, resolveActions, type Action } from "./mechanics";
-import { decideResponders, detectActions, detectPeople, extractMemories, type Candidate } from "./dm";
+import { applyEvent, deriveStates, findParticipant, isDown, resolveActions, type Action, type States } from "./mechanics";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, type Candidate } from "./dm";
+import {
+  activeQuests,
+  completions,
+  currentStep,
+  deriveQuestLog,
+  offerableQuests,
+  questChecks,
+  rewardActions,
+  stepDone,
+  stepLine,
+  withEvents,
+  type QuestLog,
+  type QuestNames,
+} from "./questlog";
+import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
@@ -17,7 +32,7 @@ import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
 import { ABILITY_NAMES, ALIASES, findAbility, findByName, splitTarget, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
-import { monstersForWorld, newInstances, withMonsters } from "./monsters";
+import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -49,6 +64,7 @@ function patchSwipe(chatId: ID, messageId: ID, swipeIndex: number, patch: { cont
 
 function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Partial<Message> = {}, events?: GameEvent[]): Message {
   const now = Date.now();
+  if (events?.length) events = [...events, ...questFollowUps(chatId, events)];
   const message: Message = {
     id: newId(),
     role,
@@ -113,7 +129,8 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   const idx = chat.messages.findIndex((m) => m.id === messageId);
   const history = chat.messages.slice(0, idx);
   const states = deriveStates(chat, characters, idx);
-  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction, items: catalogFor(world?.id) });
+  const quests = questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character.id : speaker.kind);
+  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction, items: catalogFor(world?.id), quests });
 
   const abort = new AbortController();
   state().setGenerating({ chatId, messageId, abort, phase: "writing" });
@@ -176,7 +193,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const mechanics = await detectActions(dmCtx, idx, states, signal);
     const people = signal.aborted ? [] : await detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), []));
     const actions = [...mechanics, ...people];
-    if (actions.length === 0 || signal.aborted) return;
+    if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
     const msg = chat.messages[idx];
     const speakerId = (msg.role === "character" || msg.role === "user") && msg.characterId ? msg.characterId : msg.role === "system" ? undefined : null;
@@ -213,7 +230,10 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
-    const events = resolveActions(fresh, { chat, characters, world, states: structuredClone(states), catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id) }, { ignoreOutsiders: true, speakerId });
+    const after = structuredClone(states);
+    const resolved = fresh.length ? resolveActions(fresh, { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id) }, { ignoreOutsiders: true, speakerId }) : [];
+    const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, resolved, after, signal);
+    const events = [...resolved, ...quests];
     if (events.length) {
       patchSwipe(chatId, messageId, swipeIndex, { events });
       applyMoves(chatId, events);
@@ -221,6 +241,225 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   } catch (err) {
     if (!signal.aborted) console.warn("DM resolution failed", err);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Quests in play
+// ---------------------------------------------------------------------------
+
+/** The world's quests from the Quests tab. */
+const questBook = (worldId?: ID) => (worldId ? Object.values(state().quests).filter((q) => q.worldId === worldId) : []);
+
+function questNames(chat: Chat, characters: Record<ID, Character>, world?: World): QuestNames {
+  const catalog = catalogFor(world?.id);
+  return {
+    place: (id) => (id ? placeOf(chat, world, id)?.name : undefined),
+    person: (id) => (id ? characters[id]?.name : undefined),
+    item: (id) => (id ? catalog.find((i) => i.id === id)?.name : undefined),
+    creature: (id) => (id ? state().monsters[id]?.name : undefined),
+  };
+}
+
+/** What the speaker should know about quests: the group's, and any the speaker could offer now. */
+function questsForPrompt(chat: Chat, characters: Record<ID, Character>, world: World | undefined, idx: number, who: ID | "narrator" | "crowd") {
+  if (!chat.worldId) return undefined;
+  const log = deriveQuestLog(chat, idx);
+  const offers = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (who === "narrator" ? !q.giverId : q.giverId === who));
+  if (!activeQuests(log).length && !offers.length) return undefined;
+  return { log, offers, names: questNames(chat, characters, world) };
+}
+
+/**
+ * Quest progress the game sees for itself in new events (arriving, getting or
+ * handing over an item, a creature falling), and quests that are then complete
+ * with their rewards. For messages the DM doesn't read (map travel, the panel).
+ */
+function questFollowUps(chatId: ID, events: GameEvent[]): GameEvent[] {
+  if (events.some((e) => e.type === "quest")) return [];
+  const { chat, characters, world } = context(chatId);
+  if (!chat?.worldId) return [];
+  const log = deriveQuestLog(chat);
+  if (!activeQuests(log).length) return [];
+  const states = deriveStates(chat, characters);
+  for (const e of events) applyEvent(states, e, characters);
+  return settle(log, chat, characters, world, chat.messages.length, questChecks(log, chat, events, { world, catalog: catalogFor(world?.id) }), [], states);
+}
+
+/** Adds quest events to a log, then any completions they cause and the rewards. */
+function settle(log: QuestLog, chat: Chat, characters: Record<ID, Character>, world: World | undefined, at: number, quest: QuestEvent[], extraRewards: Action[], states: States): GameEvent[] {
+  if (!quest.length) return [];
+  const catalog = catalogFor(world?.id);
+  const next = withEvents(log, quest, at);
+  const done = completions(next, chat, characters, catalog);
+  const rewards = resolveActions([...extraRewards, ...done.rewards], { chat, characters, world, states, catalog });
+  return [...quest, ...done.events, ...rewards];
+}
+
+const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * The quest stage of reading a message: the game's own checks first, then the
+ * DM's quest pass (offers, any way through a step, failures, changes, endings,
+ * and small favours asked that aren't known quests).
+ */
+async function questStage(
+  c: { chat: Chat; characters: Record<ID, Character>; world?: World; settings: ReturnType<typeof state>["settings"] },
+  idx: number,
+  events: GameEvent[],
+  states: States,
+  signal: AbortSignal,
+): Promise<GameEvent[]> {
+  const { characters, world, settings } = c;
+  if (!c.chat.worldId) return [];
+  // Who's here after this message's own comings and goings.
+  const chat = applySceneEvents(c.chat, events, characters);
+  const catalog = catalogFor(world?.id);
+  let log = deriveQuestLog(chat, idx);
+  const out: QuestEvent[] = [];
+  const add = (es: QuestEvent[]) => {
+    out.push(...es);
+    log = withEvents(log, es, idx);
+  };
+  add(questChecks(log, chat, events, { world, catalog }));
+
+  const msg = chat.messages[idx];
+  const speaker = msg.role === "character" && msg.characterId ? characters[msg.characterId] : undefined;
+  const npc = !!speaker && speaker.id !== chat.playerCharacterId && !isMonsterCharacter(speaker);
+  const offerable = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (msg.role === "narrator" ? !q.giverId : npc && q.giverId === speaker!.id));
+  const names = questNames(chat, characters, world);
+  const active = activeQuests(log).filter((q) => currentStep(q));
+  const canInvent = npc || msg.role === "narrator" || !!msg.crowdId;
+  const extra: Action[] = [];
+  try {
+    const found = await detectQuests(
+      { chat, characters, world, settings },
+      idx,
+      {
+        active: active.map((q) => {
+          const s = currentStep(q)!;
+          return { title: q.quest.title, now: stepLine(s, names), later: q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).map((x) => x.goal), notes: q.quest.notes };
+        }),
+        offerable: offerable.map((q) => ({ title: q.title, hook: q.hook })),
+        canInvent,
+      },
+      signal,
+    );
+    for (const title of found.offered) {
+      const t = offerable.find((q) => q.title === title);
+      if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t) }]);
+    }
+    for (const p of found.progress) {
+      const q = activeQuests(log).find((x) => x.quest.title === p.quest);
+      if (!q) continue;
+      const s = currentStep(q);
+      if (s && p.step === "done") add([stepDone(q, s, p.how?.trim() || undefined)]);
+      else if (s && p.step === "failed")
+        add([
+          {
+            type: "quest",
+            change: "step_failed",
+            questId: q.quest.id,
+            title: q.quest.title,
+            stepId: s.id,
+            goal: s.goal,
+            reason: p.how?.trim() || p.why?.trim() || "no longer possible",
+            fallback: p.instead?.trim() ? { id: newId(), kind: "other", goal: capFirst(p.instead.trim()), approaches: [] } : undefined,
+          },
+        ]);
+      const now = log[q.quest.id] && currentStep(log[q.quest.id]);
+      if (p.change?.trim() && now && p.step !== "failed" && p.change.trim().toLowerCase() !== now.goal.toLowerCase())
+        add([{ type: "quest", change: "revise", questId: q.quest.id, title: q.quest.title, stepId: now.id, goal: capFirst(p.change.trim()), reason: "the story changed" }]);
+      if (log[q.quest.id]?.status !== "active") continue;
+      if (p.ended === "failed") add([{ type: "quest", change: "fail", questId: q.quest.id, title: q.quest.title, reason: p.why?.trim() || "it can't be done now" }]);
+      else if (p.ended === "completed") {
+        add([{ type: "quest", change: "complete", questId: q.quest.id, title: q.quest.title }]);
+        extra.push(...rewardActions(q.quest, chat, characters, catalog));
+      }
+    }
+    const e = found.errand;
+    if (e && !Object.values(log).some((q) => q.quest.title.toLowerCase() === e.title.trim().toLowerCase())) {
+      const now = Date.now();
+      const quest: Quest = {
+        id: newId(),
+        worldId: chat.worldId!,
+        tier: "errand",
+        title: e.title.trim(),
+        hook: e.hook.trim(),
+        notes: "",
+        giverId: npc ? speaker!.id : undefined,
+        locationId: chat.currentLocationId,
+        steps: [{ id: newId(), kind: "other", goal: capFirst(e.goal.trim()), approaches: [] }],
+        reward: { coins: e.coins, xp: tierInfo("errand").xp, itemIds: [] },
+        requires: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      add([{ type: "quest", change: "offer", questId: quest.id, title: quest.title, quest, invented: true }]);
+    }
+  } catch (err) {
+    if (!signal.aborted) console.warn("Quest pass failed", err);
+  }
+  if (!out.length) return [];
+  // `out` is already folded into `log`; settle adds completions and rewards against the log before them.
+  return settle(deriveQuestLog(chat, idx), chat, characters, world, idx, out, extra, states);
+}
+
+/** Someone the player is: their name for game-log lines. */
+const youName = (chatId: ID) => {
+  const { chat, characters, settings } = context(chatId);
+  return playerOf(chat, characters, settings).name;
+};
+
+/** Accepts a quest that was offered (the card's Accept). */
+export function acceptQuest(chatId: ID, questId: ID) {
+  const { chat } = context(chatId);
+  const q = chat && deriveQuestLog(chat)[questId];
+  if (!q || isBusy() || (q.status !== "offered" && q.status !== "declined")) return;
+  appendMessage(chatId, "system", `${youName(chatId)} takes on the quest: ${q.quest.title}.`, {}, [{ type: "quest", change: "accept", questId, title: q.quest.title }]);
+}
+
+/** "Not now": the giver may ask again later. */
+export function declineQuest(chatId: ID, questId: ID) {
+  const { chat } = context(chatId);
+  const q = chat && deriveQuestLog(chat)[questId];
+  if (!q || isBusy() || q.status !== "offered") return;
+  appendMessage(chatId, "system", `${youName(chatId)} turns down ${q.quest.title}, for now.`, {}, [{ type: "quest", change: "decline", questId, title: q.quest.title }]);
+}
+
+/** Takes on a quest straight from the Quests tab, without anyone offering it. */
+export function takeQuest(chatId: ID, questId: ID) {
+  const t = state().quests[questId];
+  const { chat } = context(chatId);
+  const q = chat && deriveQuestLog(chat)[questId];
+  if (!t || isBusy() || (q && q.status !== "offered" && q.status !== "declined")) return;
+  appendMessage(chatId, "system", `${youName(chatId)} takes on the quest: ${t.title}.`, {}, [{ type: "quest", change: "accept", questId, title: t.title, quest: structuredClone(t) }]);
+}
+
+/** Ticks off the current step by hand (when the DM missed it). */
+export function tickStep(chatId: ID, questId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const log = chat && deriveQuestLog(chat);
+  const q = log?.[questId];
+  const s = q && currentStep(q);
+  if (!q || !s || isBusy() || q.status !== "active") return;
+  const events = settle(log!, chat, characters, world, chat.messages.length, [stepDone(q, s, "marked done")], [], deriveStates(chat, characters));
+  appendMessage(chatId, "system", `${youName(chatId)} marks a step of ${q.quest.title} done.`, {}, events);
+}
+
+export function abandonQuest(chatId: ID, questId: ID) {
+  const { chat } = context(chatId);
+  const q = chat && deriveQuestLog(chat)[questId];
+  if (!q || isBusy() || q.status !== "active") return;
+  appendMessage(chatId, "system", `${youName(chatId)} gives up on ${q.quest.title}.`, {}, [{ type: "quest", change: "abandon", questId, title: q.quest.title }]);
+}
+
+/** Saves a quest the DM made up in play to the Quests tab, as it stands now. */
+export function keepQuest(chatId: ID, questId: ID) {
+  const { chat } = context(chatId);
+  const q = chat && deriveQuestLog(chat)[questId];
+  if (!q || state().quests[questId]) return;
+  const now = Date.now();
+  state().saveQuest({ ...structuredClone(q.quest), createdAt: now, updatedAt: now });
 }
 
 async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string) {

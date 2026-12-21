@@ -2,7 +2,8 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
-import type { CatalogItem, Character, Chat, CrowdMember, Message, Settings, World } from "../types";
+import type { CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
+import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import type { ChatMessage } from "./llm";
@@ -58,6 +59,27 @@ interface BuildArgs {
   direction?: string;
   /** The world's item catalog; only items the recent conversation names are shown. */
   items?: CatalogItem[];
+  /** The group's quests, and any this speaker could offer now. */
+  quests?: { log: QuestLog; offers: Quest[]; names: QuestNames };
+}
+
+/** A favour this speaker could ask: steers them toward offering it, once, when it fits. */
+function offerSection(args: BuildArgs, asker: string, player: string): string[] {
+  const offers = args.quests?.offers ?? [];
+  if (!offers.length) return [];
+  const lines = offers.map((q) => {
+    const before = args.quests!.log[q.id]?.status === "declined";
+    return `- ${q.title}: ${q.hook}${q.reward.coins ? ` (it pays about ${q.reward.coins} coins)` : ""}${before ? ` ${player} turned this down before; raise it again only if things have changed.` : ""}`;
+  });
+  return [
+    asker === "narrator"
+      ? `## Something here to be found
+${lines.join("\n")}
+If the moment allows, let ${player} come across it (a notice, a plea, a discovery, someone in need), without forcing it into an unrelated moment.`
+      : `## Something ${asker} could ask of ${player}
+${lines.join("\n")}
+If the moment allows, ask ${player} for help with it in your own words: what's needed, why it matters to you, what's in it for them. Don't force it into an unrelated moment, and ask once; ${player} decides.`,
+  ];
 }
 
 /** Who the player is in this chat: their persona, or the party member they play. */
@@ -180,6 +202,11 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
     );
   for (const o of others) parts.push(`## Also present: ${o.name}\n${o.description}\n${characterSheet(o, states)}`);
   parts.push(...playerSection(player, settings, states));
+  if (args.quests) {
+    const known = questBriefing(args.quests.log, args.quests.names, { secrets: false, only: (q) => traveling || q.quest.giverId === speaker.id });
+    if (known) parts.push(`## What ${player.name}'s group is working on\n${known}`);
+    parts.push(...offerSection(args, speaker.name, player.name));
+  }
   return parts.join("\n\n");
 }
 
@@ -234,6 +261,15 @@ function narratorSystemPrompt(args: BuildArgs): string {
   if (group.length) parts.push(`## Traveling with ${player.name}\n${group.map(sheet).join("\n\n")}`);
   if (scene.length) parts.push(`## Also here\n${scene.map(sheet).join("\n\n")}`);
   parts.push(...playerSection(player, settings, states));
+  if (args.quests) {
+    const brief = questBriefing(args.quests.log, args.quests.names, { secrets: true });
+    if (brief)
+      parts.push(
+        `## ${player.name}'s quests\n${brief}\n` +
+          `Steer gently: when it fits, let the world open ways toward each current aim (a rumour, a person, a door left open, a complication). Never force it, never decide for ${player.name}, and any way they find counts.`,
+      );
+    parts.push(...offerSection(args, "narrator", player.name));
+  }
   return parts.join("\n\n");
 }
 

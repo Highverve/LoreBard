@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Quests in adventures.**
+  - **Offering:** a quest giver in the scene brings up their quest in their own words when the moment fits (the narrator does the same for quests with no giver, where they start). The offer shows as a card with **Accept quest** and **Not now**; turned down, they may ask again later. Quests that need others finished first wait until those are done in that adventure.
+  - **Quest panel** in the party panel: each active quest's steps, with the current one's place and ways through, a tick to mark a step done by hand and an X to give it up; offers waiting; quests to be had here (with **Take**); finished quests.
+  - **Steering:** the narrator knows each current aim and the DM's secret notes, and opens ways toward it without forcing it; group members know what the group is after.
+  - **Tracking:** the game ticks a step off itself when the group arrives at its place, gets or hands over its item or defeats its creature, and the DM reads every message for any other way through, a step that can no longer be done (the quest goes on another way), a changed goal, or a quest won or lost outright. All of it is shown as chips on the message and undone with it.
+  - **Rewards:** finishing a quest gives the player its coins and items, and everyone in the group its XP.
+  - **Errands found in play:** when someone asks a small favour that isn't a known quest, it's offered as an errand; **Add to world** keeps it in the Quests tab.
 - **Quests tab.** Each world's quests in three tiers: **Main quest** (the world's big story), **Side quest** (a story of its own) and **Errand** (a small favour). Quest lines show first, as a chain in the order they're played; other quests follow. Search and filter by world and tier.
   - **Quest editor:** title, tier, world, who gives it and where it starts, the hook the player hears, notes for the DM only (secrets, twists, how it fails), ordered steps, a reward (coins, XP and items from the catalog) and prerequisites.
   - **Steps are goals**, not scripts ("Get into the Vault"), each with a kind (go to, talk to, find, deliver, defeat, discover) pointing at a place, person, catalog item or creature, and known ways through (bribe the guard; the sewers; an invisibility spell). Any way the story finds will count.
@@ -66,6 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **XP scales with level.** Quest and creature XP is now given times each character's level, so a reward is the same share of a level at any level. Base values are lower to match: errand 10, side quest 40, main quest 150; creatures from harmless 2 to legendary 300.
 - **Chats are now Adventures** throughout the app: the sidebar tab and list, **New adventure** (was New chat), **Start adventure** in the character editor, and the hints and messages that mentioned chats. Saved chats carry over unchanged. "Chat model" (the text model in LM Studio) keeps its name.
 - **Generate characters** (was Generate in world), in the Characters sidebar, the world editor and New chat: say who to make (or leave it empty), how many (up to 20), the world and any number of places they're found in, picked from a collapsible tree of the world's places with search (none means anywhere). First you get a quick list (name, role, age and gender, one line, place) to tick; full characters (looks, personality, greeting, stats, actions and gear) are written only for the ones you keep, each saved as soon as it's done, and the first opens in the editor.
   - With mature content on, new characters also get 1-2 undergarments, taken from the world's Items catalog when one fits (any gear named like a catalog item becomes a copy of it).

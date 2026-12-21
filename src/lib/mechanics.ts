@@ -2,7 +2,7 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
-import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World } from "../types";
+import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World, QuestEvent } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
@@ -196,7 +196,8 @@ export type Action =
   | { kind: "rest"; actor: string }
   /** Coins change hands: a signed amount ("+20" received, "-5" paid); dice allowed. */
   | { kind: "coins"; actor: string; amount: string | number; reason: string }
-  | { kind: "xp"; actor: string; amount: number; reason: string }
+  /** perLevel: the amount is per level of whoever gets it (quest and victory rewards), so it's the same share of a level at any level. */
+  | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean }
   // Who is in the scene
   | { kind: "enter"; who: string }
   | { kind: "leave"; who: string; destination?: string }
@@ -429,12 +430,16 @@ export function resolveActions(
   return events;
 }
 
-/** XP for a defeated monster: everyone in the group shares in the victory. */
+/** XP for a defeated monster: everyone in the group shares in the victory, per their level. */
 function victoryXp(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
   const xp = threatOf(ctx.chat.monsters?.find((m) => m.id === monster.id)?.sheet.threat).xp;
   for (const p of ctx.chat.participants)
-    if (p.status === "group" && !p.monster && ctx.states[p.characterId] && !isDead(ctx.states[p.characterId])) giveXp(ctx, push, p.characterId, xp, `defeated ${monster.name}`);
+    if (p.status === "group" && !p.monster && ctx.states[p.characterId] && !isDead(ctx.states[p.characterId]))
+      giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), `defeated ${monster.name}`);
 }
+
+/** Someone's level now in this adventure. */
+const levelOf = (ctx: ResolveContext, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
 
 /** Experience for someone, marking the event when it takes them up a level. */
 function giveXp(ctx: ResolveContext, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
@@ -807,7 +812,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "xp": {
       const actor = who(a.actor)!;
-      giveXp(ctx, push, actor.id, Math.round(a.amount), a.reason);
+      giveXp(ctx, push, actor.id, Math.round(a.amount * (a.perLevel ? levelOf(ctx, actor.id) : 1)), a.reason);
       return;
     }
   }
@@ -876,9 +881,35 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
         : e.change === "note"
           ? `${cap(e.name)}: ${e.detail}`
           : `${cap(e.name)} leaves`;
+    case "quest":
+      return describeQuestEvent(e);
     case "note":
       return e.text;
   }
 }
+
+function describeQuestEvent(e: QuestEvent): string {
+  switch (e.change) {
+    case "offer":
+      return `${e.invented ? "New errand" : "Quest offered"}: ${e.title}`;
+    case "accept":
+      return `Quest accepted: ${e.title}`;
+    case "decline":
+      return `Quest turned down for now: ${e.title}`;
+    case "abandon":
+      return `Quest abandoned: ${e.title}`;
+    case "step":
+      return `${e.title}: done, ${lower(e.goal)}${e.how ? ` (${e.how})` : ""}`;
+    case "step_failed":
+      return `${e.title}: failed, ${lower(e.goal)} (${e.reason})${e.fallback ? `. Instead: ${lower(e.fallback.goal)}` : ""}`;
+    case "revise":
+      return `${e.title}: now ${lower(e.goal)} (${e.reason})`;
+    case "complete":
+      return `Quest complete: ${e.title}`;
+    case "fail":
+      return `Quest failed: ${e.title} (${e.reason})`;
+  }
+}
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

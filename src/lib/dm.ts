@@ -555,3 +555,114 @@ export async function extractMemories(
   const names = new Set(who.map((c) => c.name));
   return (result.memories ?? []).filter((m) => names.has(m.who) && m.memory?.trim()).map((m) => ({ name: m.who, text: m.memory.trim() }));
 }
+
+// ---------------------------------------------------------------------------
+// Quests
+// ---------------------------------------------------------------------------
+
+export interface QuestFindings {
+  /** Titles of quests the speaker offered. */
+  offered: string[];
+  progress: { quest: string; step: "done" | "failed" | "none"; how: string; change: string; instead: string; ended: "no" | "completed" | "failed"; why: string }[];
+  /** A small task someone asked of the player that isn't a known quest. */
+  errand?: { title: string; hook: string; goal: string; coins: number };
+}
+
+/**
+ * Reads the latest message for quests: was one offered, did the current step
+ * of a quest get done (any way counts) or become impossible, did the story
+ * change what's needed, did a quest end. Also notices a small favour someone
+ * asks that isn't a known quest. `briefing` lists the active quests.
+ */
+export async function detectQuests(
+  ctx: Ctx,
+  messageIndex: number,
+  args: { active: { title: string; now: string; later: string[]; notes: string }[]; offerable: { title: string; hook: string }[]; canInvent: boolean },
+  signal?: AbortSignal,
+): Promise<QuestFindings> {
+  const msg = ctx.chat.messages[messageIndex];
+  const none: QuestFindings = { offered: [], progress: [] };
+  if (!msg || (!args.active.length && !args.offerable.length && !args.canInvent)) return none;
+  const speaker = nameOf(ctx, msg);
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
+  const str = { type: "string" } as const;
+  const props: Record<string, object> = {};
+  const required: string[] = [];
+  if (args.offerable.length) {
+    props.offered = { type: "array", maxItems: args.offerable.length, items: { type: "string", enum: args.offerable.map((q) => q.title) } };
+    required.push("offered");
+  }
+  if (args.active.length) {
+    props.progress = {
+      type: "array",
+      maxItems: args.active.length,
+      items: {
+        type: "object",
+        properties: {
+          quest: { type: "string", enum: args.active.map((q) => q.title) },
+          step: { type: "string", enum: ["done", "failed", "none"] },
+          how: str,
+          change: str,
+          instead: str,
+          ended: { type: "string", enum: ["no", "completed", "failed"] },
+          why: str,
+        },
+        required: ["quest", "step", "how", "change", "instead", "ended", "why"],
+      },
+    };
+    required.push("progress");
+  }
+  if (args.canInvent) {
+    props.errand = {
+      type: "object",
+      properties: { asked: { type: "boolean" }, takes_time: { type: "boolean" }, title: str, hook: str, goal: str, coins: { type: "integer" } },
+      required: ["asked", "takes_time", "title", "hook", "goal", "coins"],
+    };
+    required.push("errand");
+  }
+  const result = await completeJSON<{ offered?: string[]; progress?: QuestFindings["progress"]; errand?: { asked: boolean; takes_time: boolean; title: string; hook: string; goal: string; coins: number } }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "quest_progress",
+    maxTokens: 160 + 140 * args.active.length + (args.canInvent ? 120 : 0),
+    temperature: 0.1,
+    schema: { type: "object", properties: props, required },
+    messages: [
+      {
+        role: "system",
+        content: `You track quests in a fantasy roleplay. Read the LATEST message (by ${speaker}) and report what it does to ${player.name}'s quests. Judge only what the LATEST message shows actually happening, never plans, promises or hopes.
+${
+  args.offerable.length
+    ? `
+offered: quests ${speaker} clearly asks ${player.name} to take on in the LATEST message (asks for help with it, explains the job, names a reward). Hinting at trouble, or merely mentioning it, is not an offer. Usually empty.
+Quests ${speaker} could offer:
+${args.offerable.map((q) => `- ${q.title}: ${q.hook}`).join("\n")}
+`
+    : ""
+}${
+  args.active.length
+    ? `
+progress: one entry per quest below.
+- step: "done" when the latest message shows the CURRENT step's goal achieved, by ANY means (the known ways are only examples; any way the story finds counts); "failed" when it became impossible (the person died, the thing was destroyed, the chance is gone for good); else "none". Most messages: "none".
+- how: a few words on how it was done or why it failed ("bribed the guard", "the ledger burned"), else "".
+- change: when the story changed what the current step needs (not done or failed, just different now), the new goal in a few words ("Find the copyist instead"), else "".
+- instead: when the step failed but the quest can go on another way, that new goal in a few words, else "".
+- ended: "completed" when the quest's whole aim is achieved in the latest message (even skipping steps), "failed" when it can never be achieved now (failure is rare: prefer a failed step with "instead"), else "no". why: a few words when it ended, else "".
+Quests under way:
+${args.active.map((q) => `- ${q.title}. CURRENT step: ${q.now}${q.later.length ? `. Later: ${q.later.join("; ")}` : ""}${q.notes ? `. DM notes: ${q.notes}` : ""}`).join("\n")}
+`
+    : ""
+}${
+  args.canInvent
+    ? `
+errand: asked = true only when ${speaker} directly asks ${player.name} for a specific favour or small job in the LATEST message that is NOT one of the quests above (deliver this, find that, deal with someone). takes_time = true only when it can't be done right here and now: it needs going somewhere, finding something, or time. Orders and requests carried out on the spot (follow me, come along, wait, sit, leave, clean up, hand me that, answer a question) are never errands: asked = false. title: 2-5 words; hook: one sentence in ${speaker}'s terms; goal: what must be done, a few words; coins: a fair payment (0 if none was mentioned or implied, usually 5-50). Usually asked = false, with the other fields "" and 0.
+`
+    : ""
+}`,
+      },
+      { role: "user", content: `Earlier context:\n${transcript(ctx, messageIndex, 3) || "(none)"}\n\nLATEST MESSAGE (${speaker}):\n${activeText(msg)}\n\nReport.` },
+    ],
+  });
+  const errand = result.errand?.asked && result.errand.takes_time && result.errand.title?.trim() && result.errand.goal?.trim() ? { ...result.errand, coins: Math.max(0, Math.min(200, Math.round(result.errand.coins || 0))) } : undefined;
+  return { offered: result.offered ?? [], progress: result.progress ?? [], errand };
+}

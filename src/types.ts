@@ -421,8 +421,29 @@ export type GameEvent =
   | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[] }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
   | { type: "relation"; actorId: ID; targetId: ID; delta: number; reason: string }
+  /** Quest progress in this adventure (see lib/questlog.ts). */
+  | QuestEvent
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string };
+
+/**
+ * What happens to a quest in an adventure. Replayed like everything else, so
+ * deleting or regenerating the message undoes it. `title` is kept for showing.
+ */
+export type QuestEvent =
+  /** Someone offers it (a copy of the quest; `invented` when the DM made it up in play). */
+  | { type: "quest"; change: "offer"; questId: ID; title: string; quest: Quest; invented?: boolean }
+  /** Taken on: from an offer, or straight from the quest panel (then `quest` is the copy). */
+  | { type: "quest"; change: "accept"; questId: ID; title: string; quest?: Quest }
+  | { type: "quest"; change: "decline" | "abandon"; questId: ID; title: string }
+  | { type: "quest"; change: "step"; questId: ID; title: string; stepId: ID; goal: string; how?: string }
+  /** A step that can't be done any more; the quest goes on by `fallback` (a soft failure). */
+  | { type: "quest"; change: "step_failed"; questId: ID; title: string; stepId: ID; goal: string; reason: string; fallback?: QuestStep }
+  /** The story changed what a step asks. */
+  | { type: "quest"; change: "revise"; questId: ID; title: string; stepId: ID; goal: string; reason: string }
+  | { type: "quest"; change: "complete"; questId: ID; title: string }
+  /** Failed outright. */
+  | { type: "quest"; change: "fail"; questId: ID; title: string; reason: string };
 
 export interface CrowdMember {
   id: ID;

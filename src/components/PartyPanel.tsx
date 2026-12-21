@@ -16,6 +16,7 @@ import { PLAYER, tierOf } from "../lib/relations";
 import { PortraitPicker } from "./PortraitPicker";
 import { ChatMap } from "./ChatMap";
 import { MonstersSection } from "./MonstersSection";
+import { QuestPanel } from "./QuestPanel";
 import { useChatCharacters } from "./useChatCharacters";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
@@ -130,6 +131,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
       </section>
 
       <section className="flex-1 space-y-5 overflow-y-auto p-4">
+        <QuestPanel chatId={chatId} />
         {/* You */}
         <div>
           <div className="label">You</div>

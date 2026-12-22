@@ -4,10 +4,13 @@
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
 import { loreOf } from "./lore";
-import type { Ability, CatalogItem, Character, ID, ItemKind, Location, Monster, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
+import type { Ability, CatalogItem, Character, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
 import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
 import { completeJSON } from "./llm";
+import { genderOf, withPerson, type Gender } from "./looks";
+import { callName } from "./callname";
+import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf, structureLine, typeBrief, typeLine } from "./names";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
 import { isDiceExpression } from "./dice";
@@ -20,6 +23,10 @@ interface Draft {
   /** Only asked for when mature content is on. */
   undergarments?: { name: string; description: string }[];
   name: string;
+  /** The first and last name within `name`; only asked for when the name is made up here. */
+  firstName?: string;
+  lastName?: string;
+  gender?: Gender;
   picture?: string;
   description: string;
   personality: string;
@@ -63,6 +70,7 @@ const SCHEMA = {
   type: "object",
   properties: {
     name: str,
+    gender: { type: "string", enum: ["female", "male", "nonbinary"] },
     description: str,
     picture: str,
     personality: str,
@@ -86,8 +94,8 @@ const SCHEMA = {
       maxItems: 5,
       items: {
         type: "object",
-        properties: { name: str, description: str, group: str, cost: int, costBar: str, dice: str, effect: { type: "string", enum: EFFECTS } },
-        required: ["name", "description", "group", "cost", "costBar", "dice", "effect"],
+        properties: { name: str, description: str, group: str, effect: { type: "string", enum: EFFECTS }, dice: str, cost: int, costBar: str },
+        required: ["name", "description", "group", "effect", "dice", "cost", "costBar"],
       },
     },
     inventory: {
@@ -101,7 +109,7 @@ const SCHEMA = {
     },
   },
   required: [
-    "name", "description", "picture", "personality", "greeting", "exampleDialogue", "age", "tags", "className", "level", "coins",
+    "name", "gender", "description", "picture", "personality", "greeting", "exampleDialogue", "age", "tags", "className", "level", "coins",
     "armorClass", "maxHp", "abilities", "extraBars", "actions", "inventory",
   ],
 };
@@ -109,6 +117,8 @@ const SCHEMA = {
 /** First pass of "Generate characters": just enough to pick from. */
 export interface CharacterIdea {
   name: string;
+  /** The name in its parts, when it was put together from them. */
+  named?: PersonName;
   /** Their role, e.g. "Hedge-mage", "Gate Warden". */
   title: string;
   gender: string;
@@ -171,13 +181,22 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
     const n = Math.min(IDEA_CHARS, count - out.length);
     const slots = places.length ? order.slice(out.length, out.length + n) : [];
     const here = [...new Set(slots)];
-    let res: { characters: { name: string; kind?: string; title: string; gender: string; age: string; summary: string }[] };
+    // The kind of name each gets is dealt here too, by weight, from those used where they live.
+    const kinds = Array.from({ length: n }, (_, i) => {
+      const dealt = dealName(namesFor(namesAt(world.names, world.locations, slots[i]?.id), roles, direction));
+      // Its own entry in the list, not the copy whose weight was raised.
+      return dealt && world.names!.find((t) => t.id === dealt.id);
+    });
+    const dealt = [...new Set(kinds.flatMap((k) => k ?? []))];
+    const fields = dealt.length ? partFields(dealt) : undefined;
+    const gender = { type: "string", enum: ["female", "male", "nonbinary"] };
+    let res: { characters: { place?: string; name?: string; kind?: string; title: string; gender: string; age: string; summary: string }[] };
     try {
       res = await completeJSON({
         profile: settings.chatModel,
         signal,
         schemaName: "character_ideas",
-        maxTokens: 160 * n + 300,
+        maxTokens: (fields ? 210 : 160) * n + 300,
         temperature: 0.9,
         schema: {
           type: "object",
@@ -189,14 +208,17 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
               items: {
                 type: "object",
                 properties: {
-                  name: str,
+                  // Named first, so each one is written for the place they get.
+                  ...(slots.length ? { place: { type: "string", enum: [...new Set(slots.map((l) => l.name))] } } : {}),
+                  // The parts of a name come after who it is for: a title and a given name follow the gender.
+                  ...(fields ? { gender, ...fields.properties } : { name: str }),
                   ...(roles.length ? { kind: { type: "string", enum: roles } } : {}),
                   title: str,
-                  gender: { type: "string", enum: ["female", "male", "nonbinary"] },
+                  gender,
                   age: { type: "string", enum: ["young adult", "adult", "middle-aged", "old"] },
                   summary: str,
                 },
-                required: ["name", ...(roles.length ? ["kind"] : []), "title", "gender", "age", "summary"],
+                required: [...(slots.length ? ["place"] : []), ...(fields ? ["gender", ...fields.required] : ["name"]), ...(roles.length ? ["kind"] : []), "title", ...(fields ? [] : ["gender"]), "age", "summary"],
               },
             },
           },
@@ -206,10 +228,12 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
           {
             role: "system",
             content: `You create characters for a tabletop-style roleplay game. List ${n} distinct, original people who belong in the world below${direction.trim() ? " and match the request" : ""}.
-- name: a full name that fits the world's cultures. Vary the naming styles and initials.
+${fields ? `- Their name, in parts. Each has the kind of name given below; vary the initials.\n${fields.guide}` : "- name: a full name that fits the world's cultures. Vary the naming styles and initials."}
 ${roles.length ? `- kind: what sort of person they are. Every one MUST be one of: ${roles.join(", ")}. No one outside these kinds.${roles.length > 1 ? " Mix the kinds." : ""}\n` : ""}- title: their role or occupation in this world, 1-3 words ("Hedge-mage", "Gate Warden", "Ash Smuggler")${roles.length ? ", a job of their kind" : ""}. A merchant's title says what they sell.
 - summary: ONE short sentence: who they are and what makes them interesting.
-${slots.length ? `Write them in this order; each lives in the place given and fits it:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}`).join("\n")}` : "They can be from anywhere in the world."}
+${slots.length ? `Write them in this order; place = the place given, and each one has a reason to live there:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}${kinds[i] ? `; name: ${typeBrief(kinds[i]!)}` : ""}`).join("\n")}` : `They can be from anywhere in the world.${dealt.length ? ` Their kinds of names, in order: ${kinds.map((k, i) => `${i + 1}. ${typeBrief(k!)}`).join("; ")}.` : ""}`}${
+              dealt.length ? `\nThe kinds of names:\n${dealt.map(typeLine).join("\n")}` : ""
+            }
 Mix genders, ages and walks of life unless the request says otherwise.
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}${
@@ -232,11 +256,18 @@ ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` 
     }
     const fresh: CharacterIdea[] = [];
     (res.characters ?? []).forEach((r, i) => {
-      const name = r.name?.trim();
+      // The place it wrote them for, which may not be the one asked for in this row.
+      const j = slots.length && slots[i]?.name !== r.place ? Math.max(0, slots.findIndex((l) => l.name === r.place)) : i;
+      const kind = kinds[j] ?? kinds[i];
+      const named = kind && buildName(kind, r as unknown as Record<string, unknown>);
+      const name = kind ? named?.full : r.name?.trim();
       if (!name || taken.has(name.toLowerCase())) return;
+      // Two Rodions in one cast are hard to tell apart.
+      const first = callName(name).toLowerCase();
+      if ([...out, ...fresh].some((x) => callName(x.name).toLowerCase() === first)) return;
       if (roles.length && !roles.includes(r.kind ?? "")) return;
       taken.add(name.toLowerCase());
-      fresh.push({ name, title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[i]?.id });
+      fresh.push({ name, ...(named && { named }), title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[j]?.id });
     });
     if (!fresh.length && ++failures >= 3) break;
     const keep = fresh.slice(0, count - out.length);
@@ -266,9 +297,28 @@ export interface GenerateArgs {
   signal?: AbortSignal;
 }
 
+/** What an ability does when used, and when it rolls dice. */
+export const ABILITY_RULE =
+  'effect: damage = it hurts a foe (every attack, strike or blow); healing = it gives back lost HP, and only that; utility = anything else (senses, knowledge, crafts, wards, persuasion, moving about). dice: how much it hurts or heals, like "2d6" or "1d8+3"; always "" for utility.';
+
+const HEALS = /\b(heal|mend|restor|cure|curing|regenerat|revive|close[sd]? wounds?|knit)/i;
+const HURTS = /\b(strike|striking|blow|slash|stab|thrust|attack|punch|kick|smash|slam|hurl|shoot|shot|burns?|sear(s|ing)?\b|damage|wound|blast|bash|crush)/i;
+const TELLS = /\b(detect|discern|identif|persua|negotiat|perceiv|recall|navigat|apprais|analy[sz])/i;
+/** The model's word for what an ability does, checked: a strike that "heals" would give its target HP back. */
+export function settleEffect(a: { name: string; description?: string; effect?: string; dice?: string }): { effect: "damage" | "healing" | "utility"; dice?: string } {
+  const text = `${a.name} ${a.description ?? ""}`;
+  const heals = HEALS.test(text);
+  const hurts = HURTS.test(a.name) || (!heals && HURTS.test(text));
+  const roll = dice(a.dice);
+  if (a.effect === "healing") return heals && !HURTS.test(a.name) ? { effect: "healing", dice: roll ?? "1d8" } : hurts && roll ? { effect: "damage", dice: roll } : { effect: "utility" };
+  if (a.effect === "damage" && !hurts && TELLS.test(text)) return { effect: "utility" };
+  if (a.effect === "damage") return roll ? { effect: "damage", dice: roll } : HURTS.test(a.name) ? { effect: "damage", dice: "1d8" } : { effect: "utility" };
+  return { effect: "utility", dice: roll };
+}
+
 /** For a character's portrait: what is seen, in plain words, since item and place names mislead the picture model. */
 export const PORTRAIT_PICTURE_RULE =
-  "picture: 15-30 words of comma-separated visual traits for a head-and-shoulders portrait: apparent age, build, skin, face, hair, eyes, then what they wear in everyday words (\"brown hooded work cloak\", \"blue silk robe\"). Follow the description (a stout woman is drawn stout). " +
+  "picture: 15-30 words of comma-separated visual traits for a head-and-shoulders portrait. Start with who is seen, age and gender in plain words ('old woman', 'young man', 'middle-aged woman'), then build, skin, face, hair, eyes, then what they wear in everyday words (\"brown hooded work cloak\", \"blue silk robe\"). Follow the description (a stout woman is drawn stout). " +
   "Never names of items, places or groups, and never a word that names another thing (\"excavator's cloak\" draws a digging machine). No story, no background scenery beyond a hint of light or colour.";
 
 /** Underwear and the like, by name. */
@@ -294,6 +344,20 @@ export async function generateCharacter({ world, locationId, idea, direction, se
     ? `\n  Where an item from the world's catalog suits them, use it, written with the catalog's exact name (rarer ones only for someone of their station or level; skip any that don't fit): ${gear.map((i) => `${i.name} (${rarityOf(i.rarity).label.toLowerCase()} ${i.kind})`).join("; ")}.`
     : "";
 
+  // Without one, the kind of name is picked here so the rarer ones come up as often as they should.
+  const local = idea ? [] : namesAt(world.names, world.locations, locationId);
+  const usual = dealName(local.filter((t) => !t.who?.trim()));
+  const special = local.filter((t) => t.who?.trim());
+  const nameLine =
+    usual || special.length
+      ? `\n- name: if the request already gives them a name, keep it. Otherwise ${usual ? `build it as ${structureLine(usual)}. ${usual.style.trim()}` : "build it in the way that fits them"}${special.length ? `\n  Only if they are one of these people, like this instead:\n${nameGuide(special, [])}` : ""}`
+      : "";
+
+  const { name: _, ...sheet } = SCHEMA.properties;
+  // An idea already says who this is: the sheet can only carry that name.
+  const base = idea
+    ? { ...SCHEMA, properties: { ...SCHEMA.properties, name: { type: "string", enum: [idea.name] }, gender: { type: "string", enum: [idea.gender] } } }
+    : { ...SCHEMA, properties: { name: str, firstName: str, lastName: str, ...sheet }, required: ["name", "firstName", "lastName", ...SCHEMA.required.slice(1)] };
   const draft = await completeJSON<Draft>({
     profile: settings.chatModel,
     signal,
@@ -301,9 +365,9 @@ export async function generateCharacter({ world, locationId, idea, direction, se
     // Mature: underwear is its own required field, or the model leaves it out.
     schema: settings.allowNsfw
       ? {
-          ...SCHEMA,
+          ...base,
           properties: {
-            ...SCHEMA.properties,
+            ...base.properties,
             undergarments: {
               type: "array",
               minItems: 1,
@@ -311,17 +375,17 @@ export async function generateCharacter({ world, locationId, idea, direction, se
               items: { type: "object", properties: { name: str, description: str }, required: ["name", "description"] },
             },
           },
-          required: [...SCHEMA.required, "undergarments"],
+          required: [...base.required, "undergarments"],
         }
-      : SCHEMA,
+      : base,
     maxTokens: 2200,
     temperature: 0.85,
     messages: [
       {
         role: "system",
-        content: `You create characters for a tabletop-style roleplay game. Invent ONE original, vivid character who belongs in the world below: their background, look, speech and gear should come from its lore, places and tone.
+        content: `You create characters for a tabletop-style roleplay game. ${idea ? `Write the full sheet of ONE person who is already decided: ${idea.name}, ${idea.title} (${idea.age} ${idea.gender}). Everything on it is about them and fits their role, age and gender; never someone else.` : "Invent ONE original, vivid character who belongs in the world below."} Their background, look, speech and gear should come from its lore, places and tone.
 
-Field guide:
+Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name and their family name as they stand in name, without titles ("" if they have none).'}
 - description: 2-4 sentences: appearance (including what they wear), background, rooted in the world.
 - ${PORTRAIT_PICTURE_RULE}
 - personality: 2-3 sentences on how they think, talk and behave.
@@ -332,10 +396,10 @@ Field guide:
 - coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
 - level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.
-- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). dice like "2d6" or "1d8+3", or "" if none.
+- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). ${ABILITY_RULE}
 - inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}${underLine}
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
-${existingNames.length ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
+${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
       },
       {
         role: "user",
@@ -344,8 +408,9 @@ ${existingNames.length ? `Do not reuse these existing names: ${existingNames.joi
           (world.locations.length ? `\n\nPlaces: ${world.locations.map((l) => l.name).join(", ")}` : "") +
           (location ? `\n\n## Where they are found: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}` : "") +
           (idea
-            ? `\n\n## Who they are (keep this name and role)\n${idea.name}, ${idea.title} (${idea.age} ${idea.gender}): ${idea.summary}` +
-              (direction.trim() ? `\n\n## Direction\n${direction.trim()}` : "")
+            ? // What was asked of the whole cast comes first and small: last, it was written instead of the person.
+              (direction.trim() ? `\n\n## Asked of the whole cast (they were picked to fit it; use only what applies to them)\n${direction.trim()}` : "") +
+              `\n\n## Who to write: this person and no other\n${idea.name}, ${idea.title} (${idea.age} ${idea.gender}): ${idea.summary}`
             : `\n\n## Direction\n${direction.trim() || "Surprise me: someone interesting the player could meet here."}`),
       },
     ],
@@ -356,6 +421,8 @@ ${existingNames.length ? `Do not reuse these existing names: ${existingNames.joi
   }
 
   const c = toCharacter(draft, world, locationId);
+  const named = idea ? idea.named : partsOf(c.name, draft.firstName, draft.lastName);
+  if (named?.full === c.name) c.named = named;
   for (const u of draft.undergarments ?? []) {
     const name = u.name?.trim();
     if (!name || c.inventory.some((i) => i.name.toLowerCase() === name.toLowerCase())) continue;
@@ -412,8 +479,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       group: a.group?.trim() || undefined,
       manaCost: cost,
       costKey,
-      dice: dice(a.dice),
-      effect: EFFECTS.includes(a.effect) ? a.effect : "utility",
+      ...settleEffect(a),
     };
   });
 
@@ -424,7 +490,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
     name: d.name?.trim() || "Nameless",
     color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
     description: d.description ?? "",
-    picture: d.picture?.trim() || undefined,
+    picture: d.picture?.trim() ? withPerson(d.picture.trim(), d.gender ?? genderOf(d.description ?? ""), d.age) : undefined,
     personality: d.personality ?? "",
     greeting: d.greeting ?? "",
     exampleDialogue: d.exampleDialogue ?? "",

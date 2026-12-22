@@ -1,3 +1,4 @@
+import { callName } from "../lib/callname";
 import { InteriorSelect } from "./InteriorSelect";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -484,7 +485,7 @@ function MemberCard({
       {/* Turn mode (not for the character the player plays: they speak through the composer) */}
       {isPlayer ? (
         <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-ink-950/70 px-2 py-1.5 text-[11px] text-muted">
-          <Drama size={12} style={{ color: c.color }} /> You speak and act as {c.name.split(/\s+/)[0]}.
+          <Drama size={12} style={{ color: c.color }} /> You speak and act as {callName(c.name)}.
         </div>
       ) : (
       <div className="mt-3 flex items-center gap-2">
@@ -705,7 +706,7 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
   const youId = playing && playerId ? playerId : PLAYER;
   const rows = [
     { id: youId, name: "you" },
-    ...party.filter((p) => p.id !== c.id && p.id !== youId).map((p) => ({ id: p.id, name: p.name.split(/\s+/)[0] })),
+    ...party.filter((p) => p.id !== c.id && p.id !== youId).map((p) => ({ id: p.id, name: callName(p.name) })),
   ]
     .map((o, i) => ({ ...o, score: st.relations?.[o.id] ?? 0, you: i === 0 }))
     .filter((o) => o.you || tierOf(o.score).label !== "Neutral");

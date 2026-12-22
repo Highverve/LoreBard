@@ -1,3 +1,4 @@
+import { learnNames, learnTitles } from "./lib/callname";
 import { create } from "zustand";
 import type { AmbienceDef, CatalogItem, Character, Chat, ID, LibraryEntry, Monster, Quest, Settings, World } from "./types";
 import { BUILT_IN } from "./lib/ambience";
@@ -577,6 +578,12 @@ export const useStore = create<AppState>((set, get) => ({
     shelved.forEach((c) => editShelved(c.id, (chat) => ({ ...chat, forkOf: above })).catch((e) => console.error("Chat save failed", e)));
   },
 }));
+
+// "Boyar Oleg" is Oleg: the titles worlds use aren't anyone's first name.
+useStore.subscribe((s, was) => {
+  if (s.characters !== was.characters) learnNames(Object.values(s.characters));
+  if (s.worlds !== was.worlds) learnTitles(Object.values(s.worlds).flatMap((w) => (w.names ?? []).flatMap((t) => t.parts.flatMap((p) => (p.kind === "title" && p.text ? [p.text] : [])))));
+});
 
 // Switching adventures starts the clock on the one you left. Looking at another tab doesn't.
 useStore.subscribe((s, was) => {

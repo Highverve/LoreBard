@@ -66,6 +66,8 @@ const blend = (old: number | undefined, now: number) => (old === undefined ? now
 
 // ---- Counting tokens (fed by llm.ts) ----
 let produced = 0;
+/** Every token counted so far, all requests together. */
+export const tokensSoFar = () => produced;
 /** Called by the model client with the tokens each reply produced. */
 export const countTokens = (n: number) => {
   produced += n;

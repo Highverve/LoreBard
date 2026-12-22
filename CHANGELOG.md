@@ -6,7 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- **A speed graph** under the model's status line: the average tokens a second of the last 15 runs, colored from red (the slowest of them) to green (the fastest), with the speed right now beside it. Point at a run to see its speed.
+- **Kinds of names** (Culture → Names). A world can have several, such as common folk, nobles or desert clans. Each has a sound, how often it comes up, who may have it, and the places it is used in; a place's own names take over from the world's unless set to mix. The structure is built from pillboxes you drag into order: title, first, middle and last name, byname, place, number, and words like "of the" ("King George Stractus IV", "Bernard of the Water Mill"). Titles and words can have several to pick from, a place can say what sort it is ("an old wooden building"), and a number can be a range (II-VII, 1-99) or a pattern ("#.###" gives 2.739). A mark such as "." joins parts without spaces. The dice button writes a few to try.
+- **Names are kept on the world**, so every new character follows them: generated ones, your own, and people met in adventures. Both world generators write them in the Culture step.
+- **A speed graph** under the model's status line: the average tokens a second of the last 15 runs, colored from red (the slowest of them) to green (the fastest) and as high as it was between those two, with the speed right now beside it. Point at a run to see its speed.
 - **Landmarks** (a new page of the Places tab): small things that lie between places, such as a wooden bridge or watchtower ruins. Each has a kind (landmark, stopover or dungeon), a weight for how often it comes up, and ticks for the lands and roads it's found on. A built-in list to start from; generate more, one from an idea, or a different one in the place of any.
 - **Journeys with stops.** Going between places that are apart on their map can stop on the way: the game draws a landmark, its details are written to fit the spot, and it stays on that adventure's map with the road running through it. A setting for each world: straight there, one stop (the default), or every square. "Go on" on the map carries on to where you were headed. The map says how long a trip takes before you go.
 - When your message takes the group somewhere and nobody there would answer, the narrator describes the arrival.
@@ -179,6 +181,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Holidays, history and names pick their places by ticking them in the tree of places, like elsewhere.
 - **The backdrop is blurred once**, when the picture, the blur setting or the window size changes, instead of on every frame. Animations and scrolling over it are smoother.
 - **Long adventures stay light.** Only the latest 20 messages are drawn (Settings → Appearance changes how many); scrolling up brings older ones back without the page jumping.
 - **Only the adventure you're playing is kept in memory.** Others keep a short summary for the left panel and Gallery; their text is read from its file when you open them and let go a minute after you switch to another. Looking at another tab keeps the open one loaded.
@@ -234,6 +237,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- People with a title are called by their first name: "King George" answers to George, not to King. New characters keep the parts of their name (title, first, last…), so it needn't be guessed.
+- Portraits no longer guess who they show: the words sent to the picture model always say whether it is a man or a woman, and new characters' words say their age too.
+- Abilities of generated characters have the right effect. Strikes were often marked as healing, which gave their target HP back; senses and knowledge were marked as damage.
+- Characters written from an idea could come out as somebody else, when "Anything else" described the whole cast. The sheet is now always of the person in the idea.
+- Character ideas name the place they were written for, so a marsh witch no longer ends up living in an armory. First names no longer repeat within a cast.
+- Generated calendars no longer repeat month names.
+- The speed of the last runs in a batch is no longer shown far too low.
 - Leaving a place for somewhere outside it (a tavern for the town square) no longer puts the new place inside the one you left. The game works out which place holds it and puts it on that map, next to where you were. For a place found in an adventure, the panel has a list to change what it is inside of.
 - The Gallery's Items tab showed none of the icons drawn for catalog items. It lists them now, and opens the item.
 - Repainting a Gallery picture no longer forgets which world it belongs to.

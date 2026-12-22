@@ -3,6 +3,7 @@
  * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
  * *who* acts and *what mechanically happened*.
  */
+import { callName } from "./callname";
 import type { Ability, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
@@ -348,8 +349,8 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     const why = f.why?.trim() ?? "";
     // A reason about someone else's feelings ("Serra is embarrassed…" for Voss) was copied from another character: skip it.
     const feels = "\\s+(?:is|was|feels|felt|seems|grows|becomes|finds|likes|dislikes|resents|appreciates)\\b";
-    const about = presentNames.find((n) => new RegExp(`^(?:${n}|${n.split(/\s+/)[0]})${feels}`, "i").test(why));
-    if (about && !sameName(about, feeler!.name) && !why.toLowerCase().startsWith(feeler!.name.split(/\s+/)[0].toLowerCase())) continue;
+    const about = presentNames.find((n) => new RegExp(`^(?:${n}|${callName(n)})${feels}`, "i").test(why));
+    if (about && !sameName(about, feeler!.name) && !why.toLowerCase().startsWith(callName(feeler!.name).toLowerCase())) continue;
     // The sign follows the reason: "furious at Bram" is never warmer.
     const mood = moodOf(why);
     if (mood && Math.sign(amount) !== mood) amount = -amount;
@@ -376,7 +377,7 @@ const knows = (ctx: Ctx, who: string, spell: string) => {
   return !!c?.spells.some((s) => norm(s.name) === q || norm(s.name).startsWith(q) || q.startsWith(norm(s.name)));
 };
 /** "Lyra" and "Lyra Ashvale" are the same person. */
-const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a) === norm(b).split(/\s+/)[0] || norm(b) === norm(a).split(/\s+/)[0];
+const sameName = (a: string, b: string) => norm(a) === norm(b) || norm(a) === callName(norm(b)) || norm(b) === callName(norm(a));
 
 /** Words of an item's name that pick it out in prose ("drakebone", "corset"), not filler like "set". */
 const GARMENT_FILLER = new Set(["set", "pair", "the", "of", "and", "with", "fine", "old", "new", "simple", "plain"]);
@@ -418,7 +419,7 @@ export function undressed(text: string, worn: string[]): string[] {
 
 /** A contest between these two (either way round) in the last few messages. */
 function justContested(ctx: Ctx, idx: number, a: string, b: string): boolean {
-  const id = (x: string) => Object.values(ctx.characters).find((c) => c.id === x || norm(c.name) === norm(x) || norm(c.name.split(/\s+/)[0]) === norm(x))?.id;
+  const id = (x: string) => Object.values(ctx.characters).find((c) => c.id === x || norm(c.name) === norm(x) || norm(callName(c.name)) === norm(x))?.id;
   const pair = new Set([id(a), id(b)]);
   return ctx.chat.messages
     .slice(Math.max(0, idx - 3), idx)
@@ -749,11 +750,11 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const isBeast = (name: string) => isGone({ ...ctx.chat, gone: beastNames }, name);
   for (const p of result.people ?? []) {
     const name = p.name?.trim();
-    if (!name || presentNames.some((n) => n === name.toLowerCase() || n.split(/\s+/)[0] === name.toLowerCase())) continue;
+    if (!name || presentNames.some((n) => n === name.toLowerCase() || callName(n) === name.toLowerCase())) continue;
     if (isGone(ctx.chat, name) || isBeast(name)) continue;
     const fact = p.new_fact?.trim();
     const member = findCrowd(crowd, name);
-    const known = cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || c.name.split(/\s+/)[0].toLowerCase() === name.toLowerCase());
+    const known = cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || callName(c.name).toLowerCase() === name.toLowerCase());
     if (known) {
       if (p.present) actions.push({ kind: "enter", who: known.name });
     } else if (member) {

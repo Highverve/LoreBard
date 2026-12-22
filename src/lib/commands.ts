@@ -3,6 +3,7 @@
  * name matching used to run them. /action, /item and /check work on the
  * character you're playing, exactly like the buttons in the party panel.
  */
+import { callName } from "./callname";
 import type { Ability, Character, Chat, Settings } from "../types";
 import { ABILITIES, abilityMod, fmtMod, resourceDef, spellCostKey, type States } from "./mechanics";
 import { playerOf } from "./prompt";
@@ -72,7 +73,7 @@ export function parseAction(rest: string, targets: Character[]): { what: string;
     const low = after.toLowerCase();
     let best: { c: Character; len: number } | undefined;
     for (const c of targets)
-      for (const form of [c.name, c.name.split(/\s+/)[0]]) {
+      for (const form of [c.name, callName(c.name)]) {
         const f = form.toLowerCase();
         const next = low.charAt(f.length);
         if (f && low.startsWith(f) && (!next || /[\s,.:;!?'-]/.test(next)) && (!best || f.length > best.len)) best = { c, len: f.length };
@@ -148,10 +149,11 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
       const done = targets.find((c) => {
         const full = c.name.toLowerCase();
         if (low.startsWith(full + " ")) return true;
-        const first = full.split(/\s+/)[0];
+        const first = callName(full);
+        const rest = full.slice(full.indexOf(first) + first.length + 1);
         if (!low.startsWith(first + " ")) return false;
         const more = low.slice(first.length + 1);
-        return !full.slice(first.length + 1).startsWith(more) || (more.length > 0 && !full.includes(" " + more.split(/\s+/)[0]));
+        return !rest.startsWith(more) || (more.length > 0 && !full.includes(" " + more.split(/\s+/)[0]));
       });
       if (done) return [{ fill: text, label: `Aimed at ${done.name}`, detail: "details (optional), then Enter", disabled: "Type what exactly you do, or press Enter" }];
       const q = norm(typed);

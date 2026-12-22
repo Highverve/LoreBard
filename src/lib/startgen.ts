@@ -4,6 +4,8 @@
  * situation), and the character, the opening situation and where it happens
  * are made from them.
  */
+import { nameGuide } from "./names";
+import { callName } from "./callname";
 import { loreOf } from "./lore";
 import type { AbilityScores, Ability, Character, ID, Settings, World } from "../types";
 import { completeJSON } from "./llm";
@@ -115,7 +117,7 @@ export async function generatePlayer(settings: Settings, world: World, a: StartA
     "This is the player's own character, the hero of a new adventure: level 1, someone a story can start from.",
     a.name.trim()
       ? `Their name is ${a.name.trim()}.`
-      : `Don't give them any of these first names, which others already have: ${[...new Set(Object.values(st.characters).map((x) => x.name.split(/\s+/)[0]))].join(", ")}.`,
+      : `Don't give them any of these first names, which others already have: ${[...new Set(Object.values(st.characters).map((x) => callName(x.name)))].join(", ")}.`,
     a.gender.trim() && `Gender: ${a.gender.trim()}.`,
     a.age.trim() && `Age: ${a.age.trim()}.`,
     a.occupation.trim() ? `Occupation: ${a.occupation.trim()}.` : "Give them an occupation that fits the world.",
@@ -159,7 +161,8 @@ export async function suggestWhoYouAre(settings: Settings, world: World, a: Star
   const keep = keys.some((k) => !a[k].trim()) ? keys.filter((k) => a[k].trim()) : [];
   const wealth = WEALTH.find((w) => w.key === a.wealth) ?? WEALTH[2];
   // First names already in use, so the player doesn't share one with somebody in the world.
-  const taken = [...new Set(Object.values(useStore.getState().characters).map((c) => c.name.split(/\s+/)[0]))];
+  const taken = [...new Set(Object.values(useStore.getState().characters).map((c) => callName(c.name)))];
+  const names = nameGuide(world.names, world.locations, a.locationId || undefined);
   const res = await completeJSON<WhoYouAre>({
     profile: settings.chatModel,
     signal,
@@ -182,7 +185,7 @@ export async function suggestWhoYouAre(settings: Settings, world: World, a: Star
       {
         role: "system",
         content: `You sketch a player character for a roleplay adventure: someone ordinary enough to start a story from, with an edge that makes them interesting.
-- name: a full name in the world's naming style. Don't reuse these first names: ${taken.join(", ") || "(none)"}.
+- name: a full name in the world's naming style.${names ? ` The kinds of names there; build theirs like the one that fits who they are:\n${names}\n ` : ""} Don't reuse these first names: ${taken.join(", ") || "(none)"}.
 - gender: Male or Female (or something else if the world calls for it).
 - occupation: a few words, concrete and of this world (e.g. "river smuggler", "disgraced court physician").
 - looks: 2-3 short sentences of what others see: build, face, hair, clothes, one telling detail. Clothes fit their wealth.

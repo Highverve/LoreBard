@@ -174,6 +174,8 @@ export interface CharacterStats {
 export interface Character {
   id: ID;
   name: string;
+  /** The parts of their name (unset for names typed by hand, or older characters). */
+  named?: PersonName;
   /** Data URL or file path. Thumbnail generation comes later. */
   avatar?: string;
   /** What their portrait shows, as plain visual words for the picture model; empty means the description. */
@@ -363,6 +365,8 @@ export interface World {
   /** Its past, as a timeline (see lib/culture.ts). In no particular order. */
   history?: HistoryEvent[];
   holidays?: Holiday[];
+  /** How its people are named (see lib/names.ts). Unset = the model names them in the world's overall style. */
+  names?: NameType[];
   /** Its climates and weather (see lib/climate.ts). Unset = built-in climates picked from the regions' names. */
   climate?: WorldClimate;
   /** The scale its people measure temperature on. Unset = °F or °C, from Settings. */
@@ -371,6 +375,43 @@ export interface World {
   travel?: Travel;
   createdAt: number;
   updatedAt: number;
+}
+
+export type NamePartKind = "title" | "first" | "middle" | "last" | "byname" | "place" | "number" | "word";
+
+/** One pillbox of a name's structure. */
+export interface NamePart {
+  id: ID;
+  kind: NamePartKind;
+  /** The words themselves ("of the"), the titles to pick from, or a note on what the part is. */
+  text?: string;
+}
+
+/** Someone's name in its parts, as it was put together. */
+export interface PersonName extends Partial<Record<Exclude<NamePartKind, "word">, string>> {
+  /** The whole name these are the parts of. Renamed since, they no longer count. */
+  full: string;
+  /** The kind of name it is, of their world's. */
+  typeId?: ID;
+}
+
+/** A kind of name people of a world have. */
+export interface NameType {
+  id: ID;
+  name: string;
+  /** How they sound. */
+  style: string;
+  parts: NamePart[];
+  /** How often it comes up beside the other kinds, 0-10. 0 = never. */
+  weight: number;
+  /** The places whose people have it, with everywhere inside them. Unset = the whole world. */
+  placeIds?: ID[];
+  /** In its places, the world's own kinds are used too. Otherwise it takes over from them. */
+  mixes?: boolean;
+  /** Only for these people ("nobles and heirs"). Unset = anyone. */
+  who?: string;
+  /** A few names it gave, to show what it's like. */
+  samples?: string[];
 }
 
 /** Something that happened in a world's past. */

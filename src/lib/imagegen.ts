@@ -7,6 +7,7 @@ import type { Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Locat
 import { generateImage } from "./comfy";
 import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
+import { genderOf, withPerson } from "./looks";
 import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
 import { loreOf } from "./lore";
@@ -71,7 +72,10 @@ async function visualize(settings: Settings, what: string, text: string, signal?
 
 /** What a character's portrait shows: their picture words, or written by the language model from the description. */
 export const characterLooks = async (settings: Settings, c: Character, signal?: AbortSignal) =>
-  c.picture?.trim() ? c.picture.trim().replace(/[.!?,]$/, "") : visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal);
+  withPerson(
+    c.picture?.trim() ? c.picture.trim().replace(/[.!?,]$/, "") : await visualize(settings, "the head and shoulders of this character", `${c.name}\n${c.description}`, signal),
+    genderOf(`${c.description} ${c.personality}`),
+  );
 
 /** A portrait for a saved character, from their description. */
 export async function characterPortrait(settings: Settings, c: Character, signal?: AbortSignal): Promise<string> {

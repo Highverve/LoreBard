@@ -2,6 +2,7 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
+import { nameGuide } from "./names";
 import { loreOf } from "./lore";
 import type { Calendar, CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } from "./calendar";
@@ -191,6 +192,8 @@ function sceneSections(args: BuildArgs): string[] {
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}${roadLines(args)}`);
   }
+  const names = nameGuide(world?.names, chatPlaces(chat, world), chat.currentLocationId);
+  if (names) out.push(`## How people here are named (when someone new gives a name)\n${names}`);
   // The date and time, from the game's clock. The story keeps to it.
   const { cal, time } = clockOf(args);
   const moons = cal.moons.length ? ` ${moonsLabel(cal, time)}.` : "";

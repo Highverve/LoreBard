@@ -1,8 +1,8 @@
 /** Shared by the History and Holidays pages. */
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Plus, Sparkles, Square, Wand2, X } from "lucide-react";
+import { Loader2, Plus, Sparkles, Square, Wand2 } from "lucide-react";
 import type { ID, World } from "../types";
-import { lineage, placesOn } from "../lib/map";
+import { LocationTreePicker } from "./LocationTreePicker";
 
 /** Something being written: its label, its error, and a way to stop it. Leaving the page stops it. */
 export function useCultureRun() {
@@ -87,42 +87,13 @@ export function MakeBar({ run, title, line, note, many, placeholder, onMake, add
 export const placeNames = (world: World, ids: ID[] | undefined) =>
   (ids ?? []).map((id) => world.locations.find((l) => l.id === id)?.name).filter(Boolean).join(", ");
 
-/** The places something is tied to, as tags. None = the whole world. */
+/** The places something is tied to, ticked in the tree of places. None = the whole world. */
 export function PlaceTags({ world, ids, onChange }: { world: World; ids: ID[] | undefined; onChange: (ids: ID[] | undefined) => void }) {
   const picked = (ids ?? []).filter((id) => world.locations.some((l) => l.id === id));
-  // Every place under the one it's in.
-  const tree: { id: ID; name: string; depth: number }[] = [];
-  const walk = (parent: ID | undefined, depth: number) => {
-    for (const l of placesOn(world.locations, parent)) {
-      tree.push({ id: l.id, name: l.name, depth });
-      if (depth < 8) walk(l.id, depth + 1);
-    }
-  };
-  walk(undefined, 0);
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {picked.length === 0 && <span className="rounded-md bg-white/5 px-2 py-1 text-xs text-parchment">The whole world</span>}
-      {picked.map((id) => (
-        <span key={id} className="flex items-center gap-1 rounded-md bg-ember/15 px-2 py-1 text-xs text-ember" title={lineage(world.locations, id).map((l) => l.name).reverse().join(" › ")}>
-          {world.locations.find((l) => l.id === id)!.name}
-          <button className="opacity-70 hover:opacity-100" title="Remove" onClick={() => onChange(picked.length > 1 ? picked.filter((x) => x !== id) : undefined)}>
-            <X size={11} />
-          </button>
-        </span>
-      ))}
-      {tree.length > picked.length && (
-        <select className="field w-auto max-w-56 py-1 text-xs" value="" onChange={(e) => e.target.value && onChange([...picked, e.target.value])}>
-          <option value="">{picked.length ? "+ Another place" : "Only in a place…"}</option>
-          {tree
-            .filter((l) => !picked.includes(l.id))
-            .map((l) => (
-              <option key={l.id} value={l.id}>
-                {"\u2003".repeat(l.depth)}
-                {l.name}
-              </option>
-            ))}
-        </select>
-      )}
+    <div className="space-y-1.5">
+      <LocationTreePicker locations={world.locations} selected={picked} onChange={(l) => onChange(l.length ? l : undefined)} />
+      <p className="text-xs text-parchment/75">{picked.length ? placeNames(world, picked) : "The whole world"}</p>
     </div>
   );
 }

@@ -2,6 +2,7 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
+import { callName } from "./callname";
 import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
@@ -258,8 +259,8 @@ export function findByName(chars: Character[], who?: string): Character | undefi
   return (
     chars.find((c) => c.id === who) ??
     chars.find((c) => norm(c.name) === q) ??
-    chars.find((c) => norm(c.name.split(/\s+/)[0]) === q) ??
-    chars.find((c) => norm(c.name).includes(q) || q.includes(norm(c.name.split(/\s+/)[0])))
+    chars.find((c) => norm(callName(c.name)) === q) ??
+    chars.find((c) => norm(c.name).includes(q) || q.includes(norm(callName(c.name))))
   );
 }
 

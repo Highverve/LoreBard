@@ -15,12 +15,13 @@ export function SpeedGraph() {
   const live = useLiveRate(useModelStatus((s) => s.working > 0));
   const [over, setOver] = useState<number | null>(null);
   const run = over === null ? undefined : runs[over];
-  // From zero, so a slow run looks as slow as it was.
   const top = Math.max(1, ...runs.map((r) => r.rate));
-  const low = Math.min(...runs.map((r) => r.rate));
-  // Red at the slowest run shown, through orange and yellow, to green at the fastest.
-  const color = (rate: number) => `hsl(${top > low ? ((rate - low) / (top - low)) * 130 : 130} 75% 55%)`;
-  const up = (rate: number) => 88 - (rate / top) * 76;
+  // From the slowest run shown to the fastest, but never less than 1 apart, or tiny wobbles would look like crashes.
+  const low = Math.min(top - 1, ...runs.map((r) => r.rate));
+  const at = (rate: number) => (rate - low) / (top - low);
+  // Red at the bottom, through orange and yellow, to green at the top.
+  const color = (rate: number) => `hsl(${at(rate) * 130} 75% 55%)`;
+  const up = (rate: number) => 84 - at(rate) * 70;
   const label = runs.length
     ? `Average speed of the last ${runs.length} runs, oldest first: ${runs.map((r) => r.rate).join(", ")} tokens a second`
     : "No runs measured yet";

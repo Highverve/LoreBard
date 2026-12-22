@@ -4,6 +4,7 @@
  * creatures, quests) come from how many places were made. The world is saved
  * after each step with `wizardStep`, so a stopped run picks up where it was.
  */
+import { generateNameTypes } from "./names";
 import type { CatalogItem, CuratedPlan, ID, Location, Road, World, WorldFeel } from "../types";
 import { playedCharacters, useStore } from "../store";
 import { blankWorld, newId, PALETTE } from "./defaults";
@@ -206,8 +207,16 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     if (!done) r.onProgress("Kept the built-in climates");
   });
 
-  // 5. Its history, then the holidays that remember it.
+  // 5. How its people are named, its history, then the holidays that remember it.
   await stage("culture", stageNo("culture"), async () => {
+    if (!world().names?.length) {
+      r.onProgress("Deciding how people are named…");
+      await retried(async () => {
+        const names = await generateNameTypes({ settings, world: world(), count: 4, signal });
+        if (!signal.aborted) st().saveWorld({ ...world(), names, updatedAt: Date.now() });
+      });
+    }
+    if (signal.aborted) return;
     if (!world().history?.length) {
       r.onProgress("Writing its history…");
       await retried(async () => {

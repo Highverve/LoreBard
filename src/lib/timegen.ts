@@ -26,9 +26,23 @@ interface RawCalendar {
 
 const MOON_COLORS = ["#e8e4d8", "#c9d6ff", "#ffb4a2", "#b8f2c8", "#e0b0ff"];
 
+/** Names used twice, among months, weekdays or parts of the day. */
+const repeats = (r: RawCalendar) => {
+  const twice = (names: string[]) => names.length !== new Set(names.map((n) => n?.trim().toLowerCase())).size;
+  const flat = (r.segments ?? []).flatMap((s) => [s.name, ...(s.parts ?? []).map((p) => p.name)]);
+  return twice(flat) || twice(r.weekdays ?? []) || twice((r.dayParts ?? []).map((p) => p.name));
+};
+
 export async function generateCalendar(settings: Settings, world: World, signal?: AbortSignal): Promise<Calendar> {
+  // The model sometimes starts its list of months over: asked again, up to twice.
+  let res = await askCalendar(settings, world, signal);
+  for (let i = 0; i < 2 && repeats(res); i++) res = await askCalendar(settings, world, signal);
+  return toCalendar(res, world);
+}
+
+async function askCalendar(settings: Settings, world: World, signal?: AbortSignal): Promise<RawCalendar> {
   const w = withFeel(world);
-  const res = await completeJSON<RawCalendar>({
+  return completeJSON<RawCalendar>({
     profile: settings.chatModel,
     signal,
     schemaName: "calendar",
@@ -68,7 +82,7 @@ export async function generateCalendar(settings: Settings, world: World, signal?
     messages: [
       {
         role: "system",
-        content: `You design the calendar of a roleplay world: how its people count days, weeks, the year and the ages. Everything is named in the world's own style and fits its lore and naming. Not the real-world months or weekdays.
+        content: `You design the calendar of a roleplay world: how its people count days, weeks, the year and the ages. Everything is named in the world's own style and fits its lore and naming. Not the real-world months or weekdays. Every name is used once: no month, weekday or part of the day repeats another.
 - segments: what the year is divided into, in order through the year. Pick what suits this world: about 12 months of ~30 days; or 4-6 seasons; or seasons that each hold a few months (then each season's parts are its months, and the season's days are theirs added up). parts = [] when a segment isn't divided. The year totals roughly 300-420 days.
 - weekdays: the days of the week, 5-10 of them, in order.
 - hoursPerDay: 24, unless the world's lore clearly says its days are longer or shorter.
@@ -83,7 +97,6 @@ export async function generateCalendar(settings: Settings, world: World, signal?
       },
     ],
   });
-  return toCalendar(res, world);
 }
 
 function toCalendar(r: RawCalendar, world: World): Calendar {

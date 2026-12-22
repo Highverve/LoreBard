@@ -39,6 +39,8 @@ import { ClimateSummary } from "./ClimateView";
 import { generateHistory, generateHolidays } from "../lib/culturegen";
 import { Timeline } from "./HistoryPage";
 import { HolidayList } from "./HolidaysPage";
+import { NameList } from "./NamesPage";
+import { generateNameTypes } from "../lib/names";
 import { LandmarkCards, StopsPicker } from "./LandmarksPage";
 import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
 import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
@@ -49,7 +51,7 @@ const STEPS = [
   { key: "places", title: "Places", hint: "Lands, towns and what's inside them" },
   { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
-  { key: "culture", title: "Culture", hint: "Its history and holidays" },
+  { key: "culture", title: "Culture", hint: "Its names, history and holidays" },
   { key: "travel", title: "Travel", hint: "What lies between its places" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
@@ -728,15 +730,21 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                 <div className="mx-auto max-w-3xl space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <h3 className="font-display text-xl text-parchment">What {world.name} remembers and keeps</h3>
-                      <p className="text-sm text-muted">A timeline of what made it, and the holidays its people keep. Adventures there know both. Click a card to edit it.</p>
+                      <h3 className="font-display text-xl text-parchment">How {world.name} lives</h3>
+                      <p className="text-sm text-muted">How its people are named, a timeline of what made it, and the holidays they keep. Characters made after this follow the names. Click a card to edit it.</p>
                     </div>
                     <button
                       className="btn-primary shrink-0"
                       disabled={!!running}
                       onClick={() =>
-                        work("Writing its history…", async (signal) => {
-                          const fresh = { ...world, history: undefined, holidays: undefined };
+                        work("Deciding how people are named…", async (signal) => {
+                          // Names already there stay: they may have been edited. They have their own button.
+                          const names = world.names?.length ? world.names : await generateNameTypes({ settings, world, count: 4, signal });
+                          if (signal.aborted) return;
+                          const at = useStore.getState().worlds[world.id];
+                          if (at) saveWorld({ ...at, names, updatedAt: Date.now() });
+                          setRunning("Writing its history…");
+                          const fresh = { ...world, names, history: undefined, holidays: undefined };
                           const history = await generateHistory({ settings, world: fresh, count: 8, signal });
                           if (signal.aborted) return;
                           const now = () => useStore.getState().worlds[world.id];
@@ -747,11 +755,32 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         })
                       }
                     >
-                      <Sparkles size={15} /> {world.history?.length || world.holidays?.length ? "Write them again" : "Write its history and holidays"}
+                      <Sparkles size={15} /> {world.history?.length || world.holidays?.length ? "Write history and holidays again" : "Write its names, history and holidays"}
                     </button>
                   </div>
-                  {world.history?.length || world.holidays?.length ? (
+                  {world.names?.length || world.history?.length || world.holidays?.length ? (
                     <>
+                      {!!world.names?.length && (
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <h4 className="label">Names</h4>
+                            <button
+                              className="btn-ghost text-xs"
+                              disabled={!!running}
+                              onClick={() =>
+                                work("Deciding how people are named…", async (signal) => {
+                                  const names = await generateNameTypes({ settings, world: { ...world, names: undefined }, count: 4, signal });
+                                  const at = useStore.getState().worlds[world.id];
+                                  if (!signal.aborted && at) saveWorld({ ...at, names, updatedAt: Date.now() });
+                                })
+                              }
+                            >
+                              <RefreshCw size={12} /> Write them again
+                            </button>
+                          </div>
+                          <NameList world={world} run={{ running, start: work }} />
+                        </div>
+                      )}
                       {!!world.history?.length && (
                         <div>
                           <h4 className="label">History</h4>
@@ -1670,7 +1699,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "places", label: "Places", made: `${n(world.locations.length, "place")} (${top} top-level), ${n(world.roads?.length ?? 0, "road")}` },
     { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
-    { key: "culture", label: "Culture", made: world.history?.length || world.holidays?.length ? `${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
+    { key: "culture", label: "Culture", made: world.names?.length || world.history?.length || world.holidays?.length ? `${n(world.names?.length ?? 0, "kind")} of names, ${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
     { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}` },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },

@@ -239,7 +239,7 @@ export function FeelFields({ feel, setFeel, busy, onIdea }: { feel: WorldFeel; s
       <Field label="Themes">
         <Chips options={THEMES} value={feel.themes} onChange={(v) => set({ themes: v })} />
       </Field>
-      <Field label="Names">
+      <Field label="Names" hint="Their overall sound. The Culture step sets the kinds of names, and where each is used.">
         <select className="field" value={feel.naming} onChange={(e) => set({ naming: e.target.value })}>
           {NAMING.map((n) => (
             <option key={n}>{n}</option>

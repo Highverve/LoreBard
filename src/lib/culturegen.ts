@@ -2,6 +2,7 @@
  * Writes a world's history and holidays from its lore. The model says how many
  * years ago and names the month or moon; the dates are worked out here.
  */
+import { nameGuide } from "./names";
 import type { HistoryEvent, Holiday, Settings, World } from "../types";
 import { calendarOf, dateOf, segmentDays, yearDays, yearLeaves } from "./calendar";
 import { agoLabel, eventWhen, holidayWhen, inOrder } from "./culture";
@@ -32,6 +33,7 @@ const aboutWorld = (w: World) =>
     `## World: ${w.name}\n${withFeel(w).description}`,
     loreOf(w) && `## Lore\n${loreOf(w).slice(0, 4000)}`,
     w.locations.length > 0 && `## Places\n${placesFor(w).map((l) => `- ${l.name}: ${l.description.slice(0, 140)}`).join("\n")}`,
+    !!w.names?.length && `## How people are named (when you name someone new)\n${nameGuide(w.names, w.locations)}`,
   ]
     .filter(Boolean)
     .join("\n\n");

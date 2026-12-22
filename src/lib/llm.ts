@@ -11,7 +11,7 @@ import { isDesktop } from "./storage";
 import { recoverSpeed, tooSlow, withChatModel } from "./comfy";
 import { recordRun } from "./speeds";
 import { reportSpeed, useModelStatus } from "./status";
-import { countTokens } from "./pace";
+import { countTokens, tokensSoFar } from "./pace";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 
@@ -83,6 +83,7 @@ async function rawCompleteJSON<T>(opts: {
   let finish: string | undefined;
   let chunks = 0;
   let first = 0;
+  let before = 0;
   read: for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -98,7 +99,7 @@ async function rawCompleteJSON<T>(opts: {
         const choice = JSON.parse(data).choices?.[0];
         const token: string | undefined = choice?.delta?.content;
         if (token) {
-          if (!chunks++) first = performance.now();
+          if (!chunks++) [first, before] = [performance.now(), tokensSoFar()];
           content += token;
           countTokens(1);
         }
@@ -112,8 +113,8 @@ async function rawCompleteJSON<T>(opts: {
   // Requests running together share the speed, so it's judged on all of them together.
   const secs = (performance.now() - first) / 1000;
   if (chunks >= 100 && secs > 0) {
-    const speed = (chunks - 1) / secs;
-    const together = speed * Math.max(1, useModelStatus.getState().working);
+    // Counted, not multiplied by how many are running: near the end of a batch the others are already done.
+    const together = (tokensSoFar() - before - 1) / secs;
     reportSpeed(together);
     recordRun(together, opts.profile.model || useModelStatus.getState().loaded?.[0] || "model");
     if (tooSlow(together)) void recoverSpeed();
@@ -159,11 +160,12 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
   // Speed of this reply (one streamed chunk is about one token), shown in the sidebar.
   let chunks = 0;
   let first = 0;
+  let before = 0;
   const measure = () => {
     const secs = (performance.now() - first) / 1000;
     if (chunks > 20 && secs > 0) {
       // Requests running at once (the DM's, other characters') share the speed: count them all, as for the DM's.
-      const speed = ((chunks - 1) / secs) * Math.max(1, useModelStatus.getState().working);
+      const speed = (tokensSoFar() - before - 1) / secs;
       reportSpeed(speed);
       recordRun(speed, profile.model || useModelStatus.getState().loaded?.[0] || "model");
       // Far below normal: the model has spilled out of VRAM. Free it up and reload (after this reply).
@@ -194,7 +196,7 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
         try {
           const token: string | undefined = JSON.parse(data).choices?.[0]?.delta?.content;
           if (token) {
-            if (!chunks++) first = performance.now();
+            if (!chunks++) [first, before] = [performance.now(), tokensSoFar()];
             countTokens(1);
             full += token;
             onToken(token);

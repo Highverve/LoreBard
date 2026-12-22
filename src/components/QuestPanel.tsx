@@ -1,3 +1,4 @@
+import { callName } from "../lib/callname";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookmarkPlus, Check, ChevronDown, ChevronRight, Circle, Coins, Flag, HandHelping, MapPin, ScrollText, Star, X } from "lucide-react";
@@ -121,7 +122,7 @@ function Waiting({ quest, busy, onTake }: { quest: Quest; busy: boolean; onTake:
       <span className={`size-1.5 shrink-0 rounded-full ${t.bg} border ${t.border}`} />
       <span className="min-w-0 flex-1 truncate text-parchment/85">
         {quest.title}
-        {giver && <span className="text-muted"> · {giver.name.split(" ")[0]}</span>}
+        {giver && <span className="text-muted"> · {callName(giver.name)}</span>}
       </span>
       <button className="shrink-0 text-ember hover:text-amber-300 disabled:opacity-40" disabled={busy} title="Take it on without waiting to be asked" onClick={onTake}>
         Take

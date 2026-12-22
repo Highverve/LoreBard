@@ -25,13 +25,15 @@ import { worldCast } from "../lib/scene";
 import { DateInput } from "./DateInput";
 import { HistoryPage } from "./HistoryPage";
 import { HolidaysPage } from "./HolidaysPage";
+import { NamesPage } from "./NamesPage";
 import { NumberField } from "./NumberField";
 import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
 import { ConfirmButton } from "./form";
 
-type Page = "time" | "holidays" | "history";
+type Page = "time" | "names" | "holidays" | "history";
 const PAGES: { key: Page; label: string }[] = [
   { key: "time", label: "Time" },
+  { key: "names", label: "Names" },
   { key: "holidays", label: "Holidays" },
   { key: "history", label: "History" },
 ];
@@ -49,7 +51,7 @@ export function CultureView() {
     <div className="flex h-full flex-col">
       <header className="border-b border-white/6 px-6 py-4">
         <h1 className="font-display text-2xl text-parchment">Culture{world ? `: ${world.name}` : ""}</h1>
-        <p className="text-sm text-muted">How each world lives: how it counts its days and years, the holidays it keeps, and what it remembers.</p>
+        <p className="text-sm text-muted">How each world lives: how it counts its days and years, how its people are named, the holidays it keeps, and what it remembers.</p>
       </header>
       <div className="flex gap-1 px-6 pt-3">
         {PAGES.map((p) => (
@@ -63,7 +65,7 @@ export function CultureView() {
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        {!world ? <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p> : page === "time" ? <TimePage key={world.id} world={world} /> : page === "holidays" ? <HolidaysPage key={world.id} world={world} /> : <HistoryPage key={world.id} world={world} />}
+        {!world ? <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p> : page === "time" ? <TimePage key={world.id} world={world} /> : page === "names" ? <NamesPage key={world.id} world={world} /> : page === "holidays" ? <HolidaysPage key={world.id} world={world} /> : <HistoryPage key={world.id} world={world} />}
       </div>
     </div>
   );

@@ -2,6 +2,7 @@
  * Chat engine: turn-taking, streaming generation, DM resolution and message operations.
  * UI components call these; they read/write state through the store.
  */
+import { callName } from "./callname";
 import { allHeads, useStore } from "../store";
 import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, TradeLine, TurnMode, World } from "../types";
 import { newId } from "./defaults";
@@ -597,7 +598,7 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const last = chat.messages[chat.messages.length - 1];
   const text = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
   // Someone a game-log action names (a spell cast on them, an item used on them) answers.
-  const firstName = (id: ID) => characters[id]?.name.split(/\s+/)[0]?.toLowerCase();
+  const firstName = (id: ID) => callName(characters[id]?.name ?? "").toLowerCase();
   const targeted = last?.role === "system" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
   const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name)).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
@@ -664,7 +665,7 @@ async function exchange(chatId: ID, text: string) {
       case "trade": {
         const { chat, characters } = context(chatId);
         const who = rest.trim().replace(/^@/, "");
-        const m = chat && who ? targetsFor(chat, characters).find((c) => c.name.toLowerCase() === who.toLowerCase() || c.name.toLowerCase().split(/\s+/)[0] === who.toLowerCase().split(/\s+/)[0]) : undefined;
+        const m = chat && who ? targetsFor(chat, characters).find((c) => c.name.toLowerCase() === who.toLowerCase() || callName(c.name).toLowerCase() === callName(who).toLowerCase()) : undefined;
         if (!m) return state().setError(who ? `"${who}" isn't here to trade with.` : "Usage: /trade @name");
         return openShop(chatId, m.id);
       }
@@ -1384,7 +1385,7 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
     // Swap the crowd entry for the new character, at the same place.
     update(chatId, (c) => {
       // Drop the figure, and any other crowd entry the story already tied to this name.
-      const first = character.name.split(/\s+/)[0].toLowerCase();
+      const first = callName(character.name).toLowerCase();
       const crowd = (c.crowd ?? []).filter(
         (m) => m.id !== crowdId && m.name.toLowerCase() !== first && !m.details.some((d) => new RegExp(`\\b(named|name is|called)\\s+${first}\\b`, "i").test(d)),
       );

@@ -1,3 +1,4 @@
+import { callName } from "../lib/callname";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Coins, Handshake, LogOut, Minus, Store } from "lucide-react";
@@ -56,7 +57,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
     : net < 0 && -net > purse
       ? `You have ${purse} coins`
       : net > 0 && net > till
-        ? `${merchant.name.split(" ")[0]} has only ${till} coins`
+        ? `${callName(merchant.name)} has only ${till} coins`
         : null;
   const lines = (cart: Record<string, number>) => Object.entries(cart).filter(([, q]) => q > 0).map(([name, quantity]) => ({ name, quantity }));
   const confirm = async () => {
@@ -103,7 +104,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
             You <Coins size={11} className="text-yellow-300/80" /> <span className="tabular-nums text-yellow-100">{purse.toLocaleString()}</span>
           </span>
           <span className="flex items-center gap-1" title={`${merchant.name}'s coins: what they can pay for what you sell`}>
-            {merchant.name.split(" ")[0]} <Coins size={11} className="text-yellow-300/80" /> <span className="tabular-nums text-yellow-100">{till.toLocaleString()}</span>
+            {callName(merchant.name)} <Coins size={11} className="text-yellow-300/80" /> <span className="tabular-nums text-yellow-100">{till.toLocaleString()}</span>
           </span>
         </div>
       </div>

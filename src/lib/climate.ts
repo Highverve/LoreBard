@@ -328,7 +328,11 @@ export function isInterior(places: Location[], id: ID | undefined): boolean {
 }
 
 const seedOf = (chat: Chat) => chat.weatherSeed ?? chat.id;
-const regionOf = (chat: Chat, world: World) => lineage(chatPlaces(chat, world), chat.currentLocationId).pop()?.id;
+/** The region the group is in. On the road between two, it's the one the road starts from. */
+const regionOf = (chat: Chat, world: World) => {
+  const top = lineage(chatPlaces(chat, world), chat.currentLocationId).pop();
+  return top?.between?.from ?? top?.id;
+};
 
 /** The latest sky event among an adventure's first `upto` messages. */
 function lastSky(chat: Chat, upto = chat.messages.length): SkyEvent | undefined {

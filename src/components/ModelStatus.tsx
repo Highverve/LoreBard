@@ -3,6 +3,7 @@ import { Loader2, RotateCw, Wrench } from "lucide-react";
 import { useStore } from "../store";
 import { reloadNow, repairAll, watchChatModel } from "../lib/comfy";
 import { modelLabel, useModelStatus } from "../lib/status";
+import { SpeedGraph } from "./SpeedGraph";
 
 /**
  * One line above the sidebar's tool buttons saying what the language model is
@@ -11,7 +12,7 @@ import { modelLabel, useModelStatus } from "../lib/status";
 export function ModelStatus() {
   const baseUrl = useStore((s) => s.settings.chatModel.baseUrl);
   const wanted = useStore((s) => s.settings.chatModel.model);
-  const { loaded, offline, loading, working, painting, parked, speed, recovering, idleDraw, idleProblem } = useModelStatus();
+  const { loaded, offline, loading, working, painting, parked, recovering, idleDraw, idleProblem } = useModelStatus();
   useEffect(() => watchChatModel(baseUrl), [baseUrl]);
   const [fixing, setFixing] = useState(false);
   const fix = async () => {
@@ -38,7 +39,6 @@ export function ModelStatus() {
   };
 
   const name = modelLabel(loading ?? loaded?.[0] ?? wanted ?? "model");
-  const fast = speed !== undefined ? ` · ${speed} tok/s` : "";
   const [text, color, pulse, title] = offline
     ? ["LM Studio offline", "text-rose-300", false, "Can't reach LM Studio. Is it running?"]
     : fixing && !loading
@@ -60,8 +60,8 @@ export function ModelStatus() {
           : !loaded.length
             ? ["No model loaded", "text-rose-300", false, "LM Studio has no model loaded. LoreBard loads it back on the next message."]
             : working
-              ? [`Thinking: ${name}${fast}`, "text-sky-300", true, "The model is writing a reply or making a DM decision."]
-              : [`Ready: ${name}${fast}`, "text-emerald-300", false, `Loaded: ${loaded.map(modelLabel).join(", ")}. Speed is from the last reply, counting everything written at once; well under 10 tok/s usually means the model spilled out of VRAM.`];
+              ? [`Thinking: ${name}`, "text-sky-300", true, "The model is writing a reply or making a DM decision."]
+              : [`Ready: ${name}`, "text-emerald-300", false, `Loaded: ${loaded.map(modelLabel).join(", ")}`];
 
   // Something's down: offer to start it all (LM Studio's server, the chat model, ComfyUI).
   const broken = offline || (loaded !== undefined && !loaded.length && !parked && !loading);
@@ -98,6 +98,7 @@ export function ModelStatus() {
         </button>
       )}
     </div>
+    <SpeedGraph />
     </>
   );
 }

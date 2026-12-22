@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, Flag, GripVertical, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
@@ -11,18 +11,47 @@ import { Empty, SavedBadge } from "./CharacterEditor";
 import { GenerateLocationsDialog } from "./GenerateLocationsDialog";
 import type { LocationDraft } from "../lib/generate";
 import { PictureBox } from "./PictureBox";
+import { LandmarksPage } from "./LandmarksPage";
 import { MapEditor } from "./MapEditor";
 import { pictureOf } from "../lib/pictures";
 import { useLocationDrag, type Drop } from "./useLocationDrag";
 import { useWorldDraft } from "./useWorldDraft";
+import { travelOf } from "../lib/travel";
 
 /** The Places tab: one world's places (picked in the sidebar's world list), their descriptions, pictures and maps. */
 export function PlacesView() {
   const worlds = useStore((s) => s.worlds);
   const worldId = useStore((s) => (s.view.kind === "places" ? s.view.worldId : undefined));
   const world = (worldId && worlds[worldId]) || Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name))[0];
+  const [page, setPage] = useState<"places" | "landmarks">("places");
   if (!world) return <div className="flex flex-1 items-center justify-center text-muted">Make a world first: places belong to one.</div>;
-  return <PlacesEditor key={world.id} original={world} />;
+  const tabs = (
+    <div className="flex gap-1 px-6 pt-3">
+      {(
+        [
+          ["places", "Places", world.locations.length],
+          ["landmarks", "Landmarks", travelOf(world).landmarks.length],
+        ] as const
+      ).map(([key, label, count]) => (
+        <button key={key} onClick={() => setPage(key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
+          {label} <span className="text-xs text-muted tabular-nums">{count}</span>
+        </button>
+      ))}
+    </div>
+  );
+  if (page === "places") return <PlacesEditor key={world.id} original={world} tabs={tabs} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="border-b border-white/6 px-6 py-4">
+        <h1 className="truncate font-display text-2xl text-parchment">Places: {world.name}</h1>
+        <p className="text-sm text-muted">What lies between them, and how journeys go.</p>
+      </header>
+      {tabs}
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <LandmarksPage key={world.id} world={world} />
+      </div>
+    </div>
+  );
 }
 
 /** Locations ordered as a tree (parents before children) with their depth; children of closed places are left out. */
@@ -55,7 +84,7 @@ function descendants(locations: Location[], id: ID): Set<ID> {
   return out;
 }
 
-function PlacesEditor({ original }: { original: World }) {
+function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) {
   const { w, setW, patch, saved, busy, applyPicture, paint, upload } = useWorldDraft(original);
   // Which map the Edit map dialog shows: a place's inside, undefined for the world map, null when closed.
   const [mapLevel, setMapLevel] = useState<ID | undefined | null>(null);
@@ -138,6 +167,7 @@ function PlacesEditor({ original }: { original: World }) {
             </button>
         </div>
       </header>
+      {tabs}
       <GenerateLocationsDialog world={w} open={genIn !== null} parentId={genIn ?? undefined} onClose={() => setGenIn(null)} onAdd={addGenerated} />
 
       <div className="flex-1 overflow-y-auto">

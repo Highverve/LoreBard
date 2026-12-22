@@ -15,6 +15,7 @@ import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
 import { memoriesForPrompt } from "./memory";
 import { skyBriefing } from "./climate";
+import { journeyOf, travelOf } from "./travel";
 import { historyBriefing, holidayBriefing, turnText } from "./culture";
 
 /** Length preset (instruction + token cap) for a speaker. */
@@ -167,6 +168,20 @@ function contentRules(settings: Settings): string {
     : "Keep content non-explicit; fade to black for sexual content.";
 }
 
+/** Where they are on a journey, and that far places take one. */
+function roadLines({ chat, world, settings }: BuildArgs): string {
+  const between = placeOf(chat, world, chat.currentLocationId)?.between;
+  const [a, b] = [placeOf(chat, world, between?.from), placeOf(chat, world, between?.to)];
+  const going = journeyOf(chat);
+  return (
+    (a && b ? `\nIt lies on the way between ${a.name} and ${b.name}.` : "") +
+    (going ? ` The group is on its way to ${going.name} and has stopped here. They are not there yet.` : "") +
+    (world && settings.dmResolveActions && travelOf(world).stops !== "none"
+      ? "\nOther lands and far places are a journey away, and the game moves the group along the road. Don't bring them to one yourself: when they set out, show them leaving or on the road, not arriving. (Rooms, streets and places close by are as usual.)"
+      : "")
+  );
+}
+
 function sceneSections(args: BuildArgs): string[] {
   const { chat, world, items, history } = args;
   const out: string[] = [];
@@ -174,7 +189,7 @@ function sceneSections(args: BuildArgs): string[] {
   const parent = placeOf(chat, world, location?.parentId);
   if (world) out.push(`## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world)}` : ""}`);
   if (location) {
-    out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}`);
+    out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}${roadLines(args)}`);
   }
   // The date and time, from the game's clock. The story keeps to it.
   const { cal, time } = clockOf(args);

@@ -286,6 +286,34 @@ export interface Location {
   map?: MapCell;
   /** Under a roof or underground, so weather doesn't reach it; false = in the open. Unset = guessed from the name, or as the place it's inside. */
   interior?: boolean;
+  /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
+  between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind };
+}
+
+/** landmark: something ordinary by the road. stopover: people and rest. dungeon: a way in to danger. */
+export type LandmarkKind = "landmark" | "stopover" | "dungeon";
+
+/** Something that can turn up between places. Kept vague: the details are written when a journey finds it. */
+export interface Landmark {
+  id: ID;
+  name: string;
+  /** A few words on what it's like. */
+  hint: string;
+  kind: LandmarkKind;
+  /** How often it comes up next to the others; 0 = never. */
+  weight: number;
+  /** The maps it's found on: between lands, or between places in a land. Unset = both. */
+  maps?: ("world" | "land")[];
+  /** The lands it's found in, or on a road to or from. Unset = anywhere. */
+  placeIds?: ID[];
+}
+
+/** How journeys go in a world. */
+export interface Travel {
+  /** What a journey between places that are apart on their map stops at. Unset = "one". */
+  stops?: "none" | "one" | "every";
+  /** Unset = the built-in ones. */
+  landmarks?: Landmark[];
 }
 
 /** A square on a map grid; 0,0 is the middle. */
@@ -339,6 +367,8 @@ export interface World {
   climate?: WorldClimate;
   /** The scale its people measure temperature on. Unset = °F or °C, from Settings. */
   temperature?: TempScale;
+  /** Stops on journeys, and the landmarks they're drawn from (see lib/travel.ts). */
+  travel?: Travel;
   createdAt: number;
   updatedAt: number;
 }
@@ -686,7 +716,14 @@ export type GameEvent =
   /** Experience gained; levelTo is set when it takes them up a level (or more). */
   | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number }
   /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */
-  | { type: "move"; locationId: ID; locationName: string; discovered?: Location }
+  | {
+      type: "move";
+      locationId: ID;
+      locationName: string;
+      discovered?: Location;
+      /** Only a stop on the way: where they are going. */
+      toward?: { id: ID; name: string };
+    }
   /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */
   | { type: "equip"; actorId: ID; itemName: string; equipped: boolean }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */

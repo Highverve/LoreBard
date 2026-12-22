@@ -71,6 +71,13 @@ export function MapView({
     setView({ s, x: el.clientWidth / 2 - (focus.x + 0.5) * CELL * s, y: el.clientHeight / 2 - (focus.y + 0.5) * CELL * s });
   };
   useLayoutEffect(() => centre(scale), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Follow the group when it moves on this map.
+  const followed = useRef(marker);
+  useEffect(() => {
+    if (followed.current === marker) return;
+    followed.current = marker;
+    if (marker) centre();
+  }, [marker]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Wheel zoom around the pointer. A native listener, because React's wheel events can't stop the page scrolling.
   useEffect(() => {
@@ -260,7 +267,8 @@ function PlaceTile({
   grabbable: boolean;
 }) {
   const url = useImage(place.image);
-  const pad = 6;
+  // A stop on the way is small, between the places proper.
+  const pad = place.between ? 20 : 6;
   const ring = selected ? "ring-[3px] ring-arcane" : here === "at" ? "ring-[3px] ring-ember" : here === "inside" ? "ring-2 ring-ember/60" : "";
   return (
     <div
@@ -286,7 +294,7 @@ function PlaceTile({
             background: "linear-gradient(rgba(120, 85, 45, 0.16), rgba(120, 85, 45, 0.16)), url(/map/parchment.webp) center / 320px, #d8c39a",
           }}
         >
-          <MapPin size={20} />
+          {!place.between && <MapPin size={20} />}
           <div className="line-clamp-2 text-center font-display text-[11px] leading-tight font-semibold">{place.name}</div>
         </div>
       )}

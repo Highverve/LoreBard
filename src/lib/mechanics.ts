@@ -2,7 +2,7 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
-import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
+import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
@@ -11,6 +11,7 @@ import { skyText } from "./climate";
 import { holidayText } from "./culture";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
+import { foundPlace, guessInside } from "./travel";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 
@@ -201,7 +202,15 @@ export type Action =
   | { kind: "equip"; actor: string; item: string; equipped: boolean }
   | { kind: "condition"; actor: string; condition: string; add: boolean }
   /** detail: a one-line description, used when the place is new. */
-  | { kind: "move"; location: string; detail?: string }
+  | {
+      kind: "move";
+      location: string;
+      detail?: string;
+      /** For a new place: the one it's inside of (null = the world's own map). Unset = worked out from its name. */
+      inside?: ID | null;
+      /** The group only gets as far as this stop on the way there. */
+      stop?: { place: Location; isNew: boolean };
+    }
   /** Short: time passes, nothing is restored. Long (the default): every bar back to its start. */
   | { kind: "rest"; actor: string; length?: "short" | "long" }
   /** Time passes or skips ahead: by an amount ("2 hours", "half an hour", "3 days") or until a part of the day ("Evening"). */
@@ -212,7 +221,8 @@ export type Action =
   | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean }
   // Who is in the scene
   | { kind: "enter"; who: string }
-  | { kind: "leave"; who: string; destination?: string }
+  /** inside: as for move, when the destination is new. */
+  | { kind: "leave"; who: string; destination?: string; inside?: ID | null }
   | { kind: "join_group"; who: string }
   | { kind: "leave_group"; who: string }
   | { kind: "dies"; who: string; reason?: string }
@@ -263,6 +273,14 @@ const fuzzyFind = <T extends { name: string }>(list: T[], name: string) => {
   const q = norm(name);
   return list.find((x) => norm(x.name) === q) ?? list.find((x) => norm(x.name).includes(q) || q.includes(norm(x.name)));
 };
+
+/** The place a name in the story means, if the map has it. */
+export function knownPlace(chat: Chat, world: World | undefined, name: string): Location | undefined {
+  const places = chatPlaces(chat, world);
+  return fuzzyFind(places, name) ?? fuzzyFind(places, placeName(name, placeOf(chat, world, chat.currentLocationId)));
+}
+/** "Away", "home": no place in particular. */
+export const isVague = (to: string | undefined) => !to || /^(away|off|out|elsewhere|somewhere|anywhere|home|gone|nowhere|the scene|the room)$/i.test(to.trim());
 
 /**
  * Pulls a number or dice expression out of what the DM wrote: "2d6", "-5",
@@ -811,18 +829,26 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "move": {
       const places = chatPlaces(ctx.chat, ctx.world);
       const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
-      const loc = fuzzyFind(places, a.location) ?? fuzzyFind(places, placeName(a.location, here));
+      const loc = knownPlace(ctx.chat, ctx.world, a.location);
       if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
+      if (loc && a.stop) {
+        const { place, isNew } = a.stop;
+        const all = isNew ? [...places, place] : places;
+        push({ type: "move", locationId: place.id, locationName: place.name, ...(isNew && { discovered: place }), toward: { id: loc.id, name: loc.name } });
+        push(travelTime(ctx.world, all, ctx.chat.currentLocationId, place.id, place.name));
+        ctx.chat = { ...ctx.chat, currentLocationId: place.id, ...(isNew && { places: [...(ctx.chat.places ?? []), place] }) };
+        return;
+      }
       if (loc) {
         push({ type: "move", locationId: loc.id, locationName: loc.name });
         push(travelTime(ctx.world, places, ctx.chat.currentLocationId, loc.id, loc.name));
         return;
       }
       if (!ctx.world) throw new NotInPartyError("No world to explore");
-      // A place the map doesn't have yet: discovered, inside the current one.
+      // A place the map doesn't have yet: discovered, inside the current one or beside it.
       const name = placeName(a.location, here);
       if (here && norm(name) === norm(here.name)) throw new NotInPartyError("Already here");
-      const discovered = { id: newId(), name, description: a.detail?.trim() ?? "", parentId: here?.id };
+      const discovered = foundPlace(places, here?.id, { id: newId(), name, description: a.detail?.trim() ?? "" }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
       push({ type: "move", locationId: discovered.id, locationName: name, discovered });
       push(travelTime(ctx.world, [...places, discovered], ctx.chat.currentLocationId, discovered.id, name));
       // Later actions in this batch see the new place.
@@ -851,14 +877,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (a.kind === "leave") {
         const places = chatPlaces(ctx.chat, ctx.world);
         const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
-        const loc = a.destination ? (fuzzyFind(places, a.destination) ?? fuzzyFind(places, placeName(a.destination, here))) : undefined;
+        const loc = a.destination ? knownPlace(ctx.chat, ctx.world, a.destination) : undefined;
         if (loc) return push({ type: "scene", change: "leave", characterId: c.id, locationId: loc.id, reason: `for ${loc.name}` });
-        // Somewhere the map doesn't have yet ("the back room"): found now, inside this place, so following them there finds them.
-        const vague = !a.destination || /^(away|off|out|elsewhere|somewhere|anywhere|home|gone|nowhere|the scene|the room)$/i.test(a.destination.trim());
+        // Somewhere the map doesn't have yet ("the back room"): found now, so following them there finds them.
+        const vague = isVague(a.destination);
         if (vague || !ctx.world) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
         const name = placeName(a.destination!, here);
         if (here && norm(name) === norm(here.name)) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
-        const discovered = { id: newId(), name, description: "", parentId: here?.id };
+        const discovered = foundPlace(places, here?.id, { id: newId(), name, description: "" }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
         push({ type: "scene", change: "leave", characterId: c.id, locationId: discovered.id, reason: `for ${name}`, discovered });
         ctx.chat = { ...ctx.chat, places: [...(ctx.chat.places ?? []), discovered] };
         return;
@@ -975,7 +1001,7 @@ export function spanMinutes(text: string, hoursPerDay = 24): number | undefined 
 }
 
 /** The time a journey takes, scaled by the world's time scale. */
-export function travelTime(world: World | undefined, places: import("../types").Location[], from: ID | undefined, to: ID, name: string): GameEvent {
+export function travelTime(world: World | undefined, places: Location[], from: ID | undefined, to: ID, name: string): GameEvent {
   return timeEvent(travelMinutes(places, from, to) * calendarOf(world).timeScale, `the way to ${name}`);
 }
 
@@ -1022,6 +1048,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;
     }
     case "move":
+      if (e.toward) return `The group comes to ${e.locationName}, on the way to ${e.toward.name}`;
       return e.discovered ? `The group finds ${e.locationName}` : `The group moves to ${e.locationName}`;
     case "scene": {
       const who = characters[e.characterId]?.name ?? "Someone";

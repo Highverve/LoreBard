@@ -160,6 +160,7 @@ function Progress({ world, stage, running, last }: { world?: World; stage: Curat
     time: world?.calendar ? `${world.calendar.segments.length} ${world.calendar.segments.some((x) => x.parts?.length) ? "seasons" : "parts"} of the year, ${world.calendar.moons.length} moon${world.calendar.moons.length === 1 ? "" : "s"}` : "",
     climate: world?.climate ? `${world.climate.climates.length} climate${world.climate.climates.length === 1 ? "" : "s"}` : "",
     culture: world?.history?.length || world?.holidays?.length ? `${world.history?.length ?? 0} events, ${world.holidays?.length ?? 0} holidays` : "",
+    travel: world?.travel?.landmarks ? `${world.travel.landmarks.length} landmarks` : "",
     items: id ? `${itemsForWorld(Object.values(items), id).filter((i) => i.worldIds?.includes(id)).length}${t ? ` of ${t.itemsEach * t.categories.length}` : ""}` : "",
     characters: id ? `${Object.values(characters).filter((c) => c.homes?.some((h) => h.worldId === id)).length}${t ? ` of ${t.characters}` : ""}` : "",
     creatures: id ? `${Object.values(monsters).filter((m) => m.worldIds.includes(id)).length}${t ? ` of ${t.creatures}` : ""}` : "",

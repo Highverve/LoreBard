@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronRight, Move, Route, X } from "lucide-react";
+import { ChevronRight, Maximize, Minimize, Move, Route, X } from "lucide-react";
 import type { ID, World } from "../types";
 import { newId } from "../lib/defaults";
-import { lineage, moveOnMap, nearestRoads, placesOn, roadsOn, toggleRoad } from "../lib/map";
+import { lineage, moveOnMap, nearestRoads, placesOn, roadsOn, spreadMap, toggleRoad } from "../lib/map";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
 
@@ -33,6 +33,10 @@ export function MapEditor({
   const inside = (id: ID) => world.locations.filter((l) => l.parentId === id).length;
   const missing = nearestRoads(places, world.roads, newId);
 
+  const spread = (apart: boolean) => {
+    const moved = new Map(spreadMap(places, apart).map((l) => [l.id, l]));
+    onChange({ locations: world.locations.map((l) => moved.get(l.id) ?? l), roads: world.roads });
+  };
   const go = (to: ID | undefined) => {
     setFirst(undefined);
     onLevel(to);
@@ -58,6 +62,16 @@ export function MapEditor({
             ))}
           </nav>
         </div>
+        {places.length > 1 && (
+          <div className="flex gap-1">
+            <button className="btn-ghost text-xs" title="Put twice the distance between these places: longer journeys, and room for landmarks" onClick={() => spread(true)}>
+              <Maximize size={13} /> Spread out
+            </button>
+            <button className="btn-ghost text-xs" title="Bring these places closer together" onClick={() => spread(false)}>
+              <Minimize size={13} /> Closer
+            </button>
+          </div>
+        )}
         <div className="flex gap-1 rounded-xl bg-ink-950/60 p-1 text-sm">
           <button
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1 ${mode === "edit" ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}

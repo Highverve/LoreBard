@@ -5,6 +5,8 @@ import { useStore } from "../store";
 import { travelTo } from "../lib/engine";
 import { chatPlaces, chatRoads } from "../lib/scene";
 import { levelOf, lineage, placesOn, roadsOn } from "../lib/map";
+import { calendarOf, spanLabel, travelMinutes } from "../lib/calendar";
+import { journeyOf, nextStop } from "../lib/travel";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
 
@@ -35,7 +37,12 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   // The group's place on this map: where it is, or the place on this map it's somewhere inside of.
   const marker = lineage(places, current).find((l) => shown.includes(l));
   const inside = (id: ID) => places.filter((l) => l.parentId === id).length;
-  const target = places.find((l) => l.id === asking);
+  // Standing at a stop: going on is offered without asking for it on the map.
+  const journey = asking ? undefined : journeyOf(chat);
+  const target = places.find((l) => l.id === (asking ?? journey?.id));
+  const stop = target && nextStop(chat, world, target.id);
+  const cal = calendarOf(world);
+  const trip = target && `${spanLabel(cal, travelMinutes(places, current, target.id) * cal.timeScale)}${stop ? `, ${stop.left > 1 ? `${stop.left} stops` : "a stop"} on the way` : ""}`;
 
   const pane = (large: boolean) => (
     <div className="flex h-full flex-col">
@@ -81,7 +88,8 @@ export function ChatMap({ chatId }: { chatId: ID }) {
           <div className="absolute inset-x-2 top-2 flex items-center gap-2 rounded-xl bg-ink-950/90 px-3 py-2 text-xs text-parchment shadow-lg ring-1 ring-white/10">
             <Footprints size={14} className="shrink-0 text-ember" />
             <span className="min-w-0 flex-1">
-              Take the group to <b className="font-semibold">{target.name}</b>?
+              {journey ? "On the way to" : "Take the group to"} <b className="font-semibold">{target.name}</b>
+              {!journey && "?"} <span className="whitespace-nowrap text-muted">{trip}</span>
             </span>
             <button
               className="btn-primary px-2.5 py-1 text-xs"
@@ -93,11 +101,13 @@ export function ChatMap({ chatId }: { chatId: ID }) {
                 void travelTo(chatId, target.id);
               }}
             >
-              Go
+              {journey ? "Go on" : "Go"}
             </button>
-            <button className="icon-btn size-6" title="Stay" onClick={() => setAsking(undefined)}>
-              <X size={12} />
-            </button>
+            {!journey && (
+              <button className="icon-btn size-6" title="Stay" onClick={() => setAsking(undefined)}>
+                <X size={12} />
+              </button>
+            )}
           </div>
         )}
       </div>

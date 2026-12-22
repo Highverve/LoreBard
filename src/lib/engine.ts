@@ -7,12 +7,15 @@ import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest,
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, travelTime, type Action, type States } from "./mechanics";
-import { calendarOf, chatTime, TALK_MINUTES } from "./calendar";
+import { applyEvent, contest, deriveStates, findParticipant, isDown, isVague, knownPlace, resolveActions, travelTime, type Action, type States } from "./mechanics";
+import { makeStop } from "./landmarkgen";
+import { journeyOf, landmarkKind, nextStop } from "./travel";
+import { freeCellNear, layout, lineage, placesOn } from "./map";
+import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./calendar";
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, placeInside, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -31,7 +34,7 @@ import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork } from "./fork";
-import { applySceneEvents, buildChat, chatPlaces, chatRoads, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
+import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
@@ -249,8 +252,12 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
       .flatMap((e) => (e.type === "trade" ? [e.buyerId, e.merchantId] : []));
     const said = (msg.swipes[msg.activeSwipe]?.content ?? "").toLowerCase();
+    // The narrator telling of a journey the game has just made: its hours are counted already.
+    const before = chat.messages[idx - 1];
+    const travelled = msg.role === "narrator" && !!before?.swipes[before.activeSwipe]?.events?.some((e) => e.type === "move");
     const fresh = actions.filter((a) => {
       // Joining the group takes words to that effect (a merchant pitching wares isn't joining anyone).
+      if (travelled && (a.kind === "wait" || a.kind === "move")) return false;
       if (a.kind === "join_group" && !/\b(join|come with|coming with|come along|travel(?:ling|ing)? with|go with|with you|follow|accompany|tag along|count me in|i'?m in|lead the way)\b/.test(said)) return false;
       if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
         const c = findParticipant({ chat, characters }, a.actor);
@@ -270,6 +277,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
+    await layOut(dmCtx, idx, fresh, signal);
+    if (signal.aborted) return;
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
     const resolved = fresh.length ? resolveActions(fresh, { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now }, { ignoreOutsiders: true, speakerId }) : [];
@@ -281,6 +290,27 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     }
   } catch (err) {
     if (!signal.aborted) console.warn("DM resolution failed", err);
+  }
+}
+
+/**
+ * Before moves are resolved: where a new place goes on the map, and, when the
+ * player sets out for somewhere far, the stop they get to first. (Only on the
+ * player's own message: a reply that already shows them there is let be.)
+ */
+async function layOut(ctx: Parameters<typeof placeInside>[0], idx: number, actions: Action[], signal: AbortSignal) {
+  const { chat, world, settings } = ctx;
+  if (!world) return;
+  for (const a of actions) {
+    if (a.kind !== "move" && !(a.kind === "leave" && !isVague(a.destination))) continue;
+    const to = a.kind === "move" ? a.location : a.destination!;
+    const known = knownPlace(chat, world, to);
+    if (!known) a.inside = await placeInside(ctx, idx, placeName(to, placeOf(chat, world, chat.currentLocationId)), (a.kind === "move" && a.detail) || "", signal);
+    else if (a.kind === "move" && chat.messages[idx].role === "user") {
+      const stop = nextStop(chat, world, known.id);
+      const place = stop && (await makeStop({ settings, world, places: chatPlaces(chat, world), stop, signal }));
+      if (place) a.stop = { place, isNew: !stop.place };
+    }
   }
 }
 
@@ -646,6 +676,7 @@ async function exchange(chatId: ID, text: string) {
     }
   }
 
+  const from = context(chatId).chat?.currentLocationId;
   if (trimmed) {
     const { chat, characters, settings } = context(chatId);
     const player = playerOf(chat, characters, settings);
@@ -660,7 +691,15 @@ async function exchange(chatId: ID, text: string) {
     }
   }
 
+  // The message took the group somewhere: a stop on the way is told by the narrator, before anyone speaks.
+  const moved = trimmed && context(chatId).chat?.currentLocationId !== from;
+  const going = moved ? journeyOf(context(chatId).chat) : undefined;
+  if (going) await newTurn(chatId, { kind: "narrator" }, tellStop(chatId, from, going.name));
+  if (stopRequested) return;
+
   const responders = await pickResponders(chatId);
+  // Arrived, with nobody there to say anything: the narrator shows the place.
+  if (moved && !going && !responders.length) return newTurn(chatId, { kind: "narrator" }, tellArrival(chatId, from));
   for (const ref of responders) {
     if (stopRequested) break;
     await newTurn(chatId, ref);
@@ -1037,6 +1076,30 @@ async function rememberSoon(chatId: ID) {
   }
 }
 
+/** What the narrator is asked at a stop on the way. */
+function tellStop(chatId: ID, fromId: ID | undefined, to: string): string {
+  const { chat, world } = context(chatId);
+  const from = placeOf(chat, world, fromId);
+  const here = placeOf(chat, world, chat.currentLocationId);
+  const kind = here?.between && landmarkKind(here.between.kind);
+  const cal = calendarOf(world);
+  const goal = journeyOf(chat)?.id;
+  const left = goal && spanLabel(cal, travelMinutes(chatPlaces(chat, world), chat?.currentLocationId, goal) * cal.timeScale);
+  return (
+    `The group is on the way ${from ? `from ${from.name} ` : ""}to ${to}, and has come as far as ${here?.name ?? "a stop on the road"}. They are NOT at ${to} yet${left ? `: it is still ${left} away` : ""}. In a few sentences, describe the stretch of road behind them and this place${kind ? `: ${kind.tell}` : ""}. ` +
+    `Most stops on a journey are uneventful, and that's fine. Then stop, so the player can look around, rest or go on.`
+  );
+}
+/** What the narrator is asked on arriving somewhere. */
+function tellArrival(chatId: ID, fromId: ID | undefined): string {
+  const { chat, world } = context(chatId);
+  const from = placeOf(chat, world, fromId);
+  return (
+    `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${placeOf(chat, world, chat.currentLocationId)?.name}. In a few sentences, describe the way there and the arrival: ` +
+    `what they see, hear and smell, and who is around. Then stop at a moment that invites the player to act.`
+  );
+}
+
 /** Adds a new swipe to a character or narrator message, optionally steered by a direction. */
 export async function regenerate(chatId: ID, messageId: ID, direction?: string) {
   if (isBusy()) return;
@@ -1170,23 +1233,60 @@ export function setInGroup(chatId: ID, characterId: ID, inGroup: boolean) {
   ]);
 }
 /**
- * Travel picked on the map: the group goes (others stay behind), then the
- * narrator describes the way there and the arrival.
+ * Travel picked on the map: the group goes (others stay behind), as far as
+ * the first stop when the world's journeys have them, then the narrator
+ * describes the way there and the arrival.
  */
 export async function travelTo(chatId: ID, locationId: ID) {
   const { chat, world } = context(chatId);
   const loc = placeOf(chat, world, locationId);
   if (!loc || locationId === chat.currentLocationId || isBusy()) return;
   const from = placeOf(chat, world, chat.currentLocationId);
+  const stop = nextStop(chat, world, locationId);
+  if (stop && world) {
+    // Writing a new landmark takes a moment; Stop calls the journey off.
+    const abort = new AbortController();
+    state().setGenerating({ chatId, messageId: "", abort, phase: "dm" });
+    const place = await makeStop({ settings: state().settings, world, places: chatPlaces(chat, world), stop, signal: abort.signal }).catch(() => undefined);
+    state().setGenerating(null);
+    if (abort.signal.aborted) return;
+    if (place) {
+      const places = stop.place ? chatPlaces(chat, world) : [...chatPlaces(chat, world), place];
+      sceneChange(chatId, journeyOf(chat)?.id === locationId ? `The group goes on toward ${loc.name}, as far as ${place.name}.` : `The group sets out for ${loc.name}, and comes to ${place.name}.`, [
+        { type: "move", locationId: place.id, locationName: place.name, ...(!stop.place && { discovered: place }), toward: { id: loc.id, name: loc.name } },
+        travelTime(world, places, chat.currentLocationId, place.id, place.name),
+      ]);
+      return narrate(chatId, tellStop(chatId, from?.id, loc.name));
+    }
+  }
   sceneChange(chatId, `The group travels to ${loc.name}.`, [
     { type: "move", locationId, locationName: loc.name },
     travelTime(world, chatPlaces(chat, world), chat.currentLocationId, locationId, loc.name),
   ]);
-  await narrate(
-    chatId,
-    `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${loc.name}. In a few sentences, describe the way there and the arrival: ` +
-      `what they see, hear and smell, and who is around. Then stop at a moment that invites the player to act.`,
-  );
+  await narrate(chatId, tellArrival(chatId, from?.id));
+}
+
+/** Puts a place found in this adventure on another map: inside a different place, or out on the world's own. */
+export function movePlace(chatId: ID, placeId: ID, insideId: ID | undefined) {
+  const { chat, world } = context(chatId);
+  const place = chat?.places?.find((l) => l.id === placeId);
+  if (!chat || !place || place.parentId === insideId) return;
+  const places = chatPlaces(chat, world);
+  if (lineage(places, insideId).some((l) => l.id === placeId)) return;
+  const level = placesOn(places, insideId);
+  // Beside the place it comes out of, if that's on the same map.
+  const beside = lineage(places, place.parentId).find((l) => level.includes(l));
+  const fix = <T extends { id: ID }>(l: T): T => (l.id === placeId ? { ...l, parentId: insideId, between: undefined, map: beside && freeCellNear(level, layout(level).get(beside.id)!) } : l);
+  update(chatId, (c) => ({
+    ...c,
+    places: (c.places ?? []).map(fix),
+    // Where it was found is kept with the message too, for forks.
+    messages: c.messages.map((m) =>
+      m.swipes.some((s) => s.events?.some((e) => "discovered" in e && e.discovered?.id === placeId))
+        ? { ...m, swipes: m.swipes.map((s) => ({ ...s, events: s.events?.map((e) => ("discovered" in e && e.discovered ? { ...e, discovered: fix(e.discovered) } : e)) })) }
+        : m,
+    ),
+  }));
 }
 
 /** Adds a place discovered in play to the world map, so other chats and characters can use it. */
@@ -1196,7 +1296,10 @@ export function keepPlace(chatId: ID, placeId: ID) {
   if (!chat || !world || !place) return;
   // Its roads come along (made fresh, as real roads of the world).
   const roads = chatRoads(chat, world).filter((r) => r.id.startsWith("found:") && (r.from === placeId || r.to === placeId) && [r.from, r.to].every((id) => id === placeId || world.locations.some((l) => l.id === id)));
-  state().saveWorld({ ...world, locations: [...world.locations, place], roads: [...(world.roads ?? []), ...roads.map((r) => ({ ...r, id: newId() }))], updatedAt: Date.now() });
+  // A stop on the way takes the place of the road straight between its neighbours.
+  const joined = new Set(roads.flatMap((r) => [r.from, r.to]));
+  const kept = (world.roads ?? []).filter((r) => !place.between || !(joined.has(r.from) && joined.has(r.to)));
+  state().saveWorld({ ...world, locations: [...world.locations, place], roads: [...kept, ...roads.map((r) => ({ ...r, id: newId() }))], updatedAt: Date.now() });
   update(chatId, (c) => ({ ...c, places: (c.places ?? []).filter((l) => l.id !== placeId) }));
 }
 /** Says whether a place is interior (weather doesn't reach it), on the world's map or found in this adventure. */

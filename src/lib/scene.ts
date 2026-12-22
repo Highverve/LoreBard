@@ -8,7 +8,7 @@
  * at creation from their usual haunts and then moved by the story.
  */
 import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, Road, SceneStatus, World } from "../types";
-import { nearestRoads, placesOn } from "./map";
+import { layout, nearestRoads, placesOn } from "./map";
 import { newId, participantFrom } from "./defaults";
 import { monsterCharacter } from "./monsters";
 
@@ -19,24 +19,46 @@ export const participant = (chat: Chat, id: ID) => chat.participants.find((p) =>
 /** Every place in this chat: the world map plus places discovered in play. */
 export const chatPlaces = (chat: Chat, world?: World): Location[] => [...(world?.locations ?? []), ...(chat.places ?? [])];
 export const placeOf = (chat: Chat, world: World | undefined, id?: ID) => (id ? chatPlaces(chat, world).find((l) => l.id === id) : undefined);
-/** True for a place found in play that hasn't been added to the world map. */
 /**
- * The world's roads plus roads for places discovered in this chat: each joins
- * its map's road network at the nearest place. Ids are made from the two ends,
+ * The world's roads plus roads for places discovered in this chat: a stop on
+ * the way between two places has the road between them run through it; any
+ * other joins its map's road network at the nearest place. Ids are made from the two ends,
  * so the same roads come out every time (and keeping a place keeps them).
  */
 export function chatRoads(chat: Chat, world?: World): Road[] {
   const found = chat.places ?? [];
-  const roads = [...(world?.roads ?? [])];
+  let roads = [...(world?.roads ?? [])];
   if (!found.length) return roads;
   const all = chatPlaces(chat, world);
   const isFound = new Set(found.map((l) => l.id));
+  const done = new Set<string>();
+  for (const stop of found) {
+    const chain = roadThrough(all, stop);
+    if (chain.length < 3 || done.has(`${chain[0]} ${chain[chain.length - 1]}`)) continue;
+    done.add(`${chain[0]} ${chain[chain.length - 1]}`);
+    // It replaces any road straight between two on it.
+    roads = roads.filter((r) => !(chain.includes(r.from) && chain.includes(r.to)));
+    roads.push(...chain.slice(1).map((to, i) => ({ id: `found:${chain[i]}:${to}`, from: chain[i], to })));
+  }
   for (const parent of new Set(found.map((l) => l.parentId))) {
     const level = placesOn(all, parent);
     const added = nearestRoads(level, roads, () => "").filter((r) => isFound.has(r.from) || isFound.has(r.to));
     roads.push(...added.map((r) => ({ ...r, id: `found:${r.from}:${r.to}` })));
   }
   return roads;
+}
+
+/** The road a stop is on, end to end: the place it starts from, its stops in order, and the place it goes to. */
+export function roadThrough(places: Location[], stop: Location): ID[] {
+  const b = stop.between;
+  if (!b) return [];
+  const level = placesOn(places, stop.parentId);
+  const at = layout(level);
+  const from = at.get(b.from);
+  if (!from || !at.has(b.to)) return [];
+  const far = (l: Location) => Math.hypot(at.get(l.id)!.x - from.x, at.get(l.id)!.y - from.y);
+  const stops = level.filter((l) => l.between?.from === b.from && l.between.to === b.to).sort((x, y) => far(x) - far(y));
+  return [b.from, ...stops.map((l) => l.id), b.to];
 }
 
 /** A name as the story might write it: no article, no number ("the Prismatic Hare 2" → "prismatic hare"). */

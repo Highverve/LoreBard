@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **A speed graph** under the model's status line: the average tokens a second of the last 15 runs, colored from red (the slowest of them) to green (the fastest), with the speed right now beside it. Point at a run to see its speed.
+- **Landmarks** (a new page of the Places tab): small things that lie between places, such as a wooden bridge or watchtower ruins. Each has a kind (landmark, stopover or dungeon), a weight for how often it comes up, and ticks for the lands and roads it's found on. A built-in list to start from; generate more, one from an idea, or a different one in the place of any.
+- **Journeys with stops.** Going between places that are apart on their map can stop on the way: the game draws a landmark, its details are written to fit the spot, and it stays on that adventure's map with the road running through it. A setting for each world: straight there, one stop (the default), or every square. "Go on" on the map carries on to where you were headed. The map says how long a trip takes before you go.
+- When your message takes the group somewhere and nobody there would answer, the narrator describes the arrival.
+- The map follows the group when it moves.
+- **Spread out** and **Closer** in the map editor, to make room between places.
+- **A Travel step in both world generators**, after Culture, writes landmarks only that world has.
 - **Holidays** (Culture tab). Each falls on a day of the year or on every full or new moon, lasts a day or more, is kept everywhere or only in some places, and can remember an event in the world's history. A strip shows them through the year. Generate several, one from an idea, or a different one in the place of any.
 - **History** (Culture tab). A timeline of what made the world, era by era: when (a year, or the day), how long it went on, where, and what it left behind. An event can be secret: only the narrator is told, and leaves signs of it to be found. Generate several, one from an idea, or a different one in the place of any.
 - **Holidays and history in adventures.** A card shows when a holiday is kept where you are, and the clock carries its name. The narrator and characters know what day it is, what's coming within a week, and the events that had happened by the time of the adventure, with more about those that happened where you are.
@@ -227,6 +234,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Leaving a place for somewhere outside it (a tavern for the town square) no longer puts the new place inside the one you left. The game works out which place holds it and puts it on that map, next to where you were. For a place found in an adventure, the panel has a list to change what it is inside of.
 - The Gallery's Items tab showed none of the icons drawn for catalog items. It lists them now, and opens the item.
 - Repainting a Gallery picture no longer forgets which world it belongs to.
 - A ComfyUI that hangs is noticed within seconds, and the line above the model status says why nothing is being drawn, instead of "Getting ready to draw" for minutes.

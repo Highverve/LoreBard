@@ -39,6 +39,9 @@ import { ClimateSummary } from "./ClimateView";
 import { generateHistory, generateHolidays } from "../lib/culturegen";
 import { Timeline } from "./HistoryPage";
 import { HolidayList } from "./HolidaysPage";
+import { LandmarkCards, StopsPicker } from "./LandmarksPage";
+import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
+import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -47,6 +50,7 @@ const STEPS = [
   { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
   { key: "culture", title: "Culture", hint: "Its history and holidays" },
+  { key: "travel", title: "Travel", hint: "What lies between its places" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -133,6 +137,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [savedPlaces, setSavedPlaces] = useState<ID[]>([]);
   /** The event open to edit on the Culture page. */
   const [openEvent, setOpenEvent] = useState<ID | null>(null);
+  /** The landmark open to edit on the Travel page. */
+  const [openLandmark, setOpenLandmark] = useState<ID | null>(null);
   // Step 3
   const [itemOpts, setItemOpts] = useState<ItemOptions>(blankItemOpts);
   const [items, setItems] = useState<WizItem[]>([]);
@@ -520,6 +526,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (step.key === "time") bumpStep(stepNo("time"));
     if (step.key === "climate") bumpStep(stepNo("climate"));
     if (step.key === "culture") bumpStep(stepNo("culture"));
+    if (step.key === "travel") bumpStep(stepNo("travel"));
     if (step.key === "items") saveItemsStep();
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
     if (writer) {
@@ -574,7 +581,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
             <CuratedPage feel={feel} setFeel={setFeel} plan={plan} setPlan={setPlan} avoid={avoid} abort={abort} running={running} setRunning={setRunning} onDone={curatedDone} />
           ) : (
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={step.key} className={`h-full ${["time", "climate", "culture"].includes(step.key) ? "overflow-y-auto p-5" : ""}`} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
+            <motion.div key={step.key} className={`h-full ${["time", "climate", "culture", "travel"].includes(step.key) ? "overflow-y-auto p-5" : ""}`} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
               {step.key === "world" && (
                 <WorldPage
                   feel={feel}
@@ -761,6 +768,35 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   ) : (
                     <p className="text-xs text-muted">Nothing written yet. You can go on without.</p>
                   )}
+                </div>
+              )}
+              {step.key === "travel" && world && (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-xl text-parchment">On the roads of {world.name}</h3>
+                      <p className="text-sm text-muted">Small places that journeys can come to, kept vague until one does. The built-in ones are here already; add some only this world has. Click a card to edit it.</p>
+                    </div>
+                    <button
+                      className="btn-primary shrink-0"
+                      disabled={!!running}
+                      onClick={() =>
+                        work("Writing its landmarks…", async (signal) => {
+                          const plain = { ...world, travel: { ...world.travel, landmarks: travelOf(world).landmarks.filter(isBuiltIn) } };
+                          const made = await generateLandmarks({ settings, world: plain, count: 8, signal });
+                          const w = useStore.getState().worlds[world.id];
+                          if (!signal.aborted && w) saveWorld(withLandmarks(w, made, true));
+                        })
+                      }
+                    >
+                      <Sparkles size={15} /> {travelOf(world).landmarks.every(isBuiltIn) ? "Write its own" : "Write them again"}
+                    </button>
+                  </div>
+                  <StopsPicker world={world} />
+                  <div>
+                    <h4 className="label">Landmarks</h4>
+                    <LandmarkCards world={world} open={openLandmark} setOpen={setOpenLandmark} run={{ running, start: work }} />
+                  </div>
                 </div>
               )}
               {step.key === "items" && world && (
@@ -1635,6 +1671,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
     { key: "culture", label: "Culture", made: world.history?.length || world.holidays?.length ? `${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
+    { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}` },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

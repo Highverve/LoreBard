@@ -12,6 +12,8 @@ import { ABILITIES, type Action, type States, barMax, describeEvent, resourceDef
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
+import { lineage } from "./map";
+import { checkInside, guessInside } from "./travel";
 
 export const dmProfile = (settings: Settings) => settings.dmModel ?? settings.chatModel;
 
@@ -260,7 +262,7 @@ Action kinds:
 - add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 - trade: shopping starts with a present character who could sell: the player asks what they have for sale, or wants to buy or sell something with them, or they show or offer their wares. actor = the seller. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
-- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.
+- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
 
 Time (only when the latest message makes it clear; talking and short actions need nothing):
 - short_rest: the group actually stops for a breather of about an hour (catching their breath, bandaging up, a meal). actor = one of them.
@@ -454,6 +456,57 @@ function feelingsSheet(ctx: Ctx, states: States, player: { name: string; charact
       return `- ${c.name}: ${others.map((o) => `${o.name} ${scoreOf(states, c.id, o.id)} (${tierOf(scoreOf(states, c.id, o.id)).label})`).join(", ")}`;
     })
     .join("\n");
+}
+
+/**
+ * Which place a new one is inside of: a room is in the tavern, the square
+ * outside it is in the town. null = none of the places around the group, so
+ * it goes on the world's own map.
+ */
+export async function placeInside(ctx: Ctx, messageIndex: number, name: string, detail: string, signal?: AbortSignal): Promise<ID | null> {
+  const places = chatPlaces(ctx.chat, ctx.world);
+  const around = lineage(places, ctx.chat.currentLocationId);
+  if (!around.length) return null;
+  const NONE = "none of these";
+  const msg = ctx.chat.messages[messageIndex];
+  try {
+    const res = await completeJSON<{ inside: string }>({
+      profile: dmProfile(ctx.settings),
+      signal,
+      schemaName: "place_inside",
+      maxTokens: 60,
+      temperature: 0,
+      schema: { type: "object", properties: { inside: { type: "string", enum: [...new Set([...around.map((l) => l.name), NONE])] } }, required: ["inside"] },
+      messages: [
+        {
+          role: "system",
+          content: `You keep the map of a roleplay game. Places can hold smaller places. The story has reached a new place; say which place it is inside of: the smallest one below that really contains it.
+- A room, cellar, back room, stairs or balcony of a building is inside that building.
+- A street, square, market, yard, other building or gate that was reached by going OUT of a building is not inside that building. It is inside whatever holds them both: the town, or the land.
+- Going from one outdoor spot to another, or into a building from a square: the new place is beside the old one, so it is inside whatever holds them both.
+- "${NONE}" only when it lies outside all of them.`,
+        },
+        {
+          role: "user",
+          content: `Places, smallest first:
+${around.map((l, i) => `- ${l.name}${i === 0 ? " (where they were until now)" : ""}: ${l.description.slice(0, 160)}`).join("\n")}
+
+What happened:
+${msg ? activeText(msg).slice(-1200) : ""}
+
+The new place: ${name}${detail ? ` (${detail})` : ""}
+
+What is it inside of?`,
+        },
+      ],
+    });
+    const picked = around.find((l) => l.name === res.inside);
+    if (picked || res.inside === NONE) return checkInside(places, picked?.id, name) ?? null;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    console.warn("Placing a new place failed", err);
+  }
+  return guessInside(places, ctx.chat.currentLocationId, name) ?? null;
 }
 
 /** An item name that is really money: "Coins", "20 gold", "a pouch of coins". */

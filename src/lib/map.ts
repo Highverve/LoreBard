@@ -70,6 +70,33 @@ export function layout(level: Location[]): Map<ID, MapCell> {
   return at;
 }
 
+/** The free cell nearest to another one on a level, the squares right beside it first. */
+export function freeCellNear(level: Location[], cell: MapCell): MapCell {
+  const taken = new Set([...layout(level).values()].map(key));
+  const near: MapCell[] = [];
+  for (const c of spiral()) {
+    if (Math.max(Math.abs(c.x), Math.abs(c.y)) > 40) break;
+    const at = { x: cell.x + c.x, y: cell.y + c.y };
+    if (!taken.has(key(at))) near.push(at);
+    if (near.length > 12) break;
+  }
+  const far = (c: MapCell) => Math.hypot(c.x - cell.x, c.y - cell.y);
+  return near.sort((a, b) => far(a) - far(b))[0] ?? cell;
+}
+
+/** Puts more room between a level's places (twice as far apart), or less. Returns them with their cells saved. */
+export function spreadMap(level: Location[], apart: boolean): Location[] {
+  const at = layout(level);
+  if (apart) return level.map((l) => ({ ...l, map: { x: at.get(l.id)!.x * 2, y: at.get(l.id)!.y * 2 } }));
+  // Closer: halved from the middle out; one whose square is taken goes to the nearest free one.
+  const out: Location[] = [];
+  for (const l of [...level].sort((a, b) => Math.hypot(at.get(a.id)!.x, at.get(a.id)!.y) - Math.hypot(at.get(b.id)!.x, at.get(b.id)!.y))) {
+    const to = { x: Math.round(at.get(l.id)!.x / 2), y: Math.round(at.get(l.id)!.y / 2) };
+    out.push({ ...l, map: out.some((o) => key(o.map!) === key(to)) ? freeCellNear(out, to) : to });
+  }
+  return out;
+}
+
 /**
  * Moves a place to a cell on its level. A place already there swaps into the
  * moved place's old cell. Returns every place on the level with its cell saved,

@@ -4,12 +4,13 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
-import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
+import type { Ability, Character, CrowdMember, ID, Location, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, movePlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
 import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
+import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
 import { MemoriesDialog } from "./MemoriesDialog";
@@ -133,9 +134,24 @@ export function PartyPanel({ chatId }: { chatId: string }) {
             )}
             {hereIsNew && here && (
               <div className="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-white/10 px-2.5 py-1.5 text-[11px] text-muted">
-                <span className="min-w-0 flex-1">
-                  Found in this story{here.parentId && locName(here.parentId) ? `, inside ${locName(here.parentId)}` : ""}.
-                </span>
+                {here.between ? (
+                  <span className="min-w-0 flex-1">
+                    On the way between {locName(here.between.from)} and {locName(here.between.to)}.
+                  </span>
+                ) : (
+                  <label className="flex min-w-0 flex-1 items-center gap-1.5" title="Found in this story. Which place it's inside of decides whose map it's on">
+                    <span className="shrink-0">New, in</span>
+                    <select className="field min-w-0 flex-1 py-0.5 text-[11px]" value={here.parentId ?? ""} onChange={(e) => movePlace(chatId, here.id, e.target.value || undefined)}>
+                      <option value="">the world itself</option>
+                      {insideOptions([...world.locations, ...discovered], here.id).map(({ loc, depth }) => (
+                        <option key={loc.id} value={loc.id}>
+                          {"\u2003".repeat(depth)}
+                          {loc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <button className="flex shrink-0 items-center gap-1 text-ember hover:text-amber-300" title={`Add ${here.name} to ${world.name} as a permanent place`} onClick={() => keepPlace(chatId, here.id)}>
                   <BookmarkPlus size={12} /> Add to world
                 </button>
@@ -772,4 +788,18 @@ function ItemIcon({ name, icon, fallback }: { name: string; icon?: string; fallb
   const entry = useMemo(() => (icon ? null : iconFor(Object.values(library), name)), [library, name, icon]);
   const url = useImage(icon ?? entry?.image);
   return url ? <img src={url} alt="" className="size-6 shrink-0 rounded object-cover ring-1 ring-white/10" /> : <>{fallback}</>;
+}
+
+/** Every place a found one could be inside of, as a tree: all but itself and what's in it. */
+function insideOptions(places: Location[], id: ID): { loc: Location; depth: number }[] {
+  const out: { loc: Location; depth: number }[] = [];
+  const walk = (parent: ID | undefined, depth: number) => {
+    for (const loc of placesOn(places, parent)) {
+      if (loc.id === id || depth > 8) continue;
+      out.push({ loc, depth });
+      walk(loc.id, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  return out;
 }

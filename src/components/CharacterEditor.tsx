@@ -102,6 +102,15 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
     if (text) setC((x) => ({ ...x, [field]: text }));
   };
   const { saved, flush, cancel } = useAutosave(c, saveCharacter);
+  // A portrait drawn elsewhere meanwhile shows here, rather than being saved over by the next edit.
+  useEffect(() => {
+    setC((x) => (x.avatar === original.avatar ? x : { ...x, avatar: original.avatar }));
+  }, [original.avatar]);
+  // Likewise icons drawn for what they carry.
+  useEffect(() => {
+    const icons = new Map(original.inventory.flatMap((i) => (i.icon ? [[i.id, i.icon] as const] : [])));
+    setC((x) => (x.inventory.some((i) => !i.icon && icons.has(i.id)) ? { ...x, inventory: x.inventory.map((i) => (i.icon ? i : { ...i, icon: icons.get(i.id) })) } : x));
+  }, [original.inventory]);
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const [drawing, setDrawing] = useState(false);
   const [selecting, setSelecting] = useState(false);

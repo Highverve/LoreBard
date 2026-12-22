@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Loader2, Wrench } from "lucide-react";
+import { Loader2, RotateCw, Wrench } from "lucide-react";
 import { useStore } from "../store";
-import { repairAll, watchChatModel } from "../lib/comfy";
+import { reloadNow, repairAll, watchChatModel } from "../lib/comfy";
 import { modelLabel, useModelStatus } from "../lib/status";
 
 /**
@@ -11,7 +11,7 @@ import { modelLabel, useModelStatus } from "../lib/status";
 export function ModelStatus() {
   const baseUrl = useStore((s) => s.settings.chatModel.baseUrl);
   const wanted = useStore((s) => s.settings.chatModel.model);
-  const { loaded, offline, loading, working, painting, parked, speed, recovering } = useModelStatus();
+  const { loaded, offline, loading, working, painting, parked, speed, recovering, idleDraw, idleProblem } = useModelStatus();
   useEffect(() => watchChatModel(baseUrl), [baseUrl]);
   const [fixing, setFixing] = useState(false);
   const fix = async () => {
@@ -24,6 +24,19 @@ export function ModelStatus() {
     }
   };
 
+  const [asked, setAsked] = useState(false);
+  const reload = async () => {
+    setAsked(true);
+    try {
+      const problem = await reloadNow();
+      if (problem) useStore.getState().setError(problem);
+    } catch (err) {
+      useStore.getState().setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAsked(false);
+    }
+  };
+
   const name = modelLabel(loading ?? loaded?.[0] ?? wanted ?? "model");
   const fast = speed !== undefined ? ` · ${speed} tok/s` : "";
   const [text, color, pulse, title] = offline
@@ -31,9 +44,13 @@ export function ModelStatus() {
     : fixing && !loading
       ? ["Starting LM Studio and ComfyUI…", "text-amber-300", true, "Starting what isn't running and loading the chat model."]
     : recovering
-      ? [`Speeding up: reloading ${name}…`, "text-amber-300", true, "The last reply was slow, so the model had spilled out of video memory. Freeing ComfyUI's memory and loading the model back."]
+      ? working
+        ? [`Reloading ${name} after this reply…`, "text-amber-300", true, "The model is reloaded as soon as the reply being written is done."]
+        : [`Reloading ${name}…`, "text-amber-300", true, "Freeing ComfyUI's video memory and loading the model back, so as much of it as possible fits on the graphics card."]
       : loading
       ? [`Loading ${name}…`, "text-amber-300", true, "LM Studio is loading the model into memory."]
+      : idleDraw
+        ? [idleDraw, "text-violet-300", true, `${idleDraw} Drawing what has no picture yet while nothing else is going on. Sending a message stops it after this picture; the rest are drawn next time.`]
       : painting
         ? [`Drawing${parked ? ` (${name} set aside)` : ""}…`, "text-violet-300", true, "ComfyUI is drawing. Replies wait until it's done."]
         : parked
@@ -44,11 +61,18 @@ export function ModelStatus() {
             ? ["No model loaded", "text-rose-300", false, "LM Studio has no model loaded. LoreBard loads it back on the next message."]
             : working
               ? [`Thinking: ${name}${fast}`, "text-sky-300", true, "The model is writing a reply or making a DM decision."]
-              : [`Ready: ${name}${fast}`, "text-emerald-300", false, `Loaded: ${loaded.map(modelLabel).join(", ")}. Speed is from the last reply; well under 10 tok/s usually means the model spilled out of VRAM.`];
+              : [`Ready: ${name}${fast}`, "text-emerald-300", false, `Loaded: ${loaded.map(modelLabel).join(", ")}. Speed is from the last reply, counting everything written at once; well under 10 tok/s usually means the model spilled out of VRAM.`];
 
   // Something's down: offer to start it all (LM Studio's server, the chat model, ComfyUI).
   const broken = offline || (loaded !== undefined && !loaded.length && !parked && !loading);
+  const canReload = !broken && !fixing && !loading && !recovering && !painting && !idleDraw && loaded !== undefined;
   return (
+    <>
+    {idleProblem && !idleDraw && (
+      <div className="line-clamp-4 px-3 pb-1 text-center text-[11px] leading-snug text-amber-300/90" title={idleProblem}>
+        Couldn't draw while idle. {idleProblem}
+      </div>
+    )}
     <div className={`flex items-center justify-center gap-1.5 truncate px-2 pb-1 text-center text-[11px] ${color}`} title={title}>
       <span className={`size-1.5 shrink-0 rounded-full bg-current ${pulse ? "animate-pulse" : ""}`} />
       <span className="truncate">{text}</span>
@@ -62,6 +86,18 @@ export function ModelStatus() {
           {fixing ? <Loader2 size={10} className="animate-spin" /> : <Wrench size={10} />} Fix it
         </button>
       )}
+      {(canReload || asked) && (
+        <button
+          className="shrink-0 rounded-full p-1 text-muted hover:bg-white/10 hover:text-parchment disabled:opacity-60"
+          disabled={asked}
+          onClick={reload}
+          aria-label="Reload the chat model"
+          title="Reload the chat model: frees ComfyUI's video memory and loads the model fresh, for when replies get slow. Takes about 20 seconds; a reply being written is finished first."
+        >
+          <RotateCw size={11} className={asked ? "animate-spin" : ""} />
+        </button>
+      )}
     </div>
+    </>
   );
 }

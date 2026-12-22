@@ -57,6 +57,8 @@ export const defaultSettings = (): Settings => ({
     sampler: "dpmpp_sde",
     scheduler: "karras",
     swapChatModel: true,
+    idleDraw: false,
+    idleMinutes: 1,
     sizes: {
       portrait: { width: 256, height: 256 },
       icon: { width: 256, height: 256 },

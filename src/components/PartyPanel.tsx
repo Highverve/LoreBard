@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, Shirt, Skull, Sparkles, Store, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -16,9 +16,12 @@ import { PLAYER, tierOf } from "../lib/relations";
 import { PortraitPicker } from "./PortraitPicker";
 import { ChatMap } from "./ChatMap";
 import { MonstersSection } from "./MonstersSection";
+import { PanelSection } from "./PanelSection";
 import { QuestPanel } from "./QuestPanel";
+import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
 import { iconFor } from "../lib/library";
+import { iconKey } from "../lib/items";
 import { useImage } from "../lib/images";
 import { ambienceFor, SILENT } from "../lib/ambience";
 import { sortedAmbiences } from "./AmbiencesView";
@@ -32,7 +35,7 @@ const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
 
 const ABILITY_LABEL: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
-/** The scene: you, your group, other characters present, and the crowd. */
+/** The right panel: the map and sound, then tabs for the cast (you, your group, others here, creatures, the crowd) and quests. */
 export function PartyPanel({ chatId }: { chatId: string }) {
   const chat = useStore((s) => s.chats[chatId]);
   const saved = useStore((s) => s.characters);
@@ -42,6 +45,11 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   const busy = useStore((s) => s.generating !== null);
   const [adding, setAdding] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
+  const [tab, setTabState] = useState<PanelTab>(() => (localStorage.getItem(TAB_KEY) === "quests" ? "quests" : "cast"));
+  const setTab = (t: PanelTab) => {
+    setTabState(t);
+    localStorage.setItem(TAB_KEY, t);
+  };
   const ambienceMap = useStore((s) => s.ambiences);
   const ambiences = useMemo(() => sortedAmbiences(ambienceMap), [ambienceMap]);
 
@@ -88,7 +96,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   return (
     <aside className="panel flex w-80 shrink-0 flex-col overflow-hidden rounded-2xl">
       {/* Where */}
-      <section className="border-b border-white/5 p-4">
+      <section className="shrink-0 border-b border-white/5 p-4">
         <div className="flex items-center gap-1.5 text-xs text-muted" title="An adventure stays in the world it started in">
           <Globe2 size={12} />
           <span className="truncate">{world?.name ?? "No world"}</span>
@@ -130,11 +138,11 @@ export function PartyPanel({ chatId }: { chatId: string }) {
         )}
       </section>
 
-      <section className="flex-1 space-y-5 overflow-y-auto p-4">
-        <QuestPanel chatId={chatId} />
-        {/* You */}
-        <div>
-          <div className="label">You</div>
+      <PanelTabs chatId={chatId} tab={tab} onTab={setTab} />
+
+      {/* Both stay mounted, so each keeps its place and what's unfolded. */}
+      <section key={`${chatId}-cast`} className={`flex-1 space-y-3 overflow-y-auto p-4 ${tab === "cast" ? "" : "hidden"}`}>
+        <PanelSection id="you" title="You" icon={<Crown size={12} />} empty={!player} hint={player ? undefined : "Nobody picked yet"}>
           {player ? (
             <AnimatePresence mode="popLayout" initial={false}>
               {card(player)}
@@ -144,11 +152,9 @@ export function PartyPanel({ chatId }: { chatId: string }) {
               Pick who you play with the <Crown size={11} className="inline text-ember" /> on a character below.
             </p>
           )}
-        </div>
+        </PanelSection>
 
-        {/* Group */}
-        <div>
-          <SectionTitle icon={<Users size={12} />} title="Group" hint="Travel with you" />
+        <PanelSection id="group" title="Group" icon={<Users size={12} />} count={group.length} empty={group.length === 0} hint={group.length ? "Travel with you" : "Nobody yet"}>
           {group.length === 0 ? (
             <p className="text-xs text-muted/70">Nobody travels with you yet.</p>
           ) : (
@@ -156,19 +162,23 @@ export function PartyPanel({ chatId }: { chatId: string }) {
               <AnimatePresence initial={false}>{group.map(card)}</AnimatePresence>
             </div>
           )}
-        </div>
+        </PanelSection>
 
-        {/* Characters present */}
-        <div>
-          <SectionTitle
-            title="Characters"
-            hint={locName(chat.currentLocationId) ? `At ${locName(chat.currentLocationId)}` : "Here for now"}
-            action={
-              <button className="icon-btn" title="Bring a character into the scene" disabled={available.length === 0 || busy} onClick={() => setAdding((a) => !a)}>
-                <UserPlus size={15} />
-              </button>
-            }
-          />
+        <PanelSection
+          id="characters"
+          title="Characters"
+          icon={<Drama size={12} />}
+          count={scene.length}
+          empty={scene.length === 0}
+          hint={scene.length === 0 ? "No one else here" : locName(chat.currentLocationId) ? `At ${locName(chat.currentLocationId)}` : "Here for now"}
+          adding={adding && available.length > 0}
+          onStopAdding={() => setAdding(false)}
+          action={
+            <button className="icon-btn" title="Bring a character into the scene" disabled={available.length === 0 || busy} onClick={() => setAdding((a) => !a)}>
+              <UserPlus size={15} />
+            </button>
+          }
+        >
           <AnimatePresence>
             {adding && available.length > 0 && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mb-3 overflow-hidden">
@@ -203,26 +213,11 @@ export function PartyPanel({ chatId }: { chatId: string }) {
               <AnimatePresence initial={false}>{scene.map(card)}</AnimatePresence>
             </div>
           )}
-        </div>
+        </PanelSection>
 
-        {/* Creatures (monsters) */}
-        <MonstersSection
-          chatId={chatId}
-          monsters={monsters}
-          states={states}
-          busy={busy}
-          title={
-            <div className="label mb-0 flex items-center gap-1.5">
-              <Skull size={12} />
-              Creatures
-              {monsters.length > 0 && <span className="text-[11px] font-normal tracking-normal text-muted/70 normal-case">Act after your group</span>}
-            </div>
-          }
-        />
+        <MonstersSection chatId={chatId} monsters={monsters} states={states} busy={busy} />
 
-        {/* Crowd */}
-        <div>
-          <SectionTitle icon={<UsersRound size={12} />} title="Crowd" hint="Background figures" />
+        <PanelSection id="crowd" title="Crowd" icon={<UsersRound size={12} />} count={crowd.length} empty={crowd.length === 0} hint={crowd.length ? "Background figures" : "Nobody about"}>
           {crowd.length === 0 ? (
             <p className="text-xs text-muted/70">The DM adds passers-by, staff and onlookers as they come up.</p>
           ) : (
@@ -234,22 +229,50 @@ export function PartyPanel({ chatId }: { chatId: string }) {
               </AnimatePresence>
             </div>
           )}
-        </div>
+        </PanelSection>
+      </section>
+      <section key={`${chatId}-quests`} className={`flex-1 space-y-3 overflow-y-auto p-4 ${tab === "quests" ? "" : "hidden"}`}>
+        <QuestPanel chatId={chatId} />
       </section>
       <PortraitPicker chatId={chatId} member={crowd.find((m) => m.id === picking) ?? null} onClose={() => setPicking(null)} />
     </aside>
   );
 }
 
-function SectionTitle({ title, hint, icon, action }: { title: string; hint?: string; icon?: React.ReactNode; action?: React.ReactNode }) {
+type PanelTab = "cast" | "quests";
+const PANEL_TABS: { key: PanelTab; label: string; icon: typeof Users }[] = [
+  { key: "cast", label: "Cast", icon: Users },
+  { key: "quests", label: "Quests", icon: ScrollText },
+];
+const TAB_KEY = "lorebard.panelTab";
+
+/** The right panel's tabs, below the map. Quests shows how many are under way, and a dot while one is on offer. */
+function PanelTabs({ chatId, tab, onTab }: { chatId: string; tab: PanelTab; onTab: (t: PanelTab) => void }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const quests = useMemo(() => {
+    const log = chat ? deriveQuestLog(chat) : {};
+    return { active: activeQuests(log).length, offered: Object.values(log).some((q) => q.status === "offered") };
+  }, [chat]);
   return (
-    <div className="mb-2 flex items-center gap-2">
-      <div className="label mb-0 flex items-center gap-1.5">
-        {icon}
-        {title}
-      </div>
-      {hint && <span className="truncate text-[11px] text-muted/70">{hint}</span>}
-      <div className="ml-auto">{action}</div>
+    <div role="tablist" className="mx-4 mt-3 flex shrink-0 gap-0.5 rounded-xl bg-ink-950/60 p-1">
+      {PANEL_TABS.map((t) => {
+        const active = tab === t.key;
+        return (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={active}
+            onClick={() => onTab(t.key)}
+            className={`relative flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs transition ${active ? "text-parchment" : "text-muted hover:text-parchment"}`}
+          >
+            {active && <motion.span layoutId="panel-tab" className="absolute inset-0 rounded-lg bg-white/8" transition={{ type: "spring", stiffness: 500, damping: 38 }} />}
+            <t.icon size={13} className="relative" />
+            <span className="relative">{t.label}</span>
+            {t.key === "quests" && quests.active > 0 && <span className="relative rounded-full bg-white/8 px-1.5 text-[10px] tabular-nums">{quests.active}</span>}
+            {t.key === "quests" && quests.offered && <span className="relative size-1.5 rounded-full bg-ember" title="A quest is on offer" />}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -354,6 +377,7 @@ function MemberCard({
   // Only you and your group act on command; others act on their own turns.
   const canAct = isPlayer || status === "group";
   const playAnyone = useStore((s) => s.settings.playAnyone);
+  const itemIcons = useStore((s) => s.chats[chatId]?.itemIcons);
   const [open, setOpen] = useCardOpen(`${chatId}:${c.id}`);
 
   return (
@@ -570,7 +594,7 @@ function MemberCard({
                       }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
                     >
-                      <ItemIcon name={i.name} icon={i.icon} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
+                      <ItemIcon name={i.name} icon={i.icon ?? itemIcons?.[iconKey(i.name)]} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
                       <span className={`flex-1 truncate ${gear && !i.equipped ? "text-parchment/60" : "text-parchment"}`}>{i.name}</span>
                       {gear && (
                         <span className={`shrink-0 rounded px-1 text-[10px] ${i.equipped ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-muted"}`}>

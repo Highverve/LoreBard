@@ -10,6 +10,7 @@ import { rarityOf } from "../lib/items";
 import { haggle, leaveShop, tradeGoods } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { ItemIconBox } from "./ItemDialog";
+import { iconKey } from "../lib/items";
 import { useChatCharacters } from "./useChatCharacters";
 
 type Tile = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect"> & { quantity: number; price: number; note?: string };
@@ -159,7 +160,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
                 title={[t.name, `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.description, t.note].filter(Boolean).join("\n")}
                 className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${n ? "border-yellow-300/70 bg-yellow-300/10" : `${r.border} bg-ink-900/60 hover:bg-white/5`} ${blocked ? "opacity-40" : ""} disabled:cursor-default`}
               >
-                <ItemIconBox icon={t.icon} size={52} />
+                <ItemIconBox icon={t.icon ?? chat?.itemIcons?.[iconKey(t.name)]} size={52} />
                 <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.name}</span>
                 <span className="flex items-center gap-1 text-[11px] tabular-nums text-yellow-100">
                   <Coins size={10} className="text-yellow-300/80" />

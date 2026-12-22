@@ -12,7 +12,7 @@ import { itemsForWorld } from "../lib/items";
 import { CURATED_STAGES, curatedPlaces, curatedSeconds, runCurated, type CuratedStage } from "../lib/curated";
 import { generatePremise, placeCounts } from "../lib/worldgen";
 import { durationRange } from "../lib/pace";
-import { drawPictures } from "./WorldWizardSteps";
+import { drawPictures } from "../lib/drawMissing";
 import { Field } from "./form";
 import { Empty, FeelFields, Range, RunDetail, Split } from "./wizardParts";
 

@@ -103,6 +103,9 @@ export function withCatalogIcons(inventory: Item[], catalog: Record<ID, CatalogI
   return changed ? out : undefined;
 }
 
+/** What an adventure keeps a carried item's icon under: its name, so every copy of it shows the same one. */
+export const iconKey = (name: string) => name.trim().toLowerCase();
+
 export const toInventoryItem = (c: CatalogItem, quantity = 1): Item => ({ id: newId(), quantity, ...copyFields(c) });
 
 /** One line for the DM or a character: "Frostbite Dagger (rare weapon, 1d4+2, worth 400 coins): …". */

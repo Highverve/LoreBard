@@ -674,6 +674,10 @@ export interface ImageSettings {
    * for GPUs that can't hold both.
    */
   swapChatModel: boolean;
+  /** Draw what the active world has no pictures for while the chat model is idle (lib/idleDraw). */
+  idleDraw: boolean;
+  /** How long it must have been idle, in minutes. */
+  idleMinutes: number;
   /** Saved size of each kind of picture. Generation runs near 1024 px in the same shape, then shrinks to this. */
   sizes: Record<ImageKind, ImageSize>;
 }
@@ -710,6 +714,8 @@ export interface Chat {
   gone?: string[];
   /** Places discovered in this chat that aren't on the world map (yet). Same shape as world locations. */
   places?: Location[];
+  /** Icons drawn for carried items that aren't in the catalog (or have no icon there), by item name (see lib/items iconKey). */
+  itemIcons?: Record<string, string>;
   messages: Message[];
   /** Free-form notes for the player; also usable as long-term memory later. */
   notes: string;

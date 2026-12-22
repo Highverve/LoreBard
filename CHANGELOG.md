@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Tabs in the right panel.** The map and sound stay at the top; below them, Cast holds you, your group, characters, creatures and the crowd, and Quests holds what's on offer, under way, to be had here and finished. Quests shows how many are under way, and a dot while one is on offer.
+- **Folding sections in the right panel.** Each section folds from its title and shows its count. Empty ones start folded, fold by themselves when the last one leaves, and open again when someone arrives (unless you folded them yourself).
+- **A Reload button beside the model status.** Frees ComfyUI's video memory and loads the chat model fresh, for when replies get slow. It says so if ComfyUI is stuck and still holding memory.
+- **Draw missing pictures while idle** (Settings → Pictures, off to start with). When the language model hasn't been used for a while (1 minute, or anything from 15 seconds to 15 minutes), the world you're playing or looking at gets the pictures it lacks: characters, places, creatures, items and the world itself. In the open adventure, places found while playing and things people carry that aren't in the catalog get pictures too. A message you send waits only for the picture being drawn, and the chat model is loaded back when everything's done.
 - **Settings → Appearance.** With a live preview: how solid message backgrounds are, a background behind narration, neutral (gray) bubble colors at the same brightness, the backdrop on or off with its strength and blur (blur moved here from Pictures), story text size, font and width, portraits beside messages, reduced motion, and how many messages stay on screen.
 - **A "Latest messages" button** shows when you've scrolled up in an adventure.
 - **Fork an adventure from any message.** A Fork button on every message starts a new adventure with everything up to and including it: the story, the characters' memories so far, HP, items, quests and the clock, and who was where at that point. Forks sit folded under the adventure they came from in the left panel, behind a button with their count, and can be forked again ("Fork 1", "Fork 1.1"). Deleting an adventure keeps its forks, which move up a level.
@@ -201,6 +205,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- A ComfyUI that hangs is noticed within seconds, and the line above the model status says why nothing is being drawn, instead of "Getting ready to draw" for minutes.
+- The speed beside the model status counts everything being written at once. Chat replies showed only their own share while the DM's requests showed the total, so the number jumped around.
+- Replies no longer wait forever when ComfyUI hangs while giving back the graphics card, and ComfyUI now finishes and unloads what it's doing before it restarts, which should keep it from getting stuck.
+- A portrait drawn while that character's page is open is no longer lost at the next edit.
+- Places: space between "places inside" and Generate and the description below.
 - Going back to the world generator's World page and saving no longer drops lore you added yourself.
 - **Typing numbers on the Time page.** Number boxes (days, hours, years, cycles, rests, the date and a character's age) wait until you leave the box or press Enter before anything is saved or worked out, so clearing a box to type a new number no longer resets other fields; Escape puts it back.
 - **Dates hold when the calendar changes shape.** Making a month shorter or longer, or the day, moved the present, birthdays and adventures' start dates by days to decades (a 16-day January moved the present from 1000 to 1043). They now keep their year, month and day.

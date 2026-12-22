@@ -8,6 +8,7 @@ import { HP, barStart, isDown, resourceDef } from "../lib/mechanics";
 import { monstersForWorld, threatOf } from "../lib/monsters";
 import { MonsterPortrait } from "./MonsterDialog";
 import { Bar } from "./PartyPanel";
+import { PanelSection } from "./PanelSection";
 
 /** The right panel's Creatures: what's fighting here, below the characters and above the crowd. */
 export function MonstersSection({
@@ -15,13 +16,11 @@ export function MonstersSection({
   monsters,
   states,
   busy,
-  title,
 }: {
   chatId: string;
   monsters: Character[];
   states: Record<string, ParticipantState>;
   busy: boolean;
-  title: React.ReactNode;
 }) {
   const worldId = useStore((s) => s.chats[chatId]?.worldId);
   const instances = useStore((s) => s.chats[chatId]?.monsters);
@@ -32,15 +31,21 @@ export function MonstersSection({
   const threatFor = (id: string) => instances?.find((i) => i.id === id)?.sheet.threat;
 
   return (
-    <div>
-      <div className="mb-2 flex items-center gap-2">
-        {title}
-        <div className="ml-auto">
-          <button className="icon-btn" title="Bring creatures from the bestiary into the scene" disabled={busy || choices.length === 0} onClick={() => setAdding((a) => !a)}>
-            <Plus size={15} />
-          </button>
-        </div>
-      </div>
+    <PanelSection
+      id="creatures"
+      title="Creatures"
+      icon={<Skull size={12} />}
+      count={monsters.length}
+      empty={monsters.length === 0}
+      hint={monsters.length ? "Act after your group" : "None here"}
+      adding={adding}
+      onStopAdding={() => setAdding(false)}
+      action={
+        <button className="icon-btn" title="Bring creatures from the bestiary into the scene" disabled={busy || choices.length === 0} onClick={() => setAdding((a) => !a)}>
+          <Plus size={15} />
+        </button>
+      }
+    >
       <AnimatePresence>
         {adding && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mb-3 overflow-hidden">
@@ -90,7 +95,7 @@ export function MonstersSection({
           </AnimatePresence>
         </div>
       )}
-    </div>
+    </PanelSection>
   );
 }
 

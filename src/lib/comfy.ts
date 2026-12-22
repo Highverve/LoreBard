@@ -13,7 +13,7 @@ import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
 import { isDesktop, readState, writeState } from "./storage";
 import { canStart, lms, startComfyUI } from "./services";
 import { resizeImage } from "./images";
-import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking } from "./status";
+import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking, reportSpeed } from "./status";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 const trim = (u: string) => u.replace(/\/+$/, "");
@@ -62,13 +62,16 @@ export async function listCheckpoints(url: string): Promise<string[]> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs one prompt in ComfyUI and returns the picture at full generation size. */
-const answers = async (url: string) => {
+const probe = async (url: string): Promise<"up" | "down" | "stuck"> => {
+  const limit = AbortSignal.timeout(5000);
   try {
-    return (await doFetch(`${trim(url)}/system_stats`, { signal: AbortSignal.timeout(5000) })).ok;
+    return (await doFetch(`${trim(url)}/system_stats`, { signal: limit })).ok ? "up" : "down";
   } catch {
-    return false;
+    // Refused at once: not running. Taken but never answered: it hangs, and holds the port and its video memory.
+    return limit.aborted ? "stuck" : "down";
   }
 };
+const STUCK = "ComfyUI is stuck: it's running but doesn't answer, and it still holds video memory, so replies are slow too. End it in Task Manager (python.exe), or restart the PC if it won't end.";
 
 /**
  * Makes sure ComfyUI answers: if it isn't running, starts it (see lib/services) and waits for it to
@@ -78,7 +81,11 @@ let comfyStarting: Promise<void> | null = null;
 export function ensureComfy(img: ImageSettings): Promise<void> {
   return (comfyStarting ??= (async () => {
     try {
-      if (await answers(img.url)) return;
+      let now = await probe(img.url);
+      // Give a busy one a second chance. A stuck one keeps the port, so starting another can't work.
+      if (now === "stuck") now = await probe(img.url);
+      if (now === "up") return;
+      if (now === "stuck") throw new Error(STUCK);
       const port = Number(new URL(trim(img.url)).port) || 8188;
       let log: string;
       try {
@@ -87,9 +94,10 @@ export function ensureComfy(img: ImageSettings): Promise<void> {
         throw new Error(`ComfyUI isn't running at ${img.url}, and LoreBard couldn't start it: ${err instanceof Error ? err.message : err}`);
       }
       // Starting takes about 10–30 s (longer the first time after an update).
-      for (let i = 0; i < 120; i++) {
+      const deadline = Date.now() + 120_000;
+      while (Date.now() < deadline) {
         await sleep(1000);
-        if (await answers(img.url)) return;
+        if ((await probe(img.url)) === "up") return;
       }
       throw new Error(`ComfyUI was started but didn't answer at ${img.url} within 2 minutes. What it printed is in ${log}.`);
     } finally {
@@ -110,7 +118,8 @@ async function render(img: ImageSettings, prompt: string, negative: string, size
     }),
   );
   for (;;) {
-    if (signal?.aborted) {
+    // Background work finishes the picture it's on: it's kept, and the GPU isn't cut off mid-step.
+    if (signal?.aborted && !background.has(signal)) {
       await doFetch(`${base}/interrupt`, { method: "POST" }).catch(() => {});
       throw new DOMException("Cancelled", "AbortError");
     }
@@ -337,6 +346,7 @@ const gpuReady = readState<{ baseUrl: string; comfyUrl: string } | null>("gpu", 
   if (saved?.baseUrl && saved.comfyUrl && !parked) {
     parked = { ...saved, models: [] };
     owner = "images";
+    reportParked(true);
   }
 });
 const saveParked = (p: { baseUrl: string; comfyUrl: string } | null) => void writeState("gpu", p).catch(() => {});
@@ -385,12 +395,36 @@ async function claim(to: "text" | "images", settings?: Settings) {
   }
 }
 
+/** Work nobody asked for right now (lib/idleDraw), known by its abort signal: it doesn't count as using the models. */
+const background = new WeakSet<AbortSignal>();
+export const markBackground = (signal: AbortSignal) => void background.add(signal);
+const demandListeners = new Set<() => void>();
+/** Calls `fn` whenever something asked for wants a model, so background work can step aside. */
+export const onDemand = (fn: () => void) => (demandListeners.add(fn), () => void demandListeners.delete(fn));
+/** When the chat model was last used (or the page opened). */
+let lastText = Date.now();
+/** Requests asked for and not answered yet, those still waiting for the model to load included. */
+let asking = 0;
+/** When the chat model was last needed: now, while a request is running or waiting. */
+export const lastTextUse = () => (asking > 0 ? Date.now() : lastText);
+
 /**
  * Wraps one request to the chat model: waits until the model is loaded, and
  * keeps it from being parked until the request is done.
  */
-export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfile): Promise<T> {
-  await claim("text");
+export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfile, signal?: AbortSignal): Promise<T> {
+  const asked = !signal || !background.has(signal);
+  if (asked) {
+    lastText = Date.now();
+    asking++;
+    demandListeners.forEach((l) => l());
+  }
+  try {
+    await claim("text");
+  } catch (err) {
+    if (asked) asking--;
+    throw err;
+  }
   try {
     try {
       return await fn();
@@ -403,6 +437,10 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
       return await fn();
     }
   } finally {
+    if (asked) {
+      asking--;
+      lastText = Date.now();
+    }
     inflight--;
     reportWorking(inflight);
     if (inflight === 0) {
@@ -426,33 +464,40 @@ async function unloadModels(baseUrl: string, models: LoadedModel[]) {
  * Makes ComfyUI give back its video memory. With LoreBard's helper installed
  * (tools/comfyui, copied in by launch.bat) it restarts ComfyUI and waits for
  * the old process to exit: on AMD/ROCm, /free alone leaves several GB held.
- * Without the helper, falls back to /free.
+ * Without the helper, falls back to /free. Returns false if ComfyUI is stuck:
+ * it takes connections but never answers, so it still holds its memory.
  */
-async function releaseComfy(url: string) {
+async function releaseComfy(url: string): Promise<boolean> {
   const base = trim(url);
+  const limit = AbortSignal.timeout(10_000);
   try {
-    const res = await doFetch(`${base}/lorebard/restart`, { method: "POST" });
+    const res = await doFetch(`${base}/lorebard/restart`, { method: "POST", signal: limit });
     if (res.ok) {
       const { pid } = (await res.json()) as { pid: number };
       for (let i = 0; i < 40; i++) {
         await sleep(500);
+        const wait = AbortSignal.timeout(3000);
         try {
-          const now = await json<{ pid: number }>(await doFetch(`${base}/lorebard/ping`));
-          if (now.pid !== pid) return; // already back as a new process
+          const now = await json<{ pid: number }>(await doFetch(`${base}/lorebard/ping`, { signal: wait }));
+          if (now.pid !== pid) return true; // already back as a new process
         } catch {
-          return; // not answering: the old process has exited and its memory is free
+          if (wait.aborted) continue; // still holding the port without answering
+          return true; // refused: the old process has exited and its memory is free
         }
       }
-      return;
+      return false;
     }
   } catch {
-    /* no helper, or ComfyUI isn't running: fall through */
+    if (limit.aborted) return false;
+    // No helper, or ComfyUI isn't running: fall through.
   }
   await doFetch(`${base}/free`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ unload_models: true, free_memory: true }),
+    signal: AbortSignal.timeout(10_000),
   }).catch(() => {});
+  return true;
 }
 
 let recovering: Promise<void> | null = null;
@@ -486,8 +531,28 @@ export function tooSlow(speed: number): boolean {
  * reloaded over and over.
  */
 export function recoverSpeed(): Promise<void> {
-  if (recovering || owner !== "text" || handing || Date.now() - lastRecovery < 5 * 60_000) return recovering ?? Promise.resolve();
+  if (Date.now() - lastRecovery < 5 * 60_000) return recovering ?? Promise.resolve();
+  return freshReload().then(
+    (problem) => void (problem && console.warn(problem)),
+    (err) => console.warn("Couldn't reload the chat model", err),
+  );
+}
+
+/** The Reload button: the same, whenever you ask. Returns what's still in the way, if anything. */
+export async function reloadNow(): Promise<string | undefined> {
+  await gpuReady;
+  if (handing) await handing;
+  // ComfyUI has the GPU: taking it back loads the model fresh anyway.
+  if (owner === "images") return void (await withChatModel(async () => {}));
+  return freshReload();
+}
+
+let fresh: Promise<string | undefined> | null = null;
+function freshReload(): Promise<string | undefined> {
+  if (fresh) return fresh;
+  if (owner !== "text" || handing) return Promise.resolve(undefined);
   lastRecovery = Date.now();
+  let problem: string | undefined;
   recovering = (async () => {
     const { useStore } = await import("../store");
     const settings = useStore.getState().settings;
@@ -497,17 +562,20 @@ export function recoverSpeed(): Promise<void> {
     try {
       const models = await loadedChatModels(baseUrl);
       await unloadModels(baseUrl, models);
-      if (settings.images.enabled) await releaseComfy(settings.images.url);
+      if (settings.images.enabled && !(await releaseComfy(settings.images.url)))
+        problem = STUCK;
       await rememberedReady;
       await loadModels(baseUrl, models.length ? models : remembered(baseUrl));
-    } catch (err) {
-      console.warn("Couldn't reload the chat model", err);
+      reportSpeed(undefined); // the old speed says nothing about the fresh load
     } finally {
       reportRecovering(false);
       recovering = null;
     }
   })();
-  return recovering;
+  // Requests waiting on `recovering` go ahead either way: they load the model themselves if it isn't there.
+  const run = recovering;
+  recovering = run.catch(() => {});
+  return (fresh = run.then(() => problem).finally(() => (fresh = null)));
 }
 
 /**
@@ -649,6 +717,7 @@ export function iconStyle(style: string): string {
 export function generateImage(settings: Settings, job: ImageJob): Promise<{ image: Blob; full: Blob }> {
   const img = settings.images;
   if (!img.enabled) return Promise.reject(new Error("Image generation is turned off in Settings."));
+  if (!job.signal || !background.has(job.signal)) demandListeners.forEach((l) => l());
   const want = job.size ?? img.sizes[job.kind];
   setPending(pending + 1);
   const run = tail.then(async () => {
@@ -657,6 +726,7 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       // Not running: start it (or say why not) before the chat model is unloaded for a picture.
       await ensureComfy(img);
       await claim("images", settings);
+      job.signal?.throwIfAborted();
       // Faces: the model likes to add horns to elves and orcs (pointed ears, tusks becoming horns) and pointed
       // ears to dwarves, so keep those out unless the prompt asks for them.
       const faceFixes =

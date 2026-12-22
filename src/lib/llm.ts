@@ -41,7 +41,7 @@ export async function listModels(baseUrl: string): Promise<string[]> {
  * grammar, so the output always parses). Used by the DM for decisions.
  */
 export function completeJSON<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
-  return withChatModel(() => rawCompleteJSON<T>(opts), opts.profile);
+  return withChatModel(() => rawCompleteJSON<T>(opts), opts.profile, opts.signal);
 }
 
 async function rawCompleteJSON<T>(opts: {
@@ -126,7 +126,7 @@ async function rawCompleteJSON<T>(opts: {
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */
 export function streamChat(opts: StreamOptions): Promise<string> {
-  return withChatModel(() => rawStreamChat(opts), opts.profile);
+  return withChatModel(() => rawStreamChat(opts), opts.profile, opts.signal);
 }
 
 async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {
@@ -160,10 +160,11 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
   const measure = () => {
     const secs = (performance.now() - first) / 1000;
     if (chunks > 20 && secs > 0) {
-      const speed = (chunks - 1) / secs;
+      // Requests running at once (the DM's, other characters') share the speed: count them all, as for the DM's.
+      const speed = ((chunks - 1) / secs) * Math.max(1, useModelStatus.getState().working);
       reportSpeed(speed);
       // Far below normal: the model has spilled out of VRAM. Free it up and reload (after this reply).
-      if (chunks > 40 && tooSlow(speed * Math.max(1, useModelStatus.getState().working))) void recoverSpeed();
+      if (chunks > 40 && tooSlow(speed)) void recoverSpeed();
     }
   };
 

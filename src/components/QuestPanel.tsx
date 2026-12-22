@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BookmarkPlus, Check, ChevronDown, ChevronRight, Circle, Coins, Flag, MapPin, ScrollText, Star, X } from "lucide-react";
+import { BookmarkPlus, Check, ChevronDown, ChevronRight, Circle, Coins, Flag, HandHelping, MapPin, ScrollText, Star, X } from "lucide-react";
 import type { ID, Quest, QuestEvent } from "../types";
 import { useStore } from "../store";
 import { activeQuests, currentStep, deriveQuestLog, offerableQuests, type ChatQuest } from "../lib/questlog";
@@ -8,6 +8,7 @@ import { tierInfo } from "../lib/quests";
 import { placeOf } from "../lib/scene";
 import { abandonQuest, acceptQuest, declineQuest, keepQuest, takeQuest, tickStep } from "../lib/engine";
 import { Avatar } from "./Avatar";
+import { PanelSection } from "./PanelSection";
 
 /** Reward line: XP is per level of whoever gets it. */
 function Reward({ quest }: { quest: Quest }) {
@@ -27,81 +28,88 @@ function Reward({ quest }: { quest: Quest }) {
   );
 }
 
-/** The quests section of the party panel: what's under way, what's on offer here, what's finished. */
+/** The right panel's Quests tab: what's under way, what's on offer here, what's finished. */
 export function QuestPanel({ chatId }: { chatId: ID }) {
   const chat = useStore((s) => s.chats[chatId]);
   const templates = useStore((s) => s.quests);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const busy = useStore((s) => s.generating !== null);
-  const [showDone, setShowDone] = useState(false);
   const log = useMemo(() => (chat ? deriveQuestLog(chat) : {}), [chat]);
   const book = useMemo(() => Object.values(templates).filter((q) => q.worldId === chat?.worldId), [templates, chat?.worldId]);
   const here = useMemo(() => (chat ? offerableQuests(chat, book, log, world) : []), [chat, book, log, world]);
-  if (!chat?.worldId) return null;
+  if (!chat?.worldId) return <p className="text-xs text-muted/70">Quests come from a world, and this adventure has none.</p>;
   const active = activeQuests(log);
   const offered = Object.values(log).filter((q) => q.status === "offered");
   const finished = Object.values(log).filter((q) => q.status === "completed" || q.status === "failed" || q.status === "abandoned");
   const waiting = here.filter((q) => !log[q.id]);
-  if (!active.length && !offered.length && !finished.length && !waiting.length) return null;
 
   return (
-    <div>
-      <div className="label flex items-center gap-1.5">
-        <ScrollText size={11} /> Quests
-      </div>
-      <div className="space-y-2">
-        {active.map((q) => (
-          <ActiveQuest key={q.quest.id} chatId={chatId} q={q} busy={busy} kept={!!templates[q.quest.id]} />
-        ))}
-        {offered.map((q) => (
-          <div key={q.quest.id} className={`rounded-xl border border-dashed p-2 ${tierInfo(q.quest.tier).border}`}>
-            <div className="flex items-baseline gap-1.5 text-[11px]">
-              <span className="text-muted">Offered:</span>
-              <span className="truncate font-semibold text-parchment">{q.quest.title}</span>
-            </div>
-            <div className="mt-1.5 flex gap-1.5">
-              <button className="btn-primary flex-1 justify-center py-1 text-xs" disabled={busy} onClick={() => acceptQuest(chatId, q.quest.id)}>
-                Accept
-              </button>
-              <button className="btn-ghost py-1 text-xs" disabled={busy} onClick={() => declineQuest(chatId, q.quest.id)}>
-                Not now
-              </button>
-            </div>
+    <>
+      {offered.length > 0 && (
+        <PanelSection id="quests-offered" title="Offered" icon={<HandHelping size={12} />} count={offered.length}>
+          <div className="space-y-2">
+            {offered.map((q) => (
+              <div key={q.quest.id} className={`rounded-xl border border-dashed p-2 ${tierInfo(q.quest.tier).border}`}>
+                <div className="truncate text-[11px] font-semibold text-parchment">{q.quest.title}</div>
+                <div className="mt-1.5 flex gap-1.5">
+                  <button className="btn-primary flex-1 justify-center py-1 text-xs" disabled={busy} onClick={() => acceptQuest(chatId, q.quest.id)}>
+                    Accept
+                  </button>
+                  <button className="btn-ghost py-1 text-xs" disabled={busy} onClick={() => declineQuest(chatId, q.quest.id)}>
+                    Not now
+                  </button>
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-        {waiting.length > 0 && (
+        </PanelSection>
+      )}
+
+      <PanelSection id="quests-active" title="Under way" icon={<ScrollText size={12} />} count={active.length} empty={!active.length} hint={active.length ? undefined : "None yet"}>
+        {active.length ? (
+          <div className="space-y-2">
+            {active.map((q) => (
+              <ActiveQuest key={q.quest.id} chatId={chatId} q={q} busy={busy} kept={!!templates[q.quest.id]} />
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-muted/70">Quests you take on are followed here.</p>
+        )}
+      </PanelSection>
+
+      <PanelSection id="quests-here" title="To be had here" icon={<MapPin size={12} />} count={waiting.length} empty={!waiting.length} hint={waiting.length ? undefined : "None"}>
+        {waiting.length ? (
           <div className="space-y-1">
-            <div className="text-[11px] text-muted">To be had here</div>
             {waiting.map((t) => (
               <Waiting key={t.id} quest={t} busy={busy} onTake={() => takeQuest(chatId, t.id)} />
             ))}
           </div>
+        ) : (
+          <p className="text-xs text-muted/70">Nobody here has a quest for you. Other places may.</p>
         )}
-        {finished.length > 0 && (
-          <div>
-            <button className="flex items-center gap-1 text-[11px] text-muted hover:text-parchment" onClick={() => setShowDone(!showDone)}>
-              {showDone ? <ChevronDown size={11} /> : <ChevronRight size={11} />} Finished ({finished.length})
-            </button>
-            {showDone && (
-              <div className="mt-1 space-y-1">
-                {finished.map((q) => (
-                  <div key={q.quest.id} className="flex items-center gap-1.5 text-[11px] text-muted" title={q.reason}>
-                    {q.status === "completed" ? <Check size={11} className="text-emerald-300" /> : <X size={11} className="text-rose-300" />}
-                    <span className="truncate">{q.quest.title}</span>
-                    <span className="ml-auto shrink-0">{q.status === "completed" ? "done" : q.status}</span>
-                    {q.status === "completed" && !templates[q.quest.id] && (
-                      <button className="shrink-0 text-ember hover:text-amber-300" title="Add this errand to the world's Quests tab" onClick={() => keepQuest(chatId, q.quest.id)}>
-                        <BookmarkPlus size={11} />
-                      </button>
-                    )}
-                  </div>
-                ))}
+      </PanelSection>
+
+      <PanelSection id="quests-finished" title="Finished" icon={<Check size={12} />} count={finished.length} empty={!finished.length} startFolded hint={finished.length ? undefined : "None yet"}>
+        {finished.length ? (
+          <div className="space-y-1">
+            {finished.map((q) => (
+              <div key={q.quest.id} className="flex items-center gap-1.5 text-[11px] text-muted" title={q.reason}>
+                {q.status === "completed" ? <Check size={11} className="text-emerald-300" /> : <X size={11} className="text-rose-300" />}
+                <span className="truncate">{q.quest.title}</span>
+                <span className="ml-auto shrink-0">{q.status === "completed" ? "done" : q.status}</span>
+                {q.status === "completed" && !templates[q.quest.id] && (
+                  <button className="shrink-0 text-ember hover:text-amber-300" title="Add this errand to the world's Quests tab" onClick={() => keepQuest(chatId, q.quest.id)}>
+                    <BookmarkPlus size={11} />
+                  </button>
+                )}
               </div>
-            )}
+            ))}
           </div>
+        ) : (
+          <p className="text-xs text-muted/70">Quests you finish, fail or abandon end up here.</p>
         )}
-      </div>
-    </div>
+      </PanelSection>
+    </>
   );
 }
 

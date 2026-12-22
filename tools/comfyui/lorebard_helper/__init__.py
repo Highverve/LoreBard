@@ -14,6 +14,7 @@ launch.bat copies this folder into ComfyUI's custom_nodes. It adds no nodes.
 """
 
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -30,8 +31,33 @@ async def ping(request):
     return web.json_response({"ok": True, "pid": os.getpid()})
 
 
+def _settle():
+    """Finishes what the GPU is doing and unloads the models. Ending the process with work still queued
+    (right after an interrupted picture) can wedge it inside the GPU driver, where nothing can end it."""
+    try:
+        queue = PromptServer.instance.prompt_queue
+        for _ in range(100):
+            if not queue.get_current_queue()[0]:
+                break
+            time.sleep(0.1)
+        import comfy.model_management as mm
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        mm.unload_all_models()
+        mm.soft_empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+    except Exception as err:
+        print(f"[LoreBard] Couldn't settle the GPU first ({err}).", flush=True)
+
+
 def _restart():
     time.sleep(0.5)  # let the HTTP reply go out first
+    settling = threading.Thread(target=_settle, daemon=True)
+    settling.start()
+    settling.join(12)
     argv = [a for a in sys.argv if a != "--windows-standalone-build"]  # that flag opens a browser tab
     print("\n[LoreBard] Restarting ComfyUI to give back its GPU memory...\n", flush=True)
     # A new process with the same arguments, folder and output (console or log file), then this one
@@ -45,6 +71,9 @@ def _restart():
         print(f"[LoreBard] Couldn't start a new ComfyUI ({err}); keeping this one.", flush=True)
         return
     sys.stdout.flush()
+    if sys.platform.startswith("win32"):
+        # Ends the process outright; os._exit would first run every DLL's shutdown code.
+        os.kill(os.getpid(), signal.SIGTERM)
     os._exit(0)
 
 

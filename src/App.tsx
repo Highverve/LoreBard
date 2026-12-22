@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useStore } from "./store";
+import { startIdleDrawing } from "./lib/idleDraw";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
 import { PartyPanel } from "./components/PartyPanel";
@@ -36,6 +37,9 @@ export default function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  const idleDraw = useStore((s) => s.loaded && s.settings.images.enabled && s.settings.images.idleDraw);
+  useEffect(() => (idleDraw ? startIdleDrawing() : undefined), [idleDraw]);
 
   if (!loaded) {
     return (

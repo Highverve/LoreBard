@@ -19,10 +19,14 @@ interface ModelStatus {
   painting: boolean;
   /** The chat model is unloaded so ComfyUI has the GPU; it's loaded back for the next reply. */
   parked: boolean;
-  /** Tokens per second of the last streamed reply. */
+  /** Tokens per second at the last reply, all requests running together. */
   speed?: number;
   /** Freeing video memory and reloading the model after a slow reply. */
   recovering: boolean;
+  /** What's being drawn because nothing else is going on (lib/idleDraw). */
+  idleDraw?: string;
+  /** Why drawing while idle last failed, until it's tried again. */
+  idleProblem?: string;
 }
 
 export const useModelStatus = create<ModelStatus>(() => ({ offline: false, working: 0, painting: false, parked: false, recovering: false }));
@@ -36,7 +40,9 @@ export const reportWorking = (n: number) => set({ working: n });
 export const reportPainting = (on: boolean) => set({ painting: on });
 export const reportParked = (on: boolean) => set({ parked: on });
 export const reportRecovering = (on: boolean) => set({ recovering: on });
-export const reportSpeed = (tokensPerSecond: number) => set({ speed: Math.round(tokensPerSecond * 10) / 10 });
+export const reportIdleDraw = (line: string | undefined) => set({ idleDraw: line });
+export const reportIdleProblem = (why: string | undefined) => set({ idleProblem: why });
+export const reportSpeed = (tokensPerSecond: number | undefined) => set({ speed: tokensPerSecond === undefined ? undefined : Math.round(tokensPerSecond * 10) / 10 });
 
 /** A model key made readable: "mistral-small-cydonia-24b" → "mistral-small-cydonia-24b", "google/gemma-4" → "gemma-4". */
 export const modelLabel = (key: string) => key.split("/").pop() ?? key;

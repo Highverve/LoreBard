@@ -236,7 +236,7 @@ function PlacesEditor({ original }: { original: World }) {
                         </button>
                       </div>
                       <div className="mt-1">
-                        <div className="-mb-0.5 flex items-center justify-end gap-2">
+                        <div className="mb-1.5 flex items-center justify-end gap-2">
                           {inside > 0 && !open.has(loc.id) && (
                             <button className="mr-auto text-xs text-muted hover:text-parchment" onClick={() => toggle(loc.id)}>
                               {inside} place{inside === 1 ? "" : "s"} inside

@@ -33,6 +33,12 @@ interface Item {
 
 const SECTION_KEY = "lorebard.settingsSection";
 
+/** The idle times offered before drawing missing pictures, in minutes. */
+const IDLE_TIMES = [0.25, 0.5, 1, 3, 5, 10, 15];
+/** The offered time nearest to a saved one. */
+const idleStep = (minutes: number) => IDLE_TIMES.reduce((best, t, i) => (Math.abs(t - minutes) < Math.abs(IDLE_TIMES[best] - minutes) ? i : best), 0);
+const idleLabel = (minutes: number) => (minutes < 1 ? `${minutes * 60} s` : `${minutes} min`);
+
 export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const settings = useStore((s) => s.settings);
   const setSettings = useStore((s) => s.setSettings);
@@ -556,6 +562,31 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
             checked={img.swapChatModel}
             onChange={(v) => setImg({ swapChatModel: v })}
           />,
+        ),
+    },
+    {
+      id: "idle-draw",
+      section: "pictures",
+      words: "idle automatic draw missing icons portraits places creatures items background inactive",
+      render: () =>
+        needsPictures(
+          <ToggleRow
+            title="Draw missing pictures while idle"
+            hint="When the chat model hasn't been used for a while, draws whatever the active world has no picture for: characters, places, creatures, items and the world itself, and in your adventure, places found and things carried. A message you send waits for the picture being drawn, then the chat model loads back."
+            checked={img.idleDraw}
+            onChange={(v) => setImg({ idleDraw: v })}
+          />,
+        ),
+    },
+    {
+      id: "idle-minutes",
+      section: "pictures",
+      words: "idle wait minutes time inactive draw missing",
+      render: () =>
+        picturesOff || !img.idleDraw ? (
+          <Disabled>Turn on “Draw missing pictures while idle” to set how long to wait.</Disabled>
+        ) : (
+          <SliderRow title="Idle time before drawing" hint="Typing counts as activity too." min={0} max={IDLE_TIMES.length - 1} step={1} value={idleStep(img.idleMinutes)} shown={idleLabel(IDLE_TIMES[idleStep(img.idleMinutes)])} onChange={(v) => setImg({ idleMinutes: IDLE_TIMES[v] })} />
         ),
     },
 

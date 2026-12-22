@@ -2,22 +2,18 @@
  * The world generator's later pages: creatures, quests and pictures. Their
  * state lives in the wizard (so Back and Next keep it); these only show it.
  */
-import { loreOf } from "../lib/lore";
 import { Check, Image, MapPin, ScrollText, Skull, Sparkles, User, Wand2 } from "lucide-react";
 import type { ID, QuestTier, Threat, World } from "../types";
 import { useStore } from "../store";
-import { MONSTER_TYPES, THREATS, monsterAvoid, monsterPrompt, monstersForWorld, threatOf } from "../lib/monsters";
+import { MONSTER_TYPES, THREATS, threatOf } from "../lib/monsters";
 import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, tierInfo, type QuestLength, type QuestReach } from "../lib/quests";
-import { iconPrompt, itemsForWorld } from "../lib/items";
-import { characterLooks, drawCharacterPortrait, drawLocation, drawWorld, locationLooks, worldLooks } from "../lib/imagegen";
-import { generateImage, holdGpu } from "../lib/comfy";
-import { deleteImage, saveImage, useImage } from "../lib/images";
+import { useImage } from "../lib/images";
 import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
 import { CardButtons, Chips, Count, Empty, FoldSection, RunDetail, Split, Tick } from "./wizardParts";
-import { batchEstimate, duration, left, pictureEstimate, runSpeed, tally, timedPicture, usePictureEstimate, useBatchEstimate, useEstimate, type PictureTimeKind } from "../lib/pace";
-import { AT_ONCE, inParallel } from "../lib/pool";
+import { duration, usePictureEstimate, useBatchEstimate, useEstimate } from "../lib/pace";
+import { missingPictures, PICTURE_KINDS, type PictureKind } from "../lib/drawMissing";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
 
@@ -301,202 +297,6 @@ export function QuestsPage(p: {
 // ---------------------------------------------------------------------------
 // Pictures
 // ---------------------------------------------------------------------------
-
-export type PictureKind = "world" | "places" | "characters" | "creatures" | "items";
-export const PICTURE_KINDS: { key: PictureKind; label: string; timed: PictureTimeKind }[] = [
-  { key: "world", label: "The world's picture", timed: "pictureWorld" },
-  { key: "places", label: "Places", timed: "picturePlace" },
-  { key: "characters", label: "Character portraits", timed: "pictureCharacter" },
-  { key: "creatures", label: "Creature portraits", timed: "pictureCreature" },
-  { key: "items", label: "Item icons", timed: "pictureItem" },
-];
-
-/** What in this world still has no picture, by kind. */
-export function missingPictures(world: World) {
-  const s = useStore.getState();
-  return {
-    world: world.image ? [] : [world.id],
-    places: world.locations.filter((l) => !l.image).map((l) => l.id),
-    characters: Object.values(s.characters).filter((c) => !c.avatar && c.homes?.some((h) => h.worldId === world.id)).map((c) => c.id),
-    creatures: monstersForWorld(Object.values(s.monsters), world.id).filter((m) => !m.image && m.worldIds.includes(world.id)).map((m) => m.id),
-    items: itemsForWorld(Object.values(s.items), world.id).filter((i) => !i.icon && i.worldIds?.includes(world.id)).map((i) => i.id),
-  } satisfies Record<PictureKind, ID[]>;
-}
-
-/** Draws every missing picture of the kinds picked, one at a time, saving each as it's done. */
-/**
- * Draws what the world is missing. Pictures that need the language model to
- * say what to draw (the world, places, characters) get every prompt written
- * first, several at a time, and then everything is drawn in one go: the
- * graphics card changes hands once instead of twice a picture. Prompts are
- * kept in `prompts` as they're written (and dropped once drawn), so a stopped
- * run doesn't write them again.
- */
-export async function drawPictures(args: {
-  worldId: ID;
-  kinds: PictureKind[];
-  signal: AbortSignal;
-  prompts: Record<string, string>;
-  onPrompts: (prompts: Record<string, string>) => void;
-  /** The busy line. */
-  onProgress: (line: string) => void;
-  onDrawn: (image: string, label: string) => void;
-}) {
-  const { worldId, kinds, signal } = args;
-  const st = () => useStore.getState();
-  const world = () => st().worlds[worldId];
-  const todo = missingPictures(world());
-  let prompts = { ...args.prompts };
-  const setPrompt = (key: string, value?: string) => {
-    const next = { ...prompts };
-    if (value === undefined) delete next[key];
-    else next[key] = value;
-    prompts = next;
-    args.onPrompts(next);
-  };
-  /** Each job draws one picture and returns it; `describe` ones first need the language model to write their prompt. */
-  const jobs: { key: string; label: string; timed: PictureTimeKind; describe?: () => Promise<string>; run: (looks: string) => Promise<string | undefined> }[] = [];
-  const worldText = () => [world().description, loreOf(world())].filter(Boolean).join("\n");
-  if (kinds.includes("world"))
-    for (const _ of todo.world)
-      jobs.push({
-        key: `world:${worldId}`,
-        label: world().name,
-        timed: "pictureWorld",
-        describe: () => worldLooks(st().settings, world(), signal),
-        run: async (looks) => {
-          const pic = await drawWorld(st().settings, looks, signal);
-          st().saveWorld({ ...world(), ...pic, updatedAt: Date.now() });
-          return pic.image;
-        },
-      });
-  if (kinds.includes("places"))
-    for (const id of todo.places) {
-      const place = () => world().locations.find((l) => l.id === id);
-      jobs.push({
-        key: `place:${id}`,
-        label: placeNameIn(world(), id) ?? "a place",
-        timed: "picturePlace",
-        describe: async () => {
-          const w = world();
-          const loc = place();
-          if (!loc) return "";
-          const parent = loc.parentId ? w.locations.find((l) => l.id === loc.parentId) : undefined;
-          return locationLooks(st().settings, loc, [parent && `${parent.name}: ${parent.description}`, worldText()].filter(Boolean).join("\n"), signal);
-        },
-        run: async (looks) => {
-          if (!place()) return undefined;
-          const pic = await drawLocation(st().settings, looks, signal);
-          const now = world();
-          st().saveWorld({ ...now, locations: now.locations.map((l) => (l.id === id ? { ...l, ...pic } : l)), updatedAt: Date.now() });
-          return pic.image;
-        },
-      });
-    }
-  if (kinds.includes("characters"))
-    for (const id of todo.characters)
-      jobs.push({
-        key: `character:${id}`,
-        label: st().characters[id]?.name ?? "someone",
-        timed: "pictureCharacter",
-        describe: async () => {
-          const c = st().characters[id];
-          return c ? characterLooks(st().settings, c, signal) : "";
-        },
-        run: async (looks) => {
-          const c = st().characters[id];
-          if (!c) return undefined;
-          const avatar = await drawCharacterPortrait(st().settings, c, looks, signal);
-          const now = st().characters[id];
-          if (now) st().saveCharacter({ ...now, avatar });
-          return avatar;
-        },
-      });
-  if (kinds.includes("creatures"))
-    for (const id of todo.creatures)
-      jobs.push({
-        key: `creature:${id}`,
-        label: st().monsters[id]?.name ?? "a creature",
-        timed: "pictureCreature",
-        run: async () => {
-          const m = st().monsters[id];
-          if (!m) return undefined;
-          const { image } = await generateImage(st().settings, { kind: "portrait", prompt: monsterPrompt(m), signal, creature: { avoid: monsterAvoid(m) } });
-          const ref = await saveImage(image);
-          const now = st().monsters[id];
-          if (now) st().saveMonster({ ...now, image: ref });
-          return ref;
-        },
-      });
-  if (kinds.includes("items"))
-    for (const id of todo.items)
-      jobs.push({
-        key: `item:${id}`,
-        label: st().items[id]?.name ?? "an item",
-        timed: "pictureItem",
-        run: async () => {
-          const it = st().items[id];
-          if (!it) return undefined;
-          const { image } = await generateImage(st().settings, { kind: "icon", prompt: iconPrompt(it), signal });
-          const ref = await saveImage(image);
-          const now = st().items[id];
-          if (now) {
-            if (now.icon) deleteImage(now.icon);
-            st().saveItem({ ...now, icon: ref });
-          }
-          return ref;
-        },
-      });
-
-  // 1. Every prompt still to write, several at a time, while the language model has the card.
-  const toDescribe = jobs.filter((j) => j.describe && !prompts[j.key]);
-  if (toDescribe.length) {
-    const speed = runSpeed();
-    const learn = tally("picturePrompt", true);
-    const doing = new Set<string>();
-    let done = 0;
-    const show = () =>
-      args.onProgress(`Describing ${[...doing].join(", ")} (${done} of ${toDescribe.length} described, then drawing)${left(batchEstimate("picturePrompt", toDescribe.length - done, done ? speed() : 0) + pictureEstimate(jobs.map((j) => [j.timed, 1])))}…`);
-    await inParallel(
-      toDescribe,
-      AT_ONCE,
-      async (job) => {
-        doing.add(job.label);
-        show();
-        try {
-          const looks = await job.describe!();
-          if (looks && !signal.aborted) setPrompt(job.key, looks);
-          done++;
-        } finally {
-          doing.delete(job.label);
-          if (doing.size) show();
-        }
-      },
-      signal,
-    );
-    learn(done);
-  }
-  if (signal.aborted) return;
-
-  // 2. Everything drawn in one go: the picture model keeps the card until the last one.
-  const release = holdGpu();
-  try {
-    const ready = jobs.filter((j) => !j.describe || prompts[j.key]);
-    for (const [n, job] of ready.entries()) {
-      if (signal.aborted) return;
-      args.onProgress(`Drawing ${job.label} (${n + 1} of ${ready.length})${left(pictureEstimate(ready.slice(n).map((j) => [j.timed, 1])))}…`);
-      const started = performance.now();
-      const image = await job.run(prompts[job.key] ?? "");
-      if (job.describe) setPrompt(job.key);
-      if (image) {
-        timedPicture(job.timed, (performance.now() - started) / 1000);
-        args.onDrawn(image, job.label);
-      }
-    }
-  } finally {
-    release();
-  }
-}
 
 export function PicturesPage(p: {
   world: World;

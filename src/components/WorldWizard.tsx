@@ -10,8 +10,8 @@ import { blankQuest } from "../lib/quests";
 import { generateQuestIdeas, questMaterials, replaceQuestIdea, rewardsTaken, writeQuest, type QuestIdea } from "../lib/questgen";
 import { PALETTE } from "../lib/defaults";
 import {
-  CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection, drawPictures,
-  type CreatureOptions, type PictureKind, type QuestOptions, type WizCreature, type WizQuest,
+  CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection,
+  type CreatureOptions, type QuestOptions, type WizCreature, type WizQuest,
 } from "./WorldWizardSteps";
 import { playedCharacters, useStore } from "../store";
 import { blankWorld, newId } from "../lib/defaults";
@@ -25,6 +25,7 @@ import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
 import { CardButtons, Chips, Count, Empty, FeelFields, FoldSection, Range, RunDetail, Split, Tick, splitRunning } from "./wizardParts";
 import { duration, durationRange, estimate, left, measured, tally, useBatchEstimate, useEstimate, useLiveRate } from "../lib/pace";
+import { drawPictures, type PictureKind } from "../lib/drawMissing";
 import { writeBatch } from "../lib/batch";
 import { blankCurated } from "../lib/curated";
 import { CuratedPage } from "./CuratedWorld";

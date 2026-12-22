@@ -3,12 +3,13 @@
  * a character sheet, a place, a moment in a chat) into prompts, run them
  * through the ComfyUI queue and store the result.
  */
-import type { Character, Chat, CrowdMember, ID, LibraryEntry, Location, Message, Settings } from "../types";
+import type { Character, Chat, CrowdMember, ID, LibraryEntry, Location, LoreEntry, Message, Settings } from "../types";
 import { generateImage } from "./comfy";
 import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
 import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
+import { loreOf } from "./lore";
 import { portraitPrompt } from "./library";
 import { isPresent } from "./scene";
 import { useStore } from "../store";
@@ -154,13 +155,13 @@ export async function pictureMoment(
 }
 
 /** A picture of a whole world (a wide vista), plus its backdrop. Places without a picture of their own fall back to it. */
-export async function paintWorld(settings: Settings, world: { name: string; description: string; lore: string }, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
+export async function paintWorld(settings: Settings, world: { name: string; description: string; lore: LoreEntry[] }, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
   return drawWorld(settings, await worldLooks(settings, world, signal), signal);
 }
 
 /** What a world's picture shows, written by the language model. */
-export const worldLooks = (settings: Settings, world: { name: string; description: string; lore: string }, signal?: AbortSignal) =>
-  visualize(settings, "a sweeping landscape that captures this world, no people in focus", `${world.name}: ${world.description}\n${world.lore.slice(0, 600)}`, signal);
+export const worldLooks = (settings: Settings, world: { name: string; description: string; lore: LoreEntry[] }, signal?: AbortSignal) =>
+  visualize(settings, "a sweeping landscape that captures this world, no people in focus", `${world.name}: ${world.description}\n${loreOf(world).slice(0, 600)}`, signal);
 
 /** Draws a world's vista from `looks` (see `worldLooks`), plus its backdrop. */
 export async function drawWorld(settings: Settings, looks: string, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {

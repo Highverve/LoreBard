@@ -4,16 +4,18 @@
  * already holds. Text already in the field is treated as a draft: its ideas
  * are kept and written out properly.
  */
-import type { CatalogItem, Character, ID, Location, Monster, Quest, QuestStep, Settings, World } from "../types";
+import { loreOf, loreText } from "./lore";
+import type { CatalogItem, Character, ID, Location, LoreEntry, Monster, Quest, QuestStep, Settings, World } from "../types";
 import { completeJSON } from "./llm";
 import { rarityOf } from "./items";
 import { ITEM_PICTURE_RULE, PORTRAIT_PICTURE_RULE } from "./generate";
 import { threatOf } from "./monsters";
+import { withFeel } from "./worldgen";
 import { STEP_KINDS, stepKind, tierInfo } from "./quests";
 
 const str = { type: "string" } as const;
 
-const worldBlock = (world?: World) => (world ? `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 1500)}` : ""}` : "");
+const worldBlock = (world?: World) => (world ? `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 1500)}` : ""}` : "");
 
 /**
  * Writes one field. `key` names it in the reply ("description"), `rules` say
@@ -127,6 +129,21 @@ export function writeLocationDescription(settings: Settings, world: World, loc: 
       .join("\n\n"),
     draft: loc.description,
     maxTokens: 280,
+    signal,
+  });
+}
+
+/** One entry of a world's lore: about its title, set in everything else the lore says. */
+export function writeLoreEntry(settings: Settings, world: World, entry: LoreEntry, signal?: AbortSignal): Promise<string> {
+  const title = entry.title.trim();
+  const others = loreText(world.lore.filter((e) => e.id !== entry.id)).slice(0, 6000);
+  return writeText(settings, {
+    key: "text",
+    what: `lore entry titled "${title}"`,
+    rules: `One paragraph of 3-6 sentences entirely about "${title}": that is the subject, and every sentence tells something about it. The rest of the lore is the setting it belongs to: connect to it where it matters, but don't retell or sum it up. Concrete, with proper names of people, places and things a player could meet.`,
+    context: [`## World: ${world.name}\n${withFeel(world).description}`, others && `# The rest of its lore (the setting)\n${others}`, `# The entry to write\n${title}`].filter(Boolean).join("\n\n"),
+    draft: entry.text,
+    maxTokens: 450,
     signal,
   });
 }

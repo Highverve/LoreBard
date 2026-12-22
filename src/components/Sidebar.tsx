@@ -1,16 +1,17 @@
-import { useMemo, type ReactNode, useState } from "react";
+import { useEffect, useMemo, type ReactNode, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, CloudSun, Gem, Globe2, Landmark, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
+import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Images, MapPin, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
 import { DeleteIcon } from "./form";
-import { useStore, type View } from "../store";
+import { allHeads, useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { inWorld } from "./CharactersView";
-import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { blankWorld } from "../lib/defaults";
 import { WorldWizard } from "./WorldWizard";
 import { GenerateStartDialog } from "./GenerateStartDialog";
-import { ModelStatus } from "./ModelStatus";import { ImportWorldButton } from "./WorldTransfer";
+import { ModelStatus } from "./ModelStatus";
+import type { ChatHead } from "../lib/chatinfo";
+import { ImportWorldButton } from "./WorldTransfer";
 
 
 type Tab = View["kind"];
@@ -22,21 +23,21 @@ const TAB_ROWS: NavTab[][] = [
   [
     { kind: "chat", label: "Adventures", icon: MessagesSquare },
     { kind: "worlds", label: "Worlds", icon: Globe2 },
-    { kind: "characters", label: "Characters", icon: Users },
-  ],
-  [
-    { kind: "items", label: "Items", icon: Gem },
-    { kind: "monsters", label: "Creatures", icon: Skull },
-    { kind: "quests", label: "Quests", icon: ScrollText },
+    { kind: "places", label: "Places", icon: MapPin },
   ],
   [
     { kind: "culture", label: "Culture", icon: Landmark },
     { kind: "climate", label: "Climate", icon: CloudSun, soon: true },
+    { kind: "characters", label: "Characters", icon: Users },
+  ],
+  [
+    { kind: "monsters", label: "Creatures", icon: Skull },
+    { kind: "items", label: "Items", icon: Gem },
+    { kind: "quests", label: "Quests", icon: ScrollText },
   ],
 ];
 
-const openTab = (kind: NavTab["kind"]): View | null =>
-  kind === "chat" ? { kind: "chat" } : kind === "items" || kind === "monsters" || kind === "quests" || kind === "culture" ? { kind } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
+const openTab = (kind: NavTab["kind"]): View | null => (kind === "climate" ? null : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : { kind });
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const view = useStore((s) => s.view);
@@ -90,7 +91,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         >
           {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "climate") && <ChatList />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
-          {view.kind === "culture" && <CultureWorlds worldId={view.worldId} />}
+          {(view.kind === "culture" || view.kind === "places") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -132,15 +133,46 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   );
 }
 
-function ChatList() {
-  const chats = useStore((s) => s.chats);
-  const characters = useStore((s) => s.characters);
-  const activeChatId = useStore((s) => s.activeChatId);
-  const setActiveChat = useStore((s) => s.setActiveChat);
-  const openNewChat = useStore((s) => s.openNewChat);
-  const deleteChat = useStore((s) => s.deleteChat);
+const FORKS_OPEN = "lorebard.forksOpen";
 
-  const sorted = useMemo(() => Object.values(chats).sort((a, b) => b.updatedAt - a.updatedAt), [chats]);
+/** Which adventures show their forks (all start closed). Kept between visits. */
+function useOpenForks() {
+  const [open, setOpen] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(FORKS_OPEN) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => localStorage.setItem(FORKS_OPEN, JSON.stringify([...open])), [open]);
+  const toggle = (id: string) =>
+    setOpen((s) => {
+      const n = new Set(s);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  return { open, toggle };
+}
+
+function ChatList() {
+  const loaded = useStore((s) => s.chats);
+  const shelf = useStore((s) => s.shelf);
+  const openNewChat = useStore((s) => s.openNewChat);
+  const forks = useOpenForks();
+
+  // Forks sit under the adventure they came from. One played recently brings its whole family up the list.
+  const { roots, under } = useMemo(() => {
+    const under = new Map<string, ChatHead[]>();
+    const roots: ChatHead[] = [];
+    for (const c of allHeads({ chats: loaded, shelf })) {
+      if (c.forkOf && (loaded[c.forkOf] ?? shelf[c.forkOf])) under.set(c.forkOf, [...(under.get(c.forkOf) ?? []), c]);
+      else roots.push(c);
+    }
+    const latest = (c: ChatHead): number => Math.max(c.updatedAt, ...(under.get(c.id) ?? []).map(latest));
+    const sort = (l: ChatHead[]) => l.sort((a, b) => latest(b) - latest(a));
+    under.forEach(sort);
+    return { roots: sort(roots), under };
+  }, [loaded, shelf]);
   const [generateStart, setGenerateStart] = useState(false);
 
   return (
@@ -156,39 +188,76 @@ function ChatList() {
       <GenerateStartDialog open={generateStart} onClose={() => setGenerateStart(false)} />
 
       <div className="mt-4 px-4 pb-1 text-[11px] uppercase tracking-wider text-muted">Adventures</div>
-      <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-        <AnimatePresence initial={false}>
-          {sorted.map((chat) => {
-            const lead = characters[chat.playerCharacterId ?? chat.participants[0]?.characterId ?? ""];
-            const last = chat.messages[chat.messages.length - 1];
-            const active = chat.id === activeChatId;
-            return (
-              <motion.div
-                key={chat.id}
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -12, height: 0 }}
+      <div className="flex-1 overflow-y-auto px-2 pb-3">
+        <ChatRows list={roots} under={under} open={forks.open} toggle={forks.toggle} />
+      </div>
+    </>
+  );
+}
+
+/** Adventures, each with its forks folded beneath it. */
+function ChatRows({ list, under, open, toggle }: { list: ChatHead[]; under: Map<string, ChatHead[]>; open: Set<string>; toggle: (id: string) => void }) {
+  const characters = useStore((s) => s.characters);
+  const activeChatId = useStore((s) => s.activeChatId);
+  const setActiveChat = useStore((s) => s.setActiveChat);
+  const deleteChat = useStore((s) => s.deleteChat);
+  const holds = (c: ChatHead, id: string | null): boolean => (under.get(c.id) ?? []).some((f) => f.id === id || holds(f, id));
+  return (
+    <div className="space-y-0.5">
+      <AnimatePresence initial={false}>
+        {list.map((chat) => {
+          const lead = characters[chat.leadId ?? ""];
+          const active = chat.id === activeChatId;
+          const forks = under.get(chat.id) ?? [];
+          const shown = open.has(chat.id);
+          // The open adventure is one of the forks folded away here.
+          const inside = !shown && holds(chat, activeChatId);
+          return (
+            <motion.div key={chat.id} initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12, height: 0 }}>
+              <div
                 className={`group relative flex cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 transition ${active ? "bg-white/7" : "hover:bg-white/4"}`}
                 onClick={() => setActiveChat(chat.id)}
               >
                 {active && <motion.div layoutId="chat-active" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
-                {lead && <Avatar name={lead.name} color={lead.color} src={lead.avatar} size={32} />}
+                {lead && <Avatar name={lead.name} color={lead.color} src={lead.avatar} size={chat.forkOf ? 26 : 32} />}
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm">{chat.title}</div>
-                  <div className="truncate text-xs text-muted">{last ? activeText(last).replace(/\*/g, "") : "—"}</div>
+                  <div className="truncate text-sm" title={chat.title}>{chat.title}</div>
+                  <div className="truncate text-xs text-muted">{chat.last ?? "—"}</div>
                 </div>
                 <DeleteIcon
                   className="icon-btn shrink-0 opacity-0 group-hover:opacity-100"
                   armedClassName="opacity-100"
-                  title="Delete adventure"
+                  title={forks.length ? "Delete adventure (its forks stay)" : "Delete adventure"}
                   onConfirm={() => deleteChat(chat.id)}
                 />
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
-    </>
+                {forks.length > 0 && (
+                  <button
+                    className={`flex h-7 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-xs tabular-nums transition hover:bg-white/8 hover:text-parchment ${inside ? "text-ember" : "text-muted"}`}
+                    title={`${shown ? "Hide" : "Show"} its ${forks.length} fork${forks.length === 1 ? "" : "s"}${inside ? " (you're playing one)" : ""}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggle(chat.id);
+                    }}
+                  >
+                    <GitFork size={12} /> {forks.length}
+                    <ChevronRight size={13} className={`transition ${shown ? "rotate-90" : ""}`} />
+                  </button>
+                )}
+              </div>
+              <AnimatePresence initial={false}>
+                {forks.length > 0 && shown && (
+                  <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+                    <div className="mt-0.5 ml-4 border-l border-white/8 pl-1.5">
+                      <ChatRows list={forks} under={under} open={open} toggle={toggle} />
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -265,8 +334,8 @@ function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests";
   );
 }
 
-/** The Culture tab's worlds: pick one to see how it lives. */
-function CultureWorlds({ worldId }: { worldId?: string }) {
+/** The Places and Culture tabs' worlds: they show one at a time. */
+function OneWorld({ kind, worldId }: { kind: "places" | "culture"; worldId?: string }) {
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
@@ -278,13 +347,14 @@ function CultureWorlds({ worldId }: { worldId?: string }) {
       {list.map((w) => (
         <button
           key={w.id}
-          onClick={() => setView({ kind: "culture", worldId: w.id })}
+          onClick={() => setView({ kind, worldId: w.id })}
           className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${current === w.id ? "bg-white/7" : "hover:bg-white/4"}`}
         >
-          {current === w.id && <motion.div layoutId="culture-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+          {current === w.id && <motion.div layoutId="one-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
           <WorldIcon image={w.image} small />
           <span className="min-w-0 flex-1 truncate">{w.name}</span>
-          {!w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
+          {kind === "places" && <span className="text-xs text-muted tabular-nums">{w.locations.length}</span>}
+          {kind === "culture" && !w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
         </button>
       ))}
     </div>
@@ -330,7 +400,7 @@ function WorldList({ editingId }: { editingId: string | null }) {
             <div className="min-w-0">
               <div className="truncate text-sm">{w.name || "Unnamed world"}</div>
               <div className="truncate text-xs text-muted">
-                {w.locations.length} location{w.locations.length === 1 ? "" : "s"}
+                {w.locations.length} place{w.locations.length === 1 ? "" : "s"}
               </div>
             </div>
           </button>

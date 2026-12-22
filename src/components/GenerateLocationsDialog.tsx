@@ -10,7 +10,7 @@ import { duration, measured, useEstimate } from "../lib/pace";
 const MAX = 10;
 
 /**
- * "Generate location": a few places for the world, or inside one of its
+ * "Generate places": a few places for the world, or inside one of its
  * places, to tick before they're added to the editor.
  */
 export function GenerateLocationsDialog({
@@ -108,7 +108,7 @@ export function GenerateLocationsDialog({
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
           <Wand2 size={18} className="text-ember" />
-          <h2 className="font-display text-xl text-parchment">{parent ? `Generate places in ${parent.name}` : "Generate locations"}</h2>
+          <h2 className="font-display text-xl text-parchment">{parent ? `Generate places in ${parent.name}` : "Generate places"}</h2>
           <button className="icon-btn ml-auto" onClick={close}>
             <X size={16} />
           </button>

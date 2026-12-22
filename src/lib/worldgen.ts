@@ -3,10 +3,12 @@
  * sections) from a feel, and a whole tree of places, level by level. Later
  * steps reuse the per-tab generators, steered by `feelLine`.
  */
-import type { ID, ItemKind, Location, Rarity, Settings, World, WorldFeel } from "../types";
+import type { ID, ItemKind, Location, LoreEntry, Rarity, Settings, World, WorldFeel } from "../types";
 import { completeJSON } from "./llm";
 import { generateItems, generateLocations, type ItemDraft } from "./generate";
-import { newId } from "./defaults";import { AT_ONCE, inParallel } from "./pool";
+import { newId } from "./defaults";
+import { newLore } from "./lore";
+import { AT_ONCE, inParallel } from "./pool";
 
 
 const str = { type: "string" } as const;
@@ -144,11 +146,21 @@ export async function rewriteWorldPart(settings: Settings, feel: WorldFeel, draf
   return res.text?.trim() ?? "";
 }
 
-/** The lore sections as one text for the world's Lore field. */
-export const loreText = (lore: Record<LorePart, string>) =>
-  LORE_PARTS.filter((p) => lore[p.key]?.trim())
-    .map((p) => `## ${p.title}\n${lore[p.key].trim()}`)
-    .join("\n\n");
+const isPart = (p: (typeof LORE_PARTS)[number], e: LoreEntry) => e.title.trim().toLowerCase() === p.title.toLowerCase();
+
+/** The lore sections as entries of the world's lore. Entries already there are updated in place, and any others kept. */
+export function loreEntries(lore: Record<LorePart, string>, before: LoreEntry[] = []): LoreEntry[] {
+  const kept = before.flatMap((e) => {
+    const p = LORE_PARTS.find((x) => isPart(x, e));
+    if (!p) return [e];
+    return lore[p.key]?.trim() ? [{ ...e, text: lore[p.key].trim() }] : [];
+  });
+  return [...kept, ...LORE_PARTS.filter((p) => lore[p.key]?.trim() && !before.some((e) => isPart(p, e))).map((p) => newLore(p.title, lore[p.key].trim()))];
+}
+
+/** The sections back out of a world's lore (for resuming the generator). */
+export const loreParts = (entries: LoreEntry[]) =>
+  Object.fromEntries(LORE_PARTS.map((p) => [p.key, entries.find((e) => isPart(p, e))?.text ?? ""])) as Record<LorePart, string>;
 
 // ---------------------------------------------------------------------------
 // Places

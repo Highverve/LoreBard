@@ -299,13 +299,20 @@ export interface Road {
   to: ID;
 }
 
+/** One subject of a world's lore. */
+export interface LoreEntry {
+  id: ID;
+  title: string;
+  text: string;
+}
+
 export interface World {
   id: ID;
   name: string;
   /** The short pitch: tone, genre, era. */
   description: string;
-  /** Deeper lore the DM can draw on: factions, history, magic rules. */
-  lore: string;
+  /** Deeper lore the DM can draw on: factions, history, magic rules. One entry per subject (see lib/lore.ts). */
+  lore: LoreEntry[];
   locations: Location[];
   /** Roads between places, drawn on the map of the level they share. */
   roads?: Road[];
@@ -655,8 +662,8 @@ export interface ImageSettings {
   style: string;
   /** Added to the negative prompt: what the style should never show. */
   avoid: string;
-  /** Blur of the place backdrop behind the chat, in px. */
-  backdropBlur: number;
+  /** @deprecated Now in Appearance; read once from older settings files. */
+  backdropBlur?: number;
   /** Sampler settings for the checkpoint (Lightning models want few steps and low CFG). */
   steps: number;
   cfg: number;
@@ -679,6 +686,10 @@ export interface ImageSize {
 
 export interface Chat {
   id: ID;
+  /** The adventure this one was forked from (see lib/fork.ts). */
+  forkOf?: ID;
+  /** Where everyone was before the first message, so a fork can work out who was where at any point. */
+  start?: { locationId?: ID; whereabouts: Record<ID, ID | undefined>; group: ID[] };
   title: string;
   worldId?: ID;
   currentLocationId?: ID;
@@ -716,6 +727,8 @@ export interface Memory {
   characterId: ID;
   text: string;
   createdAt: number;
+  /** The last message of the passage the DM wrote it from. */
+  upto?: ID;
   /** Written or edited by you rather than the DM. */
   manual?: boolean;
 }
@@ -747,7 +760,34 @@ export interface Persona {
 
 export type ResponseLength = "brief" | "moderate" | "long";
 
+/** How the story looks (Settings → Appearance). */
+export interface Appearance {
+  /** The place's picture behind the story. */
+  showBackdrop: boolean;
+  /** How strongly it shows, 0-1. */
+  backdropStrength: number;
+  /** Pixels of blur; 0 = sharp. */
+  backdropBlur: number;
+  /** How solid message backgrounds are, 0 (clear) to 1. */
+  messageOpacity: number;
+  /** Narration gets a background too, as solid as the messages'. */
+  narrationBackground: boolean;
+  /** Bubbles, *actions* and effect tags in grays of the same brightness. */
+  neutralColors: boolean;
+  /** Portraits beside messages. */
+  showPortraits: boolean;
+  /** Story text size in pixels. */
+  textSize: number;
+  font: "serif" | "sans";
+  /** Widest the story gets, in pixels. */
+  storyWidth: number;
+  reduceMotion: boolean;
+  /** Messages kept on screen; older ones come back on scrolling up. */
+  recentMessages: number;
+}
+
 export interface Settings {
+  appearance: Appearance;
   /** How long character replies should be. Sets both the prompt instruction and the token cap. */
   characterLength: ResponseLength;
   /** How long narrator passages should be. */

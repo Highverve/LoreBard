@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useStore } from "./store";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
@@ -13,6 +13,7 @@ import { AmbiencesView } from "./components/AmbiencesView";
 import { ItemsView } from "./components/ItemsView";
 import { MonstersView } from "./components/MonstersView";
 import { NewChatDialog } from "./components/NewChatDialog";
+import { PlacesView } from "./components/PlacesView";
 import { CultureView } from "./components/CultureView";
 
 function Placeholder({ title, text }: { title: string; text: string }) {
@@ -29,6 +30,7 @@ export default function App() {
   const init = useStore((s) => s.init);
   const activeChatId = useStore((s) => s.activeChatId);
   const view = useStore((s) => s.view);
+  const reduceMotion = useStore((s) => s.settings.appearance.reduceMotion);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
@@ -52,7 +54,7 @@ export default function App() {
   const key =
     view.kind === "chat"
       ? `chat-${activeChatId}`
-      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "culture" || view.kind === "climate"
+      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate"
         ? view.kind
         : `${view.kind}-${view.editingId ?? "none"}`;
 
@@ -75,6 +77,8 @@ export default function App() {
     content = <LibraryView />;
   } else if (view.kind === "ambiences") {
     content = <AmbiencesView />;
+  } else if (view.kind === "places") {
+    content = <PlacesView />;
   } else if (view.kind === "culture") {
     content = <CultureView />;
   } else {
@@ -82,6 +86,7 @@ export default function App() {
   }
 
   return (
+    <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
     <div className="flex h-full gap-3 p-3">
       <Sidebar onOpenSettings={() => setSettingsOpen(true)} />
       <main className="panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
@@ -115,5 +120,6 @@ export default function App() {
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <NewChatDialog />
     </div>
+    </MotionConfig>
   );
 }

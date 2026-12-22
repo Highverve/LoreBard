@@ -1,7 +1,7 @@
 import { ChatClock } from "./ChatClock";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
 import { narrate, sendMessage, stopGeneration } from "../lib/engine";
 import { suggest } from "../lib/commands";
@@ -11,6 +11,7 @@ import { useImage } from "../lib/images";
 import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
 import { sortedAmbiences } from "./AmbiencesView";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
+import { storyClass, storyVars } from "../lib/appearance";
 import { MessageItem } from "./MessageItem";
 import { useChatCharacters } from "./useChatCharacters";
 
@@ -23,6 +24,52 @@ export function ChatView({ chatId }: { chatId: string }) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
+  const look = useStore((s) => s.settings.appearance);
+
+  // Only the latest messages are drawn. `from` is the first one drawn while reading further up; null = just the latest.
+  const total = chat?.messages.length ?? 0;
+  const latestFrom = Math.max(0, total - Math.max(5, look.recentMessages));
+  const [from, setFrom] = useState<number | null>(null);
+  const first = from === null ? latestFrom : Math.min(from, latestFrom);
+  const [away, setAway] = useState(false);
+  // Drawn without the slide-in: everything but messages that arrive while you watch.
+  const seen = useRef<number | null>(null);
+  if (chat && (seen.current === null || seen.current > total)) seen.current = total;
+  // True on the render that lets old messages go, so they don't slide away like deleted ones.
+  const wasFirst = useRef(first);
+  const trimming = first > wasFirst.current;
+  useEffect(() => {
+    if (chat) seen.current = total;
+    wasFirst.current = first;
+  });
+  // Where a message sat before older ones were added above it, so the page can hold still.
+  const hold = useRef<{ id: string; top: number } | null>(null);
+
+  const older = (el: HTMLElement, down = 0) => {
+    if (first === 0 || hold.current) return;
+    const row = el.querySelector<HTMLElement>("[data-message]");
+    if (!row) return;
+    hold.current = { id: row.dataset.message!, top: row.getBoundingClientRect().top + down };
+    setFrom(Math.max(0, first - Math.max(5, look.recentMessages)));
+  };
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const at = hold.current;
+    if (!el || !at) return;
+    const row = el.querySelector<HTMLElement>(`[data-message="${at.id}"]`);
+    if (row) el.scrollTop += row.getBoundingClientRect().top - at.top;
+    hold.current = null;
+  }, [first]);
+
+  const toLatest = () => {
+    pinnedToBottom.current = true;
+    setAway(false);
+    setFrom(null);
+    requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  };
 
   const lastMessage = chat?.messages[chat.messages.length - 1];
   const lastText = lastMessage?.swipes.map((s) => s.content.length).join();
@@ -31,10 +78,10 @@ export function ChatView({ chatId }: { chatId: string }) {
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [chat?.messages.length, lastText]);
+  }, [chat?.messages.length, lastText, first]);
 
   const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
-  const backdrop = useImage(chat ? backdropOf(chatPlaces(chat, world), location, world) : undefined);
+  const backdrop = useImage(chat && look.showBackdrop ? backdropOf(chatPlaces(chat, world), location, world) : undefined);
   const ambiences = useStore((s) => s.ambiences);
   const sound = useMemo(() => ambienceFor(location, sortedAmbiences(ambiences)), [location, ambiences]);
   const volume = useStore((s) => s.settings.ambienceVolume);
@@ -42,7 +89,7 @@ export function ChatView({ chatId }: { chatId: string }) {
   if (volume > 0) lastVolume.current = volume;
   const setSettings = useStore((s) => s.setSettings);
   const imagesOn = useStore((s) => s.settings.images.enabled);
-  const blur = useStore((s) => s.settings.images.backdropBlur ?? 4);
+  const blur = look.backdropBlur;
   const painting = usePictureBusy((b) => !!(location && b[`place:${location.id}`]));
 
   useEffect(() => setAmbienceVolume(volume), [volume]);
@@ -52,7 +99,28 @@ export function ChatView({ chatId }: { chatId: string }) {
   // Leaving the chat screen silences the place.
   useEffect(() => () => void setAmbience(null), []);
 
-  if (!chat) return null;
+  // Being read from its file (or it couldn't be).
+  if (!chat)
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
+        {error ? (
+          <>
+            <AlertTriangle size={20} className="text-rose-300" /> {error}
+            <button
+              className="btn-ghost"
+              onClick={() => {
+                setError(null);
+                useStore.getState().setActiveChat(chatId);
+              }}
+            >
+              Try again
+            </button>
+          </>
+        ) : (
+          <Loader2 size={20} className="animate-spin" />
+        )}
+      </div>
+    );
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
@@ -62,7 +130,7 @@ export function ChatView({ chatId }: { chatId: string }) {
             key={backdrop}
             className="pointer-events-none absolute inset-0 overflow-hidden"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 0.6 }}
+            animate={{ opacity: look.backdropStrength }}
             exit={{ opacity: 0 }}
             transition={{ duration: 1.2 }}
           >
@@ -104,27 +172,67 @@ export function ChatView({ chatId }: { chatId: string }) {
         </button>
       </header>
 
-      <div
-        ref={scrollRef}
-        className="relative flex-1 overflow-y-auto py-4"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-      >
-        <div className="mx-auto max-w-4xl">
-          <AnimatePresence initial={false}>
-            {chat.messages.map((m, i) => (
-              <MessageItem
-                key={m.id}
-                chatId={chatId}
-                message={m}
-                isLast={i === chat.messages.length - 1}
-                character={m.characterId ? characters[m.characterId] : undefined}
-              />
-            ))}
-          </AnimatePresence>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          className={`relative flex-1 overflow-y-auto py-4 ${storyClass(look)}`}
+          style={storyVars(look)}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+            pinnedToBottom.current = below < 80;
+            setAway(below > 400);
+            // Back at the end: older messages are let go again. On the way up: this stretch stays put, and more come in near the top.
+            if (below < 80) setFrom(null);
+            else {
+              if (from === null) setFrom(first);
+              if (el.scrollTop < 600) older(el);
+            }
+          }}
+        >
+          <div className="mx-auto" style={{ maxWidth: look.storyWidth }}>
+            {first > 0 && (
+              <div className="py-2 text-center">
+                <button
+                  className="btn-ghost text-xs"
+                  onClick={() => {
+                    const el = scrollRef.current;
+                    if (!el) return;
+                    pinnedToBottom.current = false;
+                    older(el, el.clientHeight / 2);
+                  }}
+                >
+                  {first} earlier message{first === 1 ? "" : "s"}
+                </button>
+              </div>
+            )}
+            <AnimatePresence initial={false} custom={trimming}>
+              {chat.messages.slice(first).map((m, i) => (
+                <MessageItem
+                  key={m.id}
+                  chatId={chatId}
+                  message={m}
+                  isLast={first + i === total - 1}
+                  character={m.characterId ? characters[m.characterId] : undefined}
+                  still={first + i < (seen.current ?? 0)}
+                />
+              ))}
+            </AnimatePresence>
+          </div>
         </div>
+        <AnimatePresence>
+          {away && (
+            <motion.button
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 8 }}
+              className="absolute inset-x-0 bottom-3 z-10 mx-auto flex w-fit items-center gap-1.5 rounded-full border border-white/10 bg-ink-850/95 px-3.5 py-1.5 text-xs text-parchment shadow-xl transition-colors hover:border-ember/40 hover:text-ember"
+              onClick={toLatest}
+            >
+              <ArrowDown size={13} /> Latest messages
+            </motion.button>
+          )}
+        </AnimatePresence>
       </div>
 
       <AnimatePresence>
@@ -144,7 +252,7 @@ export function ChatView({ chatId }: { chatId: string }) {
         )}
       </AnimatePresence>
 
-      <Composer chatId={chatId} onSend={() => (pinnedToBottom.current = true)} />
+      <Composer chatId={chatId} onSend={toLatest} />
     </div>
   );
 }
@@ -210,7 +318,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
 
   return (
     <div className="relative px-6 pt-1 pb-5">
-      <div className="relative mx-auto max-w-4xl">
+      <div className="relative mx-auto" style={{ maxWidth: settings.appearance.storyWidth }}>
         <AnimatePresence>
           {suggestions.length > 0 && (
             <motion.div

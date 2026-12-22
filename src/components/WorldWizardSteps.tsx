@@ -2,6 +2,7 @@
  * The world generator's later pages: creatures, quests and pictures. Their
  * state lives in the wizard (so Back and Next keep it); these only show it.
  */
+import { loreOf } from "../lib/lore";
 import { Check, Image, MapPin, ScrollText, Skull, Sparkles, User, Wand2 } from "lucide-react";
 import type { ID, QuestTier, Threat, World } from "../types";
 import { useStore } from "../store";
@@ -355,7 +356,7 @@ export async function drawPictures(args: {
   };
   /** Each job draws one picture and returns it; `describe` ones first need the language model to write their prompt. */
   const jobs: { key: string; label: string; timed: PictureTimeKind; describe?: () => Promise<string>; run: (looks: string) => Promise<string | undefined> }[] = [];
-  const worldText = () => [world().description, world().lore].filter(Boolean).join("\n");
+  const worldText = () => [world().description, loreOf(world())].filter(Boolean).join("\n");
   if (kinds.includes("world"))
     for (const _ of todo.world)
       jobs.push({

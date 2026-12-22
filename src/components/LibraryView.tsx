@@ -54,12 +54,13 @@ export function LibraryView() {
   const items = useStore((s) => s.items);
   const characters = useStore((s) => s.characters);
   const chats = useStore((s) => s.chats);
+  const shelf = useStore((s) => s.shelf);
   const monsters = useStore((s) => s.monsters);
   const unusedIcons = useMemo(() => {
-    const others = { library: {}, items, characters, chats, monsters };
+    const others = { library: {}, items, characters, chats, shelf, monsters };
     return icons.filter((e) => !isStarter(e) && e.tags.length === 1 && e.tags[0] === e.label.toLowerCase() && !pictureInUse(e.image, others));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [library, items, characters, chats, monsters]);
+  }, [library, items, characters, chats, shelf, monsters]);
   const have = new Set(entries.map((e) => `${e.kind}:${e.label}`));
   const missing: Spec[] = [
     ...starterPortraits().map((s) => ({ ...s, kind: "portrait" as const })),
@@ -167,7 +168,7 @@ export function LibraryView() {
             ["portrait", "Portraits", portraits.length],
             ["icon", "Items", icons.length],
             ["creature", "Creatures", creatures.length],
-            ["location", "Locations", places.length],
+            ["location", "Places", places.length],
             ["scene", "Scenes", scenes.length],
           ] as const
         ).map(([k, label, n]) => (
@@ -185,7 +186,7 @@ export function LibraryView() {
         {tab === "creature" ? (
           <PictureGrid pictures={creatures} square openLabel="Open the creature" empty="No creature portraits yet. Draw them in the Creatures tab." />
         ) : tab === "location" ? (
-          <PictureGrid pictures={places} openLabel="Open the world" empty="No places painted yet. Paint one in a world's Locations, or a place gets painted when the group arrives." />
+          <PictureGrid pictures={places} openLabel="Open it in its tab" empty="No places painted yet. Paint one in the Places tab, or a place gets painted when the group arrives." />
         ) : tab === "scene" ? (
           <PictureGrid pictures={scenes} openLabel="Open the adventure" empty={'No scenes yet. Use "Picture this moment" on a message in an adventure.'} />
         ) : shown.length === 0 ? (

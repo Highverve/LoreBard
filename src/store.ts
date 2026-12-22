@@ -3,6 +3,8 @@ import type { AmbienceDef, CatalogItem, Character, Chat, ID, LibraryEntry, Monst
 import { BUILT_IN } from "./lib/ambience";
 import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
+import { headOf, infoOf, type ChatHead, type ChatInfo } from "./lib/chatinfo";
+import { migrateWorld } from "./lib/lore";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
 import { noteChatModel } from "./lib/comfy";
 import { withCatalogIcons } from "./lib/items";
@@ -50,6 +52,7 @@ export type View =
   | { kind: "monsters"; editingId?: ID | null; world?: string }
   | { kind: "quests"; editingId?: ID | null; world?: string }
   | { kind: "ambiences" }
+  | { kind: "places"; worldId?: ID }
   | { kind: "culture"; worldId?: ID }
   /** Not built yet: shown as a disabled tab. */
   | { kind: "climate" };
@@ -58,7 +61,10 @@ interface AppState {
   loaded: boolean;
   characters: Record<ID, Character>;
   worlds: Record<ID, World>;
+  /** The adventures in memory: the open one, and any left less than a minute ago. */
   chats: Record<ID, Chat>;
+  /** Every other adventure, as a summary; its text is only in its file. An adventure is in one or the other. */
+  shelf: Record<ID, ChatInfo>;
   /** Pre-made portraits and item icons. */
   library: Record<ID, LibraryEntry>;
   saveLibraryEntry: (e: LibraryEntry) => void;
@@ -100,8 +106,13 @@ interface AppState {
   deleteCharacter: (id: ID) => void;
   saveWorld: (w: World) => void;
   deleteWorld: (id: ID) => void;
-  /** Mutate a chat in place via an updater; persists (debounced) afterwards. */
-  updateChat: (id: ID, fn: (chat: Chat) => Chat) => void;
+  /**
+   * Mutate a chat in place via an updater; persists (debounced) afterwards. One that isn't loaded is
+   * changed in its file (resolves when done; return the same chat to leave it alone).
+   */
+  updateChat: (id: ID, fn: (chat: Chat) => Chat) => Promise<void>;
+  /** Adds or replaces an adventure without opening it (importing). */
+  putChat: (chat: Chat) => Promise<void>;
   /** Adds a finished chat (see scene.buildChat) and opens it. */
   addChat: (chat: Chat) => void;
   /** The New chat dialog: null = closed; presets fill its fields. */
@@ -130,15 +141,126 @@ function scheduleChatSave(chat: Chat) {
   );
 }
 
+/** Writes a waiting save now. */
+async function flushChat(id: ID) {
+  const waiting = pendingChatSaves.get(id);
+  const chat = useStore.getState().chats[id];
+  if (waiting === undefined || !chat) return;
+  clearTimeout(waiting);
+  await storage.saveOne("chats", chat);
+  // Still marked as waiting if that failed, so the next try saves it again.
+  if (pendingChatSaves.get(id) === waiting) pendingChatSaves.delete(id);
+}
+
+// ---------------------------------------------------------------------------
+// Loading and unloading adventures
+// ---------------------------------------------------------------------------
+
+/** How long an adventure stays in memory after you switch to another. */
+const UNLOAD_AFTER = 60_000;
+
+/** Work on one adventure's file runs one job at a time, so a change is never lost between a read and a write. */
+const turns = new Map<ID, Promise<unknown>>();
+function inTurn<T>(id: ID, job: () => Promise<T>): Promise<T> {
+  const run = (turns.get(id) ?? Promise.resolve()).then(job, job);
+  const tail = run.catch(() => {}).then(() => {
+    if (turns.get(id) === tail) turns.delete(id);
+  });
+  turns.set(id, tail);
+  return run;
+}
+
+/** Brings an adventure into memory from its file. */
+const loadChat = (id: ID) =>
+  inTurn(id, async () => {
+    if (!useStore.getState().shelf[id]) return;
+    const raw = await storage.readOne<Chat>("chats", id);
+    const s = useStore.getState();
+    if (!s.shelf[id]) return;
+    if (!raw) return s.setError("This adventure couldn't be read from its file.");
+    const { [id]: _, ...shelf } = s.shelf;
+    useStore.setState({ shelf, chats: { ...s.chats, [id]: migrateChat(raw) } });
+    if (s.activeChatId !== id) unloadLater(id);
+  });
+
+/** Other work that needs adventures to stay in memory (pictures being drawn). */
+export const chatHolds: (() => boolean)[] = [];
+
+const unloads = new Map<ID, ReturnType<typeof setTimeout>>();
+function unloadLater(id: ID) {
+  clearTimeout(unloads.get(id));
+  unloads.set(id, setTimeout(() => void unloadChat(id), UNLOAD_AFTER));
+}
+async function unloadChat(id: ID) {
+  unloads.delete(id);
+  const now = useStore.getState();
+  const chat = now.chats[id];
+  if (!chat || now.activeChatId === id) return;
+  // Something may still be writing to it: a reply, a picture, or the pause between two of them.
+  if (now.generating || now.promoting.length || chatHolds.some((h) => h()) || Date.now() - chat.updatedAt < 15_000) return unloadLater(id);
+  try {
+    await inTurn(id, () => flushChat(id));
+  } catch (e) {
+    console.error("Chat save failed", e);
+    return unloadLater(id);
+  }
+  useStore.setState((s) => {
+    if (s.activeChatId === id || !s.chats[id]) return s;
+    if (s.chats[id] !== chat) {
+      unloadLater(id);
+      return s;
+    }
+    const { [id]: _, ...chats } = s.chats;
+    return { chats, shelf: { ...s.shelf, [id]: infoOf(chat) } };
+  });
+}
+
+/** Changes an adventure that isn't loaded, in its file. */
+function editShelved(id: ID, fn: (chat: Chat) => Chat): Promise<void> {
+  return inTurn(id, async () => {
+    const raw = useStore.getState().shelf[id] ? await storage.readOne<Chat>("chats", id) : null;
+    const s = useStore.getState();
+    if (!raw || !s.shelf[id]) return;
+    const chat = migrateChat(raw);
+    const next = fn(chat);
+    if (next === chat) return;
+    useStore.setState({ shelf: { ...s.shelf, [id]: infoOf(next) } });
+    await storage.saveOne("chats", next);
+  });
+}
+
+type ChatLists = Pick<AppState, "chats" | "shelf">;
+
+/** Every adventure's summary, loaded or not. */
+export const allHeads = (s: ChatLists): ChatHead[] => [...Object.values(s.shelf), ...Object.values(s.chats).map(headOf)];
+
+/** Characters played in some adventure: they take quests rather than give them. */
+export const playedCharacters = (s: ChatLists = useStore.getState()) => new Set(allHeads(s).map((c) => c.playerCharacterId));
+
+/** A world's adventures in full, read from their files where needed (and not kept). */
+export async function readChatsOf(worldId: ID): Promise<Chat[]> {
+  const s = useStore.getState();
+  const loaded = Object.values(s.chats).filter((c) => c.worldId === worldId);
+  const read = await Promise.all(Object.values(s.shelf).filter((c) => c.worldId === worldId).map((c) => storage.readOne<Chat>("chats", c.id)));
+  if (read.some((c) => !c)) throw new Error("One of its adventures couldn't be read.");
+  return [...loaded, ...read.map((c) => migrateChat(c!))];
+}
+
 /** Whether anything still shows this picture: a Gallery entry, a catalog item, a creature, or a character, their gear, or a chat. */
-export function pictureInUse(ref: string, s: Pick<AppState, "library" | "items" | "characters" | "chats" | "monsters"> = useStore.getState()): boolean {
+export function pictureInUse(ref: string, s: Pick<AppState, "library" | "items" | "characters" | "chats" | "shelf" | "monsters"> = useStore.getState()): boolean {
   return (
     Object.values(s.library).some((e) => e.image === ref) ||
     Object.values(s.items).some((i) => i.icon === ref) ||
     Object.values(s.monsters).some((m) => m.image === ref) ||
     Object.values(s.characters).some((c) => c.avatar === ref || c.inventory.some((x) => x.icon === ref)) ||
+    Object.values(s.shelf).some((c) => c.refs.includes(ref)) ||
     Object.values(s.chats).some((c) => JSON.stringify(c).includes(ref))
   );
+}
+
+/** Deletes pictures nothing shows any more. Call it after dropping them: forks share their pictures with the adventure they came from. */
+export function releaseImages(...refs: (string | undefined)[]) {
+  for (const ref of refs) if (ref && !pictureInUse(ref)) deleteImage(ref);
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -146,6 +268,7 @@ export const useStore = create<AppState>((set, get) => ({
   characters: {},
   worlds: {},
   chats: {},
+  shelf: {},
   library: {},
   items: {},
   monsters: {},
@@ -162,7 +285,7 @@ export const useStore = create<AppState>((set, get) => ({
   // Runs once even if called twice (React StrictMode double-invokes effects in dev),
   // so first-launch seeding can't happen twice.
   init: () => (initPromise ??= (async () => {
-    const [rawCharacters, worlds, rawChats, saved, library, ambiences, items, monsters, quests] = await Promise.all([
+    const [rawCharacters, rawWorlds, rawChats, saved, library, ambiences, items, monsters, quests] = await Promise.all([
       storage.listAll<Character>("characters"),
       storage.listAll<World>("worlds"),
       storage.listAll<Chat>("chats"),
@@ -176,6 +299,7 @@ export const useStore = create<AppState>((set, get) => ({
     // Upgrade data saved before custom resource bars; changed files are re-saved.
     let characters = rawCharacters.map(migrateCharacter);
     let chats = rawChats.map(migrateChat);
+    const worlds = rawWorlds.map(migrateWorld);
     // Gear copied from the catalog before its icon was drawn gets the icon.
     const fixed = iconsForCopies(characters, chats, byId(items));
     if (fixed.chars.length || fixed.chats.length) {
@@ -236,12 +360,16 @@ export const useStore = create<AppState>((set, get) => ({
       ]);
     }
 
+    settings.appearance = { ...base.appearance, backdropBlur: saved?.images?.backdropBlur ?? base.appearance.backdropBlur, ...(saved?.appearance ?? {}) };
+
+    // Only the latest adventure stays in memory; the rest are read again when opened.
     const latest = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
     set({
       loaded: true,
       characters: byId(characters),
       worlds: byId(worlds),
-      chats: byId(chats),
+      chats: latest ? { [latest.id]: latest } : {},
+      shelf: byId(chats.filter((c) => c !== latest).map(infoOf)),
       library: byId(library),
       ambiences: byId(ambiences),
       items: byId(items),
@@ -252,7 +380,10 @@ export const useStore = create<AppState>((set, get) => ({
     });
   })()),
 
-  setActiveChat: (id) => set({ activeChatId: id, view: { kind: "chat" } }),
+  setActiveChat: (id) => {
+    set({ activeChatId: id, view: { kind: "chat" } });
+    if (id && get().shelf[id]) void loadChat(id);
+  },
   setError: (error) => set({ error }),
   setGenerating: (generating) => set({ generating }),
 
@@ -290,11 +421,24 @@ export const useStore = create<AppState>((set, get) => ({
 
   updateChat: (id, fn) => {
     const chat = get().chats[id];
-    if (!chat) return;
+    if (!chat)
+      return editShelved(id, (c) => {
+        const next = fn(c);
+        return next === c ? c : { ...next, updatedAt: Date.now() };
+      }).catch((e) => console.error("Chat save failed", e));
     const updated = { ...fn(chat), updatedAt: Date.now() };
     set((s) => ({ chats: { ...s.chats, [id]: updated } }));
     scheduleChatSave(updated);
+    return Promise.resolve();
   },
+
+  putChat: (chat) =>
+    inTurn(chat.id, async () => {
+      clearTimeout(pendingChatSaves.get(chat.id));
+      pendingChatSaves.delete(chat.id);
+      set((s) => (s.chats[chat.id] ? { chats: { ...s.chats, [chat.id]: chat } } : { shelf: { ...s.shelf, [chat.id]: infoOf(chat) } }));
+      await storage.saveOne("chats", chat);
+    }),
 
   addChat: (chat) => {
     set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, activeChatId: chat.id, view: { kind: "chat" } }));
@@ -331,11 +475,15 @@ export const useStore = create<AppState>((set, get) => ({
     const iconed = updated.filter((i) => i.icon && i.icon !== before[i.id]?.icon);
     if (!iconed.length) return;
     const s = get();
-    const fixed = iconsForCopies(Object.values(s.characters), Object.values(s.chats), byId(iconed), Object.fromEntries(iconed.map((i) => [i.id, before[i.id]?.icon])));
+    const fresh = byId(iconed);
+    const was = Object.fromEntries(iconed.map((i) => [i.id, before[i.id]?.icon]));
+    const fixed = iconsForCopies(Object.values(s.characters), Object.values(s.chats), fresh, was);
     if (fixed.chars.length) set((s) => ({ characters: { ...s.characters, ...byId(fixed.chars) } }));
     if (fixed.chats.length) set((s) => ({ chats: { ...s.chats, ...byId(fixed.chats) } }));
     fixed.chars.forEach((c) => storage.saveOne("characters", c));
     fixed.chats.forEach((c) => scheduleChatSave(c));
+    for (const c of Object.values(s.shelf))
+      if (c.carries.some((x) => fresh[x])) editShelved(c.id, (chat) => iconsForCopies([], [chat], fresh, was).chats[0] ?? chat).catch((e) => console.error("Chat save failed", e));
   },
   deleteItem: (id) => {
     const item = get().items[id];
@@ -345,14 +493,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
     storage.deleteOne("items", id);
     // The icon stays if the Gallery or a carried copy still shows it.
-    const s = get();
-    const ref = item?.icon;
-    const inUse =
-      !!ref &&
-      (Object.values(s.library).some((e) => e.image === ref) ||
-        Object.values(s.characters).some((c) => c.inventory.some((x) => x.icon === ref)) ||
-        Object.values(s.chats).some((c) => JSON.stringify(c.messages).includes(ref)));
-    if (ref && !inUse) deleteImage(ref);
+    releaseImages(item?.icon);
   },
 
   saveQuest: (q) => {
@@ -395,8 +536,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
     storage.deleteOne("monsters", id);
     // Monsters already in chats carry a copy of the sheet, portrait included.
-    const ref = m?.image;
-    if (ref && !Object.values(get().chats).some((c) => (c.monsters ?? []).some((i) => i.sheet.image === ref))) deleteImage(ref);
+    releaseImages(m?.image);
   },
 
   saveAmbience: (a) => {
@@ -416,10 +556,33 @@ export const useStore = create<AppState>((set, get) => ({
   deleteChat: (id) => {
     clearTimeout(pendingChatSaves.get(id));
     pendingChatSaves.delete(id);
+    clearTimeout(unloads.get(id));
+    unloads.delete(id);
+    // Its forks move up to the adventure it was itself forked from, if any.
+    const above = (get().chats[id] ?? get().shelf[id])?.forkOf;
+    const forks = Object.values(get().chats)
+      .filter((c) => c.forkOf === id)
+      .map((c) => ({ ...c, forkOf: above }));
+    const shelved = Object.values(get().shelf)
+      .filter((c) => c.forkOf === id)
+      .map((c) => ({ ...c, forkOf: above }));
     set((s) => {
-      const { [id]: _, ...rest } = s.chats;
-      return { chats: rest, activeChatId: s.activeChatId === id ? null : s.activeChatId };
+      const { [id]: _, ...chats } = s.chats;
+      const { [id]: __, ...shelf } = s.shelf;
+      return { chats: { ...chats, ...byId(forks) }, shelf: { ...shelf, ...byId(shelved) }, activeChatId: s.activeChatId === id ? null : s.activeChatId };
     });
-    storage.deleteOne("chats", id);
+    void inTurn(id, () => storage.deleteOne("chats", id));
+    forks.forEach(scheduleChatSave);
+    shelved.forEach((c) => editShelved(c.id, (chat) => ({ ...chat, forkOf: above })).catch((e) => console.error("Chat save failed", e)));
   },
 }));
+
+// Switching adventures starts the clock on the one you left. Looking at another tab doesn't.
+useStore.subscribe((s, was) => {
+  if (s.activeChatId === was.activeChatId) return;
+  if (s.activeChatId) {
+    clearTimeout(unloads.get(s.activeChatId));
+    unloads.delete(s.activeChatId);
+  }
+  if (was.activeChatId && s.chats[was.activeChatId]) unloadLater(was.activeChatId);
+});

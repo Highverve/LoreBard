@@ -5,13 +5,13 @@
  */
 import { create } from "zustand";
 import type { ID, Location } from "../types";
-import { useStore } from "../store";
-import { deleteImage } from "./images";
+import { chatHolds, releaseImages, useStore } from "../store";
 import { crowdPortrait, paintLocation, pictureMoment } from "./imagegen";
 import { placeOf } from "./scene";
 import { withMonsters } from "./monsters";
 
 export const usePictureBusy = create<Record<string, true>>(() => ({}));
+chatHolds.push(() => Object.keys(usePictureBusy.getState()).length > 0);
 const busy = (key: string, on: boolean) =>
   usePictureBusy.setState((s) => {
     const next = { ...s };
@@ -64,16 +64,14 @@ export function paintPlace(chatId: ID, locationId: ID) {
     const parent = place.parentId ? placeOf(chat, world, place.parentId) : undefined;
     const worldText = [parent && `${parent.name}: ${parent.description}`, world?.description].filter(Boolean).join("\n");
     const pic = await paintLocation(s.settings, place, worldText);
-    const patch = (l: Location) => {
-      if (l.id !== locationId) return l;
-      deleteImage(l.image);
-      deleteImage(l.backdrop);
-      return { ...l, ...pic };
-    };
+    const patch = (l: Location) => (l.id === locationId ? { ...l, ...pic } : l);
     const now = useStore.getState();
     const w = world && now.worlds[world.id];
-    if (w?.locations.some((l) => l.id === locationId)) now.saveWorld({ ...w, locations: w.locations.map(patch) });
+    const onMap = w?.locations.find((l) => l.id === locationId);
+    const old = onMap ?? now.chats[chatId]?.places?.find((l) => l.id === locationId);
+    if (w && onMap) now.saveWorld({ ...w, locations: w.locations.map(patch) });
     else now.updateChat(chatId, (c) => ({ ...c, places: (c.places ?? []).map(patch) }));
+    releaseImages(old?.image, old?.backdrop);
   });
 }
 
@@ -99,21 +97,24 @@ export function pictureMessage(chatId: ID, messageId: ID) {
     const placeText = place ? `${place.name}. ${place.description}` : "unknown";
     const swipe = message.activeSwipe;
     const image = await pictureMoment(s.settings, chat, message, withMonsters(chat, s.characters), placeText);
+    const old = useStore.getState().chats[chatId]?.messages.find((m) => m.id === messageId)?.swipes[swipe]?.image;
     useStore.getState().updateChat(chatId, (c) => ({
       ...c,
       messages: c.messages.map((m) => {
         if (m.id !== messageId) return m;
         const swipes = [...m.swipes];
         if (!swipes[swipe]) return m;
-        deleteImage(swipes[swipe].image);
         swipes[swipe] = { ...swipes[swipe], image };
         return { ...m, swipes };
       }),
     }));
+    releaseImages(old);
   });
 }
 
 export function removeMessagePicture(chatId: ID, messageId: ID) {
+  const msg = useStore.getState().chats[chatId]?.messages.find((m) => m.id === messageId);
+  const old = msg?.swipes[msg.activeSwipe]?.image;
   useStore.getState().updateChat(chatId, (c) => ({
     ...c,
     messages: c.messages.map((m) => {
@@ -121,11 +122,11 @@ export function removeMessagePicture(chatId: ID, messageId: ID) {
       const swipes = [...m.swipes];
       const sw = swipes[m.activeSwipe];
       if (!sw?.image) return m;
-      deleteImage(sw.image);
       swipes[m.activeSwipe] = { ...sw, image: undefined };
       return { ...m, swipes };
     }),
   }));
+  releaseImages(old);
 }
 
 /** Sets a crowd figure's portrait (a library image, an upload or undefined). */

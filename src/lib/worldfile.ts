@@ -13,9 +13,10 @@ import { unzip, zip, strFromU8, strToU8, type Unzipped } from "fflate";
 import { BaseDirectory, exists, mkdir, writeFile } from "@tauri-apps/plugin-fs";
 import { appDataDir, join } from "@tauri-apps/api/path";
 import type { AmbienceDef, CatalogItem, Character, Chat, ID, Monster, Quest, World } from "../types";
-import { useStore } from "../store";
+import { readChatsOf, useStore } from "../store";
 import * as storage from "./storage";
 import { isImageRef, readRef, storeRef } from "./images";
+import { migrateWorld } from "./lore";
 import { migrateCharacter, migrateChat, newId } from "./defaults";
 
 const FORMAT = "lorebard-world";
@@ -42,10 +43,10 @@ export interface Manifest {
 const livesIn = (c: Character, id: ID) => c.homes?.some((h) => h.worldId === id) || c.worldId === id;
 
 /** Everything assigned to a world; adventures (and their players) only if asked. */
-export function collectWorld(worldId: ID, withChats: boolean): WorldBundle {
+export async function collectWorld(worldId: ID, withChats: boolean): Promise<WorldBundle> {
+  const chats = withChats ? await readChatsOf(worldId) : [];
   const s = useStore.getState();
   const world = s.worlds[worldId];
-  const chats = withChats ? Object.values(s.chats).filter((c) => c.worldId === worldId) : [];
   const inChats = new Set(chats.flatMap((c) => [c.playerCharacterId, ...c.participants.map((p) => p.characterId)]).filter(Boolean) as ID[]);
   const characters = Object.values(s.characters).filter((c) => livesIn(c, worldId) || inChats.has(c.id));
   // Sounds of its own that its places use (the built-in ones come with the app).
@@ -79,7 +80,7 @@ const safeName = (s: string) => s.replace(/[<>:"/\\|?*\x00-\x1f]+/g, "").trim() 
 
 /** The world as a .zip; `missing` counts pictures or sounds that couldn't be read. */
 export async function exportWorld(worldId: ID, withChats: boolean): Promise<{ data: Uint8Array; fileName: string; manifest: Manifest; missing: number }> {
-  const b = collectWorld(worldId, withChats);
+  const b = await collectWorld(worldId, withChats);
   const files: Record<string, Uint8Array> = { "world.json": json(b.world) };
   for (const c of COLLECTIONS) for (const r of b[c]) files[`${c}/${r.id}.json`] = json(r);
   let missing = 0;
@@ -154,7 +155,7 @@ export async function readWorldFile(file: Blob): Promise<WorldFile> {
   const manifest = read<Manifest>("lorebard-world.json");
   if (manifest.format !== FORMAT) throw new Error("That .zip isn't a LoreBard world export.");
   if (manifest.version > VERSION) throw new Error("That world was exported by a newer LoreBard. Update this one to import it.");
-  const bundle: WorldBundle = { world: read<World>("world.json"), characters: [], items: [], monsters: [], quests: [], chats: [], ambiences: [] };
+  const bundle: WorldBundle = { world: migrateWorld(read<World>("world.json")), characters: [], items: [], monsters: [], quests: [], chats: [], ambiences: [] };
   for (const c of COLLECTIONS)
     for (const path of Object.keys(files).filter((p) => p.startsWith(`${c}/`) && p.endsWith(".json"))) (bundle[c] as unknown[]).push(read(path));
   const media = Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith("media/")));
@@ -224,10 +225,6 @@ export async function importWorld(original: WorldFile, mode: ImportMode): Promis
   if (b.quests.length) st.saveQuests(b.quests);
   for (const c of characters) st.saveCharacter(c);
   for (const a of b.ambiences) st.saveAmbience(a);
-  for (const raw of b.chats) {
-    const chat = migrateChat(raw);
-    useStore.setState((s) => ({ chats: { ...s.chats, [chat.id]: chat } }));
-    await storage.saveOne("chats", chat);
-  }
+  for (const raw of b.chats) await st.putChat(migrateChat(raw));
   return b.world.id;
 }

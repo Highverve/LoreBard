@@ -13,11 +13,11 @@ import {
   CreaturesPage, PicturesPage, QuestsPage, blankCreatureOpts, blankQuestOpts, creatureDirection, drawPictures,
   type CreatureOptions, type PictureKind, type QuestOptions, type WizCreature, type WizQuest,
 } from "./WorldWizardSteps";
-import { useStore } from "../store";
+import { playedCharacters, useStore } from "../store";
 import { blankWorld, newId } from "../lib/defaults";
 import { nearestRoads, placesOn } from "../lib/map";
 import {
-  BIOMES, ITEM_CATEGORIES, LORE_PARTS, RARITY_MIX, ROLES, generateItemSet, blankFeel, blankPlaces, generatePlaceTree, generatePremise, generateWorld, loreText, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
+  BIOMES, ITEM_CATEGORIES, LORE_PARTS, RARITY_MIX, ROLES, generateItemSet, blankFeel, blankPlaces, generatePlaceTree, generatePremise, generateWorld, loreEntries, loreParts, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
   type LorePart, type PlaceOptions, type RarityMix, type WorldDraft,
 } from "../lib/worldgen";
 import { LocationTreePicker } from "./LocationTreePicker";
@@ -50,17 +50,6 @@ const stepNo = (key: (typeof STEPS)[number]["key"]) => STEPS.findIndex((s) => s.
 
 /** "about 2 minutes" → "About 2 minutes". */
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-
-/** Lore saved as "## History …" sections, back into parts (for resuming). */
-function loreParts(text: string): Record<LorePart, string> {
-  const out = Object.fromEntries(LORE_PARTS.map((p) => [p.key, ""])) as Record<LorePart, string>;
-  for (const block of text.split(/^## /m)) {
-    const [head, ...rest] = block.split("\n");
-    const p = LORE_PARTS.find((x) => x.title.toLowerCase() === head.trim().toLowerCase());
-    if (p) out[p.key] = rest.join("\n").trim();
-  }
-  return out;
-}
 
 /**
  * "Generate a world": a step-by-step wizard. Each step has options, a
@@ -333,7 +322,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const saveWorldStep = () => {
     if (!draft) return;
     const base = world ?? blankWorld();
-    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreText(draft.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, stepNo("world")), wizardTime: times.current, updatedAt: Date.now() };
+    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreEntries(draft.lore, base.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, stepNo("world")), wizardTime: times.current, updatedAt: Date.now() };
     saveWorld(w);
     setWorldId(w.id);
   };
@@ -421,7 +410,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   /** The world's places, people, items and creatures, for quests. */
   const materials = (w: World) => {
     const s = useStore.getState();
-    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    const players = playedCharacters(s);
     return questMaterials(
       w,
       Object.values(s.characters).filter((c) => !players.has(c.id)),

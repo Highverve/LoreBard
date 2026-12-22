@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Link2, Loader2, MapPin, RefreshCw, Square, Trash2, Wand2, X } from "lucide-react";
 import type { ID, QuestTier } from "../types";
-import { useStore } from "../store";
+import { playedCharacters, useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
 import { LocationTreePicker } from "./LocationTreePicker";
@@ -52,7 +52,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
   const materials = () => {
     const s = useStore.getState();
     // Characters you play aren't quest givers: they're the ones who take the quests.
-    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    const players = playedCharacters(s);
     return questMaterials(world!, Object.values(s.characters).filter((c) => !players.has(c.id)),itemsForWorld(Object.values(s.items), worldId), monstersForWorld(Object.values(s.monsters), worldId), places);
   };
 

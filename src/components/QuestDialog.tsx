@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Coins, Link2, Package, Plus, ScrollText, Star, Trash2, X } from "lucide-react";
 import type { ID, Location, Quest, QuestStep, QuestTier, StepKind } from "../types";
-import { useStore } from "../store";
+import { playedCharacters, useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
 import { writeQuestField, writeQuestStep, type QuestField, type QuestNamesLookup } from "../lib/fieldgen";
@@ -77,7 +77,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
   const rewrite = async () => {
     if (!world) return;
     const s = useStore.getState();
-    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    const players = playedCharacters(s);
     const m = questMaterials(world, Object.values(s.characters).filter((c) => !players.has(c.id)), itemsForWorld(Object.values(s.items), world.id), monstersForWorld(Object.values(s.monsters), world.id));
     const arc = d.arc?.trim();
     const parts = arc ? chainOrder(Object.values({ ...s.quests, [d.id]: d }).filter((q) => q.worldId === d.worldId && q.arc?.trim() === arc)) : [];

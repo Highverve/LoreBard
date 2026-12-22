@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { ExternalLink, ImagePlus, X } from "lucide-react";
 import type { Chat, World } from "../types";
-import { pictureInUse, useStore } from "../store";
+import { pictureInUse, releaseImages, useStore } from "../store";
 import { deleteImage, useImage } from "../lib/images";
+import { foundOf, scenesOf } from "../lib/chatinfo";
 import { DeleteIcon } from "./form";
 import { Modal } from "./PortraitGrid";
 
@@ -18,15 +19,11 @@ export interface PaintedPicture {
   remove: () => void;
 }
 
-const firstWords = (text: string) => {
-  const plain = text.replace(/[*"“”]/g, "").replace(/\s+/g, " ").trim();
-  return plain.length > 70 ? `${plain.slice(0, 70).replace(/\s\S*$/, "")}…` : plain || "A moment";
-};
-
 /** Every world and place picture: the worlds' own places, and places found while playing a chat. */
 export function useLocationPictures(): PaintedPicture[] {
   const worlds = useStore((s) => s.worlds);
   const chats = useStore((s) => s.chats);
+  const shelf = useStore((s) => s.shelf);
   return useMemo(() => {
     const { saveWorld, updateChat, setView } = useStore.getState();
     const out: PaintedPicture[] = [];
@@ -54,7 +51,7 @@ export function useLocationPictures(): PaintedPicture[] {
           label: l.name,
           from: w.name,
           createdAt: w.updatedAt ?? 0,
-          open: openWorld,
+          open: () => setView({ kind: "places", worldId: w.id }),
           remove: () => {
             deleteImage(l.image);
             deleteImage(l.backdrop);
@@ -64,26 +61,23 @@ export function useLocationPictures(): PaintedPicture[] {
         });
       }
     }
-    for (const c of Object.values(chats)) {
-      for (const l of c.places ?? []) {
-        if (!l.image) continue;
-        out.push({
-          key: `found:${c.id}:${l.id}`,
-          image: l.image,
-          label: l.name,
-          from: `Found in ${c.title}`,
-          createdAt: c.updatedAt,
-          open: () => useStore.getState().setActiveChat(c.id),
-          remove: () => {
-            deleteImage(l.image);
-            deleteImage(l.backdrop);
-            updateChat(c.id, (x: Chat) => ({ ...x, places: (x.places ?? []).map((p) => (p.id === l.id ? { ...p, image: undefined, backdrop: undefined } : p)) }));
-          },
-        });
-      }
+    for (const l of [...Object.values(chats).flatMap(foundOf), ...Object.values(shelf).flatMap((c) => c.found)]) {
+      const c = chats[l.chatId] ?? shelf[l.chatId];
+      out.push({
+        key: `found:${c.id}:${l.id}`,
+        image: l.image,
+        label: l.name,
+        from: `Found in ${c.title}`,
+        createdAt: c.updatedAt,
+        open: () => useStore.getState().setActiveChat(c.id),
+        remove: () =>
+          void updateChat(c.id, (x: Chat) => ({ ...x, places: (x.places ?? []).map((p) => (p.id === l.id ? { ...p, image: undefined, backdrop: undefined } : p)) })).then(() =>
+            releaseImages(l.image, l.backdrop),
+          ),
+      });
     }
     return out.sort((a, b) => a.label.localeCompare(b.label));
-  }, [worlds, chats]);
+  }, [worlds, chats, shelf]);
 }
 
 /** Every creature's portrait, from the Creatures tab. */
@@ -117,32 +111,28 @@ export function useCreaturePictures(): PaintedPicture[] {
 /** Every "Picture this moment" picture in every chat, newest first. */
 export function useScenePictures(): PaintedPicture[] {
   const chats = useStore((s) => s.chats);
+  const shelf = useStore((s) => s.shelf);
   return useMemo(() => {
-    const out: PaintedPicture[] = [];
-    for (const c of Object.values(chats)) {
-      for (const m of c.messages) {
-        m.swipes.forEach((s, i) => {
-          if (!s.image) return;
-          out.push({
-            key: `scene:${c.id}:${m.id}:${i}`,
-            image: s.image,
-            label: firstWords(s.content),
-            from: c.title,
-            createdAt: s.createdAt,
-            open: () => useStore.getState().setActiveChat(c.id),
-            remove: () => {
-              deleteImage(s.image);
-              useStore.getState().updateChat(c.id, (x) => ({
-                ...x,
-                messages: x.messages.map((mm) => (mm.id !== m.id ? mm : { ...mm, swipes: mm.swipes.map((ss, j) => (j === i ? { ...ss, image: undefined } : ss)) })),
-              }));
-            },
-          });
-        });
-      }
-    }
-    return out.sort((a, b) => b.createdAt - a.createdAt);
-  }, [chats]);
+    const all = [...Object.values(chats).flatMap(scenesOf), ...Object.values(shelf).flatMap((c) => c.scenes)];
+    return all
+      .map((p): PaintedPicture => ({
+        key: `scene:${p.chatId}:${p.messageId}:${p.swipe}`,
+        image: p.image,
+        label: p.label,
+        from: (chats[p.chatId] ?? shelf[p.chatId]).title,
+        createdAt: p.createdAt,
+        open: () => useStore.getState().setActiveChat(p.chatId),
+        remove: () =>
+          void useStore
+            .getState()
+            .updateChat(p.chatId, (x) => ({
+              ...x,
+              messages: x.messages.map((m) => (m.id !== p.messageId ? m : { ...m, swipes: m.swipes.map((s, j) => (j === p.swipe ? { ...s, image: undefined } : s)) })),
+            }))
+            .then(() => releaseImages(p.image)),
+      }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }, [chats, shelf]);
 }
 
 /** A grid of painted pictures; click one to see it large, open where it belongs, or delete it. */

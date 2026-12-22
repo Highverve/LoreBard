@@ -2,6 +2,7 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
+import { loreOf } from "./lore";
 import type { Calendar, CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } from "./calendar";
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
@@ -169,7 +170,7 @@ function sceneSections(args: BuildArgs): string[] {
   const out: string[] = [];
   const location = placeOf(chat, world, chat.currentLocationId);
   const parent = placeOf(chat, world, location?.parentId);
-  if (world) out.push(`## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore}` : ""}`);
+  if (world) out.push(`## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world)}` : ""}`);
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}`);
   }

@@ -69,3 +69,17 @@
 @utility label {
   @apply mb-1 block text-xs font-medium uppercase tracking-wider text-muted;
 }
+
+/* Story text follows Settings → Appearance (lib/appearance.ts sets these). */
+@utility story-text {
+  font-family: var(--story-font, var(--font-serif));
+  font-size: var(--story-size, 16.5px);
+}
+/* "Neutral bubble colors": text and effect tags in grays as bright as their colors. */
+.neutral-story .story-body {
+  --color-muted: #979797;
+  --color-parchment: #e5e5e5;
+}
+.neutral-story .event-chip {
+  filter: grayscale(1);
+}

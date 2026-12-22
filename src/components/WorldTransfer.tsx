@@ -1,7 +1,7 @@
 /**
  * Export a world (and everything assigned to it) as a .zip, and import one.
  */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Download, Loader2, Upload, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
@@ -56,8 +56,20 @@ function ExportDialog({ worldId, onClose }: { worldId: ID; onClose: () => void }
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ where: string; missing: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Counts as they'd be exported (read once; the dialog is short-lived).
-  const b = useMemo(() => collectWorld(worldId, withChats), [worldId, withChats]);
+  // Counts as they'd be exported (adventures are read from their files).
+  const [counts, setCounts] = useState<ComponentProps<typeof Counts>["c"] | null>(null);
+  useEffect(() => {
+    let live = true;
+    collectWorld(worldId, withChats).then(
+      (b) =>
+        live &&
+        setCounts({ characters: b.characters.length, items: b.items.length, monsters: b.monsters.length, quests: b.quests.length, chats: b.chats.length, ambiences: b.ambiences.length }),
+      (err) => live && setError(err instanceof Error ? err.message : String(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [worldId, withChats]);
   const run = async () => {
     setBusy(true);
     setError(null);
@@ -75,7 +87,7 @@ function ExportDialog({ worldId, onClose }: { worldId: ID; onClose: () => void }
       <Header title={`Export ${world?.name ?? "world"}`} onClose={() => !busy && onClose()} />
       <div className="space-y-3 px-5 py-4">
         <p className="text-sm text-muted">One .zip with the world, its {plural(world?.locations.length ?? 0, "place")} and map, and everything assigned to it, with all their pictures and sounds:</p>
-        <Counts c={{ characters: b.characters.length, items: b.items.length, monsters: b.monsters.length, quests: b.quests.length, chats: b.chats.length, ambiences: b.ambiences.length }} />
+        {counts ? <Counts c={counts} /> : <p className="text-sm text-muted">Counting…</p>}
         <label className="flex items-center gap-2 text-sm text-parchment">
           <input type="checkbox" className="accent-amber-500" checked={withChats} disabled={busy} onChange={(e) => setWithChats(e.target.checked)} />
           Include adventures played in it (and their player characters)

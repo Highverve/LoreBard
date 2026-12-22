@@ -3,6 +3,7 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
+import { loreOf } from "./lore";
 import type { Ability, CatalogItem, Character, ID, ItemKind, Location, Monster, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
 import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
@@ -218,7 +219,7 @@ ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` 
           {
             role: "user",
             content:
-              `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}` +
+              `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}` +
               (here.length ? `\n\n## Places\n${here.map((l) => `- ${placeLine(l)}: ${l.description}`).join("\n")}` : "") +
               `\n\n## Request\n${direction.trim() || "Anyone interesting the player could meet."}`,
           },
@@ -339,7 +340,7 @@ ${existingNames.length ? `Do not reuse these existing names: ${existingNames.joi
       {
         role: "user",
         content:
-          `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore}` : ""}` +
+          `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world)}` : ""}` +
           (world.locations.length ? `\n\nPlaces: ${world.locations.map((l) => l.name).join(", ")}` : "") +
           (location ? `\n\n## Where they are found: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}` : "") +
           (idea
@@ -557,7 +558,7 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
         {
           role: "user",
           content:
-            (world ? `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}\n\n` : "") +
+            (world ? `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}\n\n` : "") +
             `## Request\n${direction.trim() || "A varied handful of items an adventurer might find."}`,
         },
       ],
@@ -607,7 +608,7 @@ export type MonsterDraft = Omit<Monster, "id" | "worldIds" | "image" | "color" |
 
 const IDEA_BATCH = 8;
 
-const worldBlock = (world?: World) => (world ? `## World: ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}\n\n` : "");
+const worldBlock = (world?: World) => (world ? `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}\n\n` : "");
 
 export interface MonsterIdeasArgs {
   settings: Settings;
@@ -897,7 +898,7 @@ Do not reuse these names: ${[...taken].join(", ") || "none"}.${
         {
           role: "user",
           content:
-            `## World (background): ${world.name}\n${world.description}${world.lore ? `\n\n${world.lore.slice(0, 2000)}` : ""}\n\n` +
+            `## World (background): ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}\n\n` +
             (siblings.length ? `## Already there\n${siblings.map((l) => `- ${l.name}: ${l.description}`).join("\n")}\n\n` : "") +
             (chain.length ? `## Where they go\n${chain.map((l) => `${l.name}: ${l.description || "(no description)"}`).join("\n  which is inside ")}\n\n` : "") +
             `## Request\n${direction.trim() || `Any ${parent ? `places that belong in ${parent.name}` : "places that belong in this world"}.`}`,

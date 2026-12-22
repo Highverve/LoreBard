@@ -3,6 +3,7 @@
  * parts of its day, its eras and its moons, all named to fit the world. The
  * model names things and picks rough sizes; the numbers are checked here.
  */
+import { loreOf } from "./lore";
 import type { Calendar, CalendarSegment, Character, Era, Settings, World } from "../types";
 import { completeJSON } from "./llm";
 import { newId } from "./defaults";
@@ -78,7 +79,7 @@ export async function generateCalendar(settings: Settings, world: World, signal?
       },
       {
         role: "user",
-        content: [`## World: ${w.name}\n${w.description}`, w.lore && `## Lore\n${w.lore.slice(0, 3500)}`].filter(Boolean).join("\n\n"),
+        content: [`## World: ${w.name}\n${w.description}`, loreOf(w) && `## Lore\n${loreOf(w).slice(0, 3500)}`].filter(Boolean).join("\n\n"),
       },
     ],
   });

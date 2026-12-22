@@ -4,6 +4,7 @@
  * situation), and the character, the opening situation and where it happens
  * are made from them.
  */
+import { loreOf } from "./lore";
 import type { AbilityScores, Ability, Character, ID, Settings, World } from "../types";
 import { completeJSON } from "./llm";
 import { generateCharacter } from "./generate";
@@ -235,7 +236,7 @@ ${a.situation.trim() ? "Build on what the player asked for; keep everything they
         role: "user",
         content: [
           `## World: ${world.name}\n${withFeel(world).description}`,
-          world.lore && `## Lore\n${world.lore.slice(0, 2500)}`,
+          loreOf(world) && `## Lore\n${loreOf(world).slice(0, 2500)}`,
           `## Places\n${places.map(placeLine).join("\n") || "(none)"}`,
           `## The player's character\n${player.name}: ${player.description}\nPersonality: ${player.personality}`,
           companions.length && `## With them\n${companions.map((c) => `${c.name}: ${c.description.split(/(?<=[.!?])\s/)[0]}`).join("\n")}`,

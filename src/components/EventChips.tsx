@@ -118,7 +118,7 @@ export function EventChips({
             initial={fresh ? { opacity: 0, y: 6, scale: 0.9 } : false}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ delay: fresh ? i * 0.12 : 0, type: "spring", stiffness: 420, damping: 26 }}
-            className={`group/chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-xs ${cls}`}
+            className={`event-chip group/chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-xs ${cls}`}
             style={tint}
             title={e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : undefined}
           >

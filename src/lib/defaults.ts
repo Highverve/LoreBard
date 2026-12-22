@@ -1,4 +1,4 @@
-import type { Character, Chat, ModelProfile, Participant, Resource, ResponseLength, SceneStatus, Settings, TurnMode, World } from "../types";
+import type { Appearance, Character, Chat, ModelProfile, Participant, Resource, ResponseLength, SceneStatus, Settings, TurnMode, World } from "../types";
 import { STYLE_PRESETS } from "./styles";
 
 export const newId = () => crypto.randomUUID();
@@ -19,7 +19,23 @@ export const LENGTHS: Record<ResponseLength, { label: string; hint: string; inst
   long: { label: "Long", hint: "Three to five rich paragraphs", instruction: "Write a rich, detailed reply of three to five paragraphs.", maxTokens: 800 },
 };
 
+export const defaultAppearance = (): Appearance => ({
+  showBackdrop: true,
+  backdropStrength: 0.6,
+  backdropBlur: 4,
+  messageOpacity: 0.1,
+  narrationBackground: false,
+  neutralColors: false,
+  showPortraits: true,
+  textSize: 16.5,
+  font: "serif",
+  storyWidth: 900,
+  reduceMotion: false,
+  recentMessages: 20,
+});
+
 export const defaultSettings = (): Settings => ({
+  appearance: defaultAppearance(),
   characterLength: "moderate",
   narratorLength: "moderate",
   chatModel: defaultModelProfile(),
@@ -36,7 +52,6 @@ export const defaultSettings = (): Settings => ({
     checkpoint: "DreamShaperXL_Lightning.safetensors",
     style: STYLE_PRESETS[0].style,
     avoid: STYLE_PRESETS[0].avoid,
-    backdropBlur: 4,
     steps: 6,
     cfg: 2,
     sampler: "dpmpp_sde",
@@ -168,7 +183,7 @@ export function blankCharacter(): Character {
 
 export function blankWorld(): World {
   const now = Date.now();
-  return { id: newId(), name: "New World", description: "", lore: "", locations: [], createdAt: now, updatedAt: now };
+  return { id: newId(), name: "New World", description: "", lore: [], locations: [], createdAt: now, updatedAt: now };
 }
 
 // ---------------------------------------------------------------------------
@@ -184,8 +199,13 @@ export function sampleWorld(): World {
     name: "The Emberwild",
     description:
       "A frontier of ash-forests and old dragon bones, where hedge-mages sell spells by the ounce and every road ends at a ruin.",
-    lore:
-      "Mana is drawn from emberstone, crystallised dragonfire found in the bones of the old wyrms. Mages who overdraw suffer 'ashing': grey skin, cold hands, and a temper that runs hot. The Lantern Guild polices magic in the towns; beyond the walls, no one does.",
+    lore: [
+      {
+        id: newId(),
+        title: "Magic",
+        text: "Mana is drawn from emberstone, crystallised dragonfire found in the bones of the old wyrms. Mages who overdraw suffer 'ashing': grey skin, cold hands, and a temper that runs hot. The Lantern Guild polices magic in the towns; beyond the walls, no one does.",
+      },
+    ],
     locations: [
       {
         id: townId,

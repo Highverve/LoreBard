@@ -4,6 +4,7 @@
  * built from the world as it is: its places, the people who live there, the
  * item catalog and the bestiary.
  */
+import { loreOf } from "./lore";
 import type { CatalogItem, Character, ID, Location, Monster, Quest, QuestStep, QuestTier, Rarity, Settings, StepKind, World } from "../types";
 import { completeJSON } from "./llm";
 import { newId } from "./defaults";
@@ -72,7 +73,7 @@ function materialsBlock(m: QuestMaterials, withThings: boolean): string {
     return at.length ? `at ${at.join(", ")}` : "anywhere";
   };
   const parts = [
-    `## World: ${m.world.name}\n${m.world.description}${m.world.lore ? `\n\n${m.world.lore.slice(0, 1500)}` : ""}`,
+    `## World: ${m.world.name}\n${m.world.description}${loreOf(m.world) ? `\n\n${loreOf(m.world).slice(0, 1500)}` : ""}`,
     `## Places\n${m.places.map((l) => `- ${l.name}${l.parentId && placeName(l.parentId) ? ` (in ${placeName(l.parentId)})` : ""}: ${firstSentence(l.description)}`).join("\n") || "(none listed)"}`,
     `## People\n${m.cast.map((c) => `- ${c.name} (${c.stats.className}), ${where(c)}: ${firstSentence(c.description)}`).join("\n") || "(none listed)"}`,
   ];

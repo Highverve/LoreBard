@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useRef, useState } from "react";
 import { CalendarDays, Cake, Clock, Hourglass, Loader2, Moon as MoonIcon, Plus, RotateCcw, Sparkles, Split, Square, X } from "lucide-react";
 import type { Calendar, CalendarSegment, World } from "../types";
-import { useStore } from "../store";
+import { allHeads, useStore } from "../store";
 import { newId } from "../lib/defaults";
 import {
   calendarOf,
@@ -108,7 +108,7 @@ function TimePage({ world }: { world: World }) {
     saveWorld({ ...world, calendar: next });
     const st = useStore.getState();
     for (const c of Object.values(st.characters)) if (c.born !== undefined && c.homes?.[0]?.worldId === world.id) saveCharacter({ ...c, born: carry(c.born) });
-    for (const ch of Object.values(st.chats)) if (ch.worldId === world.id && ch.startTime !== undefined) st.updateChat(ch.id, (x) => ({ ...x, startTime: carry(x.startTime!) }));
+    for (const ch of allHeads(st)) if (ch.worldId === world.id && (st.shelf[ch.id] || st.chats[ch.id]?.startTime !== undefined)) void st.updateChat(ch.id, (x) => (x.startTime === undefined ? x : { ...x, startTime: carry(x.startTime) }));
   };
   // Dragging to reorder. Day parts and eras keep their hours and years in order: the names move between them.
   const week = useSortable(cal.weekdays.length, (from, to) => save({ weekdays: moved(cal.weekdays, from, to) }));

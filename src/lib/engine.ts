@@ -2,7 +2,7 @@
  * Chat engine: turn-taking, streaming generation, DM resolution and message operations.
  * UI components call these; they read/write state through the store.
  */
-import { useStore } from "../store";
+import { allHeads, useStore } from "../store";
 import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, TradeLine, TurnMode, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
@@ -28,6 +28,7 @@ import {
 import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
+import { buildFork } from "./fork";
 import { applySceneEvents, buildChat, chatPlaces, chatRoads, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
@@ -1003,7 +1004,7 @@ async function rememberSoon(chatId: ID) {
     const lastId = chat.messages[upto - 1].id;
     const added = found.flatMap((f) => {
       const c = who.find((w) => w.name === f.name);
-      return c ? [newMemory(c.id, f.text)] : [];
+      return c ? [{ ...newMemory(c.id, f.text), upto: lastId }] : [];
     });
     state().updateChat(chatId, (c) => ({ ...c, memoriesUpto: lastId, memories: [...(c.memories ?? []), ...added] }));
   } catch (err) {
@@ -1084,6 +1085,16 @@ export function deleteFrom(chatId: ID, messageId: ID) {
     const idx = c.messages.findIndex((m) => m.id === messageId);
     return idx < 0 ? c : { ...c, messages: c.messages.slice(0, idx) };
   });
+}
+
+/** Starts a new adventure from this one as it was at a message (included), and opens it. */
+export function forkFrom(chatId: ID, messageId: ID) {
+  if (isBusy()) return;
+  const { chat, characters, world } = context(chatId);
+  if (!chat) return;
+  const siblings = allHeads(state()).filter((c) => c.forkOf === chatId);
+  const fork = buildFork(chat, messageId, { characters, world, siblings });
+  if (fork) state().addChat(assignPortraits(fork, Object.values(state().library)));
 }
 
 export function stopGeneration() {

@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeftRight, AudioLines, BookOpen, Brain, CheckCircle2, Cpu, Image as ImageIcon, Loader2, PlugZap, Search, X, XCircle } from "lucide-react";
-import type { ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
+import { ArrowLeftRight, AudioLines, BookOpen, Brain, CheckCircle2, Cpu, Image as ImageIcon, Loader2, Palette, PlugZap, Search, X, XCircle } from "lucide-react";
+import type { Appearance, ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
 import { generationSize, listCheckpoints } from "../lib/comfy";
 import { STYLE_PRESETS } from "../lib/styles";
-import { LENGTHS } from "../lib/defaults";
+import { defaultAppearance, LENGTHS } from "../lib/defaults";
+import { AppearancePreview } from "./AppearancePreview";
 import { useStore } from "../store";
 import { listModels } from "../lib/llm";
 import { isDesktop } from "../lib/storage";
 
 type Status = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; models: string[] } | { kind: "error"; message: string };
 
-type SectionKey = "model" | "story" | "dm" | "pictures" | "sound";
+type SectionKey = "appearance" | "model" | "story" | "dm" | "pictures" | "sound";
 const SECTIONS: { key: SectionKey; label: string; about: string; icon: typeof Cpu }[] = [
   { key: "model", label: "Language model", about: "The LM Studio server and the model that writes the story.", icon: Cpu },
   { key: "story", label: "Story", about: "How long replies are, what's allowed, and who you can play.", icon: BookOpen },
   { key: "dm", label: "Dungeon Master", about: "The pass after each reply that spots actions, rolls dice and runs the scene.", icon: Brain },
+  { key: "appearance", label: "Appearance", about: "How the story looks on screen.", icon: Palette },
   { key: "pictures", label: "Pictures", about: "Portraits, icons, places and scenes, drawn by a local ComfyUI.", icon: ImageIcon },
   { key: "sound", label: "Sound", about: "Background sound for each place.", icon: AudioLines },
 ];
@@ -57,6 +59,8 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
 
   const model = draft.chatModel;
   const setModel = (patch: Partial<ModelProfile>) => setDraft((d) => ({ ...d, chatModel: { ...d.chatModel, ...patch } }));
+  const look = draft.appearance;
+  const setLook = (patch: Partial<Appearance>) => setDraft((d) => ({ ...d, appearance: { ...d.appearance, ...patch } }));
   const img = draft.images;
   const setImg = (patch: Partial<ImageSettings>) => setDraft((d) => ({ ...d, images: { ...d.images, ...patch } }));
   const setSize = (k: ImageKind, w: number, h: number) =>
@@ -282,6 +286,100 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
 
+    // Appearance
+    {
+      id: "look-preview",
+      section: "appearance",
+      words: "appearance preview reset defaults look theme",
+      render: () => <AppearancePreview look={look} onReset={() => setLook(defaultAppearance())} />,
+    },
+    {
+      id: "message-opacity",
+      section: "appearance",
+      words: "message background opacity bubble transparent solid",
+      render: () => <SliderRow title="Message background" hint="How solid message bubbles are. Higher is easier to read over a bright backdrop." min={0} max={1} step={0.05} value={look.messageOpacity} shown={`${Math.round(look.messageOpacity * 100)}%`} onChange={(v) => setLook({ messageOpacity: v })} />,
+    },
+    {
+      id: "narration-background",
+      section: "appearance",
+      words: "narrator narration background bubble",
+      render: () => <ToggleRow title="Background behind narration" hint="Gives the narrator a bubble too, as solid as the messages." checked={look.narrationBackground} onChange={(v) => setLook({ narrationBackground: v })} />,
+    },
+    {
+      id: "neutral-colors",
+      section: "appearance",
+      words: "neutral bubble colors black white gray grayscale actions chips",
+      render: () => <ToggleRow title="Neutral bubble colors" hint="Bubbles, *actions* and effect tags turn gray, as bright as before. Names keep their color." checked={look.neutralColors} onChange={(v) => setLook({ neutralColors: v })} />,
+    },
+    {
+      id: "show-backdrop",
+      section: "appearance",
+      words: "show backdrop background picture place",
+      render: () => <ToggleRow title="Show the backdrop" hint="The place’s picture behind the story." checked={look.showBackdrop} onChange={(v) => setLook({ showBackdrop: v })} />,
+    },
+    {
+      id: "backdrop-strength",
+      section: "appearance",
+      words: "backdrop strength brightness opacity background picture",
+      render: () => (look.showBackdrop ? <SliderRow title="Backdrop strength" hint="How strongly the picture shows through." min={0.1} max={1} step={0.05} value={look.backdropStrength} shown={`${Math.round(look.backdropStrength * 100)}%`} onChange={(v) => setLook({ backdropStrength: v })} /> : <Disabled>Turn on “Show the backdrop” to set this.</Disabled>),
+    },
+    {
+      id: "backdrop-blur",
+      section: "appearance",
+      words: "backdrop blur background soft",
+      render: () => (look.showBackdrop ? <SliderRow title="Backdrop blur" hint="How soft the picture is. 0 = sharp." min={0} max={24} step={1} value={look.backdropBlur} shown={`${look.backdropBlur}px`} onChange={(v) => setLook({ backdropBlur: v })} /> : <Disabled>Turn on “Show the backdrop” to set this.</Disabled>),
+    },
+    {
+      id: "text-size",
+      section: "appearance",
+      words: "text size font bigger smaller",
+      render: () => <SliderRow title="Story text size" hint="For messages and narration." min={13} max={24} step={0.5} value={look.textSize} shown={`${look.textSize}px`} onChange={(v) => setLook({ textSize: v })} />,
+    },
+    {
+      id: "story-font",
+      section: "appearance",
+      words: "font typeface serif sans text",
+      render: () => (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+          <div>
+            <div className="text-sm">Story font</div>
+            <div className="text-xs text-muted">Book-like, or the plain one the rest of the app uses.</div>
+          </div>
+          <div className="flex shrink-0 gap-1 rounded-lg bg-ink-950/60 p-1">
+            {(["serif", "sans"] as const).map((f) => (
+              <button key={f} onClick={() => setLook({ font: f })} className={`rounded-md px-3 py-1 text-sm transition ${f === "serif" ? "font-serif" : "font-sans"} ${look.font === f ? "bg-white/10 text-ember" : "text-muted hover:text-parchment"}`}>
+                {f === "serif" ? "Book" : "Plain"}
+              </button>
+            ))}
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "story-width",
+      section: "appearance",
+      words: "story width column wide narrow",
+      render: () => <SliderRow title="Story width" hint="The widest the story and the message box get." min={600} max={1600} step={20} value={look.storyWidth} shown={`${look.storyWidth}px`} onChange={(v) => setLook({ storyWidth: v })} />,
+    },
+    {
+      id: "show-portraits",
+      section: "appearance",
+      words: "portraits avatars faces beside messages",
+      render: () => <ToggleRow title="Portraits beside messages" hint="Off leaves more room for text; names still show." checked={look.showPortraits} onChange={(v) => setLook({ showPortraits: v })} />,
+    },
+    {
+      id: "reduce-motion",
+      section: "appearance",
+      words: "reduce motion animation movement",
+      render: () => <ToggleRow title="Reduce motion" hint="Fades instead of slides and springs." checked={look.reduceMotion} onChange={(v) => setLook({ reduceMotion: v })} />,
+    },
+    {
+      id: "recent-messages",
+      section: "appearance",
+      words: "recent messages loaded shown older scroll history performance",
+      render: () => <SliderRow title="Messages kept on screen" hint="Older ones come back as you scroll up." min={10} max={100} step={5} value={look.recentMessages} shown={String(look.recentMessages)} onChange={(v) => setLook({ recentMessages: v })} />,
+    },
+
     // Pictures
     {
       id: "pictures-on",
@@ -447,15 +545,6 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
         ),
     },
     {
-      id: "blur",
-      section: "pictures",
-      words: "backdrop blur background soft",
-      render: () =>
-        needsPictures(
-          <SliderRow title="Backdrop blur" hint="How soft the place's picture is behind the story. 0 = sharp." min={0} max={24} step={1} value={img.backdropBlur} shown={`${img.backdropBlur}px`} onChange={(v) => setImg({ backdropBlur: v })} />,
-        ),
-    },
-    {
       id: "swap",
       section: "pictures",
       words: "swap unload chat model while drawing gpu vram memory",
@@ -561,7 +650,9 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
                         {(words.length ? found : items)
                           .filter((i) => i.section === s.key)
                           .map((i) => (
-                            <div key={i.id}>{i.render()}</div>
+                            <div key={i.id} className={i.id === "look-preview" ? "sticky -top-5 z-10 bg-ink-900 pt-1" : ""}>
+                              {i.render()}
+                            </div>
                           ))}
                       </div>
                     </section>
@@ -613,7 +704,7 @@ function SliderRow({ title, hint, min, max, step, value, shown, onChange }: { ti
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <input type="range" min={min} max={max} step={step} className="w-36 accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
-        <span className="w-10 text-right text-xs text-muted tabular-nums">{shown}</span>
+        <span className="w-12 text-right text-xs text-muted tabular-nums">{shown}</span>
       </div>
     </div>
   );

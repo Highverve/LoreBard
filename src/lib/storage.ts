@@ -181,6 +181,13 @@ export async function listAll<T>(collection: Collection): Promise<T[]> {
   return items.filter((x): x is Awaited<T> => x !== null) as T[];
 }
 
+/** One record, after any save of it still under way (null if it's missing or can't be read). */
+export async function readOne<T>(collection: Collection, id: string): Promise<T | null> {
+  const path = `${collection}/${id}.json`;
+  await (writeQueues.get(path) ?? Promise.resolve()).catch(() => {});
+  return readJson<T>(path);
+}
+
 export function saveOne<T extends { id: string }>(collection: Collection, item: T): Promise<void> {
   return writeJson(`${collection}/${item.id}.json`, item);
 }

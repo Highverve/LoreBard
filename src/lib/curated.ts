@@ -5,14 +5,14 @@
  * after each step with `wizardStep`, so a stopped run picks up where it was.
  */
 import type { CatalogItem, CuratedPlan, ID, Location, Road, World, WorldFeel } from "../types";
-import { useStore } from "../store";
+import { playedCharacters, useStore } from "../store";
 import { blankWorld, newId, PALETTE } from "./defaults";
 import { blankItem, itemsForWorld } from "./items";
 import { blankMonster, monstersForWorld } from "./monsters";
 import { blankQuest } from "./quests";
 import { generateCharacter, generateCharacterIdeas, generateMonsterIdeas, writeMonster, type ItemDraft } from "./generate";
 import { generateQuestIdeas, questMaterials, rewardsTaken, writeQuest, type QuestIdea } from "./questgen";
-import { ITEM_CATEGORIES, ROLES, blankPlaces, generateItemSet, generatePlaceTree, generateWorld, loreText, placeCounts, withFeel, type PlaceOptions } from "./worldgen";
+import { ITEM_CATEGORIES, ROLES, blankPlaces, generateItemSet, generatePlaceTree, generateWorld, loreEntries, placeCounts, withFeel, type PlaceOptions } from "./worldgen";
 import { nearestRoads, placesOn } from "./map";
 import { writeBatch } from "./batch";
 import { generateCalendar } from "./timegen";
@@ -142,7 +142,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     const d = await measured("world", () => generateWorld(settings, r.feel, signal, r.avoid));
     if (signal.aborted) return;
     const names = d.names.length ? d.names : ["New World"];
-    const w: World = { ...blankWorld(), name: names[Math.floor(Math.random() * names.length)], description: d.description, lore: loreText(d.lore), feel: r.feel, curated: r.plan, wizardStep: 0, updatedAt: Date.now() };
+    const w: World = { ...blankWorld(), name: names[Math.floor(Math.random() * names.length)], description: d.description, lore: loreEntries(d.lore), feel: r.feel, curated: r.plan, wizardStep: 0, updatedAt: Date.now() };
     st().saveWorld(w);
     worldId = w.id;
     r.onWorld(w.id);
@@ -299,7 +299,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     const t = targets();
     const w = withFeel(world());
     const s = st();
-    const players = new Set(Object.values(s.chats).map((c) => c.playerCharacterId));
+    const players = playedCharacters(s);
     const m = questMaterials(w, Object.values(s.characters).filter((c) => !players.has(c.id)), itemsForWorld(Object.values(s.items), w.id), monstersForWorld(Object.values(s.monsters), w.id));
     const mine = () => Object.values(st().quests).filter((q) => q.worldId === w.id);
     const need = t.quests - mine().length;

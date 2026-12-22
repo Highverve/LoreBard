@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Settings → Appearance.** With a live preview: how solid message backgrounds are, a background behind narration, neutral (gray) bubble colors at the same brightness, the backdrop on or off with its strength and blur (blur moved here from Pictures), story text size, font and width, portraits beside messages, reduced motion, and how many messages stay on screen.
+- **A "Latest messages" button** shows when you've scrolled up in an adventure.
+- **Fork an adventure from any message.** A Fork button on every message starts a new adventure with everything up to and including it: the story, the characters' memories so far, HP, items, quests and the clock, and who was where at that point. Forks sit folded under the adventure they came from in the left panel, behind a button with their count, and can be forked again ("Fork 1", "Fork 1.1"). Deleting an adventure keeps its forks, which move up a level.
+- **Lore in entries.** A world's Lore is a list of titled entries that can be dragged into order, in place of one text box. Each has a Generate button that writes about its title, with the rest of the lore as the setting (text already there is kept as a draft). Lore written before is split into entries by its headings, and the world generators write theirs as entries.
+- **A Places tab.** Places (locations, until now) moved out of the world's page into a tab of their own, with the worlds in the left panel. A place's picture in the Gallery opens there.
 - **Calendars and a game clock.** Each world counts time its own way, and every adventure keeps the time as it plays.
   - **A Culture tab** (a new row in the sidebar, beside a Climate tab that isn't built yet) lists the worlds in the left panel (pick one) and holds each world's Time page: the year divided into segments of any length (months, seasons, or seasons holding months), the week's days, the hours in a day and its named parts (Dawn at 5, Night at 21… or the world's own), eras (each with a short form written before or after the year, "TA 412" or "412 AR"), moons (each with its own cycle, colour and phase), and the world's present date. Holidays and History are listed there for later.
   - **Generate a calendar** writes one from the world's lore and naming, all editable afterwards. Worlds without one use a familiar default (twelve months, a seven-day week, one moon).
@@ -142,6 +147,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Long adventures stay light.** Only the latest 20 messages are drawn (Settings → Appearance changes how many); scrolling up brings older ones back without the page jumping.
+- **Only the adventure you're playing is kept in memory.** Others keep a short summary for the left panel and Gallery; their text is read from its file when you open them and let go a minute after you switch to another. Looking at another tab keeps the open one loaded.
+- Lore entries are folded to their titles until opened.
+- **Left panel tabs in a new order:** Adventures, Worlds, Places; Culture, Climate, Characters; Creatures, Items, Quests.
 - Creatures are no longer named after the world's places. Told the lands' names, the writer had named one "Hive-Hold Thornmere" after the town it lived near. Applies to the world generator and the Creatures tab.
 - **Quests reach their end.** Asked for "1-2" or "2-5" steps, the model always wrote the fewest and often spent one on meeting the giver, so errands stopped at "Talk to Thea" and side quests at "Travel there". It is now asked for an exact number of steps (picked in the tier's range), never a step that only meets or accepts the job from the giver, and a last step that finishes the quest.
 - **Quest steps are placed where they happen**, not where the quest was given.
@@ -192,6 +201,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Going back to the world generator's World page and saving no longer drops lore you added yourself.
 - **Typing numbers on the Time page.** Number boxes (days, hours, years, cycles, rests, the date and a character's age) wait until you leave the box or press Enter before anything is saved or worked out, so clearing a box to type a new number no longer resets other fields; Escape puts it back.
 - **Dates hold when the calendar changes shape.** Making a month shorter or longer, or the day, moved the present, birthdays and adventures' start dates by days to decades (a 16-day January moved the present from 1000 to 1043). They now keep their year, month and day.
 - **Places found in play get roads.** A place the story discovers joins its map's roads at the nearest place (shown on the adventure's map), and keeping it on the world map keeps that road.

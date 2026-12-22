@@ -1,25 +1,47 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronLeft, ChevronRight, Compass, Dices, ImageOff, Image as ImageIcon, Loader2, Pencil, RefreshCw, Scissors, X } from "lucide-react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
+import { Check, ChevronLeft, ChevronRight, Compass, Dices, GitFork, ImageOff, Image as ImageIcon, Loader2, Pencil, RefreshCw, Scissors, X } from "lucide-react";
 import { DeleteIcon } from "./form";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
-import { canReroll, deleteFrom, deleteMessage, editMessage, regenerate, removeEvent, rerollAction, swipe } from "../lib/engine";
+import { canReroll, deleteFrom, deleteMessage, editMessage, forkFrom, regenerate, removeEvent, rerollAction, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
+import { bubbleStyle } from "../lib/appearance";
 import { stripOOC } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { pictureMessage, removeMessagePicture, usePictureBusy } from "../lib/pictures";
+
+const FORK_TITLE = "Fork: start a new adventure from here, with everything up to and including this message";
+
+/**
+ * How messages come and go. AnimatePresence's `custom` is true while old messages are
+ * being let go of the screen: those just go, where a deleted one slides away.
+ */
+const card = (x: number): Variants => ({
+  from: { opacity: 0, y: 12 },
+  shown: { opacity: 1, y: 0 },
+  gone: (trimmed?: boolean) => (trimmed ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x, height: 0, marginTop: 0, transition: { duration: 0.2 } }),
+});
+const MINE = card(30);
+const THEIRS = card(-30);
+const LINE: Variants = {
+  from: { opacity: 0, scale: 0.97 },
+  shown: { opacity: 1, scale: 1 },
+  gone: (trimmed?: boolean) => (trimmed ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, height: 0, transition: { duration: 0.2 } }),
+};
 
 interface Props {
   chatId: string;
   message: Message;
   isLast: boolean;
   character?: Character;
+  /** Appears without sliding in (older messages scrolled back to). */
+  still?: boolean;
 }
 
-export const MessageItem = memo(function MessageItem({ chatId, message, isLast, character }: Props) {
+export const MessageItem = memo(function MessageItem({ chatId, message, isLast, character, still }: Props) {
   const isStreaming = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "writing");
   const dmThinking = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "dm");
   const busy = useStore((s) => s.generating !== null);
@@ -30,6 +52,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
     return c.messages[c.messages.length - 1]?.id === message.id ? "last" : "answered";
   });
   const imagesOn = useStore((s) => s.settings.images.enabled);
+  const look = useStore((s) => s.settings.appearance);
   const crowdFace = useStore((s) => (message.crowdId ? s.chats[chatId]?.crowd?.find((m) => m.id === message.crowdId)?.portrait : undefined));
   const picturing = usePictureBusy((b) => !!b[`msg:${message.id}`]);
   const [zoomed, setZoomed] = useState(false);
@@ -76,10 +99,12 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   if (message.role === "system") {
     return (
       <motion.div
-        initial={{ opacity: 0, scale: 0.97 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, height: 0, transition: { duration: 0.2 } }}
-        className="group relative flex justify-center px-6 py-2"
+        data-message={message.id}
+        variants={LINE}
+        initial={still ? false : "from"}
+        animate="shown"
+        exit="gone"
+        className="story-body group relative flex justify-center px-6 py-2"
       >
         <div className="flex max-w-2xl flex-col items-center rounded-2xl border border-white/5 bg-ink-950/40 px-4 py-2 text-center">
           <div className="flex items-center gap-2 text-sm italic text-muted">
@@ -89,7 +114,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         </div>
         {reroll && (
           <button
-            className="icon-btn absolute top-2 right-14 opacity-0 group-hover:opacity-100"
+            className="icon-btn absolute top-2 right-22 opacity-0 group-hover:opacity-100"
             title={reroll === "last" ? "Roll again" : "Roll again (the replies after it are written again)"}
             disabled={busy}
             onClick={() => void rerollAction(chatId, message.id)}
@@ -97,6 +122,9 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
             <RefreshCw size={14} />
           </button>
         )}
+        <button className="icon-btn absolute top-2 right-14 opacity-0 group-hover:opacity-100" title={FORK_TITLE} disabled={busy} onClick={() => forkFrom(chatId, message.id)}>
+          <GitFork size={14} />
+        </button>
         <DeleteIcon
           className="icon-btn absolute top-2 right-6 opacity-0 group-hover:opacity-100"
           armedClassName="opacity-100"
@@ -110,13 +138,15 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, x: isUser ? 30 : -30, height: 0, marginTop: 0, transition: { duration: 0.2 } }}
+      data-message={message.id}
+      variants={isUser ? MINE : THEIRS}
+      initial={still ? false : "from"}
+      animate="shown"
+      exit="gone"
       transition={{ type: "spring", stiffness: 380, damping: 32 }}
       className={`group relative flex gap-3 px-6 py-3 ${isNarrator ? "justify-center" : ""} ${isUser ? "flex-row-reverse" : ""}`}
     >
-      {!isNarrator &&
+      {!isNarrator && look.showPortraits &&
         (isCrowd ? (
           <div className={crowdFace ? "opacity-90 saturate-50" : "opacity-70 grayscale"}>
             <Avatar name="?" color={color} src={crowdFace} />
@@ -178,6 +208,9 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
                   </button>
                 </>
               )}
+              <button className="icon-btn" title={FORK_TITLE} disabled={busy} onClick={() => forkFrom(chatId, message.id)}>
+                <GitFork size={14} />
+              </button>
               <DeleteIcon
                 title="Delete from here down"
                 confirmTitle="Click again: delete this and everything after"
@@ -194,18 +227,12 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         <div
           className={
             isNarrator
-              ? ""
-              : `relative rounded-2xl border px-4 py-3 ${editing ? "w-full" : "max-w-[88%]"} ${isUser ? "rounded-tr-md" : "rounded-tl-md"}`
+              ? look.narrationBackground
+                ? "story-body rounded-2xl border px-5 py-3"
+                : "story-body"
+              : `story-body relative rounded-2xl border px-4 py-3 ${editing ? "w-full" : "max-w-[88%]"} ${isUser ? "rounded-tr-md" : "rounded-tl-md"}`
           }
-          style={
-            isNarrator
-              ? undefined
-              : {
-                  background: `linear-gradient(${isUser ? "225deg" : "135deg"}, ${color}14, ${color}07 60%, ${color}04)`,
-                  borderColor: `${color}21`,
-                  boxShadow: `0 12px 30px -26px ${color}80, inset 0 1px 0 ${color}12`,
-                }
-          }
+          style={isNarrator && !look.narrationBackground ? undefined : bubbleStyle(color, look, isUser)}
         >
         {editing ? (
           <EditBox value={draft} onChange={setDraft} onSave={saveEdit} onCancel={() => setEditing(false)} />
@@ -217,7 +244,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -16 }}
               transition={{ duration: 0.18 }}
-              className={`whitespace-pre-wrap font-serif text-[16.5px] leading-relaxed ${
+              className={`whitespace-pre-wrap story-text leading-relaxed ${
                 isNarrator ? "italic text-muted" : "text-parchment/85"
               }`}
             >
@@ -347,7 +374,7 @@ function EditBox({
     <div>
       <textarea
         ref={ref}
-        className="field resize-none font-serif text-[16px] leading-relaxed"
+        className="field resize-none story-text leading-relaxed"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {

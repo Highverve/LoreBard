@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, CalendarDays, Cake, Clock, Hourglass, Loader2, Moon as MoonIcon, Plus, RotateCcw, Sparkles, Split, Square, X } from "lucide-react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { CalendarDays, Cake, Clock, Hourglass, Loader2, Moon as MoonIcon, Plus, RotateCcw, Sparkles, Split, Square, X } from "lucide-react";
 import type { Calendar, CalendarSegment, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import {
   calendarOf,
+  carryDate,
+  sameLayout,
   dateLabel,
   dayPartOf,
   defaultCalendar,
@@ -20,6 +22,8 @@ import {
 import { generateCalendar, guessBirthdays } from "../lib/timegen";
 import { worldCast } from "../lib/scene";
 import { DateInput } from "./DateInput";
+import { NumberField } from "./NumberField";
+import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
 import { ConfirmButton } from "./form";
 
 type Page = "time" | "holidays" | "history";
@@ -94,7 +98,30 @@ function TimePage({ world }: { world: World }) {
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
 
-  const save = (patch: Partial<Calendar>) => saveWorld({ ...world, calendar: { ...cal, ...patch } });
+  const save = (patch: Partial<Calendar>) => {
+    const next = { ...cal, ...patch };
+    if (sameLayout(cal, next)) return saveWorld({ ...world, calendar: next });
+    // The year or day changed shape: keep every date on it where it was (the present,
+    // birthdays, adventures' start dates) rather than letting the minutes drift.
+    const carry = (t: number) => carryDate(cal, next, t);
+    if (!("present" in patch)) next.present = carry(cal.present);
+    saveWorld({ ...world, calendar: next });
+    const st = useStore.getState();
+    for (const c of Object.values(st.characters)) if (c.born !== undefined && c.homes?.[0]?.worldId === world.id) saveCharacter({ ...c, born: carry(c.born) });
+    for (const ch of Object.values(st.chats)) if (ch.worldId === world.id && ch.startTime !== undefined) st.updateChat(ch.id, (x) => ({ ...x, startTime: carry(x.startTime!) }));
+  };
+  // Dragging to reorder. Day parts and eras keep their hours and years in order: the names move between them.
+  const week = useSortable(cal.weekdays.length, (from, to) => save({ weekdays: moved(cal.weekdays, from, to) }));
+  const parts = useSortable(cal.dayParts.length, (from, to) => {
+    const starts = cal.dayParts.map((p) => p.start);
+    save({ dayParts: moved(cal.dayParts, from, to).map((p, i) => ({ ...p, start: starts[i] })) });
+  });
+  const erasInOrder = [...cal.eras].sort((a, b) => a.start - b.start);
+  const eraDrag = useSortable(erasInOrder.length, (from, to) => {
+    const starts = erasInOrder.map((e) => e.start);
+    save({ eras: moved(erasInOrder, from, to).map((e, i) => ({ ...e, start: starts[i] })) });
+  });
+  const moonDrag = useSortable(cal.moons.length, (from, to) => save({ moons: moved(cal.moons, from, to) }));
   const unborn = worldCast(characters, world.id).filter((c) => c.born === undefined && !c.tags.includes("monster"));
 
   const run = async (label: string, job: (signal: AbortSignal) => Promise<void>) => {
@@ -196,14 +223,19 @@ function TimePage({ world }: { world: World }) {
         >
           <div className="space-y-1.5">
             {cal.weekdays.map((d, i) => (
-              <div key={i} className="flex items-center gap-1.5">
-                <span className="w-5 text-right text-xs tabular-nums text-muted">{i + 1}</span>
-                <input className="field flex-1" value={d} onChange={(e) => save({ weekdays: cal.weekdays.map((x, j) => (j === i ? e.target.value : x)) })} />
-                <button className={iconBtn} disabled={cal.weekdays.length <= 1} onClick={() => save({ weekdays: cal.weekdays.filter((_, j) => j !== i) })} title="Remove">
-                  <X size={13} />
-                </button>
-              </div>
+              <Fragment key={i}>
+                {week.lineBefore(i) && <DropLine />}
+                <div ref={week.rowRef(i)} className={`flex items-center gap-1.5 ${week.dragging === i ? "opacity-40" : ""}`}>
+                  <DragHandle onStart={(e) => week.start(e, i)} />
+                  <span className="w-5 text-right text-xs tabular-nums text-muted">{i + 1}</span>
+                  <input className="field flex-1" value={d} onChange={(e) => save({ weekdays: cal.weekdays.map((x, j) => (j === i ? e.target.value : x)) })} />
+                  <button className={iconBtn} disabled={cal.weekdays.length <= 1} onClick={() => save({ weekdays: cal.weekdays.filter((_, j) => j !== i) })} title="Remove">
+                    <X size={13} />
+                  </button>
+                </div>
+              </Fragment>
             ))}
+            {week.lineAtEnd && <DropLine />}
           </div>
         </Card>
 
@@ -219,40 +251,31 @@ function TimePage({ world }: { world: World }) {
         >
           <label className="mb-2 flex items-center gap-2 text-sm text-muted">
             Hours in a day
-            <input
-              type="number"
-              className="field w-20 tabular-nums"
-              min={6}
-              max={100}
-              value={cal.hoursPerDay}
-              onChange={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (n >= 6 && n <= 100) save({ hoursPerDay: n });
-              }}
-            />
+            <NumberField className="field w-20 tabular-nums" min={6} max={100} integer value={cal.hoursPerDay} onChange={(hoursPerDay) => save({ hoursPerDay })} />
           </label>
           <div className="space-y-1.5">
-            {cal.dayParts.map((p) => (
-              <div key={p.id} className="flex items-center gap-1.5">
-                <input className="field flex-1" value={p.name} onChange={(e) => save({ dayParts: cal.dayParts.map((x) => (x.id === p.id ? { ...x, name: e.target.value } : x)) })} />
-                <span className="text-xs text-muted">from</span>
-                <input
-                  type="number"
-                  className="field w-20 tabular-nums"
-                  min={0}
-                  max={cal.hoursPerDay - 0.5}
-                  step={0.5}
-                  value={p.start}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n) && n >= 0 && n < cal.hoursPerDay) save({ dayParts: cal.dayParts.map((x) => (x.id === p.id ? { ...x, start: n } : x)).sort((a, b) => a.start - b.start) });
-                  }}
-                />
-                <button className={iconBtn} disabled={cal.dayParts.length <= 1} onClick={() => save({ dayParts: cal.dayParts.filter((x) => x.id !== p.id) })} title="Remove">
-                  <X size={13} />
-                </button>
-              </div>
+            {cal.dayParts.map((p, i) => (
+              <Fragment key={p.id}>
+                {parts.lineBefore(i) && <DropLine />}
+                <div ref={parts.rowRef(i)} className={`flex items-center gap-1.5 ${parts.dragging === i ? "opacity-40" : ""}`}>
+                  <DragHandle onStart={(e) => parts.start(e, i)} title="Drag to reorder: the hours stay in order, the names move" />
+                  <input className="field flex-1" value={p.name} onChange={(e) => save({ dayParts: cal.dayParts.map((x) => (x.id === p.id ? { ...x, name: e.target.value } : x)) })} />
+                  <span className="text-xs text-muted">from</span>
+                  <NumberField
+                    className="field w-20 tabular-nums"
+                    min={0}
+                    max={cal.hoursPerDay - 0.5}
+                    step={0.5}
+                    value={p.start}
+                    onChange={(start) => save({ dayParts: cal.dayParts.map((x) => (x.id === p.id ? { ...x, start } : x)).sort((a, b) => a.start - b.start) })}
+                  />
+                  <button className={iconBtn} disabled={cal.dayParts.length <= 1} onClick={() => save({ dayParts: cal.dayParts.filter((x) => x.id !== p.id) })} title="Remove">
+                    <X size={13} />
+                  </button>
+                </div>
+              </Fragment>
             ))}
+            {parts.lineAtEnd && <DropLine />}
           </div>
           <DayStrip cal={cal} />
         </Card>
@@ -275,30 +298,24 @@ function TimePage({ world }: { world: World }) {
           <p className="text-sm text-muted">None: years are plain numbers ({dateOf(cal, cal.present).year}).</p>
         ) : (
           <div className="space-y-1.5">
-            <div className="grid grid-cols-[1fr_6rem_7rem_8rem_1.75rem] gap-1.5 text-[11px] uppercase tracking-wider text-muted">
+            <div className="grid grid-cols-[1.25rem_1fr_6rem_7rem_8rem_1.75rem] gap-1.5 text-[11px] uppercase tracking-wider text-muted">
+              <span />
               <span>Name</span>
               <span>Short</span>
               <span>Begins in year</span>
               <span>Written</span>
               <span />
             </div>
-            {[...cal.eras]
-              .sort((a, b) => a.start - b.start)
-              .map((e) => {
+            {erasInOrder.map((e, i) => {
                 const upd = (patch: Partial<typeof e>) => save({ eras: cal.eras.map((x) => (x.id === e.id ? { ...x, ...patch } : x)) });
                 return (
-                  <div key={e.id} className="grid grid-cols-[1fr_6rem_7rem_8rem_1.75rem] items-center gap-1.5">
+                  <Fragment key={e.id}>
+                  {eraDrag.lineBefore(i) && <DropLine />}
+                  <div ref={eraDrag.rowRef(i)} className={`grid grid-cols-[1.25rem_1fr_6rem_7rem_8rem_1.75rem] items-center gap-1.5 ${eraDrag.dragging === i ? "opacity-40" : ""}`}>
+                    <DragHandle onStart={(ev) => eraDrag.start(ev, i)} title="Drag to reorder: the starting years stay in order, the eras move" />
                     <input className="field" value={e.name} onChange={(ev) => upd({ name: ev.target.value })} />
                     <input className="field" value={e.short} placeholder="e.g. TA" onChange={(ev) => upd({ short: ev.target.value })} />
-                    <input
-                      type="number"
-                      className="field tabular-nums"
-                      value={e.start}
-                      onChange={(ev) => {
-                        const n = Math.round(Number(ev.target.value));
-                        if (Number.isFinite(n)) upd({ start: n });
-                      }}
-                    />
+                    <NumberField className="field tabular-nums" integer value={e.start} onChange={(start) => upd({ start })} />
                     <select className="field" value={e.before ? "before" : "after"} onChange={(ev) => upd({ before: ev.target.value === "before" })}>
                       <option value="before">{`${e.short || e.name || "TA"} 412`}</option>
                       <option value="after">{`412 ${e.short || e.name || "TA"}`}</option>
@@ -307,8 +324,10 @@ function TimePage({ world }: { world: World }) {
                       <X size={13} />
                     </button>
                   </div>
+                  </Fragment>
                 );
               })}
+            {eraDrag.lineAtEnd && <DropLine />}
             <p className="pt-1 text-xs text-muted">This year is written {yearLabel(cal, dateOf(cal, cal.present).year)}. Year numbers are counted from the first year of the oldest reckoning.</p>
           </div>
         )}
@@ -328,26 +347,19 @@ function TimePage({ world }: { world: World }) {
           <p className="text-sm text-muted">This world has no moon.</p>
         ) : (
           <div className="space-y-2">
-            {cal.moons.map((m) => {
+            {cal.moons.map((m, i) => {
               const upd = (patch: Partial<typeof m>) => save({ moons: cal.moons.map((x) => (x.id === m.id ? { ...x, ...patch } : x)) });
               const phase = moonPhase(cal, m, cal.present);
               return (
-                <div key={m.id} className="flex flex-wrap items-center gap-2">
+                <Fragment key={m.id}>
+                {moonDrag.lineBefore(i) && <DropLine />}
+                <div ref={moonDrag.rowRef(i)} className={`flex flex-wrap items-center gap-2 ${moonDrag.dragging === i ? "opacity-40" : ""}`}>
+                  <DragHandle onStart={(e) => moonDrag.start(e, i)} />
                   <MoonDisc at={phase.at} color={m.color ?? "#e8e4d8"} />
                   <input className="field w-44" value={m.name} onChange={(e) => upd({ name: e.target.value })} />
                   <input type="color" className="h-8 w-9 cursor-pointer rounded border border-white/10 bg-transparent" value={m.color ?? "#e8e4d8"} onChange={(e) => upd({ color: e.target.value })} title="Its light" />
                   <span className="text-xs text-muted">cycle</span>
-                  <input
-                    type="number"
-                    className="field w-20 tabular-nums"
-                    min={1}
-                    step={0.5}
-                    value={m.cycle}
-                    onChange={(e) => {
-                      const n = Number(e.target.value);
-                      if (n >= 1) upd({ cycle: n });
-                    }}
-                  />
+                  <NumberField className="field w-20 tabular-nums" min={1} step={0.5} value={m.cycle} onChange={(cycle) => upd({ cycle })} />
                   <span className="text-xs text-muted">days</span>
                   <select
                     className="field w-auto"
@@ -369,8 +381,10 @@ function TimePage({ world }: { world: World }) {
                     <X size={13} />
                   </button>
                 </div>
+                </Fragment>
               );
             })}
+            {moonDrag.lineAtEnd && <DropLine />}
           </div>
         )}
       </Card>
@@ -388,33 +402,14 @@ function TimePage({ world }: { world: World }) {
           <label className="text-sm text-muted">
             Short rest
             <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                className="field w-20 tabular-nums"
-                min={5}
-                value={cal.shortRest}
-                onChange={(e) => {
-                  const n = Math.round(Number(e.target.value));
-                  if (n >= 1) save({ shortRest: n });
-                }}
-              />
+              <NumberField className="field w-20 tabular-nums" min={1} integer value={cal.shortRest} onChange={(shortRest) => save({ shortRest })} />
               minutes
             </div>
           </label>
           <label className="text-sm text-muted">
             Long rest
             <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                className="field w-20 tabular-nums"
-                min={1}
-                step={0.5}
-                value={cal.longRest / 60}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (n > 0) save({ longRest: Math.round(n * 60) });
-                }}
-              />
+              <NumberField className="field w-20 tabular-nums" min={0.25} step={0.5} value={cal.longRest / 60} onChange={(h) => save({ longRest: Math.round(h * 60) })} />
               hours
             </div>
           </label>
@@ -436,31 +431,26 @@ function TimePage({ world }: { world: World }) {
 /** One list of segments (the year's, or a segment's parts), with their parts beneath. */
 function SegmentList({ list, onChange, depth }: { list: CalendarSegment[]; onChange: (l: CalendarSegment[]) => void; depth: number }) {
   const upd = (id: string, patch: Partial<CalendarSegment>) => onChange(list.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-  const move = (i: number, by: number) => {
-    const next = [...list];
-    const [s] = next.splice(i, 1);
-    next.splice(i + by, 0, s);
-    onChange(next);
-  };
+  const drag = useSortable(list.length, (from, to) => onChange(moved(list, from, to)));
   return (
     <div className={depth ? "mt-1.5 space-y-1.5 border-l border-white/8 pl-4" : "space-y-1.5"}>
       {list.map((s, i) => {
         const parted = !!s.parts?.length;
         return (
-          <div key={s.id}>
+          <Fragment key={s.id}>
+          {drag.lineBefore(i) && <DropLine />}
+          <div ref={drag.rowRef(i)} className={drag.dragging === i ? "opacity-40" : ""}>
             <div className="flex items-center gap-1.5">
+              <DragHandle onStart={(e) => drag.start(e, i)} title={parted ? "Drag to reorder (its parts come along)" : "Drag to reorder"} />
               <input className="field flex-1" value={s.name} onChange={(e) => upd(s.id, { name: e.target.value })} />
-              <input
-                type="number"
+              <NumberField
                 className="field w-20 tabular-nums disabled:opacity-60"
                 min={1}
+                integer
                 disabled={parted}
                 title={parted ? "The days of its parts, added up" : "Days"}
                 value={segmentDays(s)}
-                onChange={(e) => {
-                  const n = Math.round(Number(e.target.value));
-                  if (n >= 1) upd(s.id, { days: n });
-                }}
+                onChange={(days) => upd(s.id, { days })}
               />
               <span className="w-8 text-xs text-muted">days</span>
               {depth < 2 && (
@@ -478,20 +468,16 @@ function SegmentList({ list, onChange, depth }: { list: CalendarSegment[]; onCha
                   {parted ? <Plus size={13} /> : <Split size={13} />}
                 </button>
               )}
-              <button className={iconBtn} disabled={i === 0} onClick={() => move(i, -1)} title="Earlier">
-                <ArrowUp size={13} />
-              </button>
-              <button className={iconBtn} disabled={i === list.length - 1} onClick={() => move(i, 1)} title="Later">
-                <ArrowDown size={13} />
-              </button>
               <button className={iconBtn} disabled={depth === 0 && list.length <= 1} onClick={() => onChange(list.filter((x) => x.id !== s.id))} title="Remove">
                 <X size={13} />
               </button>
             </div>
             {parted && <SegmentList list={s.parts!} depth={depth + 1} onChange={(parts) => upd(s.id, { parts: parts.length ? parts : undefined, days: segmentDays(s) })} />}
           </div>
+          </Fragment>
         );
       })}
+      {drag.lineAtEnd && <DropLine />}
     </div>
   );
 }

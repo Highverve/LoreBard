@@ -1,4 +1,5 @@
 import { DateInput } from "./DateInput";
+import { NumberField } from "./NumberField";
 import { ageAt, bornYearsBefore, calendarOf, dateOf, yearLabel, yearMinutes } from "../lib/calendar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -756,17 +757,8 @@ function Birthday({ c, onChange }: { c: Character; onChange: (born: number | und
         <DateInput cal={cal} value={c.born} onChange={onChange} />
         <label className="flex items-center gap-1.5 text-sm text-muted">
           Age
-          <input
-            type="number"
-            className="field w-20 tabular-nums"
-            min={0}
-            value={age}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
-              // Same birthday, that many years before the present.
-              if (n >= 0) onChange(c.born! + (age - n) * yearMinutes(cal));
-            }}
-          />
+          {/* Same birthday, that many years before the present. */}
+          <NumberField className="field w-20 tabular-nums" min={0} integer value={age} onChange={(n) => onChange(c.born! + (age - n) * yearMinutes(cal))} />
           in {yearLabel(cal, dateOf(cal, cal.present).year)}
         </label>
       </div>

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { Calendar, CalendarSegment } from "../types";
+import { NumberField } from "./NumberField";
 import { dateOf, dayMinutes, dayPartOf, segmentDays, toTime } from "../lib/calendar";
 
 /** Every innermost segment of the year with the day it starts on, labelled with its outer ones ("Winter › Frostmoot"). */
@@ -48,16 +49,7 @@ export function DateInput({ cal, value, onChange, time = false, yearOnly = false
           ))}
         </select>
       )}
-      <input
-        type="number"
-        className="field w-24 tabular-nums"
-        title="Year"
-        value={era ? d.year - era.start + 1 : d.year}
-        onChange={(e) => {
-          const n = Math.round(Number(e.target.value));
-          if (Number.isFinite(n)) set({ year: era ? era.start + n - 1 : n });
-        }}
-      />
+      <NumberField className="field w-24 tabular-nums" title="Year" integer value={era ? d.year - era.start + 1 : d.year} onChange={(n) => set({ year: era ? era.start + n - 1 : n })} />
       {!yearOnly && (
         <>
           <select className="field w-auto" value={leafIndex} onChange={(e) => {
@@ -70,17 +62,14 @@ export function DateInput({ cal, value, onChange, time = false, yearOnly = false
               </option>
             ))}
           </select>
-          <input
-            type="number"
+          <NumberField
             className="field w-16 tabular-nums"
             title="Day"
             min={1}
             max={leaf?.days}
+            integer
             value={d.day - (leaf?.start ?? 0) + 1}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
-              if (Number.isFinite(n) && leaf) set({ day: leaf.start + Math.max(0, Math.min(leaf.days - 1, n - 1)) });
-            }}
+            onChange={(n) => leaf && set({ day: leaf.start + n - 1 })}
           />
         </>
       )}

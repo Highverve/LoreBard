@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - **The adventure header shows the time of day, the date and the moons.** New adventure and Generate start have a When field: the world's present by default, or any date and hour.
   - **Short rest** beside Long rest in the party panel. A long rest now passes the night even when nobody needs healing.
   - **Both world generators have a Time step** after Places (Curated runs it by itself), so everything made after it gets a birthday on the world's calendar.
+- **Drag to reorder on the Time page.** Every segment (with its parts), weekday, part of the day, era and moon has a drag handle, in place of the up and down arrows. Parts of the day and eras keep their hours and years in order; dragging moves the names between them.
 - **World pictures in the side lists.** The Characters and Culture tabs' world lists show each world's picture in place of the globe, as the Worlds tab does.
 - **Items, Creatures and Quests pick their world in the left panel**, as Characters does, in place of the world dropdown above the list: all of them, those for any world (items and creatures), or one world's, each with its count and the world's picture.
 - **Birthdays.** Characters are born on a date of their world's calendar, and their age follows from it (and the adventure's date), with "today is their birthday" when it is. Generated characters get one from their age; the character editor shows the birth date and age and can change either; the Time page's "Birthdays for N" works out the ages of characters made before this from their descriptions.
@@ -191,6 +192,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Typing numbers on the Time page.** Number boxes (days, hours, years, cycles, rests, the date and a character's age) wait until you leave the box or press Enter before anything is saved or worked out, so clearing a box to type a new number no longer resets other fields; Escape puts it back.
+- **Dates hold when the calendar changes shape.** Making a month shorter or longer, or the day, moved the present, birthdays and adventures' start dates by days to decades (a 16-day January moved the present from 1000 to 1043). They now keep their year, month and day.
 - **Places found in play get roads.** A place the story discovers joins its map's roads at the nearest place (shown on the adventure's map), and keeping it on the world map keeps that road.
 - **Dismissed creatures and figures stay gone.** Dismissing a monster leaves a line in the story, and the adventure remembers whom you sent away: the DM no longer brings them back as a monster or a background figure, and the narrator is told they're gone. Adding the creature again yourself lifts it. Creatures are also no longer taken for background figures.
 - **Following someone into a room finds them there.** When a character left for somewhere not on the map ("the back room"), where they went was lost, so following them led to an empty room. That place is now added to the adventure when they leave, and walking in brings back anyone you'd met who went there ahead of you.

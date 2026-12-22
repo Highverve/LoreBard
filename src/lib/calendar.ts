@@ -120,6 +120,35 @@ export function segmentPath(cal: Calendar, day: number): { segment: CalendarSegm
   return path;
 }
 
+/** Whether two calendars lay out the year and day the same: same segments, lengths and hours. */
+export function sameLayout(a: Calendar, b: Calendar): boolean {
+  const key = (c: Calendar) => {
+    const walk = (list: CalendarSegment[]): string => list.map((s) => `${s.id}:${segmentDays(s)}${s.parts?.length ? `(${walk(s.parts)})` : ""}`).join(",");
+    return `${c.hoursPerDay}|${walk(c.segments)}`;
+  };
+  return key(a) === key(b);
+}
+
+/**
+ * The same date on a reshaped calendar. Times are minutes since year 1, so a
+ * shorter month or day would otherwise move every date (a whole year's worth
+ * in a few centuries). Keeps the year, the month or season it falls in and the
+ * day within it (or the nearest day there is), and the hour.
+ */
+export function carryDate(from: Calendar, to: Calendar, time: number): number {
+  if (sameLayout(from, to)) return time;
+  const d = dateOf(from, time);
+  const path = segmentPath(from, d.day);
+  const leaf = path[path.length - 1];
+  let day = Math.min(d.day, yearDays(to) - 1);
+  if (leaf) {
+    const start = segmentStart(to, leaf.segment.id);
+    const seg = start === undefined ? undefined : segmentPath(to, start).find((p) => p.segment.id === leaf.segment.id)?.segment;
+    if (start !== undefined && seg) day = start + Math.min(leaf.day, segmentDays(seg) - 1);
+  }
+  return toTime(to, { year: d.year, day, minute: Math.min(d.minute, dayMinutes(to) - 1) });
+}
+
 /** The first day of the year a segment starts on (searched at every depth). */
 export function segmentStart(cal: Calendar, id: ID): number | undefined {
   const walk = (list: CalendarSegment[], from: number): number | undefined => {

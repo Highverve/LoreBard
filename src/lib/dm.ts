@@ -9,7 +9,7 @@ import { completeJSON } from "./llm";
 import { activeText, authorName, playerOf, spellCost } from "./prompt";
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { ABILITIES, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
-import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
+import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
 
@@ -691,9 +691,13 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
 
   const actions: Action[] = [];
   const presentNames = present.map((c) => c.name.toLowerCase());
+  // Creatures (any in this chat, or the world's) aren't people, and anyone you dismissed stays gone.
+  const beastNames = [...ctx.chat.participants.filter((p) => p.monster).map((p) => ctx.characters[p.characterId]?.name ?? ""), ...bestiary.map((m) => m.name)].filter(Boolean);
+  const isBeast = (name: string) => isGone({ ...ctx.chat, gone: beastNames }, name);
   for (const p of result.people ?? []) {
     const name = p.name?.trim();
     if (!name || presentNames.some((n) => n === name.toLowerCase() || n.split(/\s+/)[0] === name.toLowerCase())) continue;
+    if (isGone(ctx.chat, name) || isBeast(name)) continue;
     const fact = p.new_fact?.trim();
     const member = findCrowd(crowd, name);
     const known = cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || c.name.split(/\s+/)[0].toLowerCase() === name.toLowerCase());
@@ -708,6 +712,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   for (const m of result.creatures ?? []) {
     const name = m.name?.trim();
     if (!name || presentNames.some((n) => n === name.toLowerCase() || n.replace(/ \d+$/, "") === name.toLowerCase())) continue;
+    if (isGone(ctx.chat, name)) continue;
     actions.push({ kind: "monster_add", name, count: m.count, threat: m.threat, detail: m.looks?.trim() || undefined });
   }
   return actions;

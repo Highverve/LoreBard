@@ -7,7 +7,8 @@
  * Characters of a world (its "cast") each have whereabouts in the chat, set once
  * at creation from their usual haunts and then moved by the story.
  */
-import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, SceneStatus, World } from "../types";
+import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, Road, SceneStatus, World } from "../types";
+import { nearestRoads, placesOn } from "./map";
 import { newId, participantFrom } from "./defaults";
 import { monsterCharacter } from "./monsters";
 
@@ -19,6 +20,38 @@ export const participant = (chat: Chat, id: ID) => chat.participants.find((p) =>
 export const chatPlaces = (chat: Chat, world?: World): Location[] => [...(world?.locations ?? []), ...(chat.places ?? [])];
 export const placeOf = (chat: Chat, world: World | undefined, id?: ID) => (id ? chatPlaces(chat, world).find((l) => l.id === id) : undefined);
 /** True for a place found in play that hasn't been added to the world map. */
+/**
+ * The world's roads plus roads for places discovered in this chat: each joins
+ * its map's road network at the nearest place. Ids are made from the two ends,
+ * so the same roads come out every time (and keeping a place keeps them).
+ */
+export function chatRoads(chat: Chat, world?: World): Road[] {
+  const found = chat.places ?? [];
+  const roads = [...(world?.roads ?? [])];
+  if (!found.length) return roads;
+  const all = chatPlaces(chat, world);
+  const isFound = new Set(found.map((l) => l.id));
+  for (const parent of new Set(found.map((l) => l.parentId))) {
+    const level = placesOn(all, parent);
+    const added = nearestRoads(level, roads, () => "").filter((r) => isFound.has(r.from) || isFound.has(r.to));
+    roads.push(...added.map((r) => ({ ...r, id: `found:${r.from}:${r.to}` })));
+  }
+  return roads;
+}
+
+/** A name as the story might write it: no article, no number ("the Prismatic Hare 2" → "prismatic hare"). */
+const bareName = (s: string) => s.toLowerCase().replace(/^\s*(the|a|an)\s+/, "").replace(/\s+\d+$/, "").replace(/s$/, "").trim();
+/** Whether a name is one of those you dismissed from this chat. */
+export function isGone(chat: Chat, name: string): boolean {
+  const n = bareName(name);
+  return n.length > 2 && (chat.gone ?? []).some((g) => {
+    const b = bareName(g);
+    return b === n || (b.length > 3 && n.includes(b)) || (n.length > 3 && b.includes(n));
+  });
+}
+export const withGone = (chat: Chat, name: string): Chat => (isGone(chat, name) ? chat : { ...chat, gone: [...(chat.gone ?? []), name.replace(/\s+\d+$/, "")] });
+export const withoutGone = (chat: Chat, name: string): Chat => ({ ...chat, gone: (chat.gone ?? []).filter((g) => !isGone({ ...chat, gone: [g] }, name)) });
+
 export const isDiscovered = (chat: Chat, id?: ID) => !!id && (chat.places ?? []).some((l) => l.id === id);
 
 const titleCase = (s: string) => s.replace(/\b([a-z])([a-z']*)/g, (w, a: string, b: string) => (/^(of|the|a|an|in|on|at|to|and)$/.test(w) ? w : a.toUpperCase() + b));

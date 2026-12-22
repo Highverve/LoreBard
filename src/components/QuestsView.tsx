@@ -28,7 +28,8 @@ export function QuestsView() {
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
   const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
-  const [world, setWorld] = useState("");
+  // Picked in the sidebar's world list.
+  const world = useStore((s) => (s.view.kind === "quests" ? (s.view.world ?? "") : ""));
   const [tier, setTier] = useState<QuestTier | "">("");
   const sorting = useSort("lorebard.questSort", SORTS, byTitle);
 
@@ -38,7 +39,8 @@ export function QuestsView() {
     if (!openId) return;
     const found = useStore.getState().quests[openId];
     if (found) setEditing(found);
-    useStore.getState().setView({ kind: "quests" });
+    const v = useStore.getState().view;
+    useStore.getState().setView({ kind: "quests", world: v.kind === "quests" ? v.world : undefined });
   }, [openId]);
 
   const all = useMemo(() => Object.values(quests), [quests]);
@@ -81,14 +83,6 @@ export function QuestsView() {
           <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
           <input className="field py-1.5 pl-7 text-sm" placeholder="Search quests…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <select className="field w-auto py-1.5 text-sm" value={world} onChange={(e) => setWorld(e.target.value)}>
-          <option value="">All worlds</option>
-          {worldList.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.name}
-            </option>
-          ))}
-        </select>
         <select className={`field w-auto py-1.5 text-sm ${tier ? tierInfo(tier).text : ""}`} value={tier} onChange={(e) => setTier(e.target.value as QuestTier | "")}>
           <option value="">Any tier</option>
           {QUEST_TIERS.map((t) => (

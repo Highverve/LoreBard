@@ -181,6 +181,7 @@ function sceneSections(args: BuildArgs): string[] {
       `The game keeps the time. Keep light, activity and who is about true to the hour; don't skip time ahead on your own beyond the moment unless the player does.`,
   );
   if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
+  if (chat.gone?.length) out.push(`## Gone from the story\n${chat.gone.join(", ")}: the player sent them away. They are not here; don't bring them back or mention them as present unless the player does.`);
   const named = items?.length ? mentionedItems(items, history.slice(-6).map(activeText).join("\n")) : [];
   if (named.length) out.push(`## Items mentioned (how they really are in this world)\n${named.map(itemLine).join("\n")}`);
   const crowd = crowdHere(chat);

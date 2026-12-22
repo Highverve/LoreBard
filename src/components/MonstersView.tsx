@@ -31,11 +31,13 @@ export function MonstersView() {
     if (!openId) return;
     const m = useStore.getState().monsters[openId];
     if (m) setEditing(m);
-    useStore.getState().setView({ kind: "monsters" });
+    const v = useStore.getState().view;
+    useStore.getState().setView({ kind: "monsters", world: v.kind === "monsters" ? v.world : undefined });
   }, [openId]);
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
-  const [world, setWorld] = useState("");
+  // Picked in the sidebar's world list.
+  const world = useStore((s) => (s.view.kind === "monsters" ? (s.view.world ?? "") : ""));
   const [threat, setThreat] = useState<Threat | "">("");
   const [type, setType] = useState("");
   const sorting = useSort("lorebard.creatureSort", SORTS, byName);
@@ -52,7 +54,6 @@ export function MonstersView() {
   }, [all, q, world, threat, type, sorting.compare]);
   const noImage = shown.filter((m) => !m.image);
   const drawing = !!job.abort && (!!job.current?.monsterId || job.queue.some((s) => s.monsterId));
-  const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const preset = world && world !== "any" ? world : undefined;
 
   return (
@@ -97,15 +98,6 @@ export function MonstersView() {
           <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
           <input className="field py-1.5 pl-7 text-sm" placeholder="Search creatures…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <select className="field w-auto py-1.5 text-sm" value={world} onChange={(e) => setWorld(e.target.value)}>
-          <option value="">All worlds</option>
-          <option value="any">Only "any world" creatures</option>
-          {worldList.map((w) => (
-            <option key={w.id} value={w.id}>
-              Used in {w.name}
-            </option>
-          ))}
-        </select>
         <select className={`field w-auto py-1.5 text-sm ${threat ? threatOf(threat).text : ""}`} value={threat} onChange={(e) => setThreat(e.target.value as Threat | "")}>
           <option value="">Any threat</option>
           {THREATS.map((t) => (

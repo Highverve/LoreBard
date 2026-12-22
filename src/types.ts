@@ -695,6 +695,8 @@ export interface Chat {
   scenario?: string;
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
+  /** Names of monsters and background figures you dismissed: the DM doesn't bring them back on its own. */
+  gone?: string[];
   /** Places discovered in this chat that aren't on the world map (yet). Same shape as world locations. */
   places?: Location[];
   messages: Message[];

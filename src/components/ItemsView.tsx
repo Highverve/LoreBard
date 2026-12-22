@@ -30,7 +30,8 @@ export function ItemsView() {
   const [editing, setEditing] = useState<CatalogItem | null>(null);
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
-  const [world, setWorld] = useState<WorldFilter>("");
+  // Picked in the sidebar's world list.
+  const world: WorldFilter = useStore((s) => (s.view.kind === "items" ? (s.view.world ?? "") : ""));
   const [rarity, setRarity] = useState<Rarity | "">("");
   const [kind, setKind] = useState<ItemKind | "">("");
   const sorting = useSort("lorebard.itemSort", SORTS, byName);
@@ -46,7 +47,6 @@ export function ItemsView() {
   }, [all, q, world, rarity, kind, sorting.compare]);
   const noIcon = shown.filter((i) => !i.icon);
   const drawingIcons = !!job.abort && (!!job.current?.itemId || job.queue.some((s) => s.itemId));
-  const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <div className="flex h-full flex-col">
@@ -90,15 +90,6 @@ export function ItemsView() {
           <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
           <input className="field py-1.5 pl-7 text-sm" placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <select className="field w-auto py-1.5 text-sm" value={world} onChange={(e) => setWorld(e.target.value)}>
-          <option value="">All worlds</option>
-          <option value="any">Only "any world" items</option>
-          {worldList.map((w) => (
-            <option key={w.id} value={w.id}>
-              Used in {w.name}
-            </option>
-          ))}
-        </select>
         <select className={`field w-auto py-1.5 text-sm ${rarity ? rarityOf(rarity).text : ""}`} value={rarity} onChange={(e) => setRarity(e.target.value as Rarity | "")}>
           <option value="">Any rarity</option>
           {RARITIES.map((r) => (

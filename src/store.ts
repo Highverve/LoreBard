@@ -45,9 +45,10 @@ export type View =
   | { kind: "characters"; editingId: ID | null; world?: ID | "none" | null }
   | { kind: "worlds"; editingId: ID | null }
   | { kind: "library" }
-  | { kind: "items" }
-  | { kind: "monsters"; editingId?: ID | null }
-  | { kind: "quests"; editingId?: ID | null }
+  // world: "" for all worlds, "any" for those made for any world (items, creatures), or a world's id.
+  | { kind: "items"; world?: string }
+  | { kind: "monsters"; editingId?: ID | null; world?: string }
+  | { kind: "quests"; editingId?: ID | null; world?: string }
   | { kind: "ambiences" }
   | { kind: "culture"; worldId?: ID }
   /** Not built yet: shown as a disabled tab. */

@@ -28,7 +28,7 @@ import {
 import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
-import { applySceneEvents, buildChat, chatPlaces, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
+import { applySceneEvents, buildChat, chatPlaces, chatRoads, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
@@ -827,6 +827,8 @@ export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
   const sheet = state().monsters[monsterId];
   if (!chat || !sheet) return;
   const instances = newInstances(chat, sheet, Math.max(1, Math.min(8, count)));
+  // You brought it back yourself: the DM may track it again.
+  update(chatId, (c) => withoutGone(c, sheet.name));
   const names = instances.map((i) => i.name);
   const text = names.length === 1 ? `${names[0]} appears.` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} appear.`;
   appendMessage(chatId, "system", text, {}, instances.map((instance) => ({ type: "monster", change: "spawn", instance })));
@@ -834,7 +836,14 @@ export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
 
 /** A monster leaves the scene (fled, or cleared away once slain). */
 export function dismissMonster(chatId: ID, id: ID) {
-  update(chatId, (c) => ({ ...c, participants: c.participants.map((p) => (p.characterId === id && p.monster ? { ...p, status: "away" } : p)) }));
+  const { characters } = context(chatId);
+  const name = characters[id]?.name;
+  update(chatId, (c) => {
+    const next = { ...c, participants: c.participants.map((p) => (p.characterId === id && p.monster ? { ...p, status: "away" as const } : p)) };
+    // Gone for good: the DM won't bring it back (as a monster or a figure) unless you do.
+    return name ? withGone(next, name) : next;
+  });
+  if (name && !isBusy()) appendMessage(chatId, "system", `${name} is gone.`);
 }
 
 /** Manually prompt one character to take a turn (for "manual" characters, or anyone). */
@@ -1151,11 +1160,14 @@ export function keepPlace(chatId: ID, placeId: ID) {
   const { chat, world } = context(chatId);
   const place = chat?.places?.find((l) => l.id === placeId);
   if (!chat || !world || !place) return;
-  state().saveWorld({ ...world, locations: [...world.locations, place], updatedAt: Date.now() });
+  // Its roads come along (made fresh, as real roads of the world).
+  const roads = chatRoads(chat, world).filter((r) => r.id.startsWith("found:") && (r.from === placeId || r.to === placeId) && [r.from, r.to].every((id) => id === placeId || world.locations.some((l) => l.id === id)));
+  state().saveWorld({ ...world, locations: [...world.locations, place], roads: [...(world.roads ?? []), ...roads.map((r) => ({ ...r, id: newId() }))], updatedAt: Date.now() });
   update(chatId, (c) => ({ ...c, places: (c.places ?? []).filter((l) => l.id !== placeId) }));
 }
 export function dismissCrowd(chatId: ID, name: string) {
   sceneChange(chatId, `${name} slips away.`, [{ type: "crowd", change: "leave", name }]);
+  update(chatId, (c) => withGone(c, name));
 }
 /** A background figure takes a turn in their own voice. */
 export async function crowdSpeaks(chatId: ID, crowdId: ID) {

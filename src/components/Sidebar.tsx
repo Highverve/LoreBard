@@ -88,7 +88,8 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "quests" || view.kind === "climate") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "climate") && <ChatList />}
+          {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
           {view.kind === "culture" && <CultureWorlds worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
@@ -217,8 +218,49 @@ function CharacterWorlds({ world }: { world?: string | null }) {
     <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
       <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
       {row(null, "All characters", all.length, <Users size={15} className="text-muted" />)}
-      {list.map((w) => row(w.id, w.name, count(w.id), <Globe2 size={15} className="text-arcane" />))}
+      {list.map((w) => row(w.id, w.name, count(w.id), <WorldIcon image={w.image} small />))}
       {homeless > 0 && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
+    </div>
+  );
+}
+
+/** The world list for Items, Creatures and Quests: all, those for any world, or one world's. */
+function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests"; world: string }) {
+  const worlds = useStore((s) => s.worlds);
+  const items = useStore((s) => s.items);
+  const monsters = useStore((s) => s.monsters);
+  const quests = useStore((s) => s.quests);
+  const setView = useStore((s) => s.setView);
+  const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
+  // Items and creatures for any world count toward every world, as the list shows them there.
+  const shared: { worldIds: string[] }[] = kind === "items" ? Object.values(items) : kind === "monsters" ? Object.values(monsters) : [];
+  const all = kind === "quests" ? Object.values(quests).length : shared.length;
+  const count = (key: string) =>
+    kind === "quests"
+      ? Object.values(quests).filter((q) => q.worldId === key).length
+      : key === "any"
+        ? shared.filter((x) => x.worldIds.length === 0).length
+        : shared.filter((x) => x.worldIds.length === 0 || x.worldIds.includes(key)).length;
+  const noun = kind === "items" ? "items" : kind === "monsters" ? "creatures" : "quests";
+  const pick = (w: string) => setView({ kind, world: w || undefined });
+  const row = (key: string, label: string, n: number, icon: ReactNode) => (
+    <button
+      key={key || "all"}
+      onClick={() => pick(key)}
+      className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${world === key ? "bg-white/7" : "hover:bg-white/4"}`}
+    >
+      {world === key && <motion.div layoutId="catalog-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="text-xs text-muted tabular-nums">{n}</span>
+    </button>
+  );
+  return (
+    <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+      <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
+      {row("", `All ${noun}`, all, <Globe2 size={15} className="text-muted" />)}
+      {kind !== "quests" && row("any", "For any world", count("any"), <Globe2 size={15} className="text-muted/50" />)}
+      {list.map((w) => row(w.id, w.name, count(w.id), <WorldIcon image={w.image} small />))}
     </div>
   );
 }
@@ -240,7 +282,7 @@ function CultureWorlds({ worldId }: { worldId?: string }) {
           className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${current === w.id ? "bg-white/7" : "hover:bg-white/4"}`}
         >
           {current === w.id && <motion.div layoutId="culture-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
-          <Globe2 size={15} className="text-arcane" />
+          <WorldIcon image={w.image} small />
           <span className="min-w-0 flex-1 truncate">{w.name}</span>
           {!w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
         </button>
@@ -299,13 +341,14 @@ function WorldList({ editingId }: { editingId: string | null }) {
 }
 
 /** A world's picture, or the globe while it has none. */
-function WorldIcon({ image }: { image?: string }) {
+function WorldIcon({ image, small = false }: { image?: string; small?: boolean }) {
   const url = useImage(image);
+  const box = small ? "size-6 rounded-md" : "size-8 rounded-lg";
   return url ? (
-    <img src={url} alt="" className="size-8 shrink-0 rounded-lg object-cover ring-1 ring-white/10" />
+    <img src={url} alt="" className={`${box} shrink-0 object-cover ring-1 ring-white/10`} />
   ) : (
-    <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-arcane/15 text-arcane">
-      <Globe2 size={16} />
+    <div className={`${box} flex shrink-0 items-center justify-center bg-arcane/15 text-arcane`}>
+      <Globe2 size={small ? 13 : 16} />
     </div>
   );
 }

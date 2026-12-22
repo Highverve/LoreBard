@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Footprints, Maximize2, X } from "lucide-reac
 import type { ID } from "../types";
 import { useStore } from "../store";
 import { travelTo } from "../lib/engine";
-import { chatPlaces } from "../lib/scene";
+import { chatPlaces, chatRoads } from "../lib/scene";
 import { levelOf, lineage, placesOn, roadsOn } from "../lib/map";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
@@ -68,7 +68,7 @@ export function ChatMap({ chatId }: { chatId: ID }) {
         <MapView
           key={`${level ?? "world"}:${large}`}
           places={shown}
-          roads={roadsOn(world.roads, shown)}
+          roads={roadsOn(chatRoads(chat, world), shown)}
           marker={marker?.id}
           markerInside={!!marker && marker.id !== current}
           inside={inside}

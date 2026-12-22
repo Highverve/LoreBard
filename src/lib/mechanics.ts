@@ -8,7 +8,7 @@ import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
-import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
+import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 
@@ -871,6 +871,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     }
 
     case "crowd_add":
+      if (isGone(ctx.chat, a.name)) return;
       // A named cast member is not a crowd extra.
       if (findByName(worldCast(ctx.characters, ctx.chat.worldId), a.name)) throw new NotInPartyError(`${a.name} is a known character`);
       return push({ type: "crowd", change: "add", name: a.name.trim(), detail: a.detail?.trim() || undefined, tags: a.tags?.length ? a.tags : undefined });
@@ -880,6 +881,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return push({ type: "crowd", change: "leave", name: a.name.trim() });
 
     case "monster_add": {
+      // Sent away by the player: it doesn't come back on the DM's say.
+      if (isGone(ctx.chat, a.name)) return;
       const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? improvisedMonster(a.name, a.threat, a.detail);
       // Only the ones not already here: "three goblins" with two in the scene brings one more.
       const spawned = events.flatMap((e) => (e.type === "monster" ? [e.instance] : []));

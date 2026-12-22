@@ -214,6 +214,19 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "dm-decide",
+      section: "dm",
+      words: "decide first roll before writing game ai fight combat choose action dice needs flee heal",
+      render: () => (
+        <ToggleRow
+          title="Decide and roll before writing"
+          hint="In a fight, or when someone is badly hurt, characters and creatures choose what to do and the dice fall first, so the reply is written knowing how it went. Off = the dice follow the reply. Needs the setting above."
+          checked={draft.decideFirst}
+          onChange={(v) => setDraft((d) => ({ ...d, decideFirst: v }))}
+        />
+      ),
+    },
+    {
       id: "dm-turns",
       section: "dm",
       words: "dm decides who speaks turns context characters",

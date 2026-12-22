@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Compass, Dices, GitFork, ImageOff, Im
 import { DeleteIcon } from "./form";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
-import { canReroll, deleteFrom, deleteMessage, editMessage, forkFrom, regenerate, removeEvent, rerollAction, swipe } from "../lib/engine";
+import { canReroll, canRerollTurn, deleteFrom, deleteMessage, editMessage, forkFrom, regenerate, removeEvent, rerollAction, rerollTurn, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
@@ -50,6 +50,11 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
     const c = message.action ? s.chats[chatId] : undefined;
     if (!c || !canReroll(c, message.id)) return null;
     return c.messages[c.messages.length - 1]?.id === message.id ? "last" : "answered";
+  });
+  // A character's turn that was settled by dice before it was written.
+  const rerollable = useStore((s) => {
+    const c = message.role === "character" ? s.chats[chatId] : undefined;
+    return !!c && canRerollTurn(c, message.id);
   });
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const look = useStore((s) => s.settings.appearance);
@@ -175,6 +180,14 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               ↳ {swipeData.direction}
             </span>
           )}
+          {swipeData?.plan && (
+            <span
+              className="min-w-0 truncate rounded-full border border-ember/25 bg-ember/10 px-2 py-0.5 text-[11px] text-ember"
+              title={swipeData.plan.intent ? `On their mind: ${swipeData.plan.intent}` : "What they chose to do this turn"}
+            >
+              {swipeData.plan.label}
+            </span>
+          )}
 
           {/* Actions */}
           {!editing && !isStreaming && (
@@ -199,7 +212,12 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               )}
               {canRegen && (
                 <>
-                  <button className="icon-btn" title="Regenerate" disabled={busy} onClick={() => regenerate(chatId, message.id)}>
+                  {rerollable && (
+                    <button className="icon-btn" title="Roll again: the same action with new dice, as another version" disabled={busy} onClick={() => void rerollTurn(chatId, message.id)}>
+                      <Dices size={14} />
+                    </button>
+                  )}
+                  <button className="icon-btn" title={swipeData?.plan ? "Regenerate (the same turn and dice, in other words)" : "Regenerate"} disabled={busy} onClick={() => regenerate(chatId, message.id)}>
                     <RefreshCw size={14} />
                   </button>
                   <button
@@ -286,7 +304,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               <motion.span animate={{ rotate: 360 }} transition={{ duration: 1.4, repeat: Infinity, ease: "linear" }} className="inline-flex">
                 <Dices size={13} className="text-ember" />
               </motion.span>
-              The DM weighs the outcome…
+              {text ? "The DM weighs the outcome…" : `${name} decides what to do…`}
             </motion.div>
           )}
         </AnimatePresence>

@@ -45,6 +45,7 @@ export const defaultSettings = (): Settings => ({
   dmModel: null,
   allowNsfw: false,
   dmResolveActions: true,
+  decideFirst: true,
   dmDecideTurns: true,
   promoteCrowd: true,
   promoteAt: 5,

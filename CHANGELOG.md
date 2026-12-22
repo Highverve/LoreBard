@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Decide, roll, write.** In a fight, or when someone nearby is badly hurt, characters and creatures now choose what to do and the dice fall *before* their reply is written, so the story matches the result. Off: the dice follow the reply, as before (Settings → Dungeon Master → Decide and roll before writing).
+  - **A game AI** scores what each of them could do from their health, items, actions, personality, feelings and foes: attack, hamper a foe, heal themselves or a friend, call for help, flee, or just talk. The model picks one as that character would; creatures that can't speak go by instinct, without asking the model.
+  - **What they chose** shows beside their name; point at it to read what was on their mind.
+  - **Regenerate** tells the same turn in other words and keeps the dice. **Roll again** rolls the same action anew, as another version. Regenerating with a direction can change what they do.
+  - Someone who flees leaves the scene alone; going back to another version brings them back.
 - **Kinds of names** (Culture → Names). A world can have several, such as common folk, nobles or desert clans. Each has a sound, how often it comes up, who may have it, and the places it is used in; a place's own names take over from the world's unless set to mix. The structure is built from pillboxes you drag into order: title, first, middle and last name, byname, place, number, and words like "of the" ("King George Stractus IV", "Bernard of the Water Mill"). Titles and words can have several to pick from, a place can say what sort it is ("an old wooden building"), and a number can be a range (II-VII, 1-99) or a pattern ("#.###" gives 2.739). A mark such as "." joins parts without spaces. The dice button writes a few to try.
 - **Names are kept on the world**, so every new character follows them: generated ones, your own, and people met in adventures. Both world generators write them in the Culture step.
 - **A speed graph** under the model's status line: the average tokens a second of the last 15 runs, colored from red (the slowest of them) to green (the fastest) and as high as it was between those two, with the speed right now beside it. Point at a run to see its speed.
@@ -237,6 +242,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Someone felled or driven off earlier in a round no longer takes their turn in it.
 - People with a title are called by their first name: "King George" answers to George, not to King. New characters keep the parts of their name (title, first, last…), so it needn't be guessed.
 - Portraits no longer guess who they show: the words sent to the picture model always say whether it is a man or a woman, and new characters' words say their age too.
 - Abilities of generated characters have the right effect. Strikes were often marked as healing, which gave their target HP back; senses and knowledge were marked as damage.

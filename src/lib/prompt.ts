@@ -4,13 +4,13 @@
  */
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
-import type { Calendar, CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
+import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Message, Quest, Settings, TurnPlan, World } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } from "./calendar";
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import type { ChatMessage } from "./llm";
-import { barMax, describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
+import { HP, barMax, describeEvent, isDown, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
@@ -67,6 +67,35 @@ interface BuildArgs {
   items?: CatalogItem[];
   /** The group's quests, and any this speaker could offer now. */
   quests?: { log: QuestLog; offers: Quest[]; names: QuestNames };
+  /** What the speaker does this turn, already settled and rolled. `states` has its results in. */
+  plan?: { plan: TurnPlan; events: GameEvent[] };
+}
+
+/** The settled turn, told to whoever writes it. */
+function planNote({ plan }: BuildArgs, name: string, characters: Record<string, Character>, states: States): string {
+  if (!plan) return "";
+  const { plan: p, events } = plan;
+  const mind = p.intent ? ` On ${name}'s mind: ${p.intent}` : "";
+  if (p.kind === "talk") return ` This turn ${name} doesn't attack, cast or use anything: words, looks and small movements only.${mind}`;
+  if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
+  if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
+  const target = p.action && "target" in p.action && p.action.target ? characters[p.action.target] : undefined;
+  const hp = target && resourceDef(target, HP);
+  const struck = target && events.some((e) => e.type === "hp" && e.actorId === target.id && e.delta < 0);
+  const st = target && states[target.id];
+  // What the dice say, in words the prose can't argue with.
+  const lost = events.some((e) => e.type === "contest" && !e.won) || events.some((e) => e.type === "roll" && /: miss$/.test(e.label));
+  const outcome = [
+    events.filter((e) => e.type !== "resource" && e.type !== "mana").map((e) => describeEvent(e, characters)).join("; "),
+    lost && target
+      ? `So it FAILS: ${target.name} is untouched by it.`
+      : struck && st
+        ? isDown(target!, st)
+          ? `So it lands, and ${target!.name} goes down${isMonsterCharacter(target) ? ", slain" : ", unconscious"}.`
+          : `So it lands, and ${target!.name} is wounded but still up${hp ? ` (${st.resources[HP]}/${barMax(hp, st)} HP)` : ""}.`
+        : "",
+  ].filter(Boolean).join(". ");
+  return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
 }
 
 /** A favour this speaker could ask: steers them toward offering it, once, when it fits. */
@@ -429,13 +458,14 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
           (other.length ? ` ${own.length ? "Also just happened" : "Just happened"}: ${text(other)} React to it if ${speakerLabel} would notice.` : "");
     ask = ask.replace(/\]$/, `${note}]`);
   }
+  if (args.plan && speaker.kind === "character") ask = ask.replace(/\]$/, `${planNote(args, speakerLabel, characters, args.states)}]`);
   // A change in the sky that came with the last lines of the story: worth noticing once.
   const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type === "sky" || e.type === "holiday");
   // The latest turn of the sky, and any holiday.
   const news = [...turned.filter((e) => e.type === "sky").slice(-1), ...turned.filter((e) => e.type === "holiday")].map(turnText).join(" ");
   if (turned.length) ask = ask.replace(/\]$/, ` Just now: ${news} ${speaker.kind === "narrator" ? "Weave it into the scene." : `Let it show if ${speakerLabel} would notice.`}]`);
   if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
-    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
+    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length && !args.plan ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
   } else {
     turns.push({ role: "user", content: ask });
   }

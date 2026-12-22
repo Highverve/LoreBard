@@ -252,6 +252,20 @@ export interface ResolveContext {
 
 const norm = (s: string) => s.trim().toLowerCase();
 
+const itemText = (i: Item) => `${i.effect ?? ""} ${i.description}`.toLowerCase();
+
+/** The bars besides HP an item restores for someone, read from its text ("restores 10 mana"). */
+function otherBars(item: Item, c: Character): { key: string; amount: number }[] {
+  return resourceDefs(c).flatMap((r) => {
+    const m = r.key !== HP && itemText(item).match(new RegExp(`(\\d+)\\s*(?:${escapeRe(r.name.toLowerCase())}|${escapeRe(r.key)})`));
+    return m ? [{ key: r.key, amount: Number(m[1]) }] : [];
+  });
+}
+
+/** Whether using this item gives someone HP back. */
+export const healsHp = (item: Item, c: Character): boolean =>
+  !!item.dice && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
+
 /** Finds a character by id, full name, first name, or partial match. */
 export function findByName(chars: Character[], who?: string): Character | undefined {
   if (!who) return undefined;
@@ -664,7 +678,6 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         item = fuzzyFind(ctx.states[user.id].inventory, a.item)!;
       }
       const target = who(a.target) ?? user;
-      const text = `${item.effect ?? ""} ${item.description}`.toLowerCase();
 
       if (item.kind === "weapon") {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
@@ -677,17 +690,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       if (item.kind === "consumable") push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
       // "Restores 10 mana", "+5 stamina": any non-HP bar the target has, by name or key.
-      let restoredOther = false;
-      for (const r of resourceDefs(target)) {
-        if (r.key === HP) continue;
-        const m = text.match(new RegExp(`(\\d+)\\s*(?:${escapeRe(r.name.toLowerCase())}|${escapeRe(r.key)})`));
-        if (m) {
-          push(resourceEvent(target.id, r.key, Number(m[1]), item.name));
-          restoredOther = true;
-        }
-      }
-      if (item.dice && /(hp|heal|health|restore)/.test(text) && !restoredOther && resourceDef(target, HP)) {
-        const amt = amountOf(item.dice, `${item.name} healing`, target.id, events);
+      for (const { key, amount } of otherBars(item, target)) push(resourceEvent(target.id, key, amount, item.name));
+      if (healsHp(item, target)) {
+        const amt = amountOf(item.dice!, `${item.name} healing`, target.id, events);
         push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
       }
       return;

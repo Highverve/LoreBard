@@ -685,6 +685,21 @@ export interface Participant {
 export type MessageRole = "user" | "character" | "narrator" | "system";
 
 /** One alternative version of a message (regenerate creates new swipes). */
+/** A turn settled before its words: what they chose, and what came of it. */
+export interface TurnPlan {
+  /** "Attack Goblin with Dagger". */
+  label: string;
+  kind: import("./lib/gameai").OptionKind;
+  /** What's on their mind as they do it. */
+  intent?: string;
+  /** What the engine rolled; none for talk. Kept so it can be rolled again. */
+  action?: import("./lib/mechanics").Action;
+  /** How many of the swipe's events (its first ones) are this action's results. The rest came from the words. */
+  rolled: number;
+  /** Where they stood before fleeing, so undoing it brings them back. */
+  was?: SceneStatus;
+}
+
 export interface Swipe {
   content: string;
   createdAt: number;
@@ -692,6 +707,8 @@ export interface Swipe {
   direction?: string;
   /** Game events resolved for this swipe (dice, mana spent, items used). */
   events?: GameEvent[];
+  /** What the character decided to do before this was written (see lib/gameai.ts). */
+  plan?: TurnPlan;
   /** A picture of this moment, made on request (an image ref). */
   image?: string;
 }
@@ -1049,6 +1066,8 @@ export interface Settings {
   allowNsfw: boolean;
   /** After each reply, the DM detects spells cast, items used, damage etc. and applies them. */
   dmResolveActions: boolean;
+  /** In a fight, characters and creatures choose what they do and the dice fall before their reply is written. */
+  decideFirst: boolean;
   /** The DM decides which "contextual" characters reply (otherwise: a name-mention heuristic). */
   dmDecideTurns: boolean;
   /** Crowd members the story has fleshed out become saved characters of the world. */

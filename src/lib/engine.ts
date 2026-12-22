@@ -4,10 +4,11 @@
  */
 import { callName } from "./callname";
 import { allHeads, useStore } from "../store";
-import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, TradeLine, TurnMode, World } from "../types";
+import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, SceneStatus, TradeLine, TurnMode, TurnPlan, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
+import { byInstinct, optionsFor, type Option } from "./gameai";
 import { applyEvent, contest, deriveStates, findParticipant, isDown, isVague, knownPlace, resolveActions, travelTime, type Action, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { journeyOf, landmarkKind, nextStop } from "./travel";
@@ -16,7 +17,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, placeInside, spellEffect, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, chooseAction, placeInside, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -64,7 +65,7 @@ function patchMessage(chatId: ID, messageId: ID, fn: (m: Message) => Message) {
   update(chatId, (c) => ({ ...c, messages: c.messages.map((m) => (m.id === messageId ? fn(m) : m)) }));
 }
 
-function patchSwipe(chatId: ID, messageId: ID, swipeIndex: number, patch: { content?: string; events?: GameEvent[] }) {
+function patchSwipe(chatId: ID, messageId: ID, swipeIndex: number, patch: { content?: string; events?: GameEvent[]; plan?: TurnPlan }) {
   patchMessage(chatId, messageId, (m) => ({
     ...m,
     swipes: m.swipes.map((s, i) => (i === swipeIndex ? { ...s, ...patch } : s)),
@@ -141,7 +142,7 @@ function context(chatId: ID) {
  * Streams a reply into swipe `swipeIndex` of `messageId`, then lets the DM
  * resolve any mechanics in it. History is every message before `messageId`.
  */
-async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: SpeakerRef, direction?: string) {
+async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: SpeakerRef, direction?: string, before: Before = {}) {
   const { chat, characters, world, settings } = context(chatId);
   if (!chat) return;
   const member = ref.kind === "crowd" ? chat.crowd?.find((m) => m.id === ref.id) : undefined;
@@ -161,17 +162,25 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   const idx = chat.messages.findIndex((m) => m.id === messageId);
   const history = chat.messages.slice(0, idx);
   const states = deriveStates(chat, characters, idx);
-  const quests = questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character.id : speaker.kind);
-  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction, items: catalogFor(world?.id), quests });
-
   const abort = new AbortController();
-  state().setGenerating({ chatId, messageId, abort, phase: "writing" });
   state().setError(null);
+
+  // Decide and roll first, so the words are written knowing how it went.
+  const turn = speaker.kind === "character" ? await decideTurn(chatId, messageId, idx, speaker.character, states, abort, direction, before) : undefined;
+  if (turn) {
+    patchSwipe(chatId, messageId, swipeIndex, { events: turn.events, plan: turn.plan });
+    for (const e of turn.events) applyEvent(states, e, characters);
+  }
+  const quests = questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character.id : speaker.kind);
+  const { messages, stop } = buildPrompt({ chat, history, speaker, characters, world, settings, states, direction, items: catalogFor(world?.id), quests, plan: turn });
+
+  state().setGenerating({ chatId, messageId, abort, phase: "writing" });
 
   let text = "";
   let ok = false;
   try {
-    await streamChat({
+    if (!abort.signal.aborted)
+      await streamChat({
       profile: { ...settings.chatModel, maxTokens: replyLength(settings, speaker).maxTokens },
       messages,
       stop,
@@ -202,15 +211,139 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
         const swipes = msg.swipes.filter((_, i) => i !== swipeIndex);
         return { ...msg, swipes, activeSwipe: Math.min(msg.activeSwipe, swipes.length - 1) };
       });
+    refleeShown(chatId, messageId);
     return;
   }
 
+  // Someone who fled is gone once it's told.
+  if (turn) applyMoves(chatId, turn.events);
   if (ok && settings.dmResolveActions) {
     state().setGenerating({ chatId, messageId, abort, phase: "dm" });
     await resolveMessage(chatId, messageId, swipeIndex, abort.signal);
   }
   syncSky(chatId);
   state().setGenerating(null);
+}
+
+/** A turn already settled, to be told in other words. */
+interface KeptTurn {
+  plan: TurnPlan;
+  events: GameEvent[];
+}
+
+/** The settled part of a swipe, if its turn was decided before it was written. */
+const turnOf = (s?: Message["swipes"][number]): KeptTurn | undefined => (s?.plan ? { plan: s.plan, events: (s.events ?? []).slice(0, s.plan.rolled) } : undefined);
+
+/** Undoes a flight: whoever fled is back where they stood. */
+function unflee(chatId: ID, characterId: ID, plan?: TurnPlan) {
+  if (plan?.was) update(chatId, (c) => ({ ...c, participants: c.participants.map((p) => (p.characterId === characterId && p.status === "away" ? { ...p, status: plan.was as SceneStatus } : p)) }));
+}
+
+/** The shown version tells of a flight: they are gone from the scene again. */
+function refleeShown(chatId: ID, messageId: ID) {
+  const m = state().chats[chatId]?.messages.find((x) => x.id === messageId);
+  const t = m && turnOf(m.swipes[m.activeSwipe]);
+  if (t?.plan.kind === "flee") applyMoves(chatId, t.events);
+}
+
+/** What a rewrite starts from: the turn as it was settled, and whether to keep, steer or roll it again. */
+interface Before {
+  turn?: KeptTurn;
+  steered?: boolean;
+  reroll?: boolean;
+}
+
+/** Rolls what someone chose, from the state just before their turn. A won contest's effect is read from the spell. */
+async function rollTurn(chatId: ID, idx: number, who: Character, option: Pick<Option, "label" | "kind" | "action">, intent: string, signal: AbortSignal): Promise<KeptTurn> {
+  const { chat, characters, world, settings } = context(chatId);
+  const states = deriveStates(chat, characters, idx);
+  const rules = { chat, characters, world, states, catalog: catalogFor(world?.id) };
+  const events = option.action ? resolveActions([option.action], rules) : [];
+  const a = option.action;
+  const won = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.won);
+  const spell = a?.kind === "cast" ? who.spells.find((s) => s.name === a.spell) : undefined;
+  if (won && spell && spell.effect !== "damage" && characters[won.targetId]) {
+    try {
+      const then = await spellEffect({ chat, characters, world, settings }, who, characters[won.targetId], spell, states, signal);
+      events.push(...resolveActions(then, rules));
+    } catch (err) {
+      if (!signal.aborted) console.warn("Spell effect failed", err);
+    }
+  }
+  const was = option.kind === "flee" ? chat.participants.find((p) => p.characterId === who.id)?.status : undefined;
+  return { plan: { label: option.label, kind: option.kind, intent: intent || undefined, action: a, rolled: events.length, was }, events };
+}
+
+/**
+ * What a character or creature does this turn, settled before a word of it is
+ * written: the game AI scores what they could do, the model picks as they
+ * would (creatures that can't speak go by instinct), and the engine rolls it.
+ * Undefined when nothing presses, or it's turned off: the reply is just written.
+ */
+async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character, states: States, abort: AbortController, direction: string | undefined, { turn: keep, steered, reroll }: Before): Promise<KeptTurn | undefined> {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!settings.dmResolveActions || !settings.decideFirst) return undefined;
+  // The same turn in other words: the dice stand. Or the same action, with new dice.
+  if (keep && !steered) {
+    if (!reroll) return keep;
+    state().setGenerating({ chatId, messageId, abort, phase: "dm" });
+    return rollTurn(chatId, idx, who, keep.plan, keep.plan.intent ?? "", abort.signal);
+  }
+  const options = optionsFor({ chat, characters, states }, who.id, idx, !!direction?.trim());
+  if (!options) return undefined;
+  state().setGenerating({ chatId, messageId, abort, phase: "dm" });
+  let option: Option;
+  let intent = "";
+  const sheet = chat.monsters?.find((m) => m.id === who.id)?.sheet;
+  if (sheet && !sheet.speaks && !direction?.trim()) option = byInstinct(options);
+  else
+    try {
+      ({ option, intent } = await chooseAction({ chat, characters, world, settings }, idx, who, options, states, abort.signal, direction));
+    } catch (err) {
+      if (abort.signal.aborted) return undefined;
+      console.warn("Choosing a turn failed; going with the strongest instinct", err);
+      option = options[0];
+    }
+  // Steered, but to the same thing: the dice stand here too.
+  if (keep && keep.plan.label === option.label) return { ...keep, plan: { ...keep.plan, intent: intent || keep.plan.intent } };
+  return rollTurn(chatId, idx, who, option, intent, abort.signal);
+}
+
+/** What the words may still add to a turn that was settled first: not another go at the dice. */
+function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters: Record<ID, Character>, chat: Chat): Action[] {
+  const used = new Set(turn.events.flatMap((e) => (e.type === "item" && e.delta < 0 ? [e.itemName.toLowerCase()] : [])));
+  const acted = turn.plan.kind !== "talk";
+  const me = (name: string) => findParticipant({ chat, characters }, name)?.id === who.id;
+  return actions.filter((a) => {
+    switch (a.kind) {
+      case "cast":
+      case "use_item":
+      case "enemy_attack":
+      case "damage":
+      case "heal":
+      case "resource":
+      case "dies":
+      case "xp":
+        return false;
+      case "check":
+      case "contest":
+      case "condition":
+        return !acted;
+      case "lose_item":
+        return !used.has(a.item.toLowerCase());
+      case "leave":
+        return turn.plan.kind !== "flee" || !me(a.who);
+      case "enter":
+        return turn.plan.kind !== "flee" || characters[who.id]?.name !== a.who;
+      case "monster_add":
+      case "move":
+      case "wait":
+        // Where they run to is their road alone: the group stays.
+        return turn.plan.kind !== "flee";
+      default:
+        return true;
+    }
+  });
 }
 
 /** Asks the DM what mechanically happened in a message and attaches the resolved events. */
@@ -221,11 +354,17 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   if (idx < 0) return;
   try {
     const states = deriveStates(chat, characters, idx);
+    // A turn settled before it was written: its results stand, and the words only add to them.
+    const turn = turnOf(chat.messages[idx].swipes[swipeIndex]);
+    for (const e of turn?.events ?? []) applyEvent(states, e, characters);
+    const actor = chat.messages[idx].characterId ? characters[chat.messages[idx].characterId!] : undefined;
+    // A beast's settled turn holds nothing else to find.
+    const settled = !!turn && turn.plan.kind !== "talk" && !!actor && !!chat.monsters?.some((m) => m.id === actor.id && !m.sheet.speaks);
     const dmCtx = { chat, characters, world, settings, bestiary: bestiaryFor(world?.id) };
     // Mechanics first, then who is here (LM Studio runs one request at a time anyway).
-    const mechanics = await detectActions(dmCtx, idx, states, signal);
-    const people = signal.aborted ? [] : await detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), []));
-    const actions = [...mechanics, ...people];
+    const mechanics = settled ? [] : await detectActions(dmCtx, idx, states, signal);
+    const people = signal.aborted || settled ? [] : await detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), []));
+    const actions = turn && actor ? pastPlan([...mechanics, ...people], turn, actor, characters, chat) : [...mechanics, ...people];
     if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
     const msg = chat.messages[idx];
@@ -283,10 +422,10 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
     const resolved = fresh.length ? resolveActions(fresh, { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now }, { ignoreOutsiders: true, speakerId }) : [];
-    const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, resolved, after, signal);
+    const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal);
     const events = [...resolved, ...quests];
     if (events.length) {
-      patchSwipe(chatId, messageId, swipeIndex, { events });
+      patchSwipe(chatId, messageId, swipeIndex, { events: [...(turn?.events ?? []), ...events] });
       applyMoves(chatId, events);
     }
   } catch (err) {
@@ -576,6 +715,15 @@ async function dmDecide(chatId: ID, candidates: Candidate[], followUp = false): 
   }
 }
 
+/** Whether they are still here and on their feet: the round so far may have felled them or seen them off. */
+function canAct(chatId: ID, ref: SpeakerRef): boolean {
+  if (ref.kind !== "character") return true;
+  const { chat, characters } = context(chatId);
+  const c = characters[ref.id];
+  const st = chat && deriveStates(chat, characters)[ref.id];
+  return !!c && !!st && !isDown(c, st) && chat.participants.some((p) => p.characterId === ref.id && isPresent(p));
+}
+
 /** Who replies after the player speaks: characters present, and background figures when addressed. */
 async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const { chat, characters, settings } = context(chatId);
@@ -703,7 +851,7 @@ async function exchange(chatId: ID, text: string) {
   if (moved && !going && !responders.length) return newTurn(chatId, { kind: "narrator" }, tellArrival(chatId, from));
   for (const ref of responders) {
     if (stopRequested) break;
-    await newTurn(chatId, ref);
+    if (canAct(chatId, ref)) await newTurn(chatId, ref);
   }
   // Characters talked; someone in the background may react to what they said.
   if (!stopRequested && responders.some((r) => r.kind === "character") && !responders.some((r) => r.kind === "crowd")) {
@@ -759,7 +907,7 @@ async function letSceneAnswer(chatId: ID) {
   const responders = await pickResponders(chatId);
   for (const ref of responders) {
     if (stopRequested) break;
-    await newTurn(chatId, ref);
+    if (canAct(chatId, ref)) await newTurn(chatId, ref);
   }
 }
 
@@ -1102,13 +1250,15 @@ function tellArrival(chatId: ID, fromId: ID | undefined): string {
 }
 
 /** Adds a new swipe to a character or narrator message, optionally steered by a direction. */
-export async function regenerate(chatId: ID, messageId: ID, direction?: string) {
+export async function regenerate(chatId: ID, messageId: ID, direction?: string, reroll = false) {
   if (isBusy()) return;
   const msg = state().chats[chatId]?.messages.find((m) => m.id === messageId);
   if (!msg) return;
   let ref: SpeakerRef;
-  // A plain regenerate keeps the direction the shown version was written with.
-  if (!direction?.trim()) direction = msg.swipes[msg.activeSwipe]?.direction;
+  // A plain regenerate keeps the direction the shown version was written with, and what its turn came to.
+  const shown = msg.swipes[msg.activeSwipe];
+  const steered = !!direction?.trim();
+  if (!steered) direction = shown?.direction;
   let steer = direction?.trim() || undefined;
   if (msg.role === "character" && msg.characterId) ref = { kind: "character", id: msg.characterId };
   else if (msg.role === "character" && msg.crowdId) {
@@ -1120,13 +1270,29 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string) 
     steer = [msg.instruction, steer].filter(Boolean).join(". Also: ") || undefined;
   } else return;
 
+  if (msg.characterId) unflee(chatId, msg.characterId, shown?.plan);
+
   const swipeIndex = msg.swipes.length;
   patchMessage(chatId, messageId, (m) => ({
     ...m,
     swipes: [...m.swipes, { content: "", createdAt: Date.now(), direction: direction?.trim() || undefined }],
     activeSwipe: swipeIndex,
   }));
-  await streamInto(chatId, messageId, swipeIndex, ref, steer);
+  await streamInto(chatId, messageId, swipeIndex, ref, steer, { turn: turnOf(shown), steered, reroll });
+}
+
+/** Whether a character's turn can be rolled again: it was settled by dice, and it's the latest thing in the story. */
+export function canRerollTurn(chat: Chat, messageId: ID): boolean {
+  const m = chat.messages[chat.messages.length - 1];
+  if (m?.id !== messageId || m.role !== "character") return false;
+  return !!turnOf(m.swipes[m.activeSwipe])?.events.some((e) => e.type === "roll" || e.type === "contest");
+}
+
+/** The same action with new dice, told anew as another version of the message. */
+export async function rerollTurn(chatId: ID, messageId: ID) {
+  const { chat } = context(chatId);
+  if (isBusy() || !chat || !canRerollTurn(chat, messageId)) return;
+  await regenerate(chatId, messageId, undefined, true);
 }
 
 /** Moves between swipes. Swiping right past the last one on the latest message generates a new one. */
@@ -1142,7 +1308,9 @@ export function swipe(chatId: ID, messageId: ID, delta: 1 | -1) {
     return;
   }
   if (next < 0) return;
+  if (msg.characterId) unflee(chatId, msg.characterId, msg.swipes[msg.activeSwipe]?.plan);
   patchMessage(chatId, messageId, (m) => ({ ...m, activeSwipe: next }));
+  refleeShown(chatId, messageId);
 }
 
 export function editMessage(chatId: ID, messageId: ID, content: string) {
@@ -1157,7 +1325,13 @@ export function removeEvent(chatId: ID, messageId: ID, eventIndex: number) {
   patchMessage(chatId, messageId, (m) => ({
     ...m,
     swipes: m.swipes.map((s, i) =>
-      i === m.activeSwipe ? { ...s, events: (s.events ?? []).filter((_, j) => j !== eventIndex) } : s,
+      i === m.activeSwipe
+        ? {
+            ...s,
+            events: (s.events ?? []).filter((_, j) => j !== eventIndex),
+            ...(s.plan && eventIndex < s.plan.rolled && { plan: { ...s.plan, rolled: s.plan.rolled - 1 } }),
+          }
+        : s,
     ),
   }));
 }

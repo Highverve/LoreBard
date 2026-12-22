@@ -15,6 +15,7 @@ import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
 import { lineage } from "./map";
 import { checkInside, guessInside } from "./travel";
+import type { Option } from "./gameai";
 
 export const dmProfile = (settings: Settings) => settings.dmModel ?? settings.chatModel;
 
@@ -642,6 +643,56 @@ An effect that only makes them say or feel something has no entries.`,
     .map((r) => toAction({ ...r, actor: target.name, target: target.name }))
     .filter((a): a is Action => a !== null)
     .filter((a) => (a.kind !== "equip" && a.kind !== "lose_item") || gearWords || namesSpell(said, "item" in a ? a.item : ""));
+}
+
+// ---------------------------------------------------------------------------
+// What a character does on their turn
+// ---------------------------------------------------------------------------
+
+/**
+ * One of the options the game AI found, picked as the character would, with
+ * what's on their mind. This is their moment of thought before the reply.
+ */
+export async function chooseAction(ctx: Ctx, idx: number, who: Character, options: Option[], states: States, signal?: AbortSignal, direction?: string): Promise<{ option: Option; intent: string }> {
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
+  const st = states[who.id];
+  const bars = resourceDefs(who).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}`).join(", ");
+  const you = { id: player.character?.id ?? PLAYER, name: player.name };
+  const others = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster && p.characterId !== who.id && p.characterId !== you.id).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
+  const feelings = isMonsterCharacter(who) || who.id === you.id ? "" : [you, ...others].map((o) => `${o.name}: ${tierOf(scoreOf(states, who.id, o.id)).label}`).join(", ");
+  const result = await completeJSON<{ mind: string; choice: string }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "turn_choice",
+    maxTokens: 140,
+    temperature: 0.7,
+    schema: {
+      type: "object",
+      properties: { mind: { type: "string" }, choice: { type: "string", enum: options.map((o) => o.label) } },
+      required: ["mind", "choice"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You decide what ${who.name} does this turn in a D&D-style roleplay with ${player.name}.
+
+${who.name}: ${who.personality || who.description}
+Right now: ${bars || "unhurt"}.${st?.conditions.length ? ` ${st.conditions.join(", ")}.` : ""}${feelings ? `\nFeelings: ${feelings}.` : ""}
+
+Their options, the strongest instinct first:
+${options.map((o) => `- ${o.label}${o.why ? ` (${o.why})` : ""}`).join("\n")}
+
+- mind: what ${who.name} wants and feels at this moment, in under 20 words. The aim or feeling behind it, not a description of the action.
+- choice: the option that fits who ${who.name} is and what was just said. If someone asked them for something, weigh it by how they feel about that person. Talking is right when words matter more than blows now: a parley, a plea, a surrender.`,
+      },
+      {
+        role: "user",
+        content: `${transcript(ctx, idx, 4) || "(The scene begins.)"}\n\n${direction?.trim() ? `The player has decided how this turn goes, whatever ${who.name}'s instincts say: ${direction.trim()}\nPick the option closest to that.\n\n` : ""}What does ${who.name} do?`,
+      },
+    ],
+  });
+  const option = options.find((o) => o.label === result.choice) ?? options[0];
+  return { option, intent: (result.mind ?? "").trim() };
 }
 
 // ---------------------------------------------------------------------------

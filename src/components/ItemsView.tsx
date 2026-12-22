@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Coins, Gem, Loader2, Paintbrush, Plus, Search, Square, Wand2 } from "lucide-react";
 import type { CatalogItem, ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
@@ -28,6 +28,14 @@ export function ItemsView() {
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const job = usePaintQueue();
   const [editing, setEditing] = useState<CatalogItem | null>(null);
+  // Opened from elsewhere (the Gallery): show that item's editor.
+  const openId = useStore((s) => (s.view.kind === "items" ? s.view.editingId : null));
+  useEffect(() => {
+    if (!openId) return;
+    const st = useStore.getState();
+    if (st.items[openId]) setEditing(st.items[openId]);
+    st.setView({ kind: "items", world: st.view.kind === "items" ? st.view.world : undefined });
+  }, [openId]);
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
   // Picked in the sidebar's world list.

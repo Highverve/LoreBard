@@ -32,7 +32,7 @@ import { CuratedPage } from "./CuratedWorld";
 import { CalendarSummary } from "./CultureView";
 import { calendarOf, dateOf, yearDays, yearLabel } from "../lib/calendar";
 import { generateCalendar } from "../lib/timegen";
-import { climateOf, withCalendar } from "../lib/climate";
+import { climateOf } from "../lib/climate";
 import { generateClimate } from "../lib/climategen";
 import { ClimateSummary } from "./ClimateView";
 
@@ -668,7 +668,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                           const made = await generateCalendar(settings, world, signal);
                           if (signal.aborted) return;
                           const w = useStore.getState().worlds[world.id];
-                          if (w) saveWorld({ ...withCalendar(w, made), updatedAt: Date.now() });
+                          if (w) saveWorld({ ...w, calendar: made, updatedAt: Date.now() });
                         })
                       }
                     >

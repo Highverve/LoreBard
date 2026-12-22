@@ -16,7 +16,6 @@ import { ITEM_CATEGORIES, ROLES, blankPlaces, generateItemSet, generatePlaceTree
 import { nearestRoads, placesOn } from "./map";
 import { writeBatch } from "./batch";
 import { generateCalendar } from "./timegen";
-import { withCalendar } from "./climate";
 import { generateClimate } from "./climategen";
 import { batchEstimate, estimate, measured, pictureEstimate, tally } from "./pace";
 
@@ -188,7 +187,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     r.onProgress("Writing the calendar…");
     const cal = await retried(async () => {
       const made = await generateCalendar(settings, world(), signal);
-      if (!signal.aborted) st().saveWorld({ ...withCalendar(world(), made), updatedAt: Date.now() });
+      if (!signal.aborted) st().saveWorld({ ...world(), calendar: made, updatedAt: Date.now() });
     });
     if (!cal) r.onProgress("Kept the default calendar");
   });

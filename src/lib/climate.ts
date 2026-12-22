@@ -6,8 +6,9 @@
  * region's weather carries on while the group is elsewhere. What the player
  * and the story see of it are `sky` events on messages, added when it changes.
  */
-import type { Calendar, Chat, Climate, GameEvent, ID, Location, ThroughYear, WeatherLook, WeatherType, World, WorldClimate } from "../types";
-import { calendarOf, chatTime, dateOf, dayMinutes, dayPartOf, segmentDays, segmentPath, yearDays } from "./calendar";
+import type { Calendar, Chat, Climate, GameEvent, ID, Location, WeatherLook, WeatherType, World, WorldClimate } from "../types";
+import { calendarOf, chatTime, dateOf, dayMinutes, dayPartOf, segmentPath, yearDays } from "./calendar";
+import { fromSeasons, midpoints, mod, yearValue, type Seasons } from "./curves";
 import { lineage } from "./map";
 import { chatPlaces } from "./scene";
 import { degrees, scaleOf } from "./temperature";
@@ -16,41 +17,6 @@ export type SkyEvent = Extract<GameEvent, { type: "sky" }>;
 
 /** A temperature change this big (°C) is worth a card by itself. */
 const BIG_SHIFT = 8;
-
-// ---------------------------------------------------------------------------
-// Through the year
-// ---------------------------------------------------------------------------
-
-const mod = (n: number, m: number) => ((n % m) + m) % m;
-
-/** Where the middle of each top-level segment falls in the year, 0-1. */
-export function midpoints(cal: Calendar): { id: ID; at: number }[] {
-  const year = yearDays(cal);
-  let day = 0;
-  return cal.segments.map((s) => {
-    const len = segmentDays(s);
-    const at = (day + len / 2) / year;
-    day += len;
-    return { id: s.id, at };
-  });
-}
-
-/**
- * A value at a point of the year (0-1): straight lines between the middles of
- * the segments listed, around the turn of the year too.
- */
-export function throughYear(values: ThroughYear | undefined, cal: Calendar, at: number): number {
-  const known = midpoints(cal).filter((m) => values?.[m.id] !== undefined);
-  if (!known.length) return 0;
-  if (known.length === 1) return values![known[0].id];
-  let next = known.findIndex((m) => m.at > at);
-  if (next < 0) next = 0;
-  const a = known[mod(next - 1, known.length)];
-  const b = known[next];
-  const gap = mod(b.at - a.at, 1);
-  const t = gap ? mod(at - a.at, 1) / gap : 0;
-  return values![a.id] + (values![b.id] - values![a.id]) * t;
-}
 
 const yearPoint = (cal: Calendar, time: number) => {
   const d = dateOf(cal, time);
@@ -81,8 +47,6 @@ export const WEATHERS: WeatherType[] = [
   { id: "still", name: "Still air", description: "No sky here, and no weather: the air barely moves.", temp: 0, look: plainLook("none") },
 ];
 
-/** Values for winter, spring, summer and autumn. */
-type Seasons = [number, number, number, number];
 interface BaseClimate {
   key: string;
   name: string;
@@ -189,48 +153,31 @@ export const BASE_CLIMATES: BaseClimate[] = [
 ];
 
 /**
- * Which season (0 winter, 1 spring, 2 summer, 3 autumn, and between) a point
- * of the year is in. `coldest` names the middle of winter; without it the
- * segments' names are read for it, then a year of a few seasons is taken to
- * start with spring and one of months in midwinter.
+ * Where in the year (0-1) the middle of winter is. `coldest` names the segment
+ * it's in; without it the segments' names are read for it, then a year of a
+ * few seasons is taken to start with spring and one of months in midwinter.
  */
-function seasonAt(cal: Calendar, coldest?: ID): (at: number) => number {
+export function winterOf(cal: Calendar, coldest?: ID): number {
   const mids = midpoints(cal);
-  const find = (re: RegExp) => mids.find((m) => re.test(cal.segments.find((s) => s.id === m.id)?.name ?? ""));
-  let winter = mids.find((m) => m.id === coldest)?.at ?? find(/winter|midwinter/i)?.at;
-  if (winter === undefined) {
-    const summer = find(/summer/i)?.at;
-    if (summer !== undefined) winter = mod(summer + 0.5, 1);
-  }
-  if (winter === undefined) winter = find(/frost|snow|\bice|frozen|january/i)?.at;
-  if (winter === undefined) winter = cal.segments.length <= 6 ? (mids[mids.length - 1]?.at ?? 0) : (mids[0]?.at ?? 0);
-  return (at) => mod(at - winter!, 1) * 4;
+  const find = (re: RegExp) => mids.find((m) => re.test(cal.segments.find((s) => s.id === m.id)?.name ?? ""))?.at;
+  const winter = mids.find((m) => m.id === coldest)?.at ?? find(/winter|midwinter/i);
+  if (winter !== undefined) return winter;
+  const summer = find(/summer/i);
+  if (summer !== undefined) return mod(summer + 0.5, 1);
+  return find(/frost|snow|\bice|frozen|january/i) ?? (cal.segments.length <= 6 ? mids[mids.length - 1]?.at : mids[0]?.at) ?? 0;
 }
 
-const seasonValue = (s: Seasons, season: number) => {
-  const i = Math.floor(season) % 4;
-  return s[i] + (s[(i + 1) % 4] - s[i]) * (season - Math.floor(season));
-};
-
-/** A built-in climate as entries on a calendar. `warmth` shifts its temperatures. */
+/** A built-in climate on a calendar. `warmth` shifts its temperatures. */
 export function climateFrom(base: BaseClimate, cal: Calendar, coldest?: ID, warmth = 0): Climate {
-  const season = seasonAt(cal, coldest);
-  const mids = midpoints(cal);
-  const spread = (s: Seasons, whole: (n: number) => number = Math.round): ThroughYear => Object.fromEntries(mids.map((m) => [m.id, whole(seasonValue(s, season(m.at)))]));
+  const winter = winterOf(cal, coldest);
   return {
     id: base.key,
     name: base.name,
     description: base.description,
-    temps: spread(base.temps.map((t) => t + warmth) as Seasons),
+    temps: fromSeasons(base.temps.map((t) => t + warmth) as Seasons, winter),
     swing: base.swing,
-    chances: Object.fromEntries(Object.entries(base.chances).map(([id, s]) => [id, spread(s)])),
+    chances: Object.fromEntries(Object.entries(base.chances).map(([id, s]) => [id, fromSeasons(s, winter)])),
   };
-}
-
-/** Values like "often in winter" spread over a calendar, for weather made by the generator. */
-export function seasonSpread(cal: Calendar, s: Seasons, coldest?: ID): ThroughYear {
-  const season = seasonAt(cal, coldest);
-  return Object.fromEntries(midpoints(cal).map((m) => [m.id, Math.round(seasonValue(s, season(m.at)) * 10) / 10]));
 }
 
 /** The built-in climate a region's name, then its description, sounds like. */
@@ -267,30 +214,6 @@ export function climateOf(world: World): WorldClimate {
   return made;
 }
 
-/**
- * The world with another calendar. Weather chances and temperatures are kept
- * by month or season; on a calendar with all new ones they're read off the old year at the same point.
- */
-export function withCalendar(world: World, calendar: Calendar | undefined): World {
-  const next = { ...world, calendar };
-  const before = calendarOf(world);
-  const after = calendarOf(next);
-  if (!world.climate || after.segments.some((s) => before.segments.some((x) => x.id === s.id))) return next;
-  const mids = midpoints(after);
-  const carry = (v: ThroughYear, digits: number): ThroughYear => {
-    if (!Object.keys(v).length) return {};
-    const k = 10 ** digits;
-    return Object.fromEntries(mids.map((m) => [m.id, Math.round(throughYear(v, before, m.at) * k) / k]));
-  };
-  return {
-    ...next,
-    climate: {
-      ...world.climate,
-      climates: world.climate.climates.map((c) => ({ ...c, temps: carry(c.temps, 0), chances: Object.fromEntries(Object.entries(c.chances).map(([id, v]) => [id, carry(v, 1)])) })),
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // The weather at a time
 // ---------------------------------------------------------------------------
@@ -309,8 +232,8 @@ export function climateFor(wc: WorldClimate, regionId: ID | undefined): Climate 
 }
 
 /** Each weather type's share (adding up to 1) at a point of the year, most likely first. */
-export function sharesAt(wc: WorldClimate, climate: Climate, cal: Calendar, at: number): { weather: WeatherType; share: number }[] {
-  const list = wc.weathers.map((weather) => ({ weather, share: Math.max(0, throughYear(climate.chances[weather.id], cal, at)) })).filter((x) => x.share > 0);
+export function sharesAt(wc: WorldClimate, climate: Climate, at: number): { weather: WeatherType; share: number }[] {
+  const list = wc.weathers.map((weather) => ({ weather, share: Math.max(0, yearValue(climate.chances[weather.id], at)) })).filter((x) => x.share > 0);
   const total = list.reduce((n, x) => n + x.share, 0);
   return list.map((x) => ({ ...x, share: x.share / total })).sort((a, b) => b.share - a.share);
 }
@@ -351,10 +274,10 @@ export function skyAt(world: World, seed: string, regionId: ID | undefined, time
   let i = lastRoll(key, step, time);
   for (let n = 0; n < 60 && chanceFor(`${key}|hold|${i}`) < wc.hold; n++) i--;
   const since = rollTime(key, step, i);
-  const shares = sharesAt(wc, climate, cal, yearPoint(cal, since));
+  const shares = sharesAt(wc, climate, yearPoint(cal, since));
   let pick = chanceFor(`${key}|what|${i}`);
   const rolled = (shares.find((s) => (pick -= s.share) < 0) ?? shares[0])?.weather ?? WEATHERS[0];
-  const dayTemp = (at: number) => throughYear(climate.temps, cal, yearPoint(cal, at)) + (climate.swing ? (chanceFor(`${key}|temp|${i}`) - 0.5) * 4 : 0);
+  const dayTemp = (at: number) => yearValue(climate.temps, yearPoint(cal, at)) + (climate.swing ? (chanceFor(`${key}|temp|${i}`) - 0.5) * 4 : 0);
   const weather = asItFalls(rolled, dayTemp(since) + rolled.temp, wc);
 
   const { day, minute } = dateOf(cal, time);

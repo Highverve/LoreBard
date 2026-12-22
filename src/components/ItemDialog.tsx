@@ -12,7 +12,7 @@ import { resizeImage, saveImage, useImage } from "../lib/images";
 import { deleteImage } from "../lib/images";
 import { pictureInUse } from "../store";
 
-/** Queues an icon for a catalog item (also kept in the Gallery's Items tab). */
+/** Queues an icon for a catalog item (the Gallery's Items tab shows it too). */
 export function drawIcons(items: CatalogItem[]) {
   runBatch(items.map((i) => ({ kind: "icon" as const, itemId: i.id, tags: [i.name.toLowerCase()], label: i.name, prompt: iconPrompt(i) })));
 }

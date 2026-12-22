@@ -4,6 +4,7 @@
  * title as a heading.
  */
 import type { LoreEntry, World } from "../types";
+import { migrateClimates } from "./curves";
 import { newId } from "./defaults";
 
 export const newLore = (title = "", text = ""): LoreEntry => ({ id: newId(), title, text });
@@ -29,8 +30,8 @@ export function parseLore(text: string): LoreEntry[] {
     });
 }
 
-/** Worlds saved when lore was one text box. Written back in the new form the next time the world is saved. */
+/** Worlds saved when lore was one text box, or climates were tables of numbers. Written back in the new form the next time the world is saved. */
 export function migrateWorld(w: World): World {
   const lore = w.lore as LoreEntry[] | string | undefined;
-  return Array.isArray(lore) ? w : { ...w, lore: parseLore(lore ?? "") };
+  return migrateClimates(Array.isArray(lore) ? w : { ...w, lore: parseLore(lore ?? "") });
 }

@@ -423,22 +423,32 @@ export interface TempScale {
   boiling: number;
 }
 
-/**
- * Values by calendar segment (top-level month or season) id: how things stand
- * in the middle of it. Times between are blended, and segments not listed are blended across.
- */
-export type ThroughYear = Record<ID, number>;
+/** How a line gets from one point to the next (see lib/curves.ts). */
+export type YearWave = "gentle" | "straight" | "steps" | "pulses" | "saw" | "chaotic";
+export interface YearPoint {
+  /** When in the year, from 0 (its first day) up to 1. */
+  at: number;
+  value: number;
+  /** The shape of the stretch from here to the next point. Unset = gentle. */
+  wave?: YearWave;
+}
+/** A value through the year: a line through these points, in order, that runs on around the turn of the year. */
+export interface YearCurve {
+  points: YearPoint[];
+  /** Which way its chaotic stretches wander. */
+  seed?: number;
+}
 
 export interface Climate {
   id: ID;
   name: string;
   description: string;
   /** Average temperature, in °C. */
-  temps: ThroughYear;
+  temps: YearCurve;
   /** °C between the coldest and warmest hour of a day. */
   swing: number;
   /** By weather type id: how likely it is, against the others. */
-  chances: Record<ID, ThroughYear>;
+  chances: Record<ID, YearCurve>;
 }
 
 export interface WeatherType {
@@ -729,16 +739,23 @@ export interface AmbienceDef {
   createdAt: number;
 }
 
-/** A pre-made image in the library: a portrait for background figures, or an item icon. */
+/** What a Gallery picture shows. Creatures, places and scenes here are ones not (yet) given to anything. */
+export type LibraryKind = "portrait" | "icon" | "creature" | "location" | "scene";
+
+/** An image in the library: a portrait for background figures, an item icon, or a picture made in the Gallery. */
 export interface LibraryEntry {
   id: ID;
-  kind: "portrait" | "icon";
+  kind: LibraryKind;
   /** Image ref (see lib/images.ts). */
   image: string;
   /** Portraits: tags such as "woman", "old", "dwarf", "barkeep". Icons: item keywords such as "dagger". */
   tags: string[];
   /** Readable description, also the prompt it was made from. */
   label: string;
+  /** What was written to draw it, when it was made in the Gallery. */
+  words?: string;
+  /** Places: the large version shown behind the story. */
+  backdrop?: string;
   /** The Pictures style it was drawn in (missing for uploads and older entries). */
   style?: string;
   /** The world it was made for (a character's home world), when there is one. */

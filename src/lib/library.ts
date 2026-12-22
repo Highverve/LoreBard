@@ -369,3 +369,13 @@ export function iconFor(entries: LibraryEntry[], itemName: string): LibraryEntry
   }
   return best;
 }
+
+let starterPrompts: Map<string, string> | undefined;
+/** The prompt a starter picture was drawn from, found by its label. Undefined for any other. */
+export function starterPrompt(e: Pick<LibraryEntry, "kind" | "label">): string | undefined {
+  starterPrompts ??= new Map([...starterPortraits().map((s) => [`portrait:${s.label}`, s.prompt] as const), ...starterIcons().map((s) => [`icon:${s.label}`, s.prompt] as const)]);
+  return starterPrompts.get(`${e.kind}:${e.label}`);
+}
+
+/** Whether an entry is one of the starter set (drawn by the app, so it has a style even if it wasn't recorded). */
+export const isStarter = (e: Pick<LibraryEntry, "kind" | "label">) => starterPrompt(e) !== undefined;

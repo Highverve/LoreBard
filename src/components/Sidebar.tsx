@@ -12,6 +12,7 @@ import { GenerateStartDialog } from "./GenerateStartDialog";
 import { ModelStatus } from "./ModelStatus";
 import type { ChatHead } from "../lib/chatinfo";
 import { ImportWorldButton } from "./WorldTransfer";
+import { useGalleryCounts } from "./GalleryPictures";
 
 
 type Tab = View["kind"];
@@ -89,7 +90,8 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "ambiences") && <ChatList />}
+          {view.kind === "library" && <GalleryWorlds world={view.world ?? ""} />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
           {(view.kind === "culture" || view.kind === "climate" || view.kind === "places") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
@@ -330,6 +332,35 @@ function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests";
       {row("", `All ${noun}`, all, <Globe2 size={15} className="text-muted" />)}
       {kind !== "quests" && row("any", "For any world", count("any"), <Globe2 size={15} className="text-muted/50" />)}
       {list.map((w) => row(w.id, w.name, count(w.id), <WorldIcon image={w.image} small />))}
+    </div>
+  );
+}
+
+/** The Gallery's worlds: everything (with the starter set, which belongs to none), or one world's pictures. */
+function GalleryWorlds({ world }: { world: string }) {
+  const worlds = useStore((s) => s.worlds);
+  const setView = useStore((s) => s.setView);
+  const counts = useGalleryCounts();
+  const current = worlds[world] ? world : "";
+  const row = (key: string, label: string, icon: ReactNode) => (
+    <button
+      key={key || "all"}
+      onClick={() => setView({ kind: "library", world: key || undefined })}
+      className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${current === key ? "bg-white/7" : "hover:bg-white/4"}`}
+    >
+      {current === key && <motion.div layoutId="gallery-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <span className="text-xs text-muted tabular-nums">{counts[key] ?? 0}</span>
+    </button>
+  );
+  return (
+    <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+      <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
+      {row("", "All worlds", <Images size={15} className="text-muted" />)}
+      {Object.values(worlds)
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((w) => row(w.id, w.name, <WorldIcon image={w.image} small />))}
     </div>
   );
 }

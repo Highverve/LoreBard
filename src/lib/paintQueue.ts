@@ -4,7 +4,7 @@
  * look elsewhere; anything added while it runs joins the end.
  */
 import { create } from "zustand";
-import type { ID } from "../types";
+import type { ID, LibraryKind } from "../types";
 import { useStore } from "../store";
 import { generateImage, holdGpu } from "./comfy";
 import { deleteImage, saveImage } from "./images";
@@ -13,7 +13,7 @@ import { makeLibraryEntry } from "./imagegen";
 import { timedPicture } from "./pace";
 
 export type Spec = {
-  kind: "portrait" | "icon";
+  kind: LibraryKind;
   /** A catalog item that gets this picture as its icon. */
   itemId?: ID;
   /** A bestiary monster that gets this picture as its portrait (not kept in the Gallery). */
@@ -23,7 +23,13 @@ export type Spec = {
   tags: string[];
   label: string;
   prompt: string;
+  /** The library entry this is a repaint of. It goes once the new one is made, unless `keepOld`. */
   replaces?: string;
+  keepOld?: boolean;
+  /** What was written in the Gallery to draw it, used in place of `prompt`. */
+  words?: string;
+  /** The world the picture belongs to. */
+  worldId?: ID;
 };
 
 /**
@@ -39,6 +45,8 @@ export const usePaintQueue = create<{
   failed: number;
   abort: AbortController | null;
   error: string | null;
+  /** The last repaint finished: the entry it was of, and the new one. */
+  repainted: { from: ID; to: ID } | null;
 }>(() => ({
   queue: [],
   total: 0,
@@ -47,6 +55,7 @@ export const usePaintQueue = create<{
   failed: 0,
   abort: null,
   error: null,
+  repainted: null,
 }));
 
 /** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
@@ -103,11 +112,13 @@ async function work() {
         }
         const entry = await makeLibraryEntry(settings, spec, abort.signal);
         saveLibraryEntry(entry);
-        // A repainted Gallery icon also replaces the icon of catalog items that show it.
+        // What shows the old picture shows the new one: catalog items their icon, characters their portrait.
         const old = spec.replaces && useStore.getState().library[spec.replaces]?.image;
-        const { items, saveItem } = useStore.getState();
+        const { items, saveItem, characters, saveCharacter } = useStore.getState();
         for (const i of Object.values(items)) if (i.id === spec.itemId || (old && i.icon === old)) saveItem({ ...i, icon: entry.image });
-        if (spec.replaces) deleteLibraryEntry(spec.replaces);
+        if (old && spec.kind === "portrait") for (const c of Object.values(characters)) if (c.avatar === old) saveCharacter({ ...c, avatar: entry.image });
+        if (spec.replaces) usePaintQueue.setState({ repainted: { from: spec.replaces, to: entry.id } });
+        if (spec.replaces && !spec.keepOld) deleteLibraryEntry(spec.replaces);
         timed();
       } catch (err) {
         if (abort.signal.aborted) break;

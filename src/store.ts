@@ -46,9 +46,10 @@ export type View =
   /** world: the side panel's filter (a world id, "none" for no world, or everyone). */
   | { kind: "characters"; editingId: ID | null; world?: ID | "none" | null }
   | { kind: "worlds"; editingId: ID | null }
-  | { kind: "library" }
+  // world: only this world's pictures.
+  | { kind: "library"; world?: string }
   // world: "" for all worlds, "any" for those made for any world (items, creatures), or a world's id.
-  | { kind: "items"; world?: string }
+  | { kind: "items"; editingId?: ID | null; world?: string }
   | { kind: "monsters"; editingId?: ID | null; world?: string }
   | { kind: "quests"; editingId?: ID | null; world?: string }
   | { kind: "ambiences" }
@@ -245,10 +246,11 @@ export async function readChatsOf(worldId: ID): Promise<Chat[]> {
   return [...loaded, ...read.map((c) => migrateChat(c!))];
 }
 
-/** Whether anything still shows this picture: a Gallery entry, a catalog item, a creature, or a character, their gear, or a chat. */
-export function pictureInUse(ref: string, s: Pick<AppState, "library" | "items" | "characters" | "chats" | "shelf" | "monsters"> = useStore.getState()): boolean {
+/** Whether anything still shows this picture: a Gallery entry, a world or place, a catalog item, a creature, or a character, their gear, or a chat. */
+export function pictureInUse(ref: string, s: Pick<AppState, "library" | "worlds" | "items" | "characters" | "chats" | "shelf" | "monsters"> = useStore.getState()): boolean {
   return (
-    Object.values(s.library).some((e) => e.image === ref) ||
+    Object.values(s.library).some((e) => e.image === ref || e.backdrop === ref) ||
+    Object.values(s.worlds).some((w) => [w, ...w.locations].some((l) => l.image === ref || l.backdrop === ref)) ||
     Object.values(s.items).some((i) => i.icon === ref) ||
     Object.values(s.monsters).some((m) => m.image === ref) ||
     Object.values(s.characters).some((c) => c.avatar === ref || c.inventory.some((x) => x.icon === ref)) ||
@@ -460,7 +462,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
     storage.deleteOne("library", id);
     // Characters, their gear, items and chats may show this picture; keep the file if so.
-    if (entry && !pictureInUse(entry.image, get())) deleteImage(entry.image);
+    releaseImages(entry?.image, entry?.backdrop);
   },
 
   saveItem: (i) => get().saveItems([i]),

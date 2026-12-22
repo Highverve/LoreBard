@@ -1,15 +1,17 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronRight, CloudSun, Loader2, MapPin, Plus, RotateCcw, Sparkles, Square, Thermometer, X } from "lucide-react";
-import type { Climate, ID, TempScale, ThroughYear, WeatherEffect, WeatherType, World, WorldClimate } from "../types";
+import type { Climate, ID, TempScale, WeatherEffect, WeatherType, World, WorldClimate, YearCurve } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import { calendarOf, dateLabel, dayMinutes, timeOfDayLabel } from "../lib/calendar";
-import { BASE_CLIMATES, climateFor, climateFrom, climateOf, feelOf, isNight, midpoints, plainLook, regionsOf, sharesAt, skyAt, throughYear } from "../lib/climate";
+import { BASE_CLIMATES, climateFor, climateFrom, climateOf, feelOf, isNight, plainLook, regionsOf, sharesAt, skyAt, winterOf } from "../lib/climate";
+import { curveRange, fromSeasons, yearValue } from "../lib/curves";
 import { generateClimate, generateOneClimate, generateWeather, withClimate } from "../lib/climategen";
 import { BEHAVIORS, hasScene } from "../lib/particles";
 import { degrees, fromScale, scaleOf, spanFromScale, spanToScale, tidy, toScale } from "../lib/temperature";
 import { NumberField } from "./NumberField";
 import { ConfirmButton, DeleteIcon, TextArea, TextInput } from "./form";
+import { YearGraph, niceTicks } from "./YearGraph";
 import { WeatherCanvas, WeatherIcon, weatherTint } from "./WeatherLayer";
 
 type Page = "regions" | "climates" | "weather";
@@ -88,7 +90,7 @@ function Pages({ world, page, setPage }: { world: World; page: Page; setPage: (p
   const setWeather = (id: ID, patch: Partial<WeatherType>) => save((c) => ({ ...c, weathers: c.weathers.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
   const addClimate = (key: string) => {
     const base = BASE_CLIMATES.find((b) => b.key === key);
-    const made: Climate = base ? { ...climateFrom(base, cal), id: newId() } : { id: newId(), name: "New climate", description: "", temps: {}, swing: 8, chances: {} };
+    const made: Climate = base ? { ...climateFrom(base, cal), id: newId() } : { id: newId(), name: "New climate", description: "", temps: fromSeasons([2, 11, 20, 11], winterOf(cal)), swing: 8, chances: { clear: { points: [{ at: 0.25, value: 10 }, { at: 0.75, value: 10 }] } } };
     save((c) => withClimate(c, made));
     setOpen(made.id);
   };
@@ -229,7 +231,7 @@ function Pages({ world, page, setPage }: { world: World; page: Page; setPage: (p
             key={t.id}
             type={t}
             scale={scale}
-            usedIn={wc.climates.filter((c) => Object.values(c.chances[t.id] ?? {}).some((n) => n > 0)).map((c) => c.name)}
+            usedIn={wc.climates.filter((c) => c.chances[t.id]?.points.some((p) => p.value > 0)).map((c) => c.name)}
             open={open === t.id}
             onToggle={() => setOpen(open === t.id ? null : t.id)}
             onChange={(p) => setWeather(t.id, p)}
@@ -359,49 +361,15 @@ function Regions({ world, wc, scale, onPick, onOpen }: { world: World; wc: World
   );
 }
 
-/** A number for the middle of a month or season. Empty = blended from the ones around it, shown faintly. */
-function YearCell({ value, blended, onChange, min, title }: { value?: number; blended: string; onChange: (n: number | undefined) => void; min?: number; title: string }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <input
-      className="w-full min-w-10 rounded-md border border-transparent bg-white/4 px-1 py-1 text-center text-xs tabular-nums placeholder:text-muted/45 hover:border-white/10 focus:border-ember/50 focus:outline-none"
-      inputMode="numeric"
-      title={title}
-      value={draft ?? (value === undefined ? "" : String(value))}
-      placeholder={blended}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setDraft(null);
-      }}
-      onBlur={() => {
-        if (draft === null) return;
-        setDraft(null);
-        const n = Number(draft);
-        if (!draft.trim()) onChange(undefined);
-        else if (Number.isFinite(n)) onChange(min === undefined ? n : Math.max(min, n));
-      }}
-    />
-  );
-}
-
-const withValue = (v: ThroughYear | undefined, id: ID, n: number | undefined): ThroughYear => {
-  const next = { ...(v ?? {}) };
-  if (n === undefined) delete next[id];
-  else next[id] = n;
-  return next;
-};
-
 /** The year from left to right, each slice split by how likely each weather is. */
-function YearStrip({ world, wc, climate }: { world: World; wc: WorldClimate; climate: Climate }) {
-  const cal = calendarOf(world);
+function YearStrip({ wc, climate }: { wc: WorldClimate; climate: Climate }) {
   const slices = useMemo(() => {
     const n = 60;
     return Array.from({ length: n }, (_, i) => {
-      const shares = new Map(sharesAt(wc, climate, cal, (i + 0.5) / n).map((s) => [s.weather.id, s.share]));
+      const shares = new Map(sharesAt(wc, climate, (i + 0.5) / n).map((s) => [s.weather.id, s.share]));
       return wc.weathers.map((w) => ({ w, share: shares.get(w.id) ?? 0 }));
     });
-  }, [wc, climate, cal]);
+  }, [wc, climate]);
   // Weather drawn alike has the same color: later ones are dimmer.
   const dim = (w: WeatherType) => Math.max(0.3, 0.85 - 0.25 * wc.weathers.filter((x) => weatherTint(x.look) === weatherTint(w.look)).findIndex((x) => x.id === w.id));
   return (
@@ -418,7 +386,7 @@ function YearStrip({ world, wc, climate }: { world: World; wc: WorldClimate; cli
 function ClimateCard({
   world,
   wc,
-  climate: c,
+  climate,
   scale,
   open,
   onToggle,
@@ -435,11 +403,22 @@ function ClimateCard({
   onRemove?: () => void;
 }) {
   const cal = calendarOf(world);
-  const mids = midpoints(cal);
+  // While a line is dragged it's only changed here, and saved when let go.
+  const [draft, setDraft] = useState<Climate | null>(null);
+  const c = draft ?? climate;
+  const [picked, setPicked] = useState<ID | null>(null);
   const inIt = regionsOf(world).filter((l) => climateFor(wc, l.id)?.id === c.id);
   const shown = wc.weathers.filter((w) => c.chances[w.id]);
   const others = wc.weathers.filter((w) => !c.chances[w.id]);
-  const warmths = mids.map((m) => throughYear(c.temps, cal, m.at));
+  const [low, high] = curveRange(c.temps);
+  const weather = shown.find((w) => w.id === picked);
+  const setTemps = (temps: YearCurve) => ({ ...c, temps });
+  const setChance = (id: ID, curve: YearCurve) => ({ ...c, chances: { ...c.chances, [id]: curve } });
+  const keep = (next: Climate) => {
+    setDraft(null);
+    onChange({ temps: next.temps, chances: next.chances });
+  };
+  const warmth = weather ? tidy(spanToScale(weather.temp, scale)) : 0;
   return (
     <section data-climate={c.id} className="rounded-2xl border border-white/5 bg-ink-950/30 p-4">
       <div className="flex items-start gap-3">
@@ -449,106 +428,132 @@ function ClimateCard({
             <span className="block font-display text-lg text-parchment">{c.name}</span>
             <span className="block text-xs text-muted">{c.description}</span>
             <span className="mt-0.5 block text-[11px] text-muted/80">
-              {degrees(Math.min(...warmths), scale)} to {degrees(Math.max(...warmths), scale)} · {inIt.length ? inIt.map((l) => l.name).join(", ") : "no region has it"}
+              {degrees(low, scale)} to {degrees(high, scale)} · {inIt.length ? inIt.map((l) => l.name).join(", ") : "no region has it"}
             </span>
           </span>
         </button>
         {onRemove && <DeleteIcon onConfirm={onRemove} title={`Delete ${c.name} (its regions get the first climate)`} />}
       </div>
       <div className="mt-3">
-        <YearStrip world={world} wc={wc} climate={c} />
+        <YearStrip wc={wc} climate={c} />
       </div>
       {open && (
-        <div className="mt-4 space-y-4">
+        <div className="mt-4 space-y-5">
           <div className="grid gap-3 md:grid-cols-[1fr_9rem]">
             <TextInput value={c.name} onChange={(name) => onChange({ name })} placeholder="Name" />
-            <label className="flex items-center gap-2 text-xs text-muted" title="Degrees between the coldest and the warmest hour of a day">
+            <label className="flex items-center gap-2 text-xs text-muted" title="Degrees between the coldest and the warmest hour of a day: the band around the temperature line">
               Day and night
               <NumberField className="field w-16 text-center" min={0} value={tidy(Math.abs(spanToScale(c.swing, scale)))} onChange={(n) => onChange({ swing: Math.min(80, Math.abs(spanFromScale(n, scale))) })} />
             </label>
           </div>
           <TextArea minRows={1} value={c.description} onChange={(description) => onChange({ description })} placeholder="Its weather through the year, in a sentence" />
-          <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-1 text-xs">
-              <thead>
-                <tr>
-                  <th />
-                  {cal.segments.map((s) => (
-                    <th key={s.id} className="max-w-20 truncate px-1 text-center text-[11px] font-normal text-muted" title={s.name}>
-                      {s.name}
-                    </th>
-                  ))}
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td className="whitespace-nowrap pr-2 text-muted">
-                    <span className="flex items-center gap-1.5">
-                      <Thermometer size={13} /> {scale.suffix}
-                    </span>
-                  </td>
-                  {mids.map((m) => (
-                    <td key={m.id}>
-                      <YearCell
-                        title="Average temperature in the middle of it. Empty = blended from the ones around it."
-                        value={c.temps[m.id] === undefined ? undefined : tidy(toScale(c.temps[m.id], scale))}
-                        blended={String(tidy(toScale(throughYear(c.temps, cal, m.at), scale)))}
-                        onChange={(n) => onChange({ temps: withValue(c.temps, m.id, n === undefined ? undefined : fromScale(n, scale)) })}
-                      />
-                    </td>
-                  ))}
-                  <td />
-                </tr>
-                {shown.map((w) => (
-                  <tr key={w.id}>
-                    <td className="whitespace-nowrap pr-2 text-parchment/85">
-                      <span className="flex items-center gap-1.5">
-                        <WeatherIcon look={w.look} size={13} /> {w.name}
-                      </span>
-                    </td>
-                    {mids.map((m) => {
-                      const share = sharesAt(wc, c, cal, m.at).find((s) => s.weather.id === w.id)?.share ?? 0;
-                      return (
-                        <td key={m.id}>
-                          <YearCell
-                            min={0}
-                            title={`${Math.round(share * 100)}% of rolls. 0 = never; empty = blended from the ones around it.`}
-                            value={c.chances[w.id]?.[m.id]}
-                            blended={String(Math.round(throughYear(c.chances[w.id], cal, m.at)))}
-                            onChange={(n) => onChange({ chances: { ...c.chances, [w.id]: withValue(c.chances[w.id], m.id, n) } })}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td>
-                      <button className="icon-btn size-6" title={`No ${w.name.toLowerCase()} here`} onClick={() => onChange({ chances: Object.fromEntries(Object.entries(c.chances).filter(([id]) => id !== w.id)) })}>
-                        <X size={12} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+
+          <div>
+            <h4 className="mb-1 flex items-center gap-1.5 text-sm text-parchment">
+              <Thermometer size={14} className="text-ember" /> Temperature
+              {weather && warmth !== 0 && (
+                <span className="text-xs text-muted">
+                  · dashed: with {weather.name.toLowerCase()} ({warmth > 0 ? "+" : ""}
+                  {warmth}°)
+                </span>
+              )}
+            </h4>
+            <YearGraph
+              cal={cal}
+              height={170}
+              lines={[{ id: "temp", name: "Temperature", color: "#f59e0b", curve: c.temps }]}
+              selected="temp"
+              band={c.swing / 2}
+              ghost={weather && weather.temp ? { color: weatherTint(weather.look), value: (at) => yearValue(c.temps, at) + weather.temp } : undefined}
+              snap={0.5}
+              ticks={(lo, hi) => niceTicks(toScale(lo, scale), toScale(hi, scale)).map((n) => ({ at: fromScale(n, scale), label: `${tidy(n)}°` }))}
+              readout={(at) => {
+                const t = yearValue(c.temps, at);
+                return [
+                  { color: "#f59e0b", value: degrees(t, scale), label: `${degrees(t - c.swing / 2, scale)} to ${degrees(t + c.swing / 2, scale)} in a day` },
+                  ...(weather && weather.temp ? [{ color: weatherTint(weather.look), value: degrees(t + weather.temp, scale), label: `with ${weather.name.toLowerCase()}` }] : []),
+                ];
+              }}
+              field={{ label: scale.suffix.trim(), show: (v) => tidy(toScale(v, scale)), read: (n) => fromScale(n, scale) }}
+              onDraft={(_, curve) => setDraft(setTemps(curve))}
+              onCommit={(_, curve) => keep(setTemps(curve))}
+            />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="max-w-lg text-xs text-muted">Each number is how likely that weather is in the middle of that part of the year, against the others in its column. Leave one empty and it blends from its neighbors.</p>
-            {others.length > 0 && (
-              <select className="field w-44" value="" onChange={(e) => e.target.value && onChange({ chances: { ...c.chances, [e.target.value]: { [mids[0].id]: 5 } } })}>
-                <option value="">+ Weather…</option>
-                {others.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            )}
+
+          <div>
+            <h4 className="mb-1.5 text-sm text-parchment">How likely each weather is</h4>
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              {shown.map((w) => (
+                <span key={w.id} className={`flex items-center rounded-lg border text-xs transition ${picked === w.id ? "border-white/20 bg-white/10 text-parchment" : "border-white/6 text-muted hover:text-parchment"}`}>
+                  <button className="flex items-center gap-1.5 py-1 pr-1.5 pl-2" aria-pressed={picked === w.id} title={picked === w.id ? "Show them all" : `Shape its line`} onClick={() => setPicked(picked === w.id ? null : w.id)}>
+                    <LineKey {...lineStyle(shown, w)} /> <WeatherIcon look={w.look} size={13} /> {w.name}
+                  </button>
+                  {picked === w.id && (
+                    <button
+                      className="pr-1.5 text-muted hover:text-rose-300"
+                      title={`No ${w.name.toLowerCase()} here`}
+                      onClick={() => {
+                        setPicked(null);
+                        keep({ ...c, chances: Object.fromEntries(Object.entries(c.chances).filter(([id]) => id !== w.id)) });
+                      }}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </span>
+              ))}
+              {others.length > 0 && (
+                <select
+                  className="field w-32 py-1 text-xs"
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    keep(setChance(e.target.value, { points: [{ at: 0.25, value: 6 }, { at: 0.75, value: 6 }] }));
+                    setPicked(e.target.value);
+                  }}
+                >
+                  <option value="">+ Weather…</option>
+                  {others.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            <YearGraph
+              cal={cal}
+              height={230}
+              floor={0}
+              lines={shown.map((w) => ({ id: w.id, name: w.name, curve: c.chances[w.id], ...lineStyle(shown, w) }))}
+              selected={picked}
+              onSelect={setPicked}
+              snap={0.5}
+              ticks={(lo, hi) => niceTicks(lo, hi).map((n) => ({ at: n, label: String(tidy(n)) }))}
+              readout={(at) => sharesAt(wc, c, at).map((s) => ({ color: weatherTint(s.weather.look), value: s.share < 0.01 ? "<1%" : `${Math.round(s.share * 100)}%`, label: s.weather.name, strong: s.weather.id === picked }))}
+              field={{ label: "How likely", show: (v) => tidy(v), read: (n) => Math.max(0, n) }}
+              onDraft={(id, curve) => setDraft(setChance(id, curve))}
+              onCommit={(id, curve) => keep(setChance(id, curve))}
+            />
+            <p className="mt-2 text-xs text-muted">Each line is weighed against the others: twice as high is twice as likely. Point at the graph to see what that comes to on a day.</p>
           </div>
         </div>
       )}
     </section>
   );
 }
+
+/** A weather's line on the graph: its color, and dashes where another weather has the same one. */
+function lineStyle(all: WeatherType[], w: WeatherType): { color: string; dash?: string } {
+  const color = weatherTint(w.look);
+  const same = all.filter((x) => weatherTint(x.look) === color).findIndex((x) => x.id === w.id);
+  return { color, dash: [undefined, "7 4", "2 4", "10 4 2 4"][same % 4] };
+}
+const LineKey = ({ color, dash }: { color: string; dash?: string }) => (
+  <svg width="18" height="4" className="shrink-0" aria-hidden>
+    <line x1="1" x2="17" y1="2" y2="2" stroke={color} strokeWidth="2" strokeLinecap="round" strokeDasharray={dash} />
+  </svg>
+);
 
 function Tune({ label, value, min, max, step = 0.05, shown, onChange }: { label: string; value: number; min: number; max: number; step?: number; shown: string; onChange: (n: number) => void }) {
   return (
@@ -632,25 +637,24 @@ function WeatherCard({ type: t, scale, usedIn, open, onToggle, onChange, onRemov
 export function ClimateSummary({ world }: { world: World }) {
   const scale = scaleOf(world, useStore((s) => s.settings.appearance.temperature));
   const wc = climateOf(world);
-  const cal = calendarOf(world);
   const used = wc.climates.filter((c) => regionsOf(world).some((l) => climateFor(wc, l.id)?.id === c.id) || !regionsOf(world).length);
   const own = wc.weathers.filter((w) => !["clear", "clouds", "overcast", "mist", "drizzle", "rain", "downpour", "storm", "wind", "snow", "blizzard", "hail", "heat", "dust", "still"].includes(w.id));
   return (
     <div className="space-y-4">
       {used.map((c) => {
-        const t = midpoints(cal).map((m) => throughYear(c.temps, cal, m.at));
+        const [low, high] = curveRange(c.temps);
         return (
           <div key={c.id}>
             <div className="flex items-baseline justify-between gap-3">
               <span className="text-sm text-parchment">{c.name}</span>
               <span className="text-xs text-muted tabular-nums">
-                {degrees(Math.min(...t), scale)} to {degrees(Math.max(...t), scale)}
+                {degrees(low, scale)} to {degrees(high, scale)}
               </span>
             </div>
             <p className="mb-1.5 text-xs text-muted">
               {c.description} <span className="text-muted/70">({regionsOf(world).filter((l) => climateFor(wc, l.id)?.id === c.id).map((l) => l.name).join(", ")})</span>
             </p>
-            <YearStrip world={world} wc={wc} climate={c} />
+            <YearStrip wc={wc} climate={c} />
           </div>
         );
       })}

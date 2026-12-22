@@ -21,6 +21,12 @@ import { copyFields, rarityOf } from "../lib/items";
 import { ItemIconBox } from "./ItemDialog";
 
 const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
+const TABS = [
+  ["identity", "Identity"],
+  ["stats", "Stats"],
+  ["actions", "Actions"],
+  ["inventory", "Inventory"],
+] as const;
 const ITEM_KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
 
 /** Debounced autosave of a draft object. Pending changes are flushed on unmount. */
@@ -94,6 +100,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
   const setView = useStore((s) => s.setView);
   const openNewChat = useStore((s) => s.openNewChat);
   const [c, setC] = useState<Character>(original);
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("identity");
   const [pickingItems, setPickingItems] = useState(false);
   /** Writes one of the text fields from the rest of the sheet. */
   const write = (field: CharacterField) => async () => {
@@ -235,326 +242,348 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto">
+      <nav className="mx-6 mt-3 flex w-fit gap-1 rounded-xl bg-ink-950/60 p-1 text-sm">
+        {TABS.map(([key, label]) => {
+          const n = key === "actions" ? c.spells.length : key === "inventory" ? c.inventory.length : 0;
+          return (
+            <button key={key} onClick={() => setTab(key)} className={`rounded-lg px-3 py-1 ${tab === key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
+              {label}
+              {n > 0 && ` (${n})`}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Keyed, so each tab starts at its top. */}
+      <div key={tab} className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-5 p-6">
-          <Section title="Identity">
-            <Field
-              label="Description"
-              hint="Appearance, background, history. Who they are."
-              action={<GenerateButton run={write("description")} title="Write a description from the name, class, tags and home (text already here is kept as a draft)" />}
-            >
-              <TextArea serif value={c.description} onChange={(v) => patch({ description: v })} placeholder="A half-elf sorceress with copper hair…" />
-            </Field>
-            <Field
-              label="Picture"
-              hint="What their portrait shows, in plain visual words. Empty: written from the description each time."
-              action={
-                <GenerateButton
-                  disabled={!c.description.trim()}
-                  title="Write the picture words from the description"
-                  run={async () => {
-                    const picture = await writeCharacterPicture(useStore.getState().settings, c);
-                    if (picture) patch({ picture });
-                  }}
-                />
-              }
-            >
-              <TextArea minRows={1} value={c.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="woman in her forties, stout, copper skin, grey-streaked black braid, brown hooded work cloak…" />
-            </Field>
-            <Field
-              label="Personality"
-              hint="How they think, talk and behave."
-              action={<GenerateButton run={write("personality")} disabled={!c.description.trim()} title="Write their personality from the description" />}
-            >
-              <TextArea serif value={c.personality} onChange={(v) => patch({ personality: v })} placeholder="Sharp-tongued, curious, loyal once trust is earned…" />
-            </Field>
-            <Field
-              label="Relationship sensitivity"
-              hint="How much what others do changes how they feel about them. The DM judges each change; this multiplies it."
-            >
-              <div className="flex items-center gap-3">
-                <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.1}
-                  className="w-48 accent-amber-500"
-                  value={sensitivityOf(c)}
-                  onChange={(e) => patch({ sensitivity: Number(e.target.value) })}
-                />
-                <span className="text-sm tabular-nums text-parchment">×{sensitivityOf(c).toFixed(1)}</span>
-                <span className="text-xs text-muted">{sensitivityWord(sensitivityOf(c))}</span>
-              </div>
-            </Field>
-            <Field
-              label="Greeting"
-              hint="Their opening message when a new adventure starts."
-              action={<GenerateButton run={write("greeting")} disabled={!c.description.trim()} title="Write a greeting from the description and personality" />}
-            >
-              <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />
-            </Field>
-            <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
-              <TextArea serif minRows={2} value={c.exampleDialogue} onChange={(v) => patch({ exampleDialogue: v })} />
-            </Field>
-            <Field label="Tags" hint="Comma-separated.">
-              <TextInput
-                value={c.tags.join(", ")}
-                onChange={(v) => patch({ tags: v.split(",").map((t) => t.trim()).filter(Boolean) })}
-              />
-            </Field>
-          </Section>
-
-          <Section title="Worlds">
-            <HomesEditor homes={c.homes ?? []} onChange={(homes) => patch({ homes })} />
-          </Section>
-
-          <Section title="Stats">
-            <div className="grid grid-cols-7 gap-3">
-              <Field label="Class" className="col-span-2">
-                <TextInput value={c.stats.className} onChange={(v) => patchStats({ className: v })} />
-              </Field>
-              <Field label="Level">
-                <NumberInput min={1} max={20} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
-              </Field>
-              <Field label={`XP (of ${xpToNext(c.stats.level)})`}>
-                <NumberInput min={0} max={xpToNext(c.stats.level) - 1} value={c.xp ?? 0} onChange={(v) => patch({ xp: v || undefined })} />
-              </Field>
-              <Field label="Armor class">
-                <NumberInput min={0} value={c.stats.armorClass} onChange={(v) => patchStats({ armorClass: v })} />
-              </Field>
-              <Field label="Coins" className="col-span-2">
-                <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
-              </Field>
-            </div>
-            <Birthday c={c} onChange={(born) => patch({ born })} />
-            <div className="grid grid-cols-6 gap-2">
-              {ABILITIES.map((a) => (
-                <div key={a} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={ABILITY_NAMES[a]}>
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{a}</div>
-                  <input
-                    type="number"
-                    className="w-full bg-transparent text-center font-display text-2xl outline-none"
-                    value={c.stats.abilities[a]}
-                    min={1}
-                    max={30}
-                    onChange={(e) => setAbility(a, Number(e.target.value) || 0)}
-                  />
-                  <div className="text-xs text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-muted/80">Bars and items apply to adventures right away. Current bar values (damage, spent mana), coins, XP, levels gained and what happened to items in a story stay with that adventure.</p>
-          </Section>
-
-          <Section
-            title="Bars"
-            action={<AddBarMenu existing={resources} onAdd={addResource} />}
-          >
-            {resources.length === 0 && <Empty icon={<Gauge size={18} />} text="No bars. Nothing about this character is tracked." />}
-            <AnimatePresence initial={false}>
-              {resources.map((r) => (
-                <motion.div
-                  key={r.key}
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="flex items-center gap-3 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2"
+          {tab === "identity" && (
+            <>
+              <Section title="Identity">
+                <Field
+                  label="Description"
+                  hint="Appearance, background, history. Who they are."
+                  action={<GenerateButton run={write("description")} title="Write a description from the name, class, tags and home (text already here is kept as a draft)" />}
                 >
-                  <input
-                    type="color"
-                    value={r.color}
-                    title="Bar color"
-                    onChange={(e) => updateResource(r.key, { color: e.target.value })}
-                    className="size-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0"
-                  />
-                  <input className="field flex-1 font-semibold" value={r.name} onChange={(e) => updateResource(r.key, { name: e.target.value })} placeholder="Name" />
-                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Lowest the bar can go. Below 0 is allowed (e.g. Sanity).">
-                    Min
-                    <input
-                      type="number"
-                      className="field w-16 px-2 tabular-nums"
-                      value={r.min ?? 0}
-                      onChange={(e) => updateResource(r.key, { min: Math.min(Number(e.target.value) || 0, r.max - 1) })}
-                    />
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs text-muted">
-                    Max
-                    <input
-                      type="number"
-                      className="field w-16 px-2 tabular-nums"
-                      value={r.max}
-                      onChange={(e) => updateResource(r.key, { max: Math.max((r.min ?? 0) + 1, Number(e.target.value) || 1) })}
-                    />
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs text-muted" title="Where the bar sits when joining an adventure and after resting. Empty = full.">
-                    Start
-                    <input
-                      type="number"
-                      className="field w-16 px-2 tabular-nums"
-                      placeholder="full"
-                      value={r.start ?? ""}
-                      onChange={(e) =>
-                        updateResource(r.key, {
-                          start: e.target.value === "" ? undefined : Math.max(r.min ?? 0, Math.min(r.max, Number(e.target.value) || 0)),
-                        })
-                      }
-                    />
-                  </label>
-                  <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-ink-950" title="How the bar starts">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${r.max > (r.min ?? 0) ? Math.round(((barStart(r) - Math.min(r.min ?? 0, r.max)) / (r.max - Math.min(r.min ?? 0, r.max))) * 100) : 0}%`,
-                        background: `linear-gradient(90deg, ${r.color}99, ${r.color})`,
+                  <TextArea serif value={c.description} onChange={(v) => patch({ description: v })} placeholder="A half-elf sorceress with copper hair…" />
+                </Field>
+                <Field
+                  label="Picture"
+                  hint="What their portrait shows, in plain visual words. Empty: written from the description each time."
+                  action={
+                    <GenerateButton
+                      disabled={!c.description.trim()}
+                      title="Write the picture words from the description"
+                      run={async () => {
+                        const picture = await writeCharacterPicture(useStore.getState().settings, c);
+                        if (picture) patch({ picture });
                       }}
                     />
+                  }
+                >
+                  <TextArea minRows={1} value={c.picture ?? ""} onChange={(v) => patch({ picture: v || undefined })} placeholder="woman in her forties, stout, copper skin, grey-streaked black braid, brown hooded work cloak…" />
+                </Field>
+                <Field
+                  label="Personality"
+                  hint="How they think, talk and behave."
+                  action={<GenerateButton run={write("personality")} disabled={!c.description.trim()} title="Write their personality from the description" />}
+                >
+                  <TextArea serif value={c.personality} onChange={(v) => patch({ personality: v })} placeholder="Sharp-tongued, curious, loyal once trust is earned…" />
+                </Field>
+                <Field
+                  label="Relationship sensitivity"
+                  hint="How much what others do changes how they feel about them. The DM judges each change; this multiplies it."
+                >
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      className="w-48 accent-amber-500"
+                      value={sensitivityOf(c)}
+                      onChange={(e) => patch({ sensitivity: Number(e.target.value) })}
+                    />
+                    <span className="text-sm tabular-nums text-parchment">×{sensitivityOf(c).toFixed(1)}</span>
+                    <span className="text-xs text-muted">{sensitivityWord(sensitivityOf(c))}</span>
                   </div>
-                  <span className="w-24 shrink-0 text-[11px] text-muted">
-                    {r.key === HP ? "Damage & healing" : c.spells.some((s) => s.manaCost > 0 && spellCostKey(s) === r.key) ? "Pays for actions" : ""}
-                  </span>
-                  <button className="icon-btn" title="Remove bar" onClick={() => setResources(resources.filter((x) => x.key !== r.key))}>
-                    <X size={14} />
-                  </button>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </Section>
+                </Field>
+                <Field
+                  label="Greeting"
+                  hint="Their opening message when a new adventure starts."
+                  action={<GenerateButton run={write("greeting")} disabled={!c.description.trim()} title="Write a greeting from the description and personality" />}
+                >
+                  <TextArea serif value={c.greeting} onChange={(v) => patch({ greeting: v })} placeholder='*She looks up from her drink.* "You lost?"' />
+                </Field>
+                <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
+                  <TextArea serif minRows={2} value={c.exampleDialogue} onChange={(v) => patch({ exampleDialogue: v })} />
+                </Field>
+                <Field label="Tags" hint="Comma-separated.">
+                  <TextInput
+                    value={c.tags.join(", ")}
+                    onChange={(v) => patch({ tags: v.split(",").map((t) => t.trim()).filter(Boolean) })}
+                  />
+                </Field>
+              </Section>
 
-          <Section
-            title="Actions"
-            action={
-              <button className="btn-ghost" onClick={addAction}>
-                <Plus size={14} /> Add action
-              </button>
-            }
-          >
-            {c.spells.length === 0 && <Empty icon={<Swords size={18} />} text="No actions. Spells, techniques, prayers: anything with a cost or dice." />}
-            <datalist id="action-groups">
-              {[...new Set(["Spellbook", "Martial", "Prayers", "Techniques", ...c.spells.map((s) => s.group).filter(Boolean)])].map((g) => (
-                <option key={g} value={g} />
-              ))}
-            </datalist>
-            <AnimatePresence initial={false}>
-              {c.spells.map((s) => (
-                <motion.div key={s.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
-                  <div className="grid grid-cols-12 gap-2">
-                    <input className="field col-span-3 font-semibold" value={s.name} onChange={(e) => updateSpell(s.id, { name: e.target.value })} placeholder="Name" />
-                    <div className="col-span-4 flex items-center gap-1.5" title="What it costs, and which bar pays">
-                      <span className="text-xs text-muted">Cost</span>
+              <Section title="Worlds">
+                <HomesEditor homes={c.homes ?? []} onChange={(homes) => patch({ homes })} />
+              </Section>
+            </>
+          )}
+          {tab === "stats" && (
+            <>
+              <Section title="Stats">
+                <div className="grid grid-cols-7 gap-3">
+                  <Field label="Class" className="col-span-2">
+                    <TextInput value={c.stats.className} onChange={(v) => patchStats({ className: v })} />
+                  </Field>
+                  <Field label="Level">
+                    <NumberInput min={1} max={20} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
+                  </Field>
+                  <Field label={`XP (of ${xpToNext(c.stats.level)})`}>
+                    <NumberInput min={0} max={xpToNext(c.stats.level) - 1} value={c.xp ?? 0} onChange={(v) => patch({ xp: v || undefined })} />
+                  </Field>
+                  <Field label="Armor class">
+                    <NumberInput min={0} value={c.stats.armorClass} onChange={(v) => patchStats({ armorClass: v })} />
+                  </Field>
+                  <Field label="Coins" className="col-span-2">
+                    <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
+                  </Field>
+                </div>
+                <Birthday c={c} onChange={(born) => patch({ born })} />
+                <div className="grid grid-cols-6 gap-2">
+                  {ABILITIES.map((a) => (
+                    <div key={a} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={ABILITY_NAMES[a]}>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{a}</div>
                       <input
                         type="number"
-                        min={0}
-                        className="field w-16 shrink-0 tabular-nums"
-                        value={s.manaCost}
-                        onChange={(e) => {
-                          const manaCost = Number(e.target.value) || 0;
-                          // Becoming costly: make sure it's paid from a bar that exists (prefer a non-HP one).
-                          const valid = resources.some((r) => r.key === spellCostKey(s));
-                          const fallback = resources.find((r) => r.key !== HP) ?? resources[0];
-                          updateSpell(s.id, { manaCost, ...(manaCost > 0 && !valid && fallback ? { costKey: fallback.key } : {}) });
-                        }}
+                        className="w-full bg-transparent text-center font-display text-2xl outline-none"
+                        value={c.stats.abilities[a]}
+                        min={1}
+                        max={30}
+                        onChange={(e) => setAbility(a, Number(e.target.value) || 0)}
                       />
-                      <select
-                        className="field min-w-0 flex-1"
-                        value={s.manaCost === 0 ? "" : spellCostKey(s)}
-                        disabled={s.manaCost === 0}
-                        onChange={(e) => updateSpell(s.id, { costKey: e.target.value })}
-                      >
-                        {s.manaCost === 0 && <option value="">Free</option>}
-                        {resources.map((r) => (
-                          <option key={r.key} value={r.key}>
-                            {r.name}
+                      <div className="text-xs text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-muted/80">Bars and items apply to adventures right away. Current bar values (damage, spent mana), coins, XP, levels gained and what happened to items in a story stay with that adventure.</p>
+              </Section>
+
+              <Section
+                title="Bars"
+                action={<AddBarMenu existing={resources} onAdd={addResource} />}
+              >
+                {resources.length === 0 && <Empty icon={<Gauge size={18} />} text="No bars. Nothing about this character is tracked." />}
+                <AnimatePresence initial={false}>
+                  {resources.map((r) => (
+                    <motion.div
+                      key={r.key}
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, height: 0 }}
+                      className="flex items-center gap-3 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2"
+                    >
+                      <input
+                        type="color"
+                        value={r.color}
+                        title="Bar color"
+                        onChange={(e) => updateResource(r.key, { color: e.target.value })}
+                        className="size-7 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0"
+                      />
+                      <input className="field flex-1 font-semibold" value={r.name} onChange={(e) => updateResource(r.key, { name: e.target.value })} placeholder="Name" />
+                      <label className="flex items-center gap-1.5 text-xs text-muted" title="Lowest the bar can go. Below 0 is allowed (e.g. Sanity).">
+                        Min
+                        <input
+                          type="number"
+                          className="field w-16 px-2 tabular-nums"
+                          value={r.min ?? 0}
+                          onChange={(e) => updateResource(r.key, { min: Math.min(Number(e.target.value) || 0, r.max - 1) })}
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-xs text-muted">
+                        Max
+                        <input
+                          type="number"
+                          className="field w-16 px-2 tabular-nums"
+                          value={r.max}
+                          onChange={(e) => updateResource(r.key, { max: Math.max((r.min ?? 0) + 1, Number(e.target.value) || 1) })}
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-xs text-muted" title="Where the bar sits when joining an adventure and after resting. Empty = full.">
+                        Start
+                        <input
+                          type="number"
+                          className="field w-16 px-2 tabular-nums"
+                          placeholder="full"
+                          value={r.start ?? ""}
+                          onChange={(e) =>
+                            updateResource(r.key, {
+                              start: e.target.value === "" ? undefined : Math.max(r.min ?? 0, Math.min(r.max, Number(e.target.value) || 0)),
+                            })
+                          }
+                        />
+                      </label>
+                      <div className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-ink-950" title="How the bar starts">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${r.max > (r.min ?? 0) ? Math.round(((barStart(r) - Math.min(r.min ?? 0, r.max)) / (r.max - Math.min(r.min ?? 0, r.max))) * 100) : 0}%`,
+                            background: `linear-gradient(90deg, ${r.color}99, ${r.color})`,
+                          }}
+                        />
+                      </div>
+                      <span className="w-24 shrink-0 text-[11px] text-muted">
+                        {r.key === HP ? "Damage & healing" : c.spells.some((s) => s.manaCost > 0 && spellCostKey(s) === r.key) ? "Pays for actions" : ""}
+                      </span>
+                      <button className="icon-btn" title="Remove bar" onClick={() => setResources(resources.filter((x) => x.key !== r.key))}>
+                        <X size={14} />
+                      </button>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </Section>
+            </>
+          )}
+          {tab === "actions" && (
+            <Section
+              title="Actions"
+              action={
+                <button className="btn-ghost" onClick={addAction}>
+                  <Plus size={14} /> Add action
+                </button>
+              }
+            >
+              {c.spells.length === 0 && <Empty icon={<Swords size={18} />} text="No actions. Spells, techniques, prayers: anything with a cost or dice." />}
+              <datalist id="action-groups">
+                {[...new Set(["Spellbook", "Martial", "Prayers", "Techniques", ...c.spells.map((s) => s.group).filter(Boolean)])].map((g) => (
+                  <option key={g} value={g} />
+                ))}
+              </datalist>
+              <AnimatePresence initial={false}>
+                {c.spells.map((s) => (
+                  <motion.div key={s.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
+                    <div className="grid grid-cols-12 gap-2">
+                      <input className="field col-span-3 font-semibold" value={s.name} onChange={(e) => updateSpell(s.id, { name: e.target.value })} placeholder="Name" />
+                      <div className="col-span-4 flex items-center gap-1.5" title="What it costs, and which bar pays">
+                        <span className="text-xs text-muted">Cost</span>
+                        <input
+                          type="number"
+                          min={0}
+                          className="field w-16 shrink-0 tabular-nums"
+                          value={s.manaCost}
+                          onChange={(e) => {
+                            const manaCost = Number(e.target.value) || 0;
+                            // Becoming costly: make sure it's paid from a bar that exists (prefer a non-HP one).
+                            const valid = resources.some((r) => r.key === spellCostKey(s));
+                            const fallback = resources.find((r) => r.key !== HP) ?? resources[0];
+                            updateSpell(s.id, { manaCost, ...(manaCost > 0 && !valid && fallback ? { costKey: fallback.key } : {}) });
+                          }}
+                        />
+                        <select
+                          className="field min-w-0 flex-1"
+                          value={s.manaCost === 0 ? "" : spellCostKey(s)}
+                          disabled={s.manaCost === 0}
+                          onChange={(e) => updateSpell(s.id, { costKey: e.target.value })}
+                        >
+                          {s.manaCost === 0 && <option value="">Free</option>}
+                          {resources.map((r) => (
+                            <option key={r.key} value={r.key}>
+                              {r.name}
+                            </option>
+                          ))}
+                          {s.manaCost > 0 && !resources.some((r) => r.key === spellCostKey(s)) && <option value={spellCostKey(s)}>{spellCostKey(s)} (no such bar)</option>}
+                        </select>
+                      </div>
+                      <DiceInput className="col-span-2" value={s.dice ?? ""} onChange={(v) => updateSpell(s.id, { dice: v || undefined })} />
+                      <select className="field col-span-2" value={s.effect ?? "utility"} onChange={(e) => updateSpell(s.id, { effect: e.target.value as Spell["effect"] })}>
+                        <option value="damage">Damage</option>
+                        <option value="healing">Healing</option>
+                        <option value="utility">Utility</option>
+                      </select>
+                      <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove action" onClick={() => patch({ spells: c.spells.filter((x) => x.id !== s.id) })}>
+                        <X size={14} />
+                      </button>
+                      <input className="field col-span-3" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
+                      <input className="field col-span-2" value={s.range ?? ""} onChange={(e) => updateSpell(s.id, { range: e.target.value })} placeholder="Range, e.g. 60 ft" />
+                      <input className="field col-span-4" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                      <ResistSelect className="col-span-3" spell={s} onChange={(resist) => updateSpell(s.id, { resist })} />
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </Section>
+          )}
+          {tab === "inventory" && (
+            <Section
+              title="Inventory"
+              action={
+                <div className="flex gap-1">
+                  <button
+                    className="btn-ghost"
+                    title="Write a new item for this character only"
+                    onClick={() => patch({ inventory: [...c.inventory, { id: newId(), name: "New item", description: "", kind: "misc", quantity: 1 }] })}
+                  >
+                    <Plus size={14} /> New item
+                  </button>
+                  <button className="btn-ghost border border-ember/25 text-ember" title="Pick items from the Items catalog" onClick={() => setPickingItems(true)}>
+                    <Package size={14} /> Add item
+                  </button>
+                </div>
+              }
+            >
+              {c.inventory.length === 0 && <Empty icon={<Package size={18} />} text="Empty pockets." />}
+              <ItemPickerDialog
+                open={pickingItems}
+                onClose={() => setPickingItems(false)}
+                worldId={c.homes?.[0]?.worldId}
+                have={Object.fromEntries(c.inventory.filter((i) => i.catalogId).map((i) => [i.catalogId!, i.quantity]))}
+                onPick={(item) =>
+                  // Another of something they already carry adds to it; otherwise a copy of the catalog item.
+                  setC((x) => {
+                    const same = x.inventory.find((i) => i.catalogId === item.id);
+                    return same
+                      ? { ...x, inventory: x.inventory.map((i) => (i === same ? { ...i, quantity: i.quantity + 1 } : i)) }
+                      : { ...x, inventory: [...x.inventory, { id: newId(), quantity: 1, ...copyFields(item), equipped: item.kind === "armor" || undefined }] };
+                  })
+                }
+              />
+              <AnimatePresence initial={false}>
+                {c.inventory.map((i) => (
+                  <motion.div key={i.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className={`flex gap-3 rounded-xl border bg-ink-950/40 p-3 ${i.rarity ? rarityOf(i.rarity).border : "border-white/5"}`}>
+                    {i.icon && <ItemIconBox icon={i.icon} size={76} />}
+                    <div className="grid min-w-0 flex-1 grid-cols-12 gap-2">
+                      <input className="field col-span-4 font-semibold" value={i.name} onChange={(e) => updateItem(i.id, { name: e.target.value })} placeholder="Name" />
+                      <select className="field col-span-2 capitalize" value={i.kind} onChange={(e) => updateItem(i.id, { kind: e.target.value as ItemKind })}>
+                        {ITEM_KINDS.map((k) => (
+                          <option key={k} value={k}>
+                            {k}
                           </option>
                         ))}
-                        {s.manaCost > 0 && !resources.some((r) => r.key === spellCostKey(s)) && <option value={spellCostKey(s)}>{spellCostKey(s)} (no such bar)</option>}
                       </select>
+                      <label className="col-span-2 flex items-center gap-1.5">
+                        <span className="text-xs text-muted">×</span>
+                        <input type="number" min={0} className="field tabular-nums" value={i.quantity} onChange={(e) => updateItem(i.id, { quantity: Number(e.target.value) || 0 })} />
+                      </label>
+                      <DiceInput className="col-span-2" value={i.dice ?? ""} onChange={(v) => updateItem(i.id, { dice: v || undefined })} />
+                      <label className="col-span-1 flex items-center justify-center gap-1 text-xs text-muted" title="Equipped">
+                        <input type="checkbox" checked={!!i.equipped} onChange={(e) => updateItem(i.id, { equipped: e.target.checked })} className="accent-amber-500" /> Eq
+                      </label>
+                      <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove item" onClick={() => patch({ inventory: c.inventory.filter((x) => x.id !== i.id) })}>
+                        <X size={14} />
+                      </button>
+                      <input className="field col-span-6" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
+                      <input className="field col-span-6" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
                     </div>
-                    <DiceInput className="col-span-2" value={s.dice ?? ""} onChange={(v) => updateSpell(s.id, { dice: v || undefined })} />
-                    <select className="field col-span-2" value={s.effect ?? "utility"} onChange={(e) => updateSpell(s.id, { effect: e.target.value as Spell["effect"] })}>
-                      <option value="damage">Damage</option>
-                      <option value="healing">Healing</option>
-                      <option value="utility">Utility</option>
-                    </select>
-                    <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove action" onClick={() => patch({ spells: c.spells.filter((x) => x.id !== s.id) })}>
-                      <X size={14} />
-                    </button>
-                    <input className="field col-span-3" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
-                    <input className="field col-span-2" value={s.range ?? ""} onChange={(e) => updateSpell(s.id, { range: e.target.value })} placeholder="Range, e.g. 60 ft" />
-                    <input className="field col-span-4" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
-                    <ResistSelect className="col-span-3" spell={s} onChange={(resist) => updateSpell(s.id, { resist })} />
-                  </div>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </Section>
-
-          <Section
-            title="Inventory"
-            action={
-              <div className="flex gap-1">
-                <button
-                  className="btn-ghost"
-                  title="Write a new item for this character only"
-                  onClick={() => patch({ inventory: [...c.inventory, { id: newId(), name: "New item", description: "", kind: "misc", quantity: 1 }] })}
-                >
-                  <Plus size={14} /> New item
-                </button>
-                <button className="btn-ghost border border-ember/25 text-ember" title="Pick items from the Items catalog" onClick={() => setPickingItems(true)}>
-                  <Package size={14} /> Add item
-                </button>
-              </div>
-            }
-          >
-            {c.inventory.length === 0 && <Empty icon={<Package size={18} />} text="Empty pockets." />}
-            <ItemPickerDialog
-              open={pickingItems}
-              onClose={() => setPickingItems(false)}
-              worldId={c.homes?.[0]?.worldId}
-              have={Object.fromEntries(c.inventory.filter((i) => i.catalogId).map((i) => [i.catalogId!, i.quantity]))}
-              onPick={(item) =>
-                // Another of something they already carry adds to it; otherwise a copy of the catalog item.
-                setC((x) => {
-                  const same = x.inventory.find((i) => i.catalogId === item.id);
-                  return same
-                    ? { ...x, inventory: x.inventory.map((i) => (i === same ? { ...i, quantity: i.quantity + 1 } : i)) }
-                    : { ...x, inventory: [...x.inventory, { id: newId(), quantity: 1, ...copyFields(item), equipped: item.kind === "armor" || undefined }] };
-                })
-              }
-            />
-            <AnimatePresence initial={false}>
-              {c.inventory.map((i) => (
-                <motion.div key={i.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className={`flex gap-3 rounded-xl border bg-ink-950/40 p-3 ${i.rarity ? rarityOf(i.rarity).border : "border-white/5"}`}>
-                  {i.icon && <ItemIconBox icon={i.icon} size={76} />}
-                  <div className="grid min-w-0 flex-1 grid-cols-12 gap-2">
-                    <input className="field col-span-4 font-semibold" value={i.name} onChange={(e) => updateItem(i.id, { name: e.target.value })} placeholder="Name" />
-                    <select className="field col-span-2 capitalize" value={i.kind} onChange={(e) => updateItem(i.id, { kind: e.target.value as ItemKind })}>
-                      {ITEM_KINDS.map((k) => (
-                        <option key={k} value={k}>
-                          {k}
-                        </option>
-                      ))}
-                    </select>
-                    <label className="col-span-2 flex items-center gap-1.5">
-                      <span className="text-xs text-muted">×</span>
-                      <input type="number" min={0} className="field tabular-nums" value={i.quantity} onChange={(e) => updateItem(i.id, { quantity: Number(e.target.value) || 0 })} />
-                    </label>
-                    <DiceInput className="col-span-2" value={i.dice ?? ""} onChange={(v) => updateItem(i.id, { dice: v || undefined })} />
-                    <label className="col-span-1 flex items-center justify-center gap-1 text-xs text-muted" title="Equipped">
-                      <input type="checkbox" checked={!!i.equipped} onChange={(e) => updateItem(i.id, { equipped: e.target.checked })} className="accent-amber-500" /> Eq
-                    </label>
-                    <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove item" onClick={() => patch({ inventory: c.inventory.filter((x) => x.id !== i.id) })}>
-                      <X size={14} />
-                    </button>
-                    <input className="field col-span-6" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
-                    <input className="field col-span-6" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
-                  </div>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-            <p className="text-xs text-muted/80">
-              Consumables are used up. An effect mentioning “N mana” restores mana; dice plus “HP/heal/restore” heals. Weapons roll attack + damage.
-            </p>
-          </Section>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+              <p className="text-xs text-muted/80">
+                Consumables are used up. An effect mentioning “N mana” restores mana; dice plus “HP/heal/restore” heals. Weapons roll attack + damage.
+              </p>
+            </Section>
+          )}
         </div>
       </div>
     </div>

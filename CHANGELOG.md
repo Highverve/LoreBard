@@ -7,7 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **Climate and weather.** Each world has climates, each region (top-level place) uses one, and adventures roll their weather from it.
-  - **A Climate tab**, with the worlds in the left panel. Regions picks each region's climate and shows five days of what it could be like. Climates holds the temperature and how likely each weather is in the middle of each month or season; a box left empty blends from its neighbors, so snow grows likelier as autumn ends. Weather holds each kind: what it's like, how much it warms or cools the air, and how it is drawn.
+  - **A Climate tab**, with the worlds in the left panel. Regions picks each region's climate and shows five days of what it could be like. Climates draws the temperature and how likely each weather is as lines on a graph of the year. Weather holds each kind: what it's like, how much it warms or cools the air, and how it is drawn.
+  - **Shape the year by hand**: drag a point, or a whole line to raise or lower it; double-click to add or remove a point. Each stretch between points can be gentle, straight, stepped, pulsing, a saw or chaotic. Pointing at the graph shows each weather's real chance that day, and picking a weather shows how it warms or cools the temperature line. Climates saved as a table of numbers become points on the lines.
   - **Ten built-in climates** (temperate, forest, coastal, mountain, frozen, desert, grassland, tropical, marsh, underground) and fifteen kinds of weather. A world without its own gets built-in climates picked from its regions' names.
   - **Generate** all of a world's climates at once, with weather only that world has, or one climate or one kind of weather from an idea. Both world generators have a Climate step after Time.
   - **Weather checks per day** (1 to start with) and the chance that the weather stays as it is, per world.
@@ -17,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - **Interior or exterior** for every place, in the Places tab and under Sound in an adventure (for places found in the story too). Weather doesn't reach interiors. Generated places come with it set; others go by their name, or the place they're inside, until you pick.
   - The adventure header shows the weather and temperature, in °F or °C (Settings → Appearance), or on the world's own scale.
   - **A world's own temperature scale** (Climate tab → Regions): where water freezes and boils on it, and what is written after the number, like 37°T. Hover over a temperature in an adventure to see its freezing and boiling points. The narrator and characters use it too.
+- **The Gallery by world.** The worlds are in the left panel, with how many pictures each has. A world shows only its own on every tab; All worlds shows everything, including the starter set.
+- **Tabs in the character window**: Identity (with their worlds), Stats (with bars), Actions and Inventory.
+- **Search and sort in the Gallery.** Search by name, type, world, tags or the words a picture was drawn from; the tabs count what matches. Sort by name, most recent, type or world, either way round. Scenes have a sort of their own, newest first to start with.
+- **One tile and one window for every Gallery picture.** Portraits and item icons open large like the rest, with their name, world and tags beside the picture, saved as you change them. A portrait goes by the name of the character who wears it. "Open the character" (or item, creature, place, adventure) shows only when something uses the picture. Repaint keeps the window open and shows the new picture when it's done; a character who wears the portrait gets the new one, and the old one stays in the Gallery.
+- **Creatures, places and scenes in the Gallery's Upload and Create.** Both open on the tab and world you're looking at. An item icon, creature or place picture can go straight to one of that world's items, creatures or places, or be kept in the Gallery and given to one later.
 - **Tabs in the right panel.** The map and sound stay at the top; below them, Cast holds you, your group, characters, creatures and the crowd, and Quests holds what's on offer, under way, to be had here and finished. Quests shows how many are under way, and a dot while one is on offer.
 - **Folding sections in the right panel.** Each section folds from its title and shows its count. Empty ones start folded, fold by themselves when the last one leaves, and open again when someone arrives (unless you folded them yourself).
 - **A Reload button beside the model status.** Frees ComfyUI's video memory and loads the chat model fresh, for when replies get slow. It says so if ComfyUI is stuck and still holding memory.
@@ -217,6 +223,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The Gallery's Items tab showed none of the icons drawn for catalog items. It lists them now, and opens the item.
+- Repainting a Gallery picture no longer forgets which world it belongs to.
 - A ComfyUI that hangs is noticed within seconds, and the line above the model status says why nothing is being drawn, instead of "Getting ready to draw" for minutes.
 - The speed beside the model status counts everything being written at once. Chat replies showed only their own share while the DM's requests showed the total, so the number jumped around.
 - Replies no longer wait forever when ComfyUI hangs while giving back the graphics card, and ComfyUI now finishes and unloads what it's doing before it restarts, which should keep it from getting stuck.

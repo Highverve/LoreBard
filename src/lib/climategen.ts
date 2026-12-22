@@ -4,9 +4,10 @@
  * this world has; the numbers for the year come from lib/climate.ts.
  */
 import { loreOf } from "./lore";
-import type { Climate, Location, Settings, ThroughYear, WeatherEffect, WeatherType, World, WorldClimate } from "../types";
+import type { Climate, Location, Settings, WeatherEffect, WeatherType, World, WorldClimate, YearCurve, YearWave } from "../types";
 import { calendarOf } from "./calendar";
-import { BASE_CLIMATES, builtInWeathers, climateFrom, climateOf, guessBase, plainLook, regionsOf, seasonSpread } from "./climate";
+import { BASE_CLIMATES, builtInWeathers, climateFrom, climateOf, guessBase, plainLook, regionsOf, winterOf } from "./climate";
+import { fromSeasons } from "./curves";
 import { newId } from "./defaults";
 import { completeJSON } from "./llm";
 import { BEHAVIORS } from "./particles";
@@ -18,6 +19,10 @@ const OFTEN = { never: 0, rare: 2, some: 7, often: 16 } as const;
 type Often = keyof typeof OFTEN;
 const often = { type: "string", enum: Object.keys(OFTEN) } as const;
 const clamp = (n: unknown, lo: number, hi: number, fallback: number) => (typeof n === "number" && Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fallback);
+
+/** How a weather's chance moves through the year, in words the model can pick from. */
+const COMES = { gently: "gentle", suddenly: "steps", "in pulses": "pulses", building: "saw", erratically: "chaotic" } as const satisfies Record<string, YearWave>;
+type Comes = keyof typeof COMES;
 
 /** "Tide-Song Climate" → "Tide-Song": the page says what it is. */
 const plainName = (s?: string) => s?.trim().replace(/\s+climates?$/i, "");
@@ -52,7 +57,10 @@ interface RawWeather {
   spring: Often;
   summer: Often;
   autumn: Often;
+  comes: Comes;
 }
+/** Its chance through the year. */
+const chanceOf = (r: RawWeather, winter: number): YearCurve => fromSeasons([OFTEN[r.winter] ?? 0, OFTEN[r.spring] ?? 0, OFTEN[r.summer] ?? 0, OFTEN[r.autumn] ?? 0], winter, COMES[r.comes]);
 const weatherProps = {
   name: str,
   description: str,
@@ -64,8 +72,9 @@ const weatherProps = {
   spring: often,
   summer: often,
   autumn: often,
+  comes: { type: "string", enum: Object.keys(COMES) },
 } as const;
-const weatherAsk = `name (1-3 words, as people there call it), description (one sentence: what it's like to be out in it, what it does), effect = how it is drawn: ${effectLine}; color = a CSS hex color for what falls or drifts; lightning = true if it flashes; degrees = how much it warms (+) or cools (-) the air in °C (-15 to 15); winter, spring, summer, autumn = how common it is then (never, rare, some, often).`;
+const weatherAsk = `name (1-3 words, as people there call it), description (one sentence: what it's like to be out in it, what it does), effect = how it is drawn: ${effectLine}; color = a CSS hex color for what falls or drifts; lightning = true if it flashes; degrees = how much it warms (+) or cools (-) the air in °C (-15 to 15); winter, spring, summer, autumn = how common it is then (never, rare, some, often); comes = how that changes through the year: gently (like the seasons; most weather), suddenly (starts and stops on a day), in pulses (comes and goes, like a tide), building (more and more, then gone), erratically (no pattern; wild magic).`;
 
 function toWeather(r: RawWeather): WeatherType {
   const effect = r.effect in BEHAVIORS ? r.effect : "clear";
@@ -163,7 +172,7 @@ ${baseLine}`,
       if (!raw.name?.trim()) continue;
       const weather = toWeather(raw);
       own.push(weather);
-      const chances = seasonSpread(cal, [OFTEN[raw.winter] ?? 0, OFTEN[raw.spring] ?? 0, OFTEN[raw.summer] ?? 0, OFTEN[raw.autumn] ?? 0], coldest);
+      const chances = chanceOf(raw, winterOf(cal, coldest));
       for (const id of new Set(batch.filter((l) => raw.places?.includes(l.name)).map((l) => assigned[l.id]))) {
         const c = climates.find((x) => x.id === id);
         if (c) c.chances[weather.id] = chances;
@@ -175,7 +184,7 @@ ${baseLine}`,
 }
 
 /** One new kind of weather, and how often each climate has it. */
-export async function generateWeather(settings: Settings, world: World, idea: string, signal?: AbortSignal): Promise<{ weather: WeatherType; chances: Record<string, ThroughYear> }> {
+export async function generateWeather(settings: Settings, world: World, idea: string, signal?: AbortSignal): Promise<{ weather: WeatherType; chances: Record<string, YearCurve> }> {
   const wc = climateOf(world);
   const names = [...new Set(wc.climates.map((c) => c.name))];
   const r = await completeJSON<RawWeather & { climates: string[] }>({
@@ -194,7 +203,7 @@ export async function generateWeather(settings: Settings, world: World, idea: st
     ],
   });
   const weather = toWeather(r);
-  const spread = seasonSpread(calendarOf(world), [OFTEN[r.winter] ?? 0, OFTEN[r.spring] ?? 0, OFTEN[r.summer] ?? 0, OFTEN[r.autumn] ?? 0]);
+  const spread = chanceOf(r, winterOf(calendarOf(world)));
   return { weather, chances: Object.fromEntries(wc.climates.filter((c) => r.climates?.includes(c.name)).map((c) => [c.id, spread])) };
 }
 

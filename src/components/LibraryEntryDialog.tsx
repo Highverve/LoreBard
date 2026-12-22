@@ -1,27 +1,37 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ImagePlus, Loader2, Paintbrush, X } from "lucide-react";
-import type { LibraryEntry } from "../types";
+import type { LibraryKind } from "../types";
 import { useStore } from "../store";
-import { resizeImage, saveImage, useImage } from "../lib/images";
+import { makeBackdrop, resizeImage, saveImage } from "../lib/images";
 import { LOOKS } from "../lib/library";
-import { generateImage } from "../lib/comfy";
+import { GIVE, KIND_LABEL, drawForGallery, givePicture, sizeKind, targetsFor } from "../lib/gallery";
 import { newId } from "../lib/defaults";
 
-export type EntryDialogMode = { kind: "upload" } | { kind: "create" } | { kind: "edit"; entry: LibraryEntry };
+export type EntryDialogMode = { kind: "upload" | "create"; tab: LibraryKind; world: string };
+
+const KINDS: LibraryKind[] = ["portrait", "icon", "creature", "location", "scene"];
+const EXAMPLES: Record<LibraryKind, { name: string; words: string }> = {
+  portrait: { name: "e.g. scarred mercenary captain", words: "an old elf woman with silver braids, a ranger in a green hooded cloak" },
+  icon: { name: "e.g. silver hand mirror", words: "a curved bone dagger with runes on the blade" },
+  creature: { name: "e.g. marsh stalker", words: "a long-legged heron made of driftwood, glowing amber eyes, moss on its back" },
+  location: { name: "e.g. the drowned chapel", words: "a half-sunken stone chapel in a misty marsh, broken stained glass, reeds, dawn light" },
+  scene: { name: "e.g. the duel at dusk", words: "two cloaked duelists on a rope bridge at dusk, lanterns swinging, a storm over the gorge" },
+};
 
 /**
- * Add a picture to the library (upload your own, or describe one to draw) or
- * edit an entry's name and tags. Tags are what the DM matches against: for a
+ * Add a picture to the library: upload your own, or describe one to draw. Tags are what the DM matches against: for a
  * portrait, gender, age, ancestry and role; for an icon, the words of item
- * names it should show for.
+ * names it should show for. Item icons, creatures and places can go straight to
+ * one of a world's own instead of being kept loose.
  */
 export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | null; onClose: () => void }) {
   const save = useStore((s) => s.saveLibraryEntry);
   const settings = useStore((s) => s.settings);
   const worlds = useStore((s) => s.worlds);
   const [worldId, setWorldId] = useState("");
-  const [kind, setKind] = useState<"portrait" | "icon">("portrait");
+  const [kind, setKind] = useState<LibraryKind>("portrait");
+  const [target, setTarget] = useState("");
   const [label, setLabel] = useState("");
   const [tags, setTags] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -29,20 +39,19 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
   const [preview, setPreview] = useState<string | undefined>();
   const [working, setWorking] = useState(false);
   // Create: the latest drawing, shown here and kept only once saved.
-  const [drawn, setDrawn] = useState<Blob | null>(null);
+  const [drawn, setDrawn] = useState<{ image: Blob; full: Blob } | null>(null);
   const [drawing, setDrawing] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const editing = mode?.kind === "edit" ? mode.entry : null;
-  const existing = useImage(editing?.image);
 
   useEffect(() => {
     if (!mode) return;
-    setKind(editing?.kind ?? "portrait");
-    setLabel(editing?.label ?? "");
-    setTags(editing?.tags ?? []);
-    setWorldId(editing?.worldId ?? "");
+    setKind(mode.tab);
+    setTarget("");
+    setLabel("");
+    setTags([]);
+    setWorldId(mode.world);
     setPrompt("");
     setFile(null);
     setPreview(undefined);
@@ -55,7 +64,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
   }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const blob = file ?? drawn;
+    const blob = file ?? drawn?.image;
     if (!blob) return setPreview(undefined);
     const url = URL.createObjectURL(blob);
     setPreview(url);
@@ -64,22 +73,22 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
 
   // A drawing is made for one kind's framing and size; switching kind starts over.
   useEffect(() => setDrawn(null), [kind]);
+  useEffect(() => setTarget(""), [kind, worldId]);
 
-  const size = settings.images.sizes[kind];
-  const canSave = !working && !drawing && tags.length > 0 && (mode?.kind === "edit" || (mode?.kind === "upload" ? !!file : !!drawn));
+  const size = settings.images.sizes[sizeKind(kind)];
+  const targets = mode && GIVE[kind] ? targetsFor(kind, worldId) : [];
+  // Portraits and icons are found by their tags.
+  const tagged = !target && (kind === "portrait" || kind === "icon");
+  const canSave = !working && !drawing && (!tagged || tags.length > 0) && (mode?.kind === "upload" ? !!file : !!drawn);
   const canDraw = !drawing && !working && prompt.trim().length > 0;
 
   const draw = async () => {
     if (!canDraw) return;
-    const lead = kind === "portrait" ? "head and shoulders portrait of" : "game item icon of";
-    const tail =
-      kind === "portrait" ? "looking at the viewer, plain dark background, centered face" : "single object centered, on a plain dark background";
     abort.current = new AbortController();
     setDrawing(true);
     setError(null);
     try {
-      const { image } = await generateImage(settings, { kind, prompt: `${lead} ${prompt.trim()}, ${tail}`, signal: abort.current.signal });
-      setDrawn(image);
+      setDrawn(await drawForGallery(settings, kind, prompt.trim(), abort.current.signal, kind === "creature" ? target : undefined));
     } catch (err) {
       if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -93,14 +102,22 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     setError(null);
     try {
       const name = label.trim() || (mode.kind === "create" ? shorten(prompt.trim()) : file?.name.replace(/\.\w+$/, "")) || "Untitled";
-      if (mode.kind === "edit") {
-        save({ ...mode.entry, label: name, tags, worldId: worldId || undefined });
-      } else if (mode.kind === "upload") {
-        const image = await saveImage(await resizeImage(file!, size.width, size.height));
-        save({ id: newId(), kind, image, tags, label: name, worldId: worldId || undefined, createdAt: Date.now() });
-      } else {
-        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, style: settings.images.style, worldId: worldId || undefined, createdAt: Date.now() });
-      }
+      const made = mode.kind === "create" ? drawn! : { image: await resizeImage(file!, size.width, size.height), full: file! };
+      const image = await saveImage(made.image);
+      const backdrop = kind === "location" ? await saveImage(await makeBackdrop(made.full)) : undefined;
+      if (target) givePicture(kind, worldId, target, image, backdrop);
+      else
+        save({
+          id: newId(),
+          kind,
+          image,
+          ...(backdrop && { backdrop }),
+          tags,
+          label: name,
+          ...(mode.kind === "create" && { words: prompt.trim(), style: settings.images.style }),
+          worldId: worldId || undefined,
+          createdAt: Date.now(),
+        });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -108,7 +125,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     }
   };
 
-  const title = mode?.kind === "upload" ? "Upload a picture" : mode?.kind === "create" ? "Create a picture" : "Edit picture";
+  const title = mode?.kind === "upload" ? "Upload a picture" : "Create a picture";
 
   return (
     <AnimatePresence>
@@ -133,6 +150,13 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
               </button>
             </div>
 
+            <div className="mb-4 flex w-fit gap-1 rounded-xl bg-ink-950/60 p-1 text-sm">
+              {KINDS.map((k) => (
+                <button key={k} disabled={drawing || working} onClick={() => setKind(k)} className={`rounded-lg px-3 py-1 ${kind === k ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
+                  {KIND_LABEL[k]}
+                </button>
+              ))}
+            </div>
             <div className="flex gap-4">
               {/* Picture */}
               <button
@@ -141,8 +165,8 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                 onClick={() => fileRef.current?.click()}
                 title={mode.kind === "upload" ? "Choose a picture" : undefined}
               >
-                {preview || existing ? (
-                  <img src={preview ?? existing} alt="" className={`size-full object-cover transition ${drawing ? "opacity-40" : ""}`} />
+                {preview ? (
+                  <img src={preview} alt="" className={`size-full object-cover transition ${drawing ? "opacity-40" : ""}`} />
                 ) : mode.kind === "create" ? (
                   !drawing && <div className="px-4 text-center text-xs">Describe it below, then Paint.</div>
                 ) : (
@@ -168,25 +192,12 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
               />
 
               <div className="min-w-0 flex-1 space-y-3">
-                {mode.kind !== "edit" && (
-                  <div className="flex w-fit gap-1 rounded-xl bg-ink-950/60 p-1 text-sm">
-                    {(["portrait", "icon"] as const).map((k) => (
-                      <button
-                        key={k}
-                        onClick={() => setKind(k)}
-                        className={`rounded-lg px-3 py-1 ${kind === k ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}
-                      >
-                        {k === "portrait" ? "Portrait" : "Item icon"}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div>
+                <div className={target ? "hidden" : ""}>
                   <label className="label">Name</label>
                   <input
                     className="field"
                     value={label}
-                    placeholder={kind === "portrait" ? "e.g. scarred mercenary captain" : "e.g. silver hand mirror"}
+                    placeholder={EXAMPLES[kind].name}
                     onChange={(e) => setLabel(e.target.value)}
                   />
                 </div>
@@ -203,6 +214,20 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                       ))}
                   </select>
                 </div>
+                {GIVE[kind] && (
+                  <div>
+                    <label className="label">Use it for</label>
+                    <select className="field" value={target} disabled={!targets.length} onChange={(e) => setTarget(e.target.value)}>
+                      <option value="">{kind === "location" && !worldId ? "Pick a world to give it to a place" : targets.length ? "Nothing yet: keep it in the Gallery" : `There isn’t ${GIVE[kind]} here yet`}</option>
+                      {targets.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                          {t.has ? " (replaces its picture)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -212,11 +237,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                 <textarea
                   className="field min-h-20"
                   value={prompt}
-                  placeholder={
-                    kind === "portrait"
-                      ? "an old elf woman with silver braids, a ranger in a green hooded cloak"
-                      : "a curved bone dagger with runes on the blade"
-                  }
+                  placeholder={EXAMPLES[kind].words}
                   onChange={(e) => setPrompt(e.target.value)}
                 />
                 <div className="mt-1.5 flex items-center justify-between gap-3">
@@ -231,19 +252,11 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
               </div>
             )}
 
-            <div className="mt-3">
-              <label className="label">Tags</label>
-              <TagInput
-                tags={tags}
-                onChange={setTags}
-                suggestions={kind === "portrait" ? [...LOOKS.gender, ...LOOKS.age, ...LOOKS.ancestry, ...LOOKS.role] : []}
-              />
-              <p className="mt-1 text-[11px] text-muted">
-                {kind === "portrait"
-                  ? "The DM matches new faces by these: gender, age, ancestry and role. Add any of your own too."
-                  : "Item names containing any of these words get this icon (e.g. sword, blade, saber)."}
-              </p>
-            </div>
+            {tagged && (
+              <div className="mt-3">
+                <TagsField kind={kind} tags={tags} onChange={setTags} />
+              </div>
+            )}
 
             {error && <p className="mt-3 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
 
@@ -260,6 +273,21 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
         </motion.div>
       )}
     </AnimatePresence>
+  );
+}
+
+/** A portrait's or icon's tags, and what they do. */
+export function TagsField({ kind, tags, onChange }: { kind: LibraryKind; tags: string[]; onChange: (t: string[]) => void }) {
+  return (
+    <div>
+      <label className="label">Tags</label>
+      <TagInput tags={tags} onChange={onChange} suggestions={kind === "portrait" ? [...LOOKS.gender, ...LOOKS.age, ...LOOKS.ancestry, ...LOOKS.role] : []} />
+      <p className="mt-1 text-[11px] text-muted">
+        {kind === "portrait"
+          ? "The DM matches new faces by these: gender, age, ancestry and role. Add any of your own too."
+          : "Items without an icon whose names contain any of these words get this one (e.g. sword, blade, saber)."}
+      </p>
+    </div>
   );
 }
 

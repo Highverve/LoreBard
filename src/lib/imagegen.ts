@@ -3,13 +3,14 @@
  * a character sheet, a place, a moment in a chat) into prompts, run them
  * through the ComfyUI queue and store the result.
  */
-import type { Character, Chat, CrowdMember, ID, LibraryEntry, Location, LoreEntry, Message, Settings } from "../types";
+import type { Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Location, LoreEntry, Message, Settings } from "../types";
 import { generateImage } from "./comfy";
 import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
 import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
 import { loreOf } from "./lore";
+import { drawForGallery, sizeKind } from "./gallery";
 import { portraitPrompt } from "./library";
 import { isPresent } from "./scene";
 import { useStore } from "../store";
@@ -17,16 +18,21 @@ import { useStore } from "../store";
 /** Makes a library entry from a portrait or icon spec. */
 export async function makeLibraryEntry(
   settings: Settings,
-  spec: { kind: "portrait" | "icon"; tags: string[]; label: string; prompt: string },
+  spec: { kind: LibraryKind; tags: string[]; label: string; prompt: string; words?: string; worldId?: ID },
   signal?: AbortSignal,
 ): Promise<LibraryEntry> {
-  const { image } = await generateImage(settings, { kind: spec.kind, prompt: spec.prompt, signal });
+  const { image, full } = spec.words
+    ? await drawForGallery(settings, spec.kind, spec.words, signal)
+    : await generateImage(settings, { kind: sizeKind(spec.kind), prompt: spec.prompt, signal });
   return {
     id: newId(),
     kind: spec.kind,
     image: await saveImage(image),
+    ...(spec.kind === "location" && { backdrop: await saveImage(await makeBackdrop(full)) }),
     tags: spec.tags,
     label: spec.label,
+    words: spec.words,
+    worldId: spec.worldId,
     style: settings.images.style,
     createdAt: Date.now(),
   };
@@ -72,11 +78,14 @@ export async function characterPortrait(settings: Settings, c: Character, signal
   return drawCharacterPortrait(settings, c, await characterLooks(settings, c, signal), signal);
 }
 
+/** The full prompt for a head and shoulders portrait of someone who looks like `looks`. */
+export const framePortrait = (looks: string) => `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`;
+
 /** Draws a character's portrait from `looks` (see `characterLooks`), keeping it in the Gallery too. */
 export async function drawCharacterPortrait(settings: Settings, c: Character, looks: string, signal?: AbortSignal): Promise<string> {
   const { image } = await generateImage(settings, {
     kind: "portrait",
-    prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
+    prompt: framePortrait(looks),
     signal,
   });
   const ref = await saveImage(image);
@@ -97,7 +106,7 @@ export async function crowdPortrait(settings: Settings, m: CrowdMember, signal?:
     : portraitPrompt(m.tags ?? ["man", "adult", "human", "commoner"]);
   const { image } = await generateImage(settings, {
     kind: "portrait",
-    prompt: `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`,
+    prompt: framePortrait(looks),
     signal,
   });
   return saveImage(image);

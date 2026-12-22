@@ -332,12 +332,51 @@ export interface World {
   curated?: CuratedPlan;
   /** How the world counts time (see lib/calendar.ts). Unset = the default calendar. */
   calendar?: Calendar;
+  /** Its past, as a timeline (see lib/culture.ts). In no particular order. */
+  history?: HistoryEvent[];
+  holidays?: Holiday[];
   /** Its climates and weather (see lib/climate.ts). Unset = built-in climates picked from the regions' names. */
   climate?: WorldClimate;
   /** The scale its people measure temperature on. Unset = °F or °C, from Settings. */
   temperature?: TempScale;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Something that happened in a world's past. */
+export interface HistoryEvent {
+  id: ID;
+  title: string;
+  /** What happened, and what it left behind. */
+  text: string;
+  /** The absolute year it happened, or began. */
+  year: number;
+  /** The year it ended, when it went on for more than one. */
+  endYear?: number;
+  /** The day of the year, from 0. Unset = only the year is known. */
+  day?: number;
+  /** Where it happened. Unset = the whole world. */
+  placeIds?: ID[];
+  /** Almost nobody knows: only the narrator is told. */
+  secret?: boolean;
+}
+
+/** A day (or a few) a world's people keep, every year or with a moon. */
+export interface Holiday {
+  id: ID;
+  name: string;
+  /** What people do, and why. */
+  description: string;
+  /** The day of the year it begins, from 0. Not used when it follows a moon. */
+  day: number;
+  /** How many days it lasts. */
+  days: number;
+  /** Kept whenever this moon is full or new, instead of on a day of the year. */
+  moon?: { id: ID; phase: "full" | "new" };
+  /** The places that keep it, with everywhere inside them. Unset = the whole world. */
+  placeIds?: ID[];
+  /** The event in its history it remembers. */
+  eventId?: ID;
 }
 
 /**
@@ -685,6 +724,8 @@ export type GameEvent =
       part: string;
       season: string;
     }
+  /** A holiday is kept here today. `start` is the day it began (counted from year 1), so each time it comes round gets one card. */
+  | { type: "holiday"; holidayId: ID; name: string; about: string; start: number; nth: number; days: number }
   /** A merchant shows their wares: what they have beyond their own inventory, fixed for this visit. */
   | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[] }
   /** Haggling: won gets better prices for the rest of the visit, lost makes them worse. */

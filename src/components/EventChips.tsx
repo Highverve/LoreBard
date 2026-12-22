@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Hourglass, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store, CloudSun } from "lucide-react";
+import { AlertCircle, Backpack, Hourglass, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store, CloudSun, PartyPopper } from "lucide-react";
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
@@ -10,6 +10,7 @@ import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
 import { ShopCard } from "./ShopCard";
 import { ContestCard } from "./ContestCard";
+import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -32,6 +33,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
   time: { icon: Hourglass, cls: "border-indigo-300/25 bg-indigo-400/10 text-indigo-100" },
   sky: { icon: CloudSun, cls: "border-sky-300/25 bg-sky-400/10 text-sky-100" },
+  holiday: { icon: PartyPopper, cls: "border-ember/30 bg-ember/10 text-amber-200" },
   shop: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
   trade: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
 };
@@ -106,7 +108,7 @@ export function EventChips({
         if (isBig(e) && chatId) return null;
         // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
-        if (e.type === "contest" || (e.type === "sky" && chatId)) return null;
+        if (e.type === "contest" || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
         // The shop card shows the visit; a trade's coins and items have their own chips.
         if ((e.type === "shop" && e.change === "open" && chatId && messageId) || e.type === "trade") return null;
         const { icon: Icon, cls } = STYLE[e.type];
@@ -170,7 +172,7 @@ export function EventChips({
         onRemove={onRemove ? () => onRemove(i) : undefined}
       />
     ))}
-    {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : null))}
+    {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : e.type === "holiday" ? <HolidayCard key={`holiday-${i}`} event={e} fresh={fresh} /> : null))}
     </>
   );
 }

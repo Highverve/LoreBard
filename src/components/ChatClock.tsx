@@ -1,5 +1,7 @@
+import { PartyPopper } from "lucide-react";
 import type { Chat, World } from "../types";
 import { calendarOf, chatTime, dateLabel, dateOf, dayLabel, dayPartOf, clockLabel, moonPhase, weekdayOf, yearLabel } from "../lib/calendar";
+import { holidaysAhead, holidaysOn, inDaysLabel } from "../lib/culture";
 import { MoonDisc } from "./CultureView";
 import { useStore } from "../store";
 import { chatSky, feelOf, isInterior, isNight } from "../lib/climate";
@@ -17,10 +19,14 @@ export function ChatClock({ chat, world }: { chat: Chat; world?: World }) {
   const sky = chatSky(chat, world);
   const scale = scaleOf(world, useStore((s) => s.settings.appearance.temperature));
   const inside = isInterior(chatPlaces(chat, world), chat.currentLocationId);
+  const places = chatPlaces(chat, world);
+  const today = holidaysOn(world, time, places, chat.currentLocationId);
+  const next = holidaysAhead(world, time, places, chat.currentLocationId)[0];
+  const coming = next ? `Next holiday: ${next.holiday.name}, ${inDaysLabel(next.inDays)}` : "";
   return (
     <div
       className="flex shrink-0 items-center gap-2.5 rounded-xl border border-white/6 bg-ink-950/50 px-3 py-1.5"
-      title={`${dateLabel(cal, time)}\n${part ? `${part.name}, ` : ""}${clockLabel(d.minute)}${moons.length ? `\n${moons.map(({ m, p }) => `${m.name}: ${p.name.toLowerCase()}`).join("\n")}` : ""}`}
+      title={`${dateLabel(cal, time)}\n${part ? `${part.name}, ` : ""}${clockLabel(d.minute)}${moons.length ? `\n${moons.map(({ m, p }) => `${m.name}: ${p.name.toLowerCase()}`).join("\n")}` : ""}${coming ? `\n${coming}` : ""}`}
     >
       {sky && (
         <div className="flex items-center gap-2 border-r border-white/8 pr-2.5" title={`${sky.weather.name}, ${degrees(sky.temp, scale)}, ${feelOf(sky.temp)}${inside ? " (outside)" : ""}\n${sky.weather.description}${world?.temperature ? `\n${scaleNote(world)}` : ""}`}>
@@ -29,6 +35,12 @@ export function ChatClock({ chat, world }: { chat: Chat; world?: World }) {
             <div className="text-xs tabular-nums text-parchment">{degrees(sky.temp, scale)}</div>
             <div className="max-w-28 truncate text-[11px] text-muted">{sky.weather.name}</div>
           </div>
+        </div>
+      )}
+      {today.length > 0 && (
+        <div className="flex items-center gap-1.5 border-r border-white/8 pr-2.5 text-ember" title={today.map(({ holiday: h, nth }) => `${h.name}${h.days > 1 ? ` (day ${nth} of ${h.days})` : ""}\n${h.description}`).join("\n\n")}>
+          <PartyPopper size={16} />
+          <span className="max-w-28 truncate text-xs">{today[0].holiday.name}</span>
         </div>
       )}
       <div className="text-right leading-tight">

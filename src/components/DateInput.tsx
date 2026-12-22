@@ -1,22 +1,7 @@
 import { useMemo } from "react";
-import type { Calendar, CalendarSegment } from "../types";
+import type { Calendar } from "../types";
 import { NumberField } from "./NumberField";
-import { dateOf, dayMinutes, dayPartOf, segmentDays, toTime } from "../lib/calendar";
-
-/** Every innermost segment of the year with the day it starts on, labelled with its outer ones ("Winter › Frostmoot"). */
-function leaves(cal: Calendar): { seg: CalendarSegment; label: string; start: number; days: number }[] {
-  const out: { seg: CalendarSegment; label: string; start: number; days: number }[] = [];
-  const walk = (list: CalendarSegment[], from: number, path: string[]) => {
-    let at = from;
-    for (const s of list) {
-      if (s.parts?.length) walk(s.parts, at, [...path, s.name]);
-      else out.push({ seg: s, label: [...path, s.name].join(" › "), start: at, days: segmentDays(s) });
-      at += segmentDays(s);
-    }
-  };
-  walk(cal.segments, 0, []);
-  return out;
-}
+import { dateOf, dayMinutes, dayPartOf, toTime, yearLeaves } from "../lib/calendar";
 
 /**
  * A date (and, with `time`, an hour) on a world's calendar: era, year, the
@@ -25,7 +10,7 @@ function leaves(cal: Calendar): { seg: CalendarSegment; label: string; start: nu
  */
 export function DateInput({ cal, value, onChange, time = false, yearOnly = false }: { cal: Calendar; value: number; onChange: (v: number) => void; time?: boolean; yearOnly?: boolean }) {
   const d = dateOf(cal, value);
-  const list = useMemo(() => leaves(cal), [cal]);
+  const list = useMemo(() => yearLeaves(cal), [cal]);
   const eras = useMemo(() => [...cal.eras].sort((a, b) => a.start - b.start), [cal.eras]);
   const era = [...eras].reverse().find((e) => e.start <= d.year);
   const leafIndex = Math.max(0, list.findIndex((l) => d.day >= l.start && d.day < l.start + l.days));

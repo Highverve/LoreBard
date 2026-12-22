@@ -97,8 +97,8 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
 
   // Game log line (dice rolls, spells cast from the party panel, rests…)
   if (message.role === "system") {
-    // The weather an adventure opens in: its card says it all.
-    const skyOnly = events.length > 0 && events.every((e) => e.type === "sky" && e.changed.includes("opening"));
+    // The weather (and holiday) an adventure opens in: the cards say it all.
+    const skyOnly = events.length > 0 && events.some((e) => e.type === "sky" && e.changed.includes("opening")) && events.every((e) => e.type === "sky" || e.type === "holiday");
     return (
       <motion.div
         data-message={message.id}

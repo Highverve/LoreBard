@@ -20,20 +20,23 @@ import {
   MOON_PHASES,
 } from "../lib/calendar";
 import { generateCalendar, guessBirthdays } from "../lib/timegen";
+import { carryCulture, rebaseCulture } from "../lib/culture";
 import { worldCast } from "../lib/scene";
 import { DateInput } from "./DateInput";
+import { HistoryPage } from "./HistoryPage";
+import { HolidaysPage } from "./HolidaysPage";
 import { NumberField } from "./NumberField";
 import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
 import { ConfirmButton } from "./form";
 
 type Page = "time" | "holidays" | "history";
-const PAGES: { key: Page; label: string; soon?: boolean }[] = [
+const PAGES: { key: Page; label: string }[] = [
   { key: "time", label: "Time" },
-  { key: "holidays", label: "Holidays", soon: true },
-  { key: "history", label: "History", soon: true },
+  { key: "holidays", label: "Holidays" },
+  { key: "history", label: "History" },
 ];
 
-/** The Culture tab: how each world lives. For now its calendar and clock; holidays and history come later. */
+/** The Culture tab: how each world lives. Its calendar and clock, its holidays and its history. */
 export function CultureView() {
   const worlds = useStore((s) => s.worlds);
   const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
@@ -46,23 +49,21 @@ export function CultureView() {
     <div className="flex h-full flex-col">
       <header className="border-b border-white/6 px-6 py-4">
         <h1 className="font-display text-2xl text-parchment">Culture{world ? `: ${world.name}` : ""}</h1>
-        <p className="text-sm text-muted">How each world lives: how it counts its days and years, and later its holidays and history.</p>
+        <p className="text-sm text-muted">How each world lives: how it counts its days and years, the holidays it keeps, and what it remembers.</p>
       </header>
       <div className="flex gap-1 px-6 pt-3">
         {PAGES.map((p) => (
           <button
             key={p.key}
-            disabled={p.soon}
-            title={p.soon ? `${p.label}: coming soon` : undefined}
             onClick={() => setPage(p.key)}
-            className={`rounded-lg px-3 py-1.5 text-sm transition disabled:cursor-default disabled:opacity-35 ${page === p.key ? "bg-white/8 text-parchment" : "text-muted enabled:hover:text-parchment"}`}
+            className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}
           >
             {p.label}
           </button>
         ))}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        {!world ? <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p> : page === "time" && <TimePage key={world.id} world={world} />}
+        {!world ? <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p> : page === "time" ? <TimePage key={world.id} world={world} /> : page === "holidays" ? <HolidaysPage key={world.id} world={world} /> : <HistoryPage key={world.id} world={world} />}
       </div>
     </div>
   );
@@ -102,10 +103,10 @@ function TimePage({ world }: { world: World }) {
     const next = { ...cal, ...patch };
     if (sameLayout(cal, next)) return saveWorld({ ...world, calendar: next });
     // The year or day changed shape: keep every date on it where it was (the present,
-    // birthdays, adventures' start dates) rather than letting the minutes drift.
+    // birthdays, holidays, adventures' start dates) rather than letting the minutes drift.
     const carry = (t: number) => carryDate(cal, next, t);
     if (!("present" in patch)) next.present = carry(cal.present);
-    saveWorld({ ...world, calendar: next });
+    saveWorld({ ...world, ...carryCulture(cal, next, world), calendar: next });
     const st = useStore.getState();
     for (const c of Object.values(st.characters)) if (c.born !== undefined && c.homes?.[0]?.worldId === world.id) saveCharacter({ ...c, born: carry(c.born) });
     for (const ch of allHeads(st)) if (ch.worldId === world.id && (st.shelf[ch.id] || st.chats[ch.id]?.startTime !== undefined)) void st.updateChat(ch.id, (x) => (x.startTime === undefined ? x : { ...x, startTime: carry(x.startTime) }));
@@ -142,7 +143,8 @@ function TimePage({ world }: { world: World }) {
       const made = await generateCalendar(settings, world, signal);
       if (signal.aborted) return;
       // Keep the time settings already chosen.
-      saveWorld({ ...useStore.getState().worlds[world.id], calendar: { ...made, timeScale: cal.timeScale, shortRest: cal.shortRest, longRest: cal.longRest } });
+      const w = useStore.getState().worlds[world.id];
+      saveWorld({ ...w, ...rebaseCulture(cal, made, w), calendar: { ...made, timeScale: cal.timeScale, shortRest: cal.shortRest, longRest: cal.longRest } });
     });
   const birthdays = () =>
     run(`Working out ${unborn.length} ages…`, async (signal) => {
@@ -183,7 +185,7 @@ function TimePage({ world }: { world: World }) {
                 </button>
               )}
               {own && (
-                <ConfirmButton onConfirm={() => saveWorld({ ...world, calendar: undefined })} confirmLabel="Click again to reset">
+                <ConfirmButton onConfirm={() => saveWorld({ ...world, ...rebaseCulture(cal, calendarOf(), world), calendar: undefined })} confirmLabel="Click again to reset">
                   <RotateCcw size={13} /> Reset
                 </ConfirmButton>
               )}

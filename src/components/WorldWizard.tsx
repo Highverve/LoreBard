@@ -33,8 +33,12 @@ import { CalendarSummary } from "./CultureView";
 import { calendarOf, dateOf, yearDays, yearLabel } from "../lib/calendar";
 import { generateCalendar } from "../lib/timegen";
 import { climateOf } from "../lib/climate";
+import { rebaseCulture } from "../lib/culture";
 import { generateClimate } from "../lib/climategen";
 import { ClimateSummary } from "./ClimateView";
+import { generateHistory, generateHolidays } from "../lib/culturegen";
+import { Timeline } from "./HistoryPage";
+import { HolidayList } from "./HolidaysPage";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -42,6 +46,7 @@ const STEPS = [
   { key: "places", title: "Places", hint: "Lands, towns and what's inside them" },
   { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
+  { key: "culture", title: "Culture", hint: "Its history and holidays" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -126,6 +131,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [start, setStart] = useState<ID | null>(null);
   /** Places this wizard has saved (kept in step with what's ticked if Places is saved again). */
   const [savedPlaces, setSavedPlaces] = useState<ID[]>([]);
+  /** The event open to edit on the Culture page. */
+  const [openEvent, setOpenEvent] = useState<ID | null>(null);
   // Step 3
   const [itemOpts, setItemOpts] = useState<ItemOptions>(blankItemOpts);
   const [items, setItems] = useState<WizItem[]>([]);
@@ -512,6 +519,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (step.key === "places") savePlacesStep();
     if (step.key === "time") bumpStep(stepNo("time"));
     if (step.key === "climate") bumpStep(stepNo("climate"));
+    if (step.key === "culture") bumpStep(stepNo("culture"));
     if (step.key === "items") saveItemsStep();
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
     if (writer) {
@@ -566,7 +574,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
             <CuratedPage feel={feel} setFeel={setFeel} plan={plan} setPlan={setPlan} avoid={avoid} abort={abort} running={running} setRunning={setRunning} onDone={curatedDone} />
           ) : (
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={step.key} className="h-full" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
+            <motion.div key={step.key} className={`h-full ${["time", "climate", "culture"].includes(step.key) ? "overflow-y-auto p-5" : ""}`} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
               {step.key === "world" && (
                 <WorldPage
                   feel={feel}
@@ -668,7 +676,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                           const made = await generateCalendar(settings, world, signal);
                           if (signal.aborted) return;
                           const w = useStore.getState().worlds[world.id];
-                          if (w) saveWorld({ ...w, calendar: made, updatedAt: Date.now() });
+                          if (w) saveWorld({ ...w, ...rebaseCulture(calendarOf(w), made, w), calendar: made, updatedAt: Date.now() });
                         })
                       }
                     >
@@ -707,6 +715,52 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                     {!world.climate && <p className="mb-2 text-xs text-muted">Not set yet: these are built-in climates picked from the regions’ names, used if you go on without.</p>}
                     <ClimateSummary world={world} />
                   </div>
+                </div>
+              )}
+              {step.key === "culture" && world && (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-xl text-parchment">What {world.name} remembers and keeps</h3>
+                      <p className="text-sm text-muted">A timeline of what made it, and the holidays its people keep. Adventures there know both. Click a card to edit it.</p>
+                    </div>
+                    <button
+                      className="btn-primary shrink-0"
+                      disabled={!!running}
+                      onClick={() =>
+                        work("Writing its history…", async (signal) => {
+                          const fresh = { ...world, history: undefined, holidays: undefined };
+                          const history = await generateHistory({ settings, world: fresh, count: 8, signal });
+                          if (signal.aborted) return;
+                          const now = () => useStore.getState().worlds[world.id];
+                          if (now()) saveWorld({ ...now(), history, holidays: undefined, updatedAt: Date.now() });
+                          setRunning("Writing its holidays…");
+                          const holidays = await generateHolidays({ settings, world: { ...fresh, history }, count: 6, signal });
+                          if (!signal.aborted && now()) saveWorld({ ...now(), holidays, updatedAt: Date.now() });
+                        })
+                      }
+                    >
+                      <Sparkles size={15} /> {world.history?.length || world.holidays?.length ? "Write them again" : "Write its history and holidays"}
+                    </button>
+                  </div>
+                  {world.history?.length || world.holidays?.length ? (
+                    <>
+                      {!!world.history?.length && (
+                        <div>
+                          <h4 className="label">History</h4>
+                          <Timeline world={world} open={openEvent} setOpen={setOpenEvent} run={{ running, start: work }} />
+                        </div>
+                      )}
+                      {!!world.holidays?.length && (
+                        <div>
+                          <h4 className="label">Holidays</h4>
+                          <HolidayList world={world} run={{ running, start: work }} />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted">Nothing written yet. You can go on without.</p>
+                  )}
                 </div>
               )}
               {step.key === "items" && world && (
@@ -1580,6 +1634,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "places", label: "Places", made: `${n(world.locations.length, "place")} (${top} top-level), ${n(world.roads?.length ?? 0, "road")}` },
     { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
+    { key: "culture", label: "Culture", made: world.history?.length || world.holidays?.length ? `${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

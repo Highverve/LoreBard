@@ -8,6 +8,7 @@ import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
 import { skyText } from "./climate";
+import { holidayText } from "./culture";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
@@ -1052,6 +1053,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return e.text;
     case "sky":
       return skyText(e);
+    case "holiday":
+      return holidayText(e);
     case "time": {
       const span = spanLabel(calendarOf(), e.minutes);
       return `${span} pass${span.startsWith("1 ") ? "es" : ""}${e.reason ? ` (${e.reason})` : ""}`;

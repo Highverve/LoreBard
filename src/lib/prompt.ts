@@ -11,10 +11,11 @@ import { isMonsterCharacter } from "./monsters";
 import type { ChatMessage } from "./llm";
 import { barMax, describeEvent, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
-import { crowdHere, isPresent, placeOf } from "./scene";
+import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
 import { memoriesForPrompt } from "./memory";
-import { skyBriefing, skyText } from "./climate";
+import { skyBriefing } from "./climate";
+import { historyBriefing, holidayBriefing, turnText } from "./culture";
 
 /** Length preset (instruction + token cap) for a speaker. */
 export function replyLength(settings: Settings, speaker: { kind: "character" | "narrator" | "crowd" }) {
@@ -179,11 +180,15 @@ function sceneSections(args: BuildArgs): string[] {
   const { cal, time } = clockOf(args);
   const moons = cal.moons.length ? ` ${moonsLabel(cal, time)}.` : "";
   const sky = skyBriefing(chat, world, history.length, args.settings.appearance.temperature);
+  const holiday = holidayBriefing(chat, world, time);
   out.push(
     `## Now\n${dateLabel(cal, time)}. ${timeOfDayLabel(cal, time)}.${moons}\n` +
       `The game keeps the time. Keep light, activity and who is about true to the hour; don't skip time ahead on your own beyond the moment unless the player does.` +
-      (sky ? `\n${sky}` : ""),
+      (sky ? `\n${sky}` : "") +
+      (holiday ? `\n${holiday}` : ""),
   );
+  const past = historyBriefing(world, time, chatPlaces(chat, world), chat.currentLocationId, history.slice(-6).map(activeText).join("\n"), args.speaker.kind === "narrator");
+  if (past) out.push(`## The past (as the calendar has it)\n${past}\nBring it up only where the story touches it, and keep to these facts: never change who did what, or make up numbers and causes for them.`);
   if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
   if (chat.gone?.length) out.push(`## Gone from the story\n${chat.gone.join(", ")}: the player sent them away. They are not here; don't bring them back or mention them as present unless the player does.`);
   const named = items?.length ? mentionedItems(items, history.slice(-6).map(activeText).join("\n")) : [];
@@ -339,7 +344,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   const gameLine = (m: Message) => {
     // What it did, past the cost: a contest, and what a spell that took hold changed.
     const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note");
-    const sky = did.flatMap((e) => (e.type === "sky" ? [skyText(e)] : [])).filter((s) => s !== activeText(m).trim());
+    const sky = did.map(turnText).filter((s) => s && !activeText(m).includes(s));
     const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
@@ -407,8 +412,10 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     ask = ask.replace(/\]$/, `${note}]`);
   }
   // A change in the sky that came with the last lines of the story: worth noticing once.
-  const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "sky" ? [skyText(e)] : []));
-  if (turned.length) ask = ask.replace(/\]$/, ` Just now: ${turned[turned.length - 1]} ${speaker.kind === "narrator" ? "Weave it into the scene." : `Let it show if ${speakerLabel} would notice.`}]`);
+  const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type === "sky" || e.type === "holiday");
+  // The latest turn of the sky, and any holiday.
+  const news = [...turned.filter((e) => e.type === "sky").slice(-1), ...turned.filter((e) => e.type === "holiday")].map(turnText).join(" ");
+  if (turned.length) ask = ask.replace(/\]$/, ` Just now: ${news} ${speaker.kind === "narrator" ? "Weave it into the scene." : `Let it show if ${speakerLabel} would notice.`}]`);
   if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
     turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
   } else {

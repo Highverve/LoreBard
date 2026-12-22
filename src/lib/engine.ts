@@ -9,7 +9,8 @@ import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, travelTime, type Action, type States } from "./mechanics";
 import { calendarOf, chatTime, TALK_MINUTES } from "./calendar";
-import { skyChange, skyText } from "./climate";
+import { skyChange } from "./climate";
+import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
 import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
 import {
@@ -90,18 +91,19 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
 
 /**
  * Puts a card on the latest message when the sky has changed by now: new
- * weather, a new part of the day, a new season. It belongs to that message,
+ * weather, a new part of the day, a new season, or when a holiday is kept. It belongs to that message,
  * so undoing or rewriting the message takes it along. An adventure without
  * messages gets an opening line with the weather it starts in.
  */
 function syncSky(chatId: ID) {
   const { chat, world } = context(chatId);
   if (!chat || !world) return;
-  const event = skyChange(chat, world);
-  if (!event) return;
+  const sky = skyChange(chat, world);
+  const events: GameEvent[] = [...(sky ? [sky] : []), ...holidayChange(chat, world)];
+  if (!events.length) return;
   const last = chat.messages[chat.messages.length - 1];
-  if (!last) appendMessage(chatId, "system", skyText(event), {}, [event]);
-  else patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), event] });
+  if (!last) appendMessage(chatId, "system", events.map(turnText).filter(Boolean).join(" "), {}, events);
+  else patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
 }
 
 /**

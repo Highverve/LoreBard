@@ -35,13 +35,13 @@ export const defaultDayParts = () => [
 /** A familiar calendar: twelve months, a seven-day week, one moon. Worlds without their own use it. */
 export function defaultCalendar(): Calendar {
   const cal: Calendar = {
-    // The same ids every time: weather chances are kept by them.
+    // The same ids every time: weather chances and holidays are kept by them.
     segments: MONTHS.map(([name, days]) => ({ id: name.toLowerCase(), name, days })),
     weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     hoursPerDay: 24,
     dayParts: defaultDayParts(),
     eras: [],
-    moons: [{ id: newId(), name: "The Moon", cycle: 29.5, offset: 0 }],
+    moons: [{ id: "moon", name: "The Moon", cycle: 29.5, offset: 0 }],
     present: 0,
     timeScale: 1,
     shortRest: 60,
@@ -121,6 +121,21 @@ export function segmentPath(cal: Calendar, day: number): { segment: CalendarSegm
   return path;
 }
 
+/** Every innermost segment of the year with the day it starts on, labelled with its outer ones ("Winter › Frostmoot"). */
+export function yearLeaves(cal: Calendar): { seg: CalendarSegment; label: string; start: number; days: number }[] {
+  const out: { seg: CalendarSegment; label: string; start: number; days: number }[] = [];
+  const walk = (list: CalendarSegment[], from: number, path: string[]) => {
+    let at = from;
+    for (const s of list) {
+      if (s.parts?.length) walk(s.parts, at, [...path, s.name]);
+      else out.push({ seg: s, label: [...path, s.name].join(" › "), start: at, days: segmentDays(s) });
+      at += segmentDays(s);
+    }
+  };
+  walk(cal.segments, 0, []);
+  return out;
+}
+
 /** Whether two calendars lay out the year and day the same: same segments, lengths and hours. */
 export function sameLayout(a: Calendar, b: Calendar): boolean {
   const key = (c: Calendar) => {
@@ -174,7 +189,12 @@ export const ordinal = (n: number) => {
 /** The year as written: "TA 412", "412 AR", or just "412". */
 export function yearLabel(cal: Calendar, year: number): string {
   const era = [...cal.eras].sort((a, b) => b.start - a.start).find((e) => e.start <= year);
-  if (!era) return `${year}`;
+  if (!era) {
+    // Before the first era: counted back from it.
+    const first = [...cal.eras].sort((a, b) => a.start - b.start)[0];
+    const name = first && (first.short.trim() || first.name.trim());
+    return name ? `${(first.start - year).toLocaleString("en")} before ${name}` : `${year}`;
+  }
   const n = year - era.start + 1;
   const tag = era.short.trim() || era.name.trim();
   if (!tag) return `${n}`;

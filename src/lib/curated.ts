@@ -17,6 +17,7 @@ import { nearestRoads, placesOn } from "./map";
 import { writeBatch } from "./batch";
 import { generateCalendar } from "./timegen";
 import { generateClimate } from "./climategen";
+import { generateHistory, generateHolidays } from "./culturegen";
 import { batchEstimate, estimate, measured, pictureEstimate, tally } from "./pace";
 
 /** The run's steps, keyed like the world generator's pages (times are kept under the same keys). */
@@ -25,6 +26,7 @@ export const CURATED_STAGES = [
   { key: "places", label: "Places" },
   { key: "time", label: "Calendar" },
   { key: "climate", label: "Climate" },
+  { key: "culture", label: "Culture" },
   { key: "items", label: "Items" },
   { key: "characters", label: "Characters" },
   { key: "creatures", label: "Creatures" },
@@ -202,7 +204,24 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     if (!done) r.onProgress("Kept the built-in climates");
   });
 
-  // 5. Items, kept all at once.
+  // 5. Its history, then the holidays that remember it.
+  await stage("culture", stageNo("culture"), async () => {
+    if (!world().history?.length) {
+      r.onProgress("Writing its history…");
+      await retried(async () => {
+        const history = await generateHistory({ settings, world: world(), count: 8, signal });
+        if (!signal.aborted) st().saveWorld({ ...world(), history, updatedAt: Date.now() });
+      });
+    }
+    if (signal.aborted || world().holidays?.length) return;
+    r.onProgress("Writing its holidays…");
+    await retried(async () => {
+      const holidays = await generateHolidays({ settings, world: world(), count: 6, signal });
+      if (!signal.aborted) st().saveWorld({ ...world(), holidays, updatedAt: Date.now() });
+    });
+  });
+
+  // 6. Items, kept all at once.
   await stage("items", stageNo("items"), async () => {
     const t = targets();
     const w = world();
@@ -228,7 +247,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     if (items.length) st().saveItems(items);
   });
 
-  // 6. Characters: ideas spread over the places, then each written out.
+  // 7. Characters: ideas spread over the places, then each written out.
   await stage("characters", stageNo("characters"), async () => {
     const t = targets();
     const w = withFeel(world());
@@ -270,7 +289,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     });
   });
 
-  // 7. Creatures of its lands, every threat from harmless to boss.
+  // 8. Creatures of its lands, every threat from harmless to boss.
   await stage("creatures", stageNo("creatures"), async () => {
     const t = targets();
     const w = withFeel(world());
@@ -306,7 +325,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     });
   });
 
-  // 8. Quests: the world's main story as a quest line (in a big enough world), then side quests and errands.
+  // 9. Quests: the world's main story as a quest line (in a big enough world), then side quests and errands.
   await stage("quests", stageNo("quests"), async () => {
     const t = targets();
     const w = withFeel(world());
@@ -372,7 +391,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     });
   });
 
-  // 9. Pictures of everything, if asked (and pictures are on).
+  // 10. Pictures of everything, if asked (and pictures are on).
   await stage("pictures", stageNo("pictures"), async () => {
     if (!plan.pictures || !settings.images.enabled || !r.drawPictures) return;
     await r.drawPictures(worldId!, signal, r.onProgress);

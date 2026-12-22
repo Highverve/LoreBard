@@ -10,6 +10,7 @@ import { completeJSON } from "./llm";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
 import { isDiceExpression } from "./dice";
+import { bornYearsBefore, calendarOf, yearsForAge } from "./calendar";
 
 const EFFECTS = ["damage", "healing", "utility"] as const;
 const KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
@@ -25,6 +26,8 @@ interface Draft {
   exampleDialogue: string;
   tags: string[];
   className: string;
+  /** In whole years. */
+  age?: number;
   level: number;
   coins: number;
   armorClass: number;
@@ -64,6 +67,7 @@ const SCHEMA = {
     personality: str,
     greeting: str,
     exampleDialogue: str,
+    age: int,
     tags: { type: "array", items: str, maxItems: 5 },
     className: str,
     level: int,
@@ -96,7 +100,7 @@ const SCHEMA = {
     },
   },
   required: [
-    "name", "description", "picture", "personality", "greeting", "exampleDialogue", "tags", "className", "level", "coins",
+    "name", "description", "picture", "personality", "greeting", "exampleDialogue", "age", "tags", "className", "level", "coins",
     "armorClass", "maxHp", "abilities", "extraBars", "actions", "inventory",
   ],
 };
@@ -322,6 +326,7 @@ Field guide:
 - personality: 2-3 sentences on how they think, talk and behave.
 - greeting: their opening roleplay message to the player, 2-4 sentences, actions in *asterisks* and dialogue in "quotes", set${location ? ` in ${location.name}` : " somewhere fitting in the world"}.
 - exampleDialogue: 2-3 lines in the form ${"`"}FirstName: *action* "line"${"`"}, separated by newlines.
+- age: their age in whole years${idea ? ` (they are ${idea.age})` : ""}.
 - className: their role or archetype in this world (it need not be a D&D class).
 - coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
 - level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
@@ -437,6 +442,8 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
     })),
     coins: clamp(d.coins, 0, 100000, 0) || undefined,
     homes: [{ worldId: world.id, locationIds: locationId ? [locationId] : [] }],
+    // Born that many years before the world's present, on a day of the year by chance.
+    born: bornYearsBefore(calendarOf(world), calendarOf(world).present, clamp(d.age, 1, 5000, yearsForAge("adult"))),
     createdAt: now,
     updatedAt: now,
   };

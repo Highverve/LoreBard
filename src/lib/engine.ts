@@ -7,7 +7,8 @@ import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest,
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, type Action, type States } from "./mechanics";
+import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, travelTime, type Action, type States } from "./mechanics";
+import { calendarOf, chatTime, TALK_MINUTES } from "./calendar";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
 import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
 import {
@@ -27,7 +28,7 @@ import {
 import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
-import { applySceneEvents, buildChat, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
+import { applySceneEvents, buildChat, chatPlaces, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
@@ -66,12 +67,16 @@ function patchSwipe(chatId: ID, messageId: ID, swipeIndex: number, patch: { cont
 function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Partial<Message> = {}, events?: GameEvent[]): Message {
   const now = Date.now();
   if (events?.length) events = [...events, ...questFollowUps(chatId, events)];
+  const { world } = context(chatId);
+  // The message's own time (talk, a look around), at the world's time scale as it is now.
+  const minutes = Math.round((TALK_MINUTES[role] ?? 0) * calendarOf(world).timeScale * 10) / 10;
   const message: Message = {
     id: newId(),
     role,
     swipes: [{ content, createdAt: now, events }],
     activeSwipe: 0,
     createdAt: now,
+    ...(minutes > 0 && { minutes }),
     ...extra,
   };
   update(chatId, (c) => ({ ...c, messages: [...c.messages, message] }));
@@ -243,7 +248,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
     const after = structuredClone(states);
-    const resolved = fresh.length ? resolveActions(fresh, { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id) }, { ignoreOutsiders: true, speakerId }) : [];
+    const now = chatTime(chat, world, idx + 1);
+    const resolved = fresh.length ? resolveActions(fresh, { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now }, { ignoreOutsiders: true, speakerId }) : [];
     const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, resolved, after, signal);
     const events = [...resolved, ...quests];
     if (events.length) {
@@ -1129,7 +1135,10 @@ export async function travelTo(chatId: ID, locationId: ID) {
   const loc = placeOf(chat, world, locationId);
   if (!loc || locationId === chat.currentLocationId || isBusy()) return;
   const from = placeOf(chat, world, chat.currentLocationId);
-  sceneChange(chatId, `The group travels to ${loc.name}.`, [{ type: "move", locationId, locationName: loc.name }]);
+  sceneChange(chatId, `The group travels to ${loc.name}.`, [
+    { type: "move", locationId, locationName: loc.name },
+    travelTime(world, chatPlaces(chat, world), chat.currentLocationId, locationId, loc.name),
+  ]);
   await narrate(
     chatId,
     `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${loc.name}. In a few sentences, describe the way there and the arrival: ` +

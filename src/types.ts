@@ -206,6 +206,8 @@ export interface Character {
    * A character is part of a world's cast (and can be brought into scenes by the DM) only when listed here.
    */
   homes?: Home[];
+  /** When they were born, on the calendar of their first home's world (minutes since year 1). Their age follows from it. */
+  born?: number;
   /** @deprecated Single world from before homes existed; migrated on load. */
   worldId?: ID;
   createdAt: number;
@@ -317,8 +319,91 @@ export interface World {
   wizardStep?: number;
   /** Time spent generating on each world generator page, in ms, by page ("world", "places"…). Kept when done. */
   wizardTime?: Record<string, number>;
+  /** Made by the Curated world generator, which runs every step itself: what it was asked, and (once the places are made) how much of each it aims for. */
+  curated?: CuratedPlan;
+  /** How the world counts time (see lib/calendar.ts). Unset = the default calendar. */
+  calendar?: Calendar;
   createdAt: number;
   updatedAt: number;
+}
+
+/**
+ * A world's calendar. Time itself is one number everywhere: minutes since the
+ * start of year 1. The calendar only decides how that number reads.
+ */
+export interface Calendar {
+  /** The parts a year is divided into, in order (months, seasons…). Each may hold smaller parts. */
+  segments: CalendarSegment[];
+  /** The days of the week, running on through the year regardless of segments. */
+  weekdays: string[];
+  hoursPerDay: number;
+  /** Named parts of the day, each from its start hour until the next one's (the last runs past midnight). */
+  dayParts: DayPart[];
+  /** Eras: how years are counted from a point on. The latest era that has begun names the year. */
+  eras: Era[];
+  moons: Moon[];
+  /** The world's present, as made: where adventures start by default. Minutes since the start of year 1. */
+  present: number;
+  /** Multiplies the time the game estimates (talk, exploring, travel). Fixed spans like rests don't change. */
+  timeScale: number;
+  /** Length of a short rest and a long rest, in minutes. */
+  shortRest: number;
+  longRest: number;
+}
+
+export interface CalendarSegment {
+  id: ID;
+  name: string;
+  /** Length in days. With parts, the parts' days add up to it. */
+  days: number;
+  parts?: CalendarSegment[];
+}
+
+export interface DayPart {
+  id: ID;
+  name: string;
+  /** Hour of the day it starts, e.g. 5.5 for half past five. */
+  start: number;
+}
+
+export interface Era {
+  id: ID;
+  name: string;
+  /** Written with the year, e.g. "TA" for "TA 412". Empty: the name is used. */
+  short: string;
+  /** The absolute year the era begins; its own years count from 1. */
+  start: number;
+  /** Written before the number ("TA 412") rather than after ("412 AR"). */
+  before: boolean;
+}
+
+export interface Moon {
+  id: ID;
+  name: string;
+  /** Days from one full moon to the next. */
+  cycle: number;
+  /** How far into its cycle it is on the first day of year 1, in days (0 = new moon). */
+  offset: number;
+  color?: string;
+}
+
+/** What the Curated world generator was asked for, and the amounts it picked from the places made. */
+export interface CuratedPlan {
+  top: [number, number];
+  depth: number;
+  pictures: boolean;
+  targets?: {
+    /** Items in each category. */
+    itemsEach: number;
+    categories: string[];
+    mix: "mundane" | "mixed" | "magical";
+    characters: number;
+    roles: string[];
+    creatures: number;
+    quests: number;
+    /** One quest line (the world's main story) among the quests. */
+    line: boolean;
+  };
 }
 
 /** A world's feel. The scales run 0-100. */
@@ -423,6 +508,8 @@ export interface Message {
   action?: import("./lib/mechanics").Action;
   swipes: Swipe[];
   activeSwipe: number;
+  /** In-game minutes the message itself takes (talk, a look around), set when it's written. Time its events pass is added on top. */
+  minutes?: number;
   createdAt: number;
 }
 
@@ -471,7 +558,7 @@ export type GameEvent =
   /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */
   | { type: "equip"; actorId: ID; itemName: string; equipped: boolean }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
-  | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string }
+  | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string; discovered?: Location }
   /** A monster appears in the scene. Applied to the chat directly. */
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
@@ -482,6 +569,8 @@ export type GameEvent =
   | QuestEvent
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string }
+  /** In-game time passes: travel, a rest, waiting, "the next morning". */
+  | { type: "time"; minutes: number; reason: string }
   /** A merchant shows their wares: what they have beyond their own inventory, fixed for this visit. */
   | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[] }
   /** Haggling: won gets better prices for the rest of the visit, lost makes them worse. */
@@ -548,6 +637,8 @@ export interface LibraryEntry {
   label: string;
   /** The Pictures style it was drawn in (missing for uploads and older entries). */
   style?: string;
+  /** The world it was made for (a character's home world), when there is one. */
+  worldId?: ID;
   createdAt: number;
 }
 
@@ -602,6 +693,8 @@ export interface Chat {
   crowd?: CrowdMember[];
   /** The opening situation the player described. */
   scenario?: string;
+  /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
+  startTime?: number;
   /** Places discovered in this chat that aren't on the world map (yet). Same shape as world locations. */
   places?: Location[];
   messages: Message[];

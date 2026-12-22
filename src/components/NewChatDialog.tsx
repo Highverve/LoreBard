@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { BookOpen, Check, Crown, Dices, Loader2, Plus, Sparkles, Wand2, X } from "lucide-react";
 import { useStore } from "../store";
 import { startStory } from "../lib/engine";
+import { StartWhen } from "./StartWhen";
 import { worldCast } from "../lib/scene";
 import { blankCharacter } from "../lib/defaults";
 import { Avatar } from "./Avatar";
@@ -28,6 +29,8 @@ export function NewChatDialog() {
   const [playerId, setPlayerId] = useState<string>("");
   const [companions, setCompanions] = useState<string[]>([]);
   const [scenario, setScenario] = useState("");
+  /** When it starts; null = the world's present. */
+  const [startTime, setStartTime] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -40,6 +43,7 @@ export function NewChatDialog() {
     setPlayerId(preset?.playerId ?? "");
     setCompanions(preset?.companionId ? [preset.companionId] : []);
     setScenario("");
+    setStartTime(null);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -59,7 +63,7 @@ export function NewChatDialog() {
     setStarting(true);
     setError(null);
     try {
-      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario });
+      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario, startTime: startTime ?? undefined });
       close();
       await run;
     } catch (err) {
@@ -125,6 +129,7 @@ export function NewChatDialog() {
                         onChange={(e) => {
                           setWorldId(e.target.value);
                           setLocationId("");
+                          setStartTime(null);
                           setPlayerId("");
                           setCompanions([]);
                         }}
@@ -149,6 +154,7 @@ export function NewChatDialog() {
                     </div>
                   </div>
                 )}
+                {world && <StartWhen world={world} value={startTime} onChange={setStartTime} />}
 
                 <div>
                   <div className="mb-1.5 flex items-end justify-between">

@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, Gem, Globe2, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
+import { AudioLines, CloudSun, Gem, Globe2, Landmark, Images, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
 import { DeleteIcon } from "./form";
 import { useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
@@ -9,6 +9,7 @@ import { activeText } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { blankWorld } from "../lib/defaults";
 import { WorldWizard } from "./WorldWizard";
+import { GenerateStartDialog } from "./GenerateStartDialog";
 import { ModelStatus } from "./ModelStatus";import { ImportWorldButton } from "./WorldTransfer";
 
 
@@ -16,7 +17,7 @@ type Tab = View["kind"];
 
 type NavTab = { kind: Exclude<Tab, "library" | "ambiences">; label: string; icon: typeof Users; soon?: boolean };
 
-/** Two rows of three. */
+/** Rows of three. */
 const TAB_ROWS: NavTab[][] = [
   [
     { kind: "chat", label: "Adventures", icon: MessagesSquare },
@@ -28,10 +29,14 @@ const TAB_ROWS: NavTab[][] = [
     { kind: "monsters", label: "Creatures", icon: Skull },
     { kind: "quests", label: "Quests", icon: ScrollText },
   ],
+  [
+    { kind: "culture", label: "Culture", icon: Landmark },
+    { kind: "climate", label: "Climate", icon: CloudSun, soon: true },
+  ],
 ];
 
 const openTab = (kind: NavTab["kind"]): View | null =>
-  kind === "chat" ? { kind: "chat" } : kind === "items" || kind === "monsters" || kind === "quests" ? { kind } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
+  kind === "chat" ? { kind: "chat" } : kind === "items" || kind === "monsters" || kind === "quests" || kind === "culture" ? { kind } : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : null;
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const view = useStore((s) => s.view);
@@ -83,7 +88,8 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "quests" || view.kind === "climate") && <ChatList />}
+          {view.kind === "culture" && <CultureWorlds worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -134,14 +140,19 @@ function ChatList() {
   const deleteChat = useStore((s) => s.deleteChat);
 
   const sorted = useMemo(() => Object.values(chats).sort((a, b) => b.updatedAt - a.updatedAt), [chats]);
+  const [generateStart, setGenerateStart] = useState(false);
 
   return (
     <>
-      <div className="px-3">
-        <button className="btn-primary w-full" onClick={() => openNewChat({})}>
-          <Plus size={16} /> New adventure
+      <div className="flex gap-1.5 px-3">
+        <button className="btn-primary min-w-0 flex-1 whitespace-nowrap px-2.5 text-sm" onClick={() => openNewChat({})}>
+          <Plus size={15} /> New adventure
+        </button>
+        <button className="btn-ghost shrink-0 whitespace-nowrap px-2.5 text-sm" title="Generate start: answer a few questions, and your character and the opening are made for you" onClick={() => setGenerateStart(true)}>
+          <Wand2 size={14} /> Generate start
         </button>
       </div>
+      <GenerateStartDialog open={generateStart} onClose={() => setGenerateStart(false)} />
 
       <div className="mt-4 px-4 pb-1 text-[11px] uppercase tracking-wider text-muted">Adventures</div>
       <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
@@ -208,6 +219,32 @@ function CharacterWorlds({ world }: { world?: string | null }) {
       {row(null, "All characters", all.length, <Users size={15} className="text-muted" />)}
       {list.map((w) => row(w.id, w.name, count(w.id), <Globe2 size={15} className="text-arcane" />))}
       {homeless > 0 && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
+    </div>
+  );
+}
+
+/** The Culture tab's worlds: pick one to see how it lives. */
+function CultureWorlds({ worldId }: { worldId?: string }) {
+  const worlds = useStore((s) => s.worlds);
+  const setView = useStore((s) => s.setView);
+  const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
+  const current = worldId && worlds[worldId] ? worldId : list[0]?.id;
+  return (
+    <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+      <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
+      {list.length === 0 && <p className="px-2.5 text-xs text-muted">No worlds yet.</p>}
+      {list.map((w) => (
+        <button
+          key={w.id}
+          onClick={() => setView({ kind: "culture", worldId: w.id })}
+          className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${current === w.id ? "bg-white/7" : "hover:bg-white/4"}`}
+        >
+          {current === w.id && <motion.div layoutId="culture-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+          <Globe2 size={15} className="text-arcane" />
+          <span className="min-w-0 flex-1 truncate">{w.name}</span>
+          {!w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
+        </button>
+      ))}
     </div>
   );
 }

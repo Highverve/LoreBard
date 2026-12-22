@@ -62,7 +62,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
         world: worldId ? worlds[worldId] : undefined,
         threat: threat || undefined,
         type: type || undefined,
-        existingNames: [...monstersForWorld(Object.values(monsters), worldId || undefined).map((m) => m.name), ...drafts.map((d) => d.name)],
+        existingNames: [...monstersForWorld(Object.values(monsters), worldId || undefined).map((m) => m.name), ...drafts.map((d) => d.name), ...(worldId ? (worlds[worldId]?.locations ?? []).map((l) => l.name) : [])],
         signal: abort.current.signal,
         onBatch: (batch) => {
           // State updaters run later, so take this batch's first index now.

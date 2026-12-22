@@ -72,6 +72,8 @@ export interface NewStory {
   /** Characters with the player at the start (they join the group). */
   companionIds: ID[];
   scenario?: string;
+  /** When it begins (minutes since year 1 on the world's calendar). Unset = the world's present. */
+  startTime?: number;
 }
 
 /**
@@ -108,6 +110,7 @@ export function buildChat(opts: NewStory, characters: Record<ID, Character>): Ch
     whereabouts,
     crowd: [],
     scenario: opts.scenario?.trim() || undefined,
+    startTime: opts.startTime,
     messages: [],
     notes: "",
     createdAt: now,
@@ -156,6 +159,8 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
           c.whereabouts![p.characterId] = from;
           setStatus(p.characterId, "away");
         }
+        // Someone met before who went on ahead to this place is here when the player arrives.
+        else if (p.status === "away" && c.whereabouts![p.characterId] === e.locationId) setStatus(p.characterId, "scene");
       }
     } else if (e.type === "scene") {
       if (e.characterId === c.playerCharacterId) continue;
@@ -170,6 +175,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
           c.whereabouts![e.characterId] = c.currentLocationId;
           break;
         case "leave":
+          if (e.discovered && !(c.places ?? []).some((l) => l.id === e.discovered!.id)) c.places = [...(c.places ?? []), e.discovered];
           if (existing) setStatus(e.characterId, "away");
           c.whereabouts![e.characterId] = e.locationId;
           break;

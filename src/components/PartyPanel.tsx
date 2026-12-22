@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Package, Shirt, Skull, Sparkles, Store, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, Shirt, Skull, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -600,13 +600,24 @@ function MemberCard({
                       </button>
                     ))}
                   </div>
-                  <button
-                    disabled={busy || !canAct || bars.every((r) => (st.resources[r.key] ?? barStart(r)) === barStart(r))}
-                    onClick={() => act({ kind: "rest", actor: c.id }, `${c.name} takes a long rest.`)}
-                    className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
-                  >
-                    <Moon size={12} /> Long rest (refill all bars)
-                  </button>
+                  <div className="mt-1 flex gap-1">
+                    <button
+                      disabled={busy || !canAct}
+                      onClick={() => act({ kind: "rest", actor: c.id, length: "short" }, `${c.name} takes a short rest.`)}
+                      title="About an hour's breather. Time passes; nothing is refilled."
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
+                    >
+                      <Hourglass size={12} /> Short rest
+                    </button>
+                    <button
+                      disabled={busy || !canAct}
+                      onClick={() => act({ kind: "rest", actor: c.id }, `${c.name} takes a long rest.`)}
+                      title="A night's sleep: every bar refills"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
+                    >
+                      <Moon size={12} /> Long rest
+                    </button>
+                  </div>
                 </>
               )}
             </div>

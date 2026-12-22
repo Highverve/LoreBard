@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, ArrowRight, Check, Clock, Gem, Globe2, Loader2, MapPin, RefreshCw, Square, Star, Users, Wand2, X } from "lucide-react";
-import type { ID, Location, Rarity, Road, World, WorldFeel } from "../types";
+import { ArrowLeft, ArrowRight, Check, Clock, Gem, Globe2, Loader2, MapPin, RefreshCw, Sparkles, Square, Star, Users, Wand2, X } from "lucide-react";
+import type { CuratedPlan, ID, Location, Rarity, Road, World, WorldFeel } from "../types";
 import { RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
 import { readState, writeState } from "../lib/storage";
 import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
@@ -17,64 +17,26 @@ import { useStore } from "../store";
 import { blankWorld, newId } from "../lib/defaults";
 import { nearestRoads, placesOn } from "../lib/map";
 import {
-  BIOMES, GENRES, ITEM_CATEGORIES, LORE_PARTS, NAMING, RARITY_MIX, ROLES, THEMES, generateItemSet, blankFeel, blankPlaces, feelLine, generatePlaceTree, generateWorld, loreText, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
+  BIOMES, ITEM_CATEGORIES, LORE_PARTS, RARITY_MIX, ROLES, generateItemSet, blankFeel, blankPlaces, generatePlaceTree, generatePremise, generateWorld, loreText, namesInUse, placeCounts, placesInside, rewriteWorldPart, withFeel,
   type LorePart, type PlaceOptions, type RarityMix, type WorldDraft,
 } from "../lib/worldgen";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
-import { CardButtons, Chips, Count, Empty, FoldSection, Range, RunDetail, Slider, Split, Tick, splitRunning } from "./wizardParts";
-import { batchEstimate, duration, durationRange, estimate, left, measured, runSpeed, tally, useBatchEstimate, useEstimate, useLiveRate, type TextKind } from "../lib/pace";
-import { AT_ONCE, inParallel } from "../lib/pool";
-
-/**
- * Writes the picked ideas several at a time, saving each as it's done, with a
- * busy line naming the ones being written and the time left.
- */
-async function writeBatch<T>(args: {
-  picked: T[];
-  kind: TextKind;
-  nameOf: (idea: T) => string;
-  limit?: number;
-  signal: AbortSignal;
-  setRunning: (s: string) => void;
-  write: (idea: T, index: number) => Promise<void>;
-}) {
-  const { picked, kind, nameOf, signal } = args;
-  const limit = args.limit ?? AT_ONCE;
-  const doing = new Set<string>();
-  let done = 0;
-  const speed = runSpeed();
-  const show = () => {
-    const rest = picked.length - done;
-    // Once some are done, the run's own speed says best how long the rest take.
-    const secs = limit > 1 ? batchEstimate(kind, rest, done ? speed() : 0) : estimate([[kind, rest]]);
-    args.setRunning(`Writing ${[...doing].join(", ")} (${done} of ${picked.length} done)${left(secs)}…`);
-  };
-  const learn = tally(kind, limit > 1);
-  await inParallel(
-    picked,
-    limit,
-    async (idea, n) => {
-      doing.add(nameOf(idea));
-      show();
-      try {
-        await args.write(idea, n);
-        done++;
-      } finally {
-        doing.delete(nameOf(idea));
-        if (doing.size) show();
-      }
-    },
-    signal,
-  );
-  learn(done);
-}
+import { CardButtons, Chips, Count, Empty, FeelFields, FoldSection, Range, RunDetail, Split, Tick, splitRunning } from "./wizardParts";
+import { duration, durationRange, estimate, left, measured, tally, useBatchEstimate, useEstimate, useLiveRate } from "../lib/pace";
+import { writeBatch } from "../lib/batch";
+import { blankCurated } from "../lib/curated";
+import { CuratedPage } from "./CuratedWorld";
+import { CalendarSummary } from "./CultureView";
+import { calendarOf, dateOf, yearDays, yearLabel } from "../lib/calendar";
+import { generateCalendar } from "../lib/timegen";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
   { key: "world", title: "World", hint: "Its feel, its name and its lore" },
   { key: "places", title: "Places", hint: "Lands, towns and what's inside them" },
+  { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -82,6 +44,9 @@ const STEPS = [
   { key: "pictures", title: "Pictures", hint: "Optional: draw it all" },
   { key: "done", title: "Done", hint: "What was made" },
 ] as const;
+
+/** A page's number as `wizardStep` counts it: saved once it's done. */
+const stepNo = (key: (typeof STEPS)[number]["key"]) => STEPS.findIndex((s) => s.key === key) + 1;
 
 /** "about 2 minutes" → "About 2 minutes". */
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -150,6 +115,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const setView = useStore((s) => s.setView);
 
   const [page, setPage] = useState(0);
+  /** Curated: one page of questions, then everything made in one go. Custom: step by step, reviewing each. */
+  const [mode, setMode] = useState<"curated" | "custom">("curated");
+  const [plan, setPlan] = useState<CuratedPlan>(blankCurated);
   const [worldId, setWorldId] = useState<ID | null>(null);
   const world = worldId ? worlds[worldId] : undefined;
 
@@ -209,6 +177,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
 
   const reset = () => {
     abort.current?.abort();
+    setMode("curated");
     setPage(0);
     setWorldId(null);
     setFeel(blankFeel());
@@ -260,7 +229,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   latest.current = session;
   const lastSessionId = useRef<ID | null>(null);
   useEffect(() => {
-    if (!open || (!worldId && !draft)) return;
+    // Not for a curated run (it saves into the world as it goes), nor once a world is done.
+    if (!open || (!worldId && !draft) || mode === "curated" || STEPS[page].key === "done") return;
     const t = setTimeout(() => {
       const snap = latest.current;
       // The world got saved: its session moves from "new" to the world's own.
@@ -270,7 +240,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     }, 1000);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, worldId, page, feel, draft, name, placeOpts, places, keep, start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures, questOpts, quests, pictureKinds, picturePrompts]);
+  }, [open, mode, worldId, page, feel, draft, name, placeOpts, places, keep, start, savedPlaces, itemOpts, items, charOpts, ideas, creatureOpts, creatures, questOpts, quests, pictureKinds, picturePrompts]);
 
   /** Puts a saved session back on the pages. */
   const restore = (snap: WizardSession) => {
@@ -301,6 +271,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   /** A world not saved yet, from its session. */
   const resumeNew = (snap: WizardSession) => {
     reset();
+    setMode("custom");
     lastSessionId.current = null;
     restore(snap);
   };
@@ -340,6 +311,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const unfinished = Object.values(worlds).filter((w) => w.wizardStep !== undefined && w.wizardStep < STEPS.length - 1);
   const resume = (w: World) => {
     reset();
+    setMode("custom");
     setWorldId(w.id);
     lastSessionId.current = w.id;
     times.current = w.wizardTime ?? {};
@@ -361,7 +333,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   const saveWorldStep = () => {
     if (!draft) return;
     const base = world ?? blankWorld();
-    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreText(draft.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, 1), wizardTime: times.current, updatedAt: Date.now() };
+    const w: World = { ...base, name: name.trim() || draft.names[0] || "New World", description: draft.description, lore: loreText(draft.lore), feel, wizardStep: Math.max(base.wizardStep ?? 0, stepNo("world")), wizardTime: times.current, updatedAt: Date.now() };
     saveWorld(w);
     setWorldId(w.id);
   };
@@ -378,7 +350,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     const maps = new Set(kept.map((p) => p.parentId));
     const added: Road[] = [];
     if (placeOpts.roads) for (const m of maps) added.push(...nearestRoads(placesOn(locations, m), [...roads, ...added], newId));
-    saveWorld({ ...world, locations, roads: [...roads, ...added], startingLocationId: startId, wizardStep: Math.max(world.wizardStep ?? 0, 2), updatedAt: Date.now() });
+    saveWorld({ ...world, locations, roads: [...roads, ...added], startingLocationId: startId, wizardStep: Math.max(world.wizardStep ?? 0, stepNo("places")), updatedAt: Date.now() });
     setSavedPlaces(kept.map((p) => p.id));
   };
   const saveItemsStep = () => {
@@ -389,7 +361,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (kept.length) st.saveItems(kept);
     // Saved items are in the catalog now (listed above the new ones); what's left was unticked.
     setItems([]);
-    bumpStep(3);
+    bumpStep(stepNo("items"));
   };
   /** Writes each kept idea out as a full character; each leaves the list once saved. */
   const saveCharactersStep = async (signal: AbortSignal) => {
@@ -420,7 +392,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       },
     });
     if (signal.aborted) return false;
-    bumpStep(4);
+    bumpStep(stepNo("characters"));
     return true;
   };
   /** Writes each kept creature idea out as a stat block. */
@@ -443,7 +415,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       },
     });
     if (signal.aborted) return false;
-    bumpStep(5);
+    bumpStep(stepNo("creatures"));
     return true;
   };
   /** The world's places, people, items and creatures, for quests. */
@@ -512,7 +484,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         setQuests((list) => list.filter((x) => x.key !== idea.key));
     }
     if (signal.aborted) return false;
-    bumpStep(6);
+    bumpStep(stepNo("quests"));
     return true;
   };
   /** Records that steps up to `n` are saved, on the latest copy of the world. */
@@ -529,11 +501,22 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   };
 
   const step = STEPS[page];
+  const curated = mode === "curated" && page === 0;
+  /** A curated run finished: show what was made, as the step-by-step generator's last page does. */
+  const curatedDone = (id: ID) => {
+    const w = useStore.getState().worlds[id];
+    setMode("custom");
+    setWorldId(id);
+    times.current = w?.wizardTime ?? {};
+    setTimesShown(times.current);
+    setPage(STEPS.length - 1);
+  };
   const canNext = !running && (step.key === "world" ? !!draft && !!(name.trim() || draft.names[0]) : true);
   const keptIdeas = (step.key === "creatures" ? creatures : step.key === "quests" ? quests : ideas).filter((i) => i.keep).length;
   const next = async () => {
     if (step.key === "world") saveWorldStep();
     if (step.key === "places") savePlacesStep();
+    if (step.key === "time") bumpStep(stepNo("time"));
     if (step.key === "items") saveItemsStep();
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
     if (writer) {
@@ -543,7 +526,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       });
       if (!ok) return;
     }
-    if (step.key === "pictures") bumpStep(7);
+    if (step.key === "pictures") bumpStep(stepNo("pictures"));
     const to = page + 1;
     if (STEPS[to]?.key === "done") finish();
     setPage(to);
@@ -555,9 +538,28 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         <header className="flex items-center gap-3 border-b border-white/5 px-5 py-3">
           <Wand2 size={18} className="text-ember" />
           <h2 className="font-display text-xl text-parchment">Generate a world</h2>
-          <span className="text-sm text-muted">
-            {step.title} · {step.hint}
-          </span>
+          {page === 0 && !worldId && (
+            <div className="flex rounded-lg bg-ink-950/70 p-0.5 text-xs">
+              {(["curated", "custom"] as const).map((m) => (
+                <button
+                  key={m}
+                  disabled={!!running}
+                  title={m === "curated" ? "One page of questions, then the whole world made in one go" : "Step by step: generate, review and keep what you like at each step"}
+                  onClick={() => setMode(m)}
+                  className={`rounded-md px-3 py-1 capitalize transition-colors ${mode === m ? "bg-ember text-ink-950" : "text-muted hover:text-parchment"}`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          )}
+          {curated ? (
+            <span className="text-sm text-muted">The whole world, start to finish</span>
+          ) : (
+            <span className="text-sm text-muted">
+              {step.title} · {step.hint}
+            </span>
+          )}
           {world && <span className="ml-2 truncate rounded-full bg-arcane/15 px-2 py-0.5 text-xs text-arcane">{world.name}</span>}
           <button className="icon-btn ml-auto" title="Close (what's saved stays saved)" onClick={close}>
             <X size={16} />
@@ -565,6 +567,9 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         </header>
 
         <div className="min-h-0 flex-1">
+          {curated ? (
+            <CuratedPage feel={feel} setFeel={setFeel} plan={plan} setPlan={setPlan} avoid={avoid} abort={abort} running={running} setRunning={setRunning} onDone={curatedDone} />
+          ) : (
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={step.key} className="h-full" initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
               {step.key === "world" && (
@@ -585,6 +590,12 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const d = await measured("world", () => generateWorld(settings, feel, signal, avoid()));
                       setDraft(d);
                       setName(d.names[0] ?? "");
+                    })
+                  }
+                  onIdea={() =>
+                    work("Thinking of an idea…", async (signal) => {
+                      const idea = await generatePremise(settings, feel, signal, avoid());
+                      if (idea) setFeel((f) => ({ ...f, premise: idea }));
                     })
                   }
                   onRewrite={(part) =>
@@ -644,6 +655,36 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                     })
                   }
                 />
+              )}
+              {step.key === "time" && world && (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-xl text-parchment">How {world.name} counts time</h3>
+                      <p className="text-sm text-muted">
+                        Its months or seasons, week, the parts of its day, its eras and moons, from its lore. Everyone made after this gets a birthday on it. Change any of it later in the Culture tab.
+                      </p>
+                    </div>
+                    <button
+                      className="btn-primary shrink-0"
+                      disabled={!!running}
+                      onClick={() =>
+                        work("Writing the calendar…", async (signal) => {
+                          const made = await generateCalendar(settings, world, signal);
+                          if (signal.aborted) return;
+                          const w = useStore.getState().worlds[world.id];
+                          if (w) saveWorld({ ...w, calendar: made, updatedAt: Date.now() });
+                        })
+                      }
+                    >
+                      <Sparkles size={15} /> {world.calendar ? "Write it again" : "Write the calendar"}
+                    </button>
+                  </div>
+                  <div className={`rounded-2xl border border-white/5 bg-ink-950/30 p-4 ${world.calendar ? "" : "opacity-60"}`}>
+                    {!world.calendar && <p className="mb-2 text-xs text-muted">Not written yet: this is the default calendar, used if you go on without one.</p>}
+                    <CalendarSummary cal={calendarOf(world)} />
+                  </div>
+                </div>
               )}
               {step.key === "items" && world && (
                 <ItemsPage
@@ -768,7 +809,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         count: creatureOpts.count,
                         threats: creatureOpts.threats,
                         types: creatureOpts.types,
-                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((c) => c.name)],
+                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((c) => c.name), ...world.locations.map((l) => l.name)],
                         signal,
                         onBatch: (got) => {
                           made += got.length;
@@ -789,7 +830,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         count: 1,
                         threat: c.threat,
                         type: c.type,
-                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((x) => x.name)],
+                        existingNames: [...monstersForWorld(Object.values(st.monsters), world.id).map((m) => m.name), ...creatures.map((x) => x.name), ...world.locations.map((l) => l.name)],
                         signal,
                       });
                       if (got) setCreatures((l) => l.map((x) => (x.key === c.key ? { ...got, key: c.key, keep: true } : x)));
@@ -885,9 +926,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               )}
             </motion.div>
           </AnimatePresence>
+          )}
         </div>
 
-        {error && <p className="mx-5 mb-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
+        {error && !curated && <p className="mx-5 mb-2 rounded-lg bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
 
         <footer className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-t border-white/5 px-5 py-3">
           <div className="flex min-w-0 items-center gap-2">
@@ -902,19 +944,19 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2" title={STEPS.map((s, i) => `${i + 1}. ${s.title}`).join("\n")}>
+          <div className={`flex items-center gap-2 ${curated ? "invisible" : ""}`} title={STEPS.map((s, i) => `${i + 1}. ${s.title}`).join("\n")}>
             {STEPS.map((s, i) => (
               <span key={s.key} className={`h-2 rounded-full transition-all ${i === page ? "w-6 bg-ember" : i < page ? "w-2 bg-ember/50" : "w-2 bg-white/15"}`} />
             ))}
           </div>
           <div className="flex items-center justify-end gap-3">
             {running && <LiveRate />}
-            {step.key !== "done" && (since || timesShown[step.key]) ? <Elapsed base={timesShown[step.key] ?? 0} since={since} /> : null}
+            {!curated && step.key !== "done" && (since || timesShown[step.key]) ? <Elapsed base={timesShown[step.key] ?? 0} since={since} /> : null}
             {running ? (
               <button className="btn-ghost" onClick={() => abort.current?.abort()}>
                 <Square size={13} /> Stop
               </button>
-            ) : step.key === "done" ? (
+            ) : curated ? null : step.key === "done" ? (
               <button className="btn-primary" onClick={close}>
                 Close
               </button>
@@ -961,10 +1003,10 @@ function WorldPage(p: {
   draftSession?: WizardSession;
   onResumeDraft: (s: WizardSession) => void;
   onGenerate: () => void;
+  onIdea: () => void;
   onRewrite: (part: "description" | LorePart) => void;
 }) {
   const { feel, draft } = p;
-  const set = (patch: Partial<WorldFeel>) => p.setFeel({ ...feel, ...patch });
   const worldSecs = useEstimate([["world", 1]]);
   const busy = !!p.running;
   return (
@@ -988,35 +1030,7 @@ function WorldPage(p: {
               ))}
             </div>
           )}
-          <Field label="The idea" hint="Optional. A sentence or two, or leave it to the feel below.">
-            <TextArea value={feel.premise} onChange={(v) => set({ premise: v })} minRows={3} placeholder="e.g. A drowned empire where the tide never comes back in, and its people live on the bones of sunken cities." />
-          </Field>
-          <Field label="Genre">
-            <select className="field" value={GENRES.includes(feel.genre) ? feel.genre : "__own"} onChange={(e) => set({ genre: e.target.value === "__own" ? "" : e.target.value })}>
-              {GENRES.map((g) => (
-                <option key={g}>{g}</option>
-              ))}
-              <option value="__own">Your own…</option>
-            </select>
-            {!GENRES.includes(feel.genre) && <input className="field mt-1.5" placeholder="Your genre" value={feel.genre} onChange={(e) => set({ genre: e.target.value })} />}
-          </Field>
-          <div className="space-y-3">
-            <Slider left="Light" right="Heavy" value={feel.weight} onChange={(v) => set({ weight: v })} />
-            <Slider left="Little magic" right="Magic everywhere" value={feel.magic} onChange={(v) => set({ magic: v })} />
-            <Slider left="Safe" right="Deadly" value={feel.danger} onChange={(v) => set({ danger: v })} />
-            <Slider left="Hopeful" right="Bleak" value={feel.bleak} onChange={(v) => set({ bleak: v })} />
-          </div>
-          <Field label="Themes">
-            <Chips options={THEMES} value={feel.themes} onChange={(v) => set({ themes: v })} />
-          </Field>
-          <Field label="Names">
-            <select className="field" value={feel.naming} onChange={(e) => set({ naming: e.target.value })}>
-              {NAMING.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </Field>
-          <p className="rounded-lg bg-ink-950/50 px-3 py-2 text-[11px] leading-relaxed text-muted">{feelLine(feel)}</p>
+          <FeelFields feel={feel} setFeel={p.setFeel} busy={busy} onIdea={p.onIdea} />
           <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy} onClick={p.onGenerate}>
             <Wand2 size={14} /> {draft ? "Generate again" : "Generate the world"}
@@ -1541,6 +1555,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
   const rows: { key: string; label: string; made: string }[] = [
     { key: "world", label: "World", made: `${world.name}, its pitch and lore` },
     { key: "places", label: "Places", made: `${n(world.locations.length, "place")} (${top} top-level), ${n(world.roads?.length ?? 0, "road")}` },
+    { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

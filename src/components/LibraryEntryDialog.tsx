@@ -19,6 +19,8 @@ export type EntryDialogMode = { kind: "upload" } | { kind: "create" } | { kind: 
 export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | null; onClose: () => void }) {
   const save = useStore((s) => s.saveLibraryEntry);
   const settings = useStore((s) => s.settings);
+  const worlds = useStore((s) => s.worlds);
+  const [worldId, setWorldId] = useState("");
   const [kind, setKind] = useState<"portrait" | "icon">("portrait");
   const [label, setLabel] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -40,6 +42,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     setKind(editing?.kind ?? "portrait");
     setLabel(editing?.label ?? "");
     setTags(editing?.tags ?? []);
+    setWorldId(editing?.worldId ?? "");
     setPrompt("");
     setFile(null);
     setPreview(undefined);
@@ -91,12 +94,12 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     try {
       const name = label.trim() || (mode.kind === "create" ? shorten(prompt.trim()) : file?.name.replace(/\.\w+$/, "")) || "Untitled";
       if (mode.kind === "edit") {
-        save({ ...mode.entry, label: name, tags });
+        save({ ...mode.entry, label: name, tags, worldId: worldId || undefined });
       } else if (mode.kind === "upload") {
         const image = await saveImage(await resizeImage(file!, size.width, size.height));
-        save({ id: newId(), kind, image, tags, label: name, createdAt: Date.now() });
+        save({ id: newId(), kind, image, tags, label: name, worldId: worldId || undefined, createdAt: Date.now() });
       } else {
-        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, style: settings.images.style, createdAt: Date.now() });
+        save({ id: newId(), kind, image: await saveImage(drawn!), tags, label: name, style: settings.images.style, worldId: worldId || undefined, createdAt: Date.now() });
       }
       onClose();
     } catch (err) {
@@ -186,6 +189,19 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
                     placeholder={kind === "portrait" ? "e.g. scarred mercenary captain" : "e.g. silver hand mirror"}
                     onChange={(e) => setLabel(e.target.value)}
                   />
+                </div>
+                <div>
+                  <label className="label">World</label>
+                  <select className="field" value={worldId} onChange={(e) => setWorldId(e.target.value)}>
+                    <option value="">Any world</option>
+                    {Object.values(worlds)
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                  </select>
                 </div>
               </div>
             </div>

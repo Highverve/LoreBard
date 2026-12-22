@@ -1,7 +1,9 @@
 /** Small pieces shared by the world generator's pages. */
 import { useState, type ReactNode } from "react";
-import { Check, ChevronRight, Loader2, Plus, RefreshCw, Trash2, X } from "lucide-react";
-import { Field } from "./form";
+import { Check, ChevronRight, Dices, Loader2, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
+import type { WorldFeel } from "../types";
+import { GENRES, NAMING, THEMES, feelLine } from "../lib/worldgen";
+import { Field, TextArea } from "./form";
 
 /** Pick any number from a list, and add your own. */
 /**
@@ -186,5 +188,68 @@ export function CardButtons({ name, busy, onRedo, onDelete }: { name: string; bu
         <Trash2 size={13} />
       </button>
     </div>
+  );
+}
+
+/** Random picks for a world's feel: a genre, the sliders, a few themes and a naming style (the idea typed in stays). */
+export function shuffledFeel(f: WorldFeel): WorldFeel {
+  const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+  const themes = [...THEMES].sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 3));
+  const slider = () => 10 + Math.floor(Math.random() * 81);
+  return { ...f, genre: pick(GENRES), weight: slider(), magic: slider(), danger: slider(), bleak: slider(), themes, naming: pick(NAMING) };
+}
+
+/** How a world feels: the idea (with a Generate for one), genre, sliders, themes and names. Used by both kinds of world generator. */
+export function FeelFields({ feel, setFeel, busy, onIdea }: { feel: WorldFeel; setFeel: (f: WorldFeel) => void; busy: boolean; onIdea: () => void }) {
+  const set = (patch: Partial<WorldFeel>) => setFeel({ ...feel, ...patch });
+  return (
+    <>
+      <Field
+        label="The idea"
+        hint="Optional. A sentence or two, or leave it to the feel below."
+        action={
+          <button
+            type="button"
+            className="-my-1 flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-ember/80 transition hover:bg-ember/10 hover:text-ember disabled:opacity-40"
+            disabled={busy}
+            title="Think of an idea from the feel below (replaces what's here)"
+            onClick={onIdea}
+          >
+            <Sparkles size={12} /> Generate
+          </button>
+        }
+      >
+        <TextArea value={feel.premise} onChange={(v) => set({ premise: v })} minRows={3} placeholder="e.g. A drowned empire where the tide never comes back in, and its people live on the bones of sunken cities." />
+      </Field>
+      <Field label="Genre">
+        <select className="field" value={GENRES.includes(feel.genre) ? feel.genre : "__own"} onChange={(e) => set({ genre: e.target.value === "__own" ? "" : e.target.value })}>
+          {GENRES.map((g) => (
+            <option key={g}>{g}</option>
+          ))}
+          <option value="__own">Your own…</option>
+        </select>
+        {!GENRES.includes(feel.genre) && <input className="field mt-1.5" placeholder="Your genre" value={feel.genre} onChange={(e) => set({ genre: e.target.value })} />}
+      </Field>
+      <div className="space-y-3">
+        <Slider left="Light" right="Heavy" value={feel.weight} onChange={(v) => set({ weight: v })} />
+        <Slider left="Little magic" right="Magic everywhere" value={feel.magic} onChange={(v) => set({ magic: v })} />
+        <Slider left="Safe" right="Deadly" value={feel.danger} onChange={(v) => set({ danger: v })} />
+        <Slider left="Hopeful" right="Bleak" value={feel.bleak} onChange={(v) => set({ bleak: v })} />
+      </div>
+      <Field label="Themes">
+        <Chips options={THEMES} value={feel.themes} onChange={(v) => set({ themes: v })} />
+      </Field>
+      <Field label="Names">
+        <select className="field" value={feel.naming} onChange={(e) => set({ naming: e.target.value })}>
+          {NAMING.map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      </Field>
+      <p className="rounded-lg bg-ink-950/50 px-3 py-2 text-[11px] leading-relaxed text-muted">{feelLine(feel)}</p>
+      <button type="button" className="btn-ghost w-full justify-center text-xs" disabled={busy} title="Random genre, feel, themes and names (the idea stays)" onClick={() => setFeel(shuffledFeel(feel))}>
+        <Dices size={13} /> Shuffle the feel
+      </button>
+    </>
   );
 }

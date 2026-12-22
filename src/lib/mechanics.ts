@@ -7,6 +7,7 @@ import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, thr
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
 import { newId } from "./defaults";
+import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { chatPlaces, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
@@ -199,7 +200,10 @@ export type Action =
   | { kind: "condition"; actor: string; condition: string; add: boolean }
   /** detail: a one-line description, used when the place is new. */
   | { kind: "move"; location: string; detail?: string }
-  | { kind: "rest"; actor: string }
+  /** Short: time passes, nothing is restored. Long (the default): every bar back to its start. */
+  | { kind: "rest"; actor: string; length?: "short" | "long" }
+  /** Time passes or skips ahead: by an amount ("2 hours", "half an hour", "3 days") or until a part of the day ("Evening"). */
+  | { kind: "wait"; amount?: string; until?: string; reason?: string }
   /** Coins change hands: a signed amount ("+20" received, "-5" paid); dice allowed. */
   | { kind: "coins"; actor: string; amount: string | number; reason: string }
   /** perLevel: the amount is per level of whoever gets it (quest and victory rewards), so it's the same share of a level at any level. */
@@ -229,6 +233,8 @@ export interface ResolveContext {
   catalog?: CatalogItem[];
   /** The world's bestiary, for monsters the DM brings in. */
   bestiary?: Monster[];
+  /** The in-game time the actions happen at (for "wait until evening"). Unset = the end of the chat. */
+  now?: number;
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -368,6 +374,8 @@ export function resolveActions(
       return findParticipant(ctx, a.actor)?.id === opts.speakerId;
     });
   }
+  // Time skips last: a journey or a rest in the same message already passes the time.
+  actions = [...actions.filter((a) => a.kind !== "wait"), ...actions.filter((a) => a.kind === "wait")];
   const push = (e: GameEvent) => {
     events.push(e);
     applyEvent(ctx.states, e, ctx.characters);
@@ -803,13 +811,18 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
       const loc = fuzzyFind(places, a.location) ?? fuzzyFind(places, placeName(a.location, here));
       if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
-      if (loc) return push({ type: "move", locationId: loc.id, locationName: loc.name });
+      if (loc) {
+        push({ type: "move", locationId: loc.id, locationName: loc.name });
+        push(travelTime(ctx.world, places, ctx.chat.currentLocationId, loc.id, loc.name));
+        return;
+      }
       if (!ctx.world) throw new NotInPartyError("No world to explore");
       // A place the map doesn't have yet: discovered, inside the current one.
       const name = placeName(a.location, here);
       if (here && norm(name) === norm(here.name)) throw new NotInPartyError("Already here");
       const discovered = { id: newId(), name, description: a.detail?.trim() ?? "", parentId: here?.id };
       push({ type: "move", locationId: discovered.id, locationName: name, discovered });
+      push(travelTime(ctx.world, [...places, discovered], ctx.chat.currentLocationId, discovered.id, name));
       // Later actions in this batch see the new place.
       ctx.chat = { ...ctx.chat, currentLocationId: discovered.id, places: [...(ctx.chat.places ?? []), discovered] };
       return;
@@ -834,8 +847,19 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (c.id === ctx.chat.playerCharacterId) throw new NotInPartyError("The player decides for themselves");
       const p = ctx.chat.participants.find((x) => x.characterId === c.id)!;
       if (a.kind === "leave") {
-        const loc = a.destination ? fuzzyFind(chatPlaces(ctx.chat, ctx.world), a.destination) : undefined;
-        return push({ type: "scene", change: "leave", characterId: c.id, locationId: loc?.id, reason: loc ? `for ${loc.name}` : a.destination });
+        const places = chatPlaces(ctx.chat, ctx.world);
+        const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
+        const loc = a.destination ? (fuzzyFind(places, a.destination) ?? fuzzyFind(places, placeName(a.destination, here))) : undefined;
+        if (loc) return push({ type: "scene", change: "leave", characterId: c.id, locationId: loc.id, reason: `for ${loc.name}` });
+        // Somewhere the map doesn't have yet ("the back room"): found now, inside this place, so following them there finds them.
+        const vague = !a.destination || /^(away|off|out|elsewhere|somewhere|anywhere|home|gone|nowhere|the scene|the room)$/i.test(a.destination.trim());
+        if (vague || !ctx.world) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
+        const name = placeName(a.destination!, here);
+        if (here && norm(name) === norm(here.name)) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
+        const discovered = { id: newId(), name, description: "", parentId: here?.id };
+        push({ type: "scene", change: "leave", characterId: c.id, locationId: discovered.id, reason: `for ${name}`, discovered });
+        ctx.chat = { ...ctx.chat, places: [...(ctx.chat.places ?? []), discovered] };
+        return;
       }
       if (a.kind === "join_group") return p.status === "group" ? undefined : push({ type: "scene", change: "join", characterId: c.id });
       if (a.kind === "leave_group") return p.status !== "group" ? undefined : push({ type: "scene", change: "part", characterId: c.id });
@@ -869,14 +893,34 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     }
 
     case "rest": {
-      const actor = who(a.actor)!;
+      const cal = calendarOf(ctx.world);
+      // The group rests together: one span of time, however many rest (and even if the DM names no one we know).
+      if (!events.some((e) => e.type === "time" && /rest$/.test(e.reason))) push(timeEvent(a.length === "short" ? cal.shortRest : cal.longRest, a.length === "short" ? "short rest" : "long rest"));
+      const actor = findParticipant(ctx, a.actor);
+      if (!actor || a.length === "short") return;
       const st = ctx.states[actor.id];
+      if (!st) return;
       for (const r of resourceDefs(actor)) {
         // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
         const start = r.start === undefined ? barMax(r, st) : barStart(r);
         const cur = st.resources[r.key] ?? start;
         if (cur !== start) push(resourceEvent(actor.id, r.key, start - cur, "long rest"));
       }
+      return;
+    }
+
+    case "wait": {
+      const cal = calendarOf(ctx.world);
+      let minutes: number | undefined;
+      // "until evening": by a part of the day (the model sometimes writes it where the amount goes).
+      const partOf = (text?: string) => (text ? (cal.dayParts.find((p) => norm(p.name) === norm(text)) ?? cal.dayParts.find((p) => norm(text).includes(norm(p.name)))) : undefined);
+      const part = partOf(a.until) ?? (a.amount && spanMinutes(a.amount, cal.hoursPerDay) === undefined ? partOf(a.amount) : undefined);
+      if (part) minutes = untilDayPart(cal, ctx.now ?? chatTime(ctx.chat, ctx.world), part.id);
+      if (minutes === undefined && a.amount) minutes = spanMinutes(a.amount, cal.hoursPerDay);
+      if (!minutes || minutes <= 0) return;
+      // Already a rest or a journey in this batch: that is the time passing.
+      if (events.some((e) => e.type === "time")) return;
+      push(timeEvent(Math.min(minutes, 60 * cal.hoursPerDay * 60), a.reason?.trim() || (part ? `until ${part.name.toLowerCase()}` : "time passes")));
       return;
     }
 
@@ -909,6 +953,25 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
   }
+}
+
+/** Minutes in a span as written: "2 hours", "half an hour", "a few minutes", "3 days", "a week". */
+export function spanMinutes(text: string, hoursPerDay = 24): number | undefined {
+  const t = text.toLowerCase();
+  if (/half an? hour/.test(t)) return 30;
+  if (/quarter of an? hour/.test(t)) return 15;
+  const m = t.match(/(\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve|few|several|couple of)\s*(?:more\s+)?(minute|min|hour|hr|day|night|week|month)/);
+  if (!m) return undefined;
+  const WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, few: 3, several: 4, "couple of": 2 };
+  const n = WORDS[m[1]] ?? Number(m[1]);
+  // A night is a night's sleep, not a whole day.
+  const unit = m[2].startsWith("min") ? 1 : m[2].startsWith("h") ? 60 : m[2] === "night" ? 20 * hoursPerDay : m[2] === "week" ? 7 * 60 * hoursPerDay : m[2] === "month" ? 30 * 60 * hoursPerDay : 60 * hoursPerDay;
+  return Number.isFinite(n) ? n * unit : undefined;
+}
+
+/** The time a journey takes, scaled by the world's time scale. */
+export function travelTime(world: World | undefined, places: import("../types").Location[], from: ID | undefined, to: ID, name: string): GameEvent {
+  return timeEvent(travelMinutes(places, from, to) * calendarOf(world).timeScale, `the way to ${name}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -983,6 +1046,10 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return describeQuestEvent(e);
     case "note":
       return e.text;
+    case "time": {
+      const span = spanLabel(calendarOf(), e.minutes);
+      return `${span} pass${span.startsWith("1 ") ? "es" : ""}${e.reason ? ` (${e.reason})` : ""}`;
+    }
     case "shop": {
       const m = characters[e.merchantId]?.name ?? "The merchant";
       return e.change === "open" ? `${m} shows their wares` : e.change === "close" ? `Done trading with ${m}` : `Haggling with ${m}: ${e.won ? "a better price" : "a worse price"}`;

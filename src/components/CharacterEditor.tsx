@@ -1,6 +1,8 @@
+import { DateInput } from "./DateInput";
+import { ageAt, bornYearsBefore, calendarOf, dateOf, yearLabel, yearMinutes } from "../lib/calendar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
+import { Cake, Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
 import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
@@ -157,6 +159,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
           name={c.name}
           color={c.color}
           current={c.avatar}
+          worldId={c.homes?.[0]?.worldId}
           drawing={drawing}
           onPick={(avatar) => patch({ avatar })}
           onDraw={drawPortrait}
@@ -313,6 +316,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                 <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
               </Field>
             </div>
+            <Birthday c={c} onChange={(born) => patch({ born })} />
             <div className="grid grid-cols-6 gap-2">
               {ABILITIES.map((a) => (
                 <div key={a} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={ABILITY_NAMES[a]}>
@@ -729,5 +733,43 @@ function HomesEditor({ homes, onChange }: { homes: Home[]; onChange: (h: Home[])
         })}
       </div>
     </div>
+  );
+}
+
+/** When they were born, on the calendar of the world they live in, and how old that makes them in its present. */
+function Birthday({ c, onChange }: { c: Character; onChange: (born: number | undefined) => void }) {
+  const world = useStore((s) => (c.homes?.[0] ? s.worlds[c.homes[0].worldId] : undefined));
+  const cal = calendarOf(world);
+  if (c.born === undefined)
+    return (
+      <div className="flex items-center gap-2 text-sm text-muted">
+        <Cake size={14} /> No birthday yet.
+        <button className="text-ember hover:underline" onClick={() => onChange(bornYearsBefore(cal, cal.present, 30))}>
+          Give them one
+        </button>
+      </div>
+    );
+  const age = ageAt(cal, c.born, cal.present);
+  return (
+    <Field label={`Born${world ? ` (${world.name}'s calendar)` : ""}`}>
+      <div className="flex flex-wrap items-center gap-3">
+        <DateInput cal={cal} value={c.born} onChange={onChange} />
+        <label className="flex items-center gap-1.5 text-sm text-muted">
+          Age
+          <input
+            type="number"
+            className="field w-20 tabular-nums"
+            min={0}
+            value={age}
+            onChange={(e) => {
+              const n = Math.round(Number(e.target.value));
+              // Same birthday, that many years before the present.
+              if (n >= 0) onChange(c.born! + (age - n) * yearMinutes(cal));
+            }}
+          />
+          in {yearLabel(cal, dateOf(cal, cal.present).year)}
+        </label>
+      </div>
+    </Field>
   );
 }

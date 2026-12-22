@@ -101,6 +101,26 @@ Every part must fit the feel: how light or heavy, how much magic, how dangerous,
   return { names: (res.names ?? []).map((n) => n.trim()).filter(Boolean).slice(0, 3), description: res.description?.trim() ?? "", lore };
 }
 
+/** A one- or two-sentence idea for a world, from the feel (and any idea already typed, which it builds on or replaces). */
+export async function generatePremise(settings: Settings, feel: WorldFeel, signal?: AbortSignal, avoid: string[] = []): Promise<string> {
+  const res = await completeJSON<{ idea: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "world_idea",
+    maxTokens: 200,
+    temperature: 1.05,
+    schema: { type: "object", properties: { idea: str }, required: ["idea"] },
+    messages: [
+      {
+        role: "system",
+        content: `You think up ideas for original roleplay worlds. Write one idea in 1-2 sentences: a striking, concrete hook (what is strange about this world and what people's lives are like because of it), not a list of genres. It must fit the feel given. Avoid well-known settings and their names, and the usual openings ("In a world where…").`,
+      },
+      { role: "user", content: `${feelLine(feel)}${feel.premise.trim() ? `\nAn idea to go from (write a different, fresher one): ${feel.premise.trim()}` : ""}${avoid.length ? `\nDon't use these names or any part of them: ${avoid.slice(0, 60).join(", ")}.` : ""}` },
+    ],
+  });
+  return res.idea?.trim() ?? "";
+}
+
 /** Writes one part again (the pitch or a lore part), keeping the rest. */
 export async function rewriteWorldPart(settings: Settings, feel: WorldFeel, draft: WorldDraft, name: string, part: "description" | LorePart, signal?: AbortSignal, avoid: string[] = []): Promise<string> {
   const lp = LORE_PARTS.find((p) => p.key === part);

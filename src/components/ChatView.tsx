@@ -1,3 +1,4 @@
+import { ChatClock } from "./ChatClock";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertTriangle, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
@@ -83,6 +84,7 @@ export function ChatView({ chatId }: { chatId: string }) {
             </div>
           )}
         </div>
+        <ChatClock chat={chat} world={world} />
         {location && imagesOn && (
           <button
             className="icon-btn"

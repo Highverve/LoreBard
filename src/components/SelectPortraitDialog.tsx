@@ -16,6 +16,7 @@ export function SelectPortraitDialog({
   color,
   current,
   drawing,
+  worldId,
   onPick,
   onDraw,
   onClose,
@@ -23,6 +24,8 @@ export function SelectPortraitDialog({
   open: boolean;
   name: string;
   color: string;
+  /** The world the character lives in, kept on an uploaded portrait in the Gallery. */
+  worldId?: string;
   current?: string;
   drawing: boolean;
   onPick: (ref: string | undefined) => void;
@@ -84,7 +87,7 @@ export function SelectPortraitDialog({
             const size = useStore.getState().settings.images.sizes.portrait;
             const ref = await saveImage(await resizeImage(f, size.width, size.height));
             // Also keep it in the Gallery, so it can be picked again.
-            addToGallery(ref, `${name || "Character"}: uploaded portrait (${f.name.replace(/\.[^.]+$/, "")})`, ["uploaded"]);
+            addToGallery(ref, `${name || "Character"}: uploaded portrait (${f.name.replace(/\.[^.]+$/, "")})`, ["uploaded"], undefined, "portrait", worldId);
             pick(ref);
           }}
         />

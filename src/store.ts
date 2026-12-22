@@ -48,7 +48,10 @@ export type View =
   | { kind: "items" }
   | { kind: "monsters"; editingId?: ID | null }
   | { kind: "quests"; editingId?: ID | null }
-  | { kind: "ambiences" };
+  | { kind: "ambiences" }
+  | { kind: "culture"; worldId?: ID }
+  /** Not built yet: shown as a disabled tab. */
+  | { kind: "climate" };
 
 interface AppState {
   loaded: boolean;
@@ -184,6 +187,16 @@ export const useStore = create<AppState>((set, get) => ({
     }
     characters.forEach((c, i) => c !== rawCharacters[i] && storage.saveOne("characters", c));
     chats.forEach((c, i) => c !== rawChats[i] && storage.saveOne("chats", c));
+    // Gallery portraits from before they were tagged with a world: a character's portrait (or one
+    // labelled with their name) takes the world they live in.
+    for (const [i, e] of library.entries()) {
+      if (e.worldId) continue;
+      const who = characters.find((c) => c.avatar === e.image) ?? characters.find((c) => c.name && e.label.startsWith(`${c.name}:`));
+      const worldId = who?.homes?.[0]?.worldId;
+      if (!worldId) continue;
+      library[i] = { ...e, worldId };
+      storage.saveOne("library", library[i]);
+    }
     const base = defaultSettings();
     const settings: Settings = { ...base, ...(saved ?? {}) };
     // Settings saved before a nested section existed get its defaults, key by key.

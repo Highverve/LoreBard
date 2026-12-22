@@ -79,13 +79,13 @@ export async function drawCharacterPortrait(settings: Settings, c: Character, lo
     signal,
   });
   const ref = await saveImage(image);
-  addToGallery(ref, `${c.name}: ${looks}`, ["character"], settings.images.style);
+  addToGallery(ref, `${c.name}: ${looks}`, ["character"], settings.images.style, "portrait", c.homes?.[0]?.worldId);
   return ref;
 }
 
 /** Keeps a portrait in the Gallery too, so it can be reused (drawn for a character, or uploaded). */
-export function addToGallery(image: string, label: string, tags: string[], style?: string, kind: "portrait" | "icon" = "portrait") {
-  useStore.getState().saveLibraryEntry({ id: newId(), kind, image, tags, label, style, createdAt: Date.now() });
+export function addToGallery(image: string, label: string, tags: string[], style?: string, kind: "portrait" | "icon" = "portrait", worldId?: ID) {
+  useStore.getState().saveLibraryEntry({ id: newId(), kind, image, tags, label, style, worldId, createdAt: Date.now() });
 }
 
 /** A new portrait for a crowd figure, from what the story has said about them. */

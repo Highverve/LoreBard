@@ -11,6 +11,7 @@ import { PLAYER, scoreOf, tierOf } from "./relations";
 import { ABILITIES, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
+import { calendarOf } from "./calendar";
 
 export const dmProfile = (settings: Settings) => settings.dmModel ?? settings.chatModel;
 
@@ -142,6 +143,9 @@ const ACTION_KINDS = [
   "leave_group",
   "dies",
   "crowd_leave",
+  "short_rest",
+  "long_rest",
+  "wait",
 ] as const;
 
 /** A change in how the speaker feels about someone, asked for separately so the DM always weighs it. */
@@ -183,6 +187,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   const locations = chatPlaces(ctx.chat, ctx.world).map((l) => l.name);
   const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
   const feelings = feelingsSheet(ctx, states, player);
+  const dayPartNames = calendarOf(ctx.world).dayParts.map((p) => p.name).join(", ");
   // Only a character's own message changes their feelings (where they show them).
   const feeler =
     msg.role === "character" && msg.characterId && msg.characterId !== player.character?.id && !isMonsterCharacter(ctx.characters[msg.characterId]) ? ctx.characters[msg.characterId] : undefined;
@@ -256,6 +261,11 @@ Action kinds:
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 - trade: shopping starts with a present character who could sell: the player asks what they have for sale, or wants to buy or sell something with them, or they show or offer their wares. actor = the seller. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.
+
+Time (only when the latest message makes it clear; talking and short actions need nothing):
+- short_rest: the group actually stops for a breather of about an hour (catching their breath, bandaging up, a meal). actor = one of them.
+- long_rest: the group actually beds down and sleeps the night (or a long sleep by day). actor = one of them.
+- wait: the latest message plainly skips time ahead beyond the moment: "an hour later", "they wait until dusk", "by morning", "three days on the road", "the afternoon wears on". amount = how long ("2 hours", "30 minutes", "3 days"), OR name = the part of the day it skips to (${dayPartNames}). detail = what fills the time ("waiting for the tide"). Never together with move, short_rest or long_rest (those already pass the time), and not for time that is only mentioned or planned.
 
 Who is in the scene (only when the latest message makes it clear):
 - leave: a present non-player character leaves, e.g. says they are heading somewhere and goes. name = them, target = destination if known.
@@ -512,6 +522,11 @@ function toAction(r: RawAction): Action | null {
     }
     case "crowd_leave":
       return name ? { kind: "crowd_leave", name } : null;
+    case "short_rest":
+    case "long_rest":
+      return actor ? { kind: "rest", actor, length: r.kind === "short_rest" ? "short" : "long" } : null;
+    case "wait":
+      return r.amount || name ? { kind: "wait", amount: r.amount || undefined, until: name || undefined, reason: r.detail?.trim() || undefined } : null;
     default:
       return null;
   }

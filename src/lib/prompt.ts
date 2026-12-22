@@ -2,7 +2,8 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
-import type { CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
+import type { Calendar, CatalogItem, Character, Chat, CrowdMember, Message, Quest, Settings, World } from "../types";
+import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } from "./calendar";
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
@@ -100,7 +101,30 @@ export function authorName(m: Message, characters: Record<string, Character>, se
 }
 const speakerName = authorName;
 
-function characterSheet(c: Character, states: States): string {
+/** The in-game time a prompt is written at: the calendar, and the time at the end of the history. */
+interface Clock {
+  cal: Calendar;
+  time: number;
+}
+
+const clockOf = ({ chat, world, history }: BuildArgs): Clock => {
+  const cal = calendarOf(world);
+  let time = chat.startTime ?? cal.present;
+  for (const m of history) {
+    time += m.minutes ?? 0;
+    for (const e of m.swipes[m.activeSwipe]?.events ?? []) if (e.type === "time") time += e.minutes;
+  }
+  return { cal, time };
+};
+
+/** "Age 34 (born 12th of Frostmoot; today is their birthday)". */
+function ageLine(c: Character, clock?: Clock): string {
+  if (c.born === undefined || !clock) return "";
+  const age = ageAt(clock.cal, c.born, clock.time);
+  return `Age ${age}${isBirthday(clock.cal, c.born, clock.time) ? " (today is their birthday)" : ""}.`;
+}
+
+function characterSheet(c: Character, states: States, clock?: Clock): string {
   const s = c.stats;
   const a = s.abilities;
   const st = states[c.id];
@@ -114,6 +138,7 @@ function characterSheet(c: Character, states: States): string {
   const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}`);
   const coins = st?.coins ?? c.coins ?? 0;
   return [
+    ageLine(c, clock),
     `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}. Coins: ${coins}.`,
     `STR ${a.str} DEX ${a.dex} CON ${a.con} INT ${a.int} WIS ${a.wis} CHA ${a.cha}.`,
     spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
@@ -139,7 +164,8 @@ function contentRules(settings: Settings): string {
     : "Keep content non-explicit; fade to black for sexual content.";
 }
 
-function sceneSections({ chat, world, items, history }: BuildArgs): string[] {
+function sceneSections(args: BuildArgs): string[] {
+  const { chat, world, items, history } = args;
   const out: string[] = [];
   const location = placeOf(chat, world, chat.currentLocationId);
   const parent = placeOf(chat, world, location?.parentId);
@@ -147,6 +173,13 @@ function sceneSections({ chat, world, items, history }: BuildArgs): string[] {
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}`);
   }
+  // The date and time, from the game's clock. The story keeps to it.
+  const { cal, time } = clockOf(args);
+  const moons = cal.moons.length ? ` ${moonsLabel(cal, time)}.` : "";
+  out.push(
+    `## Now\n${dateLabel(cal, time)}. ${timeOfDayLabel(cal, time)}.${moons}\n` +
+      `The game keeps the time. Keep light, activity and who is about true to the hour; don't skip time ahead on your own beyond the moment unless the player does.`,
+  );
   if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
   const named = items?.length ? mentionedItems(items, history.slice(-6).map(activeText).join("\n")) : [];
   if (named.length) out.push(`## Items mentioned (how they really are in this world)\n${named.map(itemLine).join("\n")}`);
@@ -185,7 +218,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
       `only use items ${speaker.name} is actually carrying.`,
     ...sceneSections(args),
-    `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states)}` +
+    `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states, clockOf(args))}` +
       (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
   ];
   if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
@@ -200,8 +233,8 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `## How ${speaker.name} feels about the others\n${feelings.join("\n")}\n` +
         `Let this color their tone, trust and choices; it shifts as the story gives them reason, not on its own.`,
     );
-  for (const o of others) parts.push(`## Also present: ${o.name}\n${o.description}\n${characterSheet(o, states)}`);
-  parts.push(...playerSection(player, settings, states));
+  for (const o of others) parts.push(`## Also present: ${o.name}\n${o.description}\n${characterSheet(o, states, clockOf(args))}`);
+  parts.push(...playerSection(player, settings, states, clockOf(args)));
   if (args.quests) {
     const known = questBriefing(args.quests.log, args.quests.names, { secrets: false, only: (q) => traveling || q.quest.giverId === speaker.id });
     if (known) parts.push(`## What ${player.name}'s group is working on\n${known}`);
@@ -211,10 +244,10 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
 }
 
 /** The player's own section: their character sheet when playing a character, else the persona. */
-function playerSection(player: ReturnType<typeof playerOf>, settings: Settings, states: States): string[] {
+function playerSection(player: ReturnType<typeof playerOf>, settings: Settings, states: States, clock?: Clock): string[] {
   if (player.character) {
     const c = player.character;
-    return [`## ${c.name} (played by the player)\n${c.description}\n\nPersonality: ${c.personality}\n\n${characterSheet(c, states)}`];
+    return [`## ${c.name} (played by the player)\n${c.description}\n\nPersonality: ${c.personality}\n\n${characterSheet(c, states, clock)}`];
   }
   const legacy = settings.persona?.description?.trim();
   return legacy ? [`## ${player.name} (the player)\n${legacy}`] : [];
@@ -236,7 +269,7 @@ function crowdSystemPrompt(args: BuildArgs, member: CrowdMember): string {
     `## ${name}\n${member.details.length ? member.details.map((d) => `- ${d}`).join("\n") : "Nothing is known about them yet; invent sparingly and stay consistent."}`,
   ];
   for (const c of all) parts.push(`## Present: ${c.name}\n${c.description}`);
-  parts.push(...playerSection(player, settings, states));
+  parts.push(...playerSection(player, settings, states, clockOf(args)));
   return parts.join("\n\n");
 }
 
@@ -257,10 +290,10 @@ function narratorSystemPrompt(args: BuildArgs): string {
     `Dice results and resource changes appear as [Game: ...] notes and are final: narrate outcomes that match them.`,
     ...sceneSections(args),
   ];
-  const sheet = (c: Character) => `### ${c.name}\n${c.description}\n${characterSheet(c, states)}`;
+  const sheet = (c: Character) => `### ${c.name}\n${c.description}\n${characterSheet(c, states, clockOf(args))}`;
   if (group.length) parts.push(`## Traveling with ${player.name}\n${group.map(sheet).join("\n\n")}`);
   if (scene.length) parts.push(`## Also here\n${scene.map(sheet).join("\n\n")}`);
-  parts.push(...playerSection(player, settings, states));
+  parts.push(...playerSection(player, settings, states, clockOf(args)));
   if (args.quests) {
     const brief = questBriefing(args.quests.log, args.quests.names, { secrets: true });
     if (brief)

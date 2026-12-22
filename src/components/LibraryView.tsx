@@ -213,6 +213,7 @@ export function LibraryView() {
 
 function Tile({ entry, state, onEdit }: { entry: LibraryEntry; state: "queued" | "painting" | null; onEdit: () => void }) {
   const url = useImage(entry.image);
+  const world = useStore((s) => (entry.worldId ? s.worlds[entry.worldId]?.name : undefined));
   const del = useStore((s) => s.deleteLibraryEntry);
   return (
     <figure className="group relative overflow-hidden rounded-xl bg-white/4 ring-1 ring-white/6">
@@ -226,10 +227,10 @@ function Tile({ entry, state, onEdit }: { entry: LibraryEntry; state: "queued" |
         )}
       </div>
       {/* The name, swapped for the buttons on hover so they sit below the picture, not on it. */}
-      <figcaption className="flex h-8 items-center px-2 text-xs text-muted" title={`${entry.label}\nTags: ${entry.tags.join(", ")}`}>
+      <figcaption className="flex h-8 items-center px-2 text-xs text-muted" title={`${entry.label}${world ? `\nWorld: ${world}` : ""}\nTags: ${entry.tags.join(", ")}`}>
         <span className="truncate group-hover:hidden">{entry.label}</span>
         <div className="hidden w-full justify-center gap-1 group-hover:flex">
-          <button className="icon-btn size-6" title="Edit name and tags" onClick={onEdit}>
+          <button className="icon-btn size-6" title="Edit name, world and tags" onClick={onEdit}>
             <Pencil size={13} />
           </button>
           <button

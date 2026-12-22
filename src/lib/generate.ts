@@ -828,6 +828,8 @@ export async function writeMonsterPicture(settings: Settings, m: Pick<Monster, "
 export interface LocationDraft {
   name: string;
   description: string;
+  /** Under a roof or underground. */
+  interior: boolean;
 }
 
 export interface GenerateLocationsArgs {
@@ -870,7 +872,7 @@ The world's description and lore are background only: use them lightly and only 
       profile: settings.chatModel,
       signal,
       schemaName: "locations",
-      maxTokens: 100 * n + 80,
+      maxTokens: 110 * n + 80,
       temperature: 0.9,
       schema: {
         type: "object",
@@ -879,7 +881,7 @@ The world's description and lore are background only: use them lightly and only 
             type: "array",
             minItems: n,
             maxItems: n,
-            items: { type: "object", properties: { name: str, description: str }, required: ["name", "description"] },
+            items: { type: "object", properties: { name: str, description: str, interior: { type: "boolean" } }, required: ["name", "description", "interior"] },
           },
         },
         required: ["locations"],
@@ -891,6 +893,7 @@ The world's description and lore are background only: use them lightly and only 
 ${focus}
 - name: a proper place name, 1-4 words, Title Case, original to this world. Vary the naming: not every name "The X Y".
 - description: 1-2 sentences: what it looks like and what happens there. Concrete and evocative.
+- interior: true if it is under a roof or underground, where weather can't reach (a tavern, a hall, a cave); false if it is open to the sky (a region, a town, a street, a courtyard).
 Do not reuse these names: ${[...taken].join(", ") || "none"}.${
             overusedWords([...taken]).length ? `\nThese words are already in several names; use none of them in a new name: ${overusedWords([...taken]).join(", ")}.` : ""
           }`,
@@ -909,7 +912,7 @@ Do not reuse these names: ${[...taken].join(", ") || "none"}.${
       const name = l.name?.trim() ?? "";
       if (!name || taken.has(name.toLowerCase())) continue;
       taken.add(name.toLowerCase());
-      out.push({ name, description: l.description?.trim() ?? "" });
+      out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true });
     }
   }
   return out.slice(0, want);

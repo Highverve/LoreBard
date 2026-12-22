@@ -35,7 +35,8 @@ export const defaultDayParts = () => [
 /** A familiar calendar: twelve months, a seven-day week, one moon. Worlds without their own use it. */
 export function defaultCalendar(): Calendar {
   const cal: Calendar = {
-    segments: MONTHS.map(([name, days]) => ({ id: newId(), name, days })),
+    // The same ids every time: weather chances are kept by them.
+    segments: MONTHS.map(([name, days]) => ({ id: name.toLowerCase(), name, days })),
     weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     hoursPerDay: 24,
     dayParts: defaultDayParts(),

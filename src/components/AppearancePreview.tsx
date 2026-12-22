@@ -8,6 +8,11 @@ import { chatPlaces, placeOf } from "../lib/scene";
 import { STYLE_PRESETS } from "../lib/styles";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
+import { Backdrop } from "./Backdrop";
+import { WeatherCanvas } from "./WeatherLayer";
+import { WEATHERS } from "../lib/climate";
+
+const RAIN = WEATHERS.find((w) => w.id === "rain")!.look;
 
 /** A few sample messages in the look being set, over the open adventure's backdrop. */
 export function AppearancePreview({ look, onReset }: { look: Appearance; onReset: () => void }) {
@@ -39,7 +44,14 @@ export function AppearancePreview({ look, onReset }: { look: Appearance; onReset
     <div>
       <div className="relative overflow-hidden rounded-xl border border-white/8 bg-ink-900">
         {look.showBackdrop && (
-          <div className="absolute -inset-8 bg-cover bg-center" style={{ backgroundImage: `url(${backdrop})`, filter: look.backdropBlur ? `blur(${look.backdropBlur}px)` : undefined, opacity: look.backdropStrength }} />
+          <div className="absolute inset-0 overflow-hidden" style={{ opacity: look.backdropStrength }}>
+            <Backdrop src={backdrop} blur={look.backdropBlur} />
+          </div>
+        )}
+        {look.weatherEffects && !look.reduceMotion && (
+          <div className="absolute inset-0" style={{ opacity: look.weatherStrength }}>
+            <WeatherCanvas look={RAIN} />
+          </div>
         )}
         <div className={`relative space-y-3 p-4 ${storyClass(look)}`} style={storyVars(look)}>
           <div className="flex justify-center">

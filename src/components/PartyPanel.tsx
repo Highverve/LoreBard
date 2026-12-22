@@ -1,3 +1,4 @@
+import { InteriorSelect } from "./InteriorSelect";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -6,7 +7,7 @@ import {
 import type { Ability, Character, CrowdMember, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
 } from "../lib/engine";
 import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -122,6 +123,12 @@ export function PartyPanel({ chatId }: { chatId: string }) {
                   ))}
                   <option value={SILENT}>Silent</option>
                 </select>
+              </div>
+            )}
+            {here && (
+              <div className="mt-1.5 flex items-center gap-2 text-[11px] text-muted">
+                <span className="shrink-0">Place</span>
+                <InteriorSelect className="field flex-1 py-0.5 text-[11px]" places={[...world.locations, ...discovered]} loc={here} onChange={(interior) => setInterior(chatId, here.id, interior)} />
               </div>
             )}
             {hereIsNew && here && (

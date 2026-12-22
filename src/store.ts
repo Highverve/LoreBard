@@ -54,8 +54,7 @@ export type View =
   | { kind: "ambiences" }
   | { kind: "places"; worldId?: ID }
   | { kind: "culture"; worldId?: ID }
-  /** Not built yet: shown as a disabled tab. */
-  | { kind: "climate" };
+  | { kind: "climate"; worldId?: ID };
 
 interface AppState {
   loaded: boolean;

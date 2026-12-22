@@ -13,6 +13,9 @@ import { sortedAmbiences } from "./AmbiencesView";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { storyClass, storyVars } from "../lib/appearance";
 import { MessageItem } from "./MessageItem";
+import { Backdrop } from "./Backdrop";
+import { WeatherLayer } from "./WeatherLayer";
+import { chatSky, isInterior } from "../lib/climate";
 import { useChatCharacters } from "./useChatCharacters";
 
 export function ChatView({ chatId }: { chatId: string }) {
@@ -80,6 +83,8 @@ export function ChatView({ chatId }: { chatId: string }) {
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
   }, [chat?.messages.length, lastText, first]);
 
+  // Weather shows only where there is sky.
+  const weather = useMemo(() => (chat && world && !isInterior(chatPlaces(chat, world), chat.currentLocationId) ? chatSky(chat, world)?.weather.look : undefined), [chat, world]);
   const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
   const backdrop = useImage(chat && look.showBackdrop ? backdropOf(chatPlaces(chat, world), location, world) : undefined);
   const ambiences = useStore((s) => s.ambiences);
@@ -134,14 +139,11 @@ export function ChatView({ chatId }: { chatId: string }) {
             exit={{ opacity: 0 }}
             transition={{ duration: 1.2 }}
           >
-            {/* Blurred once into its own layer; it doesn't re-blur while the chat scrolls. */}
-            <div
-              className="absolute -inset-8 bg-cover bg-center"
-              style={{ backgroundImage: `url(${backdrop})`, filter: blur > 0 ? `blur(${blur}px)` : undefined, willChange: "transform" }}
-            />
+            <Backdrop src={backdrop} blur={blur} />
           </motion.div>
         )}
       </AnimatePresence>
+      <WeatherLayer look={weather} />
       <header className="relative flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
         <div className="min-w-0 flex-1">
           <EditableTitle chatId={chatId} title={chat.title} />

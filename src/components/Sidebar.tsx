@@ -27,7 +27,7 @@ const TAB_ROWS: NavTab[][] = [
   ],
   [
     { kind: "culture", label: "Culture", icon: Landmark },
-    { kind: "climate", label: "Climate", icon: CloudSun, soon: true },
+    { kind: "climate", label: "Climate", icon: CloudSun },
     { kind: "characters", label: "Characters", icon: Users },
   ],
   [
@@ -37,7 +37,7 @@ const TAB_ROWS: NavTab[][] = [
   ],
 ];
 
-const openTab = (kind: NavTab["kind"]): View | null => (kind === "climate" ? null : kind === "characters" || kind === "worlds" ? { kind, editingId: null } : { kind });
+const openTab = (kind: NavTab["kind"]): View | null => (kind === "characters" || kind === "worlds" ? { kind, editingId: null } : { kind });
 
 export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
   const view = useStore((s) => s.view);
@@ -89,9 +89,9 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences" || view.kind === "climate") && <ChatList />}
+          {(view.kind === "chat" || view.kind === "library" || view.kind === "ambiences") && <ChatList />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
-          {(view.kind === "culture" || view.kind === "places") && <OneWorld kind={view.kind} worldId={view.worldId} />}
+          {(view.kind === "culture" || view.kind === "climate" || view.kind === "places") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -334,8 +334,8 @@ function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests";
   );
 }
 
-/** The Places and Culture tabs' worlds: they show one at a time. */
-function OneWorld({ kind, worldId }: { kind: "places" | "culture"; worldId?: string }) {
+/** The Places, Culture and Climate tabs' worlds: they show one at a time. */
+function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate"; worldId?: string }) {
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
@@ -355,6 +355,7 @@ function OneWorld({ kind, worldId }: { kind: "places" | "culture"; worldId?: str
           <span className="min-w-0 flex-1 truncate">{w.name}</span>
           {kind === "places" && <span className="text-xs text-muted tabular-nums">{w.locations.length}</span>}
           {kind === "culture" && !w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
+          {kind === "climate" && !w.climate && <span className="text-[10px] text-muted" title="Uses built-in climates, picked from its regions' names">built-in</span>}
         </button>
       ))}
     </div>

@@ -21,6 +21,7 @@ import {
 } from "../lib/calendar";
 import { generateCalendar, guessBirthdays } from "../lib/timegen";
 import { worldCast } from "../lib/scene";
+import { withCalendar } from "../lib/climate";
 import { DateInput } from "./DateInput";
 import { NumberField } from "./NumberField";
 import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
@@ -100,12 +101,12 @@ function TimePage({ world }: { world: World }) {
 
   const save = (patch: Partial<Calendar>) => {
     const next = { ...cal, ...patch };
-    if (sameLayout(cal, next)) return saveWorld({ ...world, calendar: next });
+    if (sameLayout(cal, next)) return saveWorld(withCalendar(world, next));
     // The year or day changed shape: keep every date on it where it was (the present,
     // birthdays, adventures' start dates) rather than letting the minutes drift.
     const carry = (t: number) => carryDate(cal, next, t);
     if (!("present" in patch)) next.present = carry(cal.present);
-    saveWorld({ ...world, calendar: next });
+    saveWorld(withCalendar(world, next));
     const st = useStore.getState();
     for (const c of Object.values(st.characters)) if (c.born !== undefined && c.homes?.[0]?.worldId === world.id) saveCharacter({ ...c, born: carry(c.born) });
     for (const ch of allHeads(st)) if (ch.worldId === world.id && (st.shelf[ch.id] || st.chats[ch.id]?.startTime !== undefined)) void st.updateChat(ch.id, (x) => (x.startTime === undefined ? x : { ...x, startTime: carry(x.startTime) }));
@@ -142,7 +143,7 @@ function TimePage({ world }: { world: World }) {
       const made = await generateCalendar(settings, world, signal);
       if (signal.aborted) return;
       // Keep the time settings already chosen.
-      saveWorld({ ...useStore.getState().worlds[world.id], calendar: { ...made, timeScale: cal.timeScale, shortRest: cal.shortRest, longRest: cal.longRest } });
+      saveWorld(withCalendar(useStore.getState().worlds[world.id], { ...made, timeScale: cal.timeScale, shortRest: cal.shortRest, longRest: cal.longRest }));
     });
   const birthdays = () =>
     run(`Working out ${unborn.length} ages…`, async (signal) => {
@@ -183,7 +184,7 @@ function TimePage({ world }: { world: World }) {
                 </button>
               )}
               {own && (
-                <ConfirmButton onConfirm={() => saveWorld({ ...world, calendar: undefined })} confirmLabel="Click again to reset">
+                <ConfirmButton onConfirm={() => saveWorld(withCalendar(world, undefined))} confirmLabel="Click again to reset">
                   <RotateCcw size={13} /> Reset
                 </ConfirmButton>
               )}
@@ -419,7 +420,7 @@ function TimePage({ world }: { world: World }) {
       {!own && (
         <p className="text-center text-xs text-muted">
           This world uses the default calendar. Change anything above, or generate one, and it gets its own.{" "}
-          <button className="text-ember hover:underline" onClick={() => saveWorld({ ...world, calendar: { ...defaultCalendar(), present: cal.present } })}>
+          <button className="text-ember hover:underline" onClick={() => saveWorld(withCalendar(world, { ...defaultCalendar(), present: cal.present }))}>
             Make it its own as it is
           </button>
         </p>

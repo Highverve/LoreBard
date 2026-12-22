@@ -147,6 +147,7 @@ export function buildFork(chat: Chat, messageId: ID, o: { characters: Record<ID,
     id: newId(),
     title: forkTitle(chat, o.siblings),
     forkOf: chat.id,
+    weatherSeed: chat.weatherSeed ?? chat.id,
     messages: kept.map((m) => ({ ...m, id: ids.get(m.id)! })),
     memories: memories.map((m) => ({ ...m, id: newId(), upto: m.upto && ids.get(m.upto) })),
     // Past the fork, the DM reads on from the last passage it had written memories from.

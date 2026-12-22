@@ -284,6 +284,8 @@ export interface Location {
   ambience?: string;
   /** Cell on its parent's map (the world map for top-level places). Unset = placed automatically. */
   map?: MapCell;
+  /** Under a roof or underground, so weather doesn't reach it; false = in the open. Unset = guessed from the name, or as the place it's inside. */
+  interior?: boolean;
 }
 
 /** A square on a map grid; 0,0 is the middle. */
@@ -330,6 +332,10 @@ export interface World {
   curated?: CuratedPlan;
   /** How the world counts time (see lib/calendar.ts). Unset = the default calendar. */
   calendar?: Calendar;
+  /** Its climates and weather (see lib/climate.ts). Unset = built-in climates picked from the regions' names. */
+  climate?: WorldClimate;
+  /** The scale its people measure temperature on. Unset = °F or °C, from Settings. */
+  temperature?: TempScale;
   createdAt: number;
   updatedAt: number;
 }
@@ -391,6 +397,76 @@ export interface Moon {
   cycle: number;
   /** How far into its cycle it is on the first day of year 1, in days (0 = new moon). */
   offset: number;
+  color?: string;
+}
+
+/**
+ * A world's weather. Each region (a top-level place) has a climate; a climate
+ * says how likely each weather type is through the year, and how warm it is.
+ */
+export interface WorldClimate {
+  /** How many times a day the weather is rolled for. */
+  checksPerDay: number;
+  /** Chance that a roll leaves the weather as it is, 0-1. */
+  hold: number;
+  weathers: WeatherType[];
+  climates: Climate[];
+  /** Climate ids by region (top-level place) id. One not listed has the first climate. */
+  regions: Record<ID, ID>;
+}
+
+/** A temperature scale, by where water freezes and boils on it (see lib/temperature.ts). */
+export interface TempScale {
+  /** Written right after the number: "°T". */
+  suffix: string;
+  freezing: number;
+  boiling: number;
+}
+
+/**
+ * Values by calendar segment (top-level month or season) id: how things stand
+ * in the middle of it. Times between are blended, and segments not listed are blended across.
+ */
+export type ThroughYear = Record<ID, number>;
+
+export interface Climate {
+  id: ID;
+  name: string;
+  description: string;
+  /** Average temperature, in °C. */
+  temps: ThroughYear;
+  /** °C between the coldest and warmest hour of a day. */
+  swing: number;
+  /** By weather type id: how likely it is, against the others. */
+  chances: Record<ID, ThroughYear>;
+}
+
+export interface WeatherType {
+  id: ID;
+  name: string;
+  /** What it's like to be out in: told to the narrator and characters. */
+  description: string;
+  /** °C it adds to the climate's temperature. */
+  temp: number;
+  look: WeatherLook;
+}
+
+export type WeatherEffect = "none" | "clear" | "clouds" | "fog" | "rain" | "storm" | "snow" | "hail" | "dust" | "ash" | "embers" | "leaves" | "motes" | "heat";
+
+/** How a weather type is drawn behind the story (see lib/particles.ts). Numbers are times the effect's own. */
+export interface WeatherLook {
+  effect: WeatherEffect;
+  amount: number;
+  speed: number;
+  size: number;
+  /** Degrees off straight down (or up); positive leans right. */
+  angle: number;
+  /** How uneven it is: gusts, drift and differences between particles. 0 = perfectly even. */
+  variability: number;
+  /** Mist or cloud over the whole scene, 0-1. */
+  haze: number;
+  /** Lightning, 0-1. */
+  flashes: number;
   color?: string;
 }
 
@@ -578,6 +654,27 @@ export type GameEvent =
   | { type: "note"; text: string }
   /** In-game time passes: travel, a rest, waiting, "the next morning". */
   | { type: "time"; minutes: number; reason: string }
+  /**
+   * The sky: how it stands from here on, and what just changed. The weather itself follows
+   * from the time, the region and the adventure's seed (see lib/climate.ts).
+   */
+  | {
+      type: "sky";
+      /** What this card is about. "opening" = how the adventure begins. */
+      changed: ("opening" | "weather" | "temp" | "part" | "season")[];
+      /** When, in minutes since year 1. */
+      at: number;
+      regionId?: ID;
+      weatherId: ID;
+      weather: string;
+      /** The weather before, when it changed where they are (not on reaching another region). */
+      from?: string;
+      /** °C */
+      temp: number;
+      tempFrom?: number;
+      part: string;
+      season: string;
+    }
   /** A merchant shows their wares: what they have beyond their own inventory, fixed for this visit. */
   | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[] }
   /** Haggling: won gets better prices for the rest of the visit, lost makes them worse. */
@@ -710,6 +807,8 @@ export interface Chat {
   scenario?: string;
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
+  /** What its weather is rolled from (see lib/climate.ts). Unset = its id; a fork keeps the weather of the adventure it came from. */
+  weatherSeed?: string;
   /** Names of monsters and background figures you dismissed: the DM doesn't bring them back on its own. */
   gone?: string[];
   /** Places discovered in this chat that aren't on the world map (yet). Same shape as world locations. */
@@ -788,6 +887,12 @@ export interface Appearance {
   /** Widest the story gets, in pixels. */
   storyWidth: number;
   reduceMotion: boolean;
+  /** Rain, snow, mist and so on, drawn between the backdrop and the story. */
+  weatherEffects: boolean;
+  /** How strongly, 0-1. */
+  weatherStrength: number;
+  /** Temperatures in °F or °C, in worlds without a scale of their own. */
+  temperature: "C" | "F";
   /** Messages kept on screen; older ones come back on scrolling up. */
   recentMessages: number;
 }

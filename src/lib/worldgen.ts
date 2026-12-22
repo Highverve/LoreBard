@@ -226,7 +226,7 @@ export async function generatePlaceTree(args: {
     .filter(Boolean)
     .join(" ");
   args.onBatch([], "the lands of the world");
-  const drafted = (await generateLocations({ settings, world: asWorld(), direction: [direction, o.layout.trim() ? `The map: ${o.layout.trim()}` : ""].filter(Boolean).join(" "), count: top, signal })).map((d): Location => ({ id: newId(), name: d.name, description: d.description }));
+  const drafted = (await generateLocations({ settings, world: asWorld(), direction: [direction, o.layout.trim() ? `The map: ${o.layout.trim()}` : ""].filter(Boolean).join(" "), count: top, signal })).map((d): Location => ({ id: newId(), name: d.name, description: d.description, interior: d.interior }));
   args.onBatch([], "the world map");
   // Lands already in the world stay where they are on the map; the new ones go around them.
   const first = await arrangeOnMap({ settings, world: base, places: drafted, around: base.locations.filter((l) => !l.parentId), note: o.layout, signal });
@@ -270,7 +270,7 @@ export async function placesInside(args: { settings: Settings; world: World; par
     avoid: args.avoid,
     signal: args.signal,
   });
-  const kids = drafts.map((d): Location => ({ id: newId(), name: d.name, description: d.description, parentId: args.parent.id as ID }));
+  const kids = drafts.map((d): Location => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, parentId: args.parent.id as ID }));
   const around = args.world.locations.filter((l) => l.parentId === args.parent.id);
   return arrangeOnMap({ settings: args.settings, world: args.world, parent: args.parent, places: kids, around, signal: args.signal });
 }

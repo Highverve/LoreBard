@@ -9,6 +9,7 @@ import { streamChat } from "./llm";
 import { buildPrompt, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { applyEvent, contest, deriveStates, findParticipant, isDown, resolveActions, travelTime, type Action, type States } from "./mechanics";
 import { calendarOf, chatTime, TALK_MINUTES } from "./calendar";
+import { skyChange, skyText } from "./climate";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
 import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, spellEffect, type Candidate } from "./dm";
 import {
@@ -82,7 +83,25 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
   };
   update(chatId, (c) => ({ ...c, messages: [...c.messages, message] }));
   if (events) applyMoves(chatId, events);
+  // A rest or a journey: the sky may have changed by the end of it.
+  if (role === "system" && events?.some((e) => e.type === "time" || e.type === "move")) syncSky(chatId);
   return message;
+}
+
+/**
+ * Puts a card on the latest message when the sky has changed by now: new
+ * weather, a new part of the day, a new season. It belongs to that message,
+ * so undoing or rewriting the message takes it along. An adventure without
+ * messages gets an opening line with the weather it starts in.
+ */
+function syncSky(chatId: ID) {
+  const { chat, world } = context(chatId);
+  if (!chat || !world) return;
+  const event = skyChange(chat, world);
+  if (!event) return;
+  const last = chat.messages[chat.messages.length - 1];
+  if (!last) appendMessage(chatId, "system", skyText(event), {}, [event]);
+  else patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), event] });
 }
 
 /**
@@ -184,6 +203,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     state().setGenerating({ chatId, messageId, abort, phase: "dm" });
     await resolveMessage(chatId, messageId, swipeIndex, abort.signal);
   }
+  syncSky(chatId);
   state().setGenerating(null);
 }
 
@@ -484,6 +504,7 @@ export function keepQuest(chatId: ID, questId: ID) {
 async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, recordDirection = true) {
   const crowdName = ref.kind === "crowd" ? state().chats[chatId]?.crowd?.find((m) => m.id === ref.id)?.name : undefined;
   if (ref.kind === "crowd" && !crowdName) return;
+  syncSky(chatId);
   const message = appendMessage(
     chatId,
     ref.kind === "narrator" ? "narrator" : "character",
@@ -1176,6 +1197,15 @@ export function keepPlace(chatId: ID, placeId: ID) {
   state().saveWorld({ ...world, locations: [...world.locations, place], roads: [...(world.roads ?? []), ...roads.map((r) => ({ ...r, id: newId() }))], updatedAt: Date.now() });
   update(chatId, (c) => ({ ...c, places: (c.places ?? []).filter((l) => l.id !== placeId) }));
 }
+/** Says whether a place is interior (weather doesn't reach it), on the world's map or found in this adventure. */
+export function setInterior(chatId: ID, placeId: ID, interior: boolean | undefined) {
+  const { chat, world } = context(chatId);
+  if (!chat) return;
+  const set = <T extends { id: ID }>(list: T[]) => list.map((l) => (l.id === placeId ? { ...l, interior } : l));
+  if (world?.locations.some((l) => l.id === placeId)) state().saveWorld({ ...world, locations: set(world.locations) });
+  else update(chatId, (c) => ({ ...c, places: set(c.places ?? []) }));
+}
+
 export function dismissCrowd(chatId: ID, name: string) {
   sceneChange(chatId, `${name} slips away.`, [{ type: "crowd", change: "leave", name }]);
   update(chatId, (c) => withGone(c, name));
@@ -1196,6 +1226,8 @@ export async function startStory(opts: NewStory) {
   const { characters } = state();
   const chat = buildChat(opts, characters);
   state().addChat(chat);
+  // The first roll of the weather, at the top of the adventure.
+  syncSky(chat.id);
   const location = placeOf(chat, opts.world, chat.currentLocationId);
   await narrate(
     chat.id,

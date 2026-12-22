@@ -32,12 +32,16 @@ import { CuratedPage } from "./CuratedWorld";
 import { CalendarSummary } from "./CultureView";
 import { calendarOf, dateOf, yearDays, yearLabel } from "../lib/calendar";
 import { generateCalendar } from "../lib/timegen";
+import { climateOf, withCalendar } from "../lib/climate";
+import { generateClimate } from "../lib/climategen";
+import { ClimateSummary } from "./ClimateView";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
   { key: "world", title: "World", hint: "Its feel, its name and its lore" },
   { key: "places", title: "Places", hint: "Lands, towns and what's inside them" },
   { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
+  { key: "climate", title: "Climate", hint: "Its climates and weather" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -507,6 +511,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (step.key === "world") saveWorldStep();
     if (step.key === "places") savePlacesStep();
     if (step.key === "time") bumpStep(stepNo("time"));
+    if (step.key === "climate") bumpStep(stepNo("climate"));
     if (step.key === "items") saveItemsStep();
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
     if (writer) {
@@ -663,7 +668,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                           const made = await generateCalendar(settings, world, signal);
                           if (signal.aborted) return;
                           const w = useStore.getState().worlds[world.id];
-                          if (w) saveWorld({ ...w, calendar: made, updatedAt: Date.now() });
+                          if (w) saveWorld({ ...withCalendar(w, made), updatedAt: Date.now() });
                         })
                       }
                     >
@@ -673,6 +678,34 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   <div className={`rounded-2xl border border-white/5 bg-ink-950/30 p-4 ${world.calendar ? "" : "opacity-60"}`}>
                     {!world.calendar && <p className="mb-2 text-xs text-muted">Not written yet: this is the default calendar, used if you go on without one.</p>}
                     <CalendarSummary cal={calendarOf(world)} />
+                  </div>
+                </div>
+              )}
+              {step.key === "climate" && world && (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-xl text-parchment">The weather of {world.name}</h3>
+                      <p className="text-sm text-muted">A climate for each region, and some weather only this world has. Adventures roll their weather from it. Change any of it later in the Climate tab.</p>
+                    </div>
+                    <button
+                      className="btn-primary shrink-0"
+                      disabled={!!running}
+                      onClick={() =>
+                        work("Setting the climates…", async (signal) => {
+                          const made = await generateClimate(settings, world, signal);
+                          if (signal.aborted) return;
+                          const w = useStore.getState().worlds[world.id];
+                          if (w) saveWorld({ ...w, climate: made, updatedAt: Date.now() });
+                        })
+                      }
+                    >
+                      <Sparkles size={15} /> {world.climate ? "Set them again" : "Set the climates"}
+                    </button>
+                  </div>
+                  <div className={`rounded-2xl border border-white/5 bg-ink-950/30 p-4 ${world.climate ? "" : "opacity-60"}`}>
+                    {!world.climate && <p className="mb-2 text-xs text-muted">Not set yet: these are built-in climates picked from the regions’ names, used if you go on without.</p>}
+                    <ClimateSummary world={world} />
                   </div>
                 </div>
               )}
@@ -1546,6 +1579,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "world", label: "World", made: `${world.name}, its pitch and lore` },
     { key: "places", label: "Places", made: `${n(world.locations.length, "place")} (${top} top-level), ${n(world.roads?.length ?? 0, "road")}` },
     { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
+    { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

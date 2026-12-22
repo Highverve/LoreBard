@@ -336,6 +336,38 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       render: () => (look.showBackdrop ? <SliderRow title="Backdrop blur" hint="How soft the picture is. 0 = sharp." min={0} max={24} step={1} value={look.backdropBlur} shown={`${look.backdropBlur}px`} onChange={(v) => setLook({ backdropBlur: v })} /> : <Disabled>Turn on “Show the backdrop” to set this.</Disabled>),
     },
     {
+      id: "weather-effects",
+      section: "appearance",
+      words: "weather effects rain snow fog particles background climate",
+      render: () => <ToggleRow title="Show weather effects" hint="Rain, snow, mist and so on, between the backdrop and the story. None in interiors, or with Reduce motion on." checked={look.weatherEffects} onChange={(v) => setLook({ weatherEffects: v })} />,
+    },
+    {
+      id: "weather-strength",
+      section: "appearance",
+      words: "weather effects strength subtle opacity rain snow particles",
+      render: () => (look.weatherEffects ? <SliderRow title="Weather strength" hint="How clearly the weather shows." min={0.1} max={1} step={0.05} value={look.weatherStrength} shown={`${Math.round(look.weatherStrength * 100)}%`} onChange={(v) => setLook({ weatherStrength: v })} /> : <Disabled>Turn on “Show weather effects” to set this.</Disabled>),
+    },
+    {
+      id: "temperature-unit",
+      section: "appearance",
+      words: "temperature unit celsius fahrenheit degrees weather",
+      render: () => (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+          <div>
+            <div className="text-sm">Temperature</div>
+            <div className="text-xs text-muted">For worlds without a scale of their own (Climate tab).</div>
+          </div>
+          <div className="flex shrink-0 gap-1 rounded-lg bg-ink-950/60 p-1">
+            {(["F", "C"] as const).map((u) => (
+              <button key={u} onClick={() => setLook({ temperature: u })} className={`rounded-md px-3 py-1 text-sm transition ${look.temperature === u ? "bg-white/10 text-ember" : "text-muted hover:text-parchment"}`}>
+                °{u}
+              </button>
+            ))}
+          </div>
+        </div>
+      ),
+    },
+    {
       id: "text-size",
       section: "appearance",
       words: "text size font bigger smaller",

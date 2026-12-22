@@ -16,6 +16,7 @@ import { MonstersView } from "./components/MonstersView";
 import { NewChatDialog } from "./components/NewChatDialog";
 import { PlacesView } from "./components/PlacesView";
 import { CultureView } from "./components/CultureView";
+import { ClimateView } from "./components/ClimateView";
 
 function Placeholder({ title, text }: { title: string; text: string }) {
   return (
@@ -85,6 +86,8 @@ export default function App() {
     content = <PlacesView />;
   } else if (view.kind === "culture") {
     content = <CultureView />;
+  } else if (view.kind === "climate") {
+    content = <ClimateView />;
   } else {
     content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new adventure from the sidebar." />;
   }

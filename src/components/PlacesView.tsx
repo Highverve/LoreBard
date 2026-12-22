@@ -4,6 +4,7 @@ import { ChevronRight, Flag, GripVertical, Map as MapIcon, MapPin, Plus, Wand2, 
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
+import { InteriorSelect } from "./InteriorSelect";
 import { GenerateButton, TextArea } from "./form";
 import { writeLocationDescription } from "../lib/fieldgen";
 import { Empty, SavedBadge } from "./CharacterEditor";
@@ -63,7 +64,7 @@ function PlacesEditor({ original }: { original: World }) {
   const [genIn, setGenIn] = useState<ID | undefined | null>(null);
   const addGenerated = (drafts: LocationDraft[], parentId?: ID) => {
     if (!drafts.length) return;
-    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, parentId }));
+    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, parentId }));
     setW((x) => ({ ...x, locations: [...x.locations, ...locs], startingLocationId: x.startingLocationId ?? locs[0].id }));
     if (parentId) setOpen((s) => new Set(s).add(parentId));
   };
@@ -213,6 +214,7 @@ function PlacesEditor({ original }: { original: World }) {
                               </option>
                             ))}
                         </select>
+                        <InteriorSelect places={w.locations} loc={loc} onChange={(interior) => updateLoc(loc.id, { interior })} />
                         <button
                           className={`icon-btn ${isStart ? "!text-ember" : ""}`}
                           title={isStart ? "Adventures start here" : "Make this where adventures start"}

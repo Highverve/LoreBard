@@ -14,6 +14,7 @@ import { LENGTHS } from "./defaults";
 import { crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
 import { memoriesForPrompt } from "./memory";
+import { skyBriefing, skyText } from "./climate";
 
 /** Length preset (instruction + token cap) for a speaker. */
 export function replyLength(settings: Settings, speaker: { kind: "character" | "narrator" | "crowd" }) {
@@ -177,9 +178,11 @@ function sceneSections(args: BuildArgs): string[] {
   // The date and time, from the game's clock. The story keeps to it.
   const { cal, time } = clockOf(args);
   const moons = cal.moons.length ? ` ${moonsLabel(cal, time)}.` : "";
+  const sky = skyBriefing(chat, world, history.length, args.settings.appearance.temperature);
   out.push(
     `## Now\n${dateLabel(cal, time)}. ${timeOfDayLabel(cal, time)}.${moons}\n` +
-      `The game keeps the time. Keep light, activity and who is about true to the hour; don't skip time ahead on your own beyond the moment unless the player does.`,
+      `The game keeps the time. Keep light, activity and who is about true to the hour; don't skip time ahead on your own beyond the moment unless the player does.` +
+      (sky ? `\n${sky}` : ""),
   );
   if (chat.scenario) out.push(`## The situation at the start\n${chat.scenario}`);
   if (chat.gone?.length) out.push(`## Gone from the story\n${chat.gone.join(", ")}: the player sent them away. They are not here; don't bring them back or mention them as present unless the player does.`);
@@ -336,7 +339,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   const gameLine = (m: Message) => {
     // What it did, past the cost: a contest, and what a spell that took hold changed.
     const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note");
-    const text = activeText(m).trim();
+    const sky = did.flatMap((e) => (e.type === "sky" ? [skyText(e)] : [])).filter((s) => s !== activeText(m).trim());
+    const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     return did.some((e) => e.type === "contest") ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
@@ -402,8 +406,11 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
           (other.length ? ` ${own.length ? "Also just happened" : "Just happened"}: ${text(other)} React to it if ${speakerLabel} would notice.` : "");
     ask = ask.replace(/\]$/, `${note}]`);
   }
+  // A change in the sky that came with the last lines of the story: worth noticing once.
+  const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "sky" ? [skyText(e)] : []));
+  if (turned.length) ask = ask.replace(/\]$/, ` Just now: ${turned[turned.length - 1]} ${speaker.kind === "narrator" ? "Weave it into the scene." : `Let it show if ${speakerLabel} would notice.`}]`);
   if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
-    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
+    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
   } else {
     turns.push({ role: "user", content: ask });
   }

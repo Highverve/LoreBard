@@ -31,6 +31,9 @@ export const defaultAppearance = (): Appearance => ({
   font: "serif",
   storyWidth: 900,
   reduceMotion: false,
+  weatherEffects: true,
+  weatherStrength: 0.7,
+  temperature: typeof navigator !== "undefined" && /-(US|LR|KY|BS|BZ|PW)$/i.test(navigator.language) ? "F" : "C",
   recentMessages: 20,
 });
 

@@ -109,6 +109,8 @@ export async function deleteImage(ref?: string): Promise<void> {
 }
 
 const urls = new Map<string, Promise<string | undefined>>();
+/** Those already loaded: shown at once, without a blank first. */
+const ready = new Map<string, string>();
 
 /** A URL an <img> can show, for any ref (stored image, data URL or web URL). */
 export function imageUrl(ref?: string): Promise<string | undefined> {
@@ -131,7 +133,9 @@ export function imageUrl(ref?: string): Promise<string | undefined> {
             if (blob) await disk.write(at.path, blob);
           }
         } else blob = await idb<Blob | undefined>("readonly", (s) => s.get(at.key));
-        return blob ? URL.createObjectURL(blob) : undefined;
+        const url = blob ? URL.createObjectURL(blob) : undefined;
+        if (url) ready.set(ref, url);
+        return url;
       } catch {
         return undefined;
       }
@@ -143,7 +147,7 @@ export function imageUrl(ref?: string): Promise<string | undefined> {
 
 /** React hook: the showable URL for a ref, or undefined while loading. */
 export function useImage(ref?: string): string | undefined {
-  const [url, setUrl] = useState<string | undefined>(ref && !isImageRef(ref) ? ref : undefined);
+  const [url, setUrl] = useState<string | undefined>(ref && (isImageRef(ref) ? ready.get(ref) : ref));
   useEffect(() => {
     let live = true;
     if (!ref) setUrl(undefined);

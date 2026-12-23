@@ -108,7 +108,8 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
         if (existing.quantity <= 0) s.inventory = s.inventory.filter((i) => i !== existing);
       } else if (e.delta > 0) {
         s.inventory.push({
-          id: newId(),
+          // The same every time the story is replayed: a new one each time would redraw its row, and its picture, with every word written.
+          id: `story:${e.itemName.toLowerCase()}`,
           kind: "misc",
           description: "",
           ...e.item,
@@ -1589,12 +1590,15 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return e.text;
     case "combat":
       if (e.change === "intent") return AIMS[e.intent?.aim ?? "kill"].now;
+      if (e.change === "offer") return `${e.foes.join(", ")} offers a truce`;
+      if (e.change === "agree") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "agree" : "agrees"} to the truce`;
+      if (e.change === "refuse") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "refuse" : "refuses"} the truce`;
       if (e.change === "taken") return `${characters[e.ids?.[0] ?? ""]?.name ?? "Someone"} is led off by ${e.foes.join(", ")}`;
       if (e.change === "join" && e.side) return `${e.foes.join(", ")} ${e.foes.length > 1 ? "take" : "takes"} your side`;
       if (e.change === "join") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "join" : "joins"} the fight`;
       if (e.change === "leave") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "stay" : "stays"} out of the fight`;
       if (e.change === "start") return `Combat begins${e.foes.length ? ` against ${e.foes.join(", ")}` : ""}`;
-      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : e.outcome === "seized" ? "captured" : e.outcome === "robbed" ? "robbed" : "it is over"}`;
+      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : e.outcome === "seized" ? "captured" : e.outcome === "robbed" ? "robbed" : e.outcome === "truce" ? "a truce" : "it is over"}`;
     case "sky":
       return skyText(e);
     case "holiday":

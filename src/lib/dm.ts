@@ -1462,3 +1462,46 @@ ${near.length ? `\nAlso here:\n${near.map(about).join("\n")}\n` : ""}
     ],
   });
 }
+
+/** Words that may be about ending a fight. Only then is the model asked. */
+export const PEACE = /\b(truce|yield\w*|surrender\w*|peace\w*|parley|enough|stop|stand down|back down|back off|give up|lower (your|the|our)|drop (your|the|it)|put (it|that|them|your|the|away|down)\b.*\b(down|away)|lay down|sheathe|no more|call it|end this|don'?t have to|needn'?t|no need|walk away|let(?:'s| us) (not|talk)|spare|mercy|quits|even)\b/i;
+
+/** What your words mean for a truce: an offer (or taking theirs), a refusal, or something else. */
+export async function readPeace(ctx: Ctx, said: string, offeredBy: string | undefined, signal?: AbortSignal): Promise<"peace" | "refuse" | "neither"> {
+  const yes = offeredBy ? "accepts the truce" : "asks the other side to end the fight, or offers to";
+  const r = await completeJSON<{ means: string }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "peace_words",
+    maxTokens: 40,
+    temperature: 0,
+    schema: { type: "object", properties: { means: { type: "string", enum: [yes, "wants the fight to go on", "neither"] } }, required: ["means"] },
+    messages: [
+      { role: "system", content: `In a roleplay, a fight is going on${offeredBy ? `, and ${offeredBy} has just offered the player a truce` : ""}. What do the player's words mean for it?\n- "${yes}": plainly, in any wording. Demanding that they yield counts too${offeredBy ? ", and so do conditions they can live with" : ""}.\n- "wants the fight to go on": they turn peace down, or threaten more.\n- "neither": anything else: a taunt, a question, a word to a friend.` },
+      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length - 1, 3) || "(nothing)"}\n\nThe player: ${said}` },
+    ],
+  });
+  return r.means === yes ? "peace" : r.means === "neither" ? "neither" : "refuse";
+}
+
+/** Whether each of these foes takes a truce offered to them, going by who they are and what was said. */
+export async function answerTruce(ctx: Ctx, foes: { who: Character; about: string }[], offer: string, signal?: AbortSignal): Promise<boolean[]> {
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings).name;
+  const r = await completeJSON<{ answers: { why: string; answer: "agrees" | "refuses" }[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "truce_answer",
+    maxTokens: 60 + foes.length * 60,
+    temperature: 0.3,
+    schema: {
+      type: "object",
+      properties: { answers: { type: "array", minItems: foes.length, maxItems: foes.length, items: { type: "object", properties: { why: { type: "string", maxLength: 90 }, answer: { type: "string", enum: ["agrees", "refuses"] } }, required: ["why", "answer"] } } },
+      required: ["answers"],
+    },
+    messages: [
+      { role: "system", content: `You are the game master of a D&D-style roleplay. In the middle of a fight, ${player} offers a truce. Decide whether each foe takes it, as they really would.\n${purpose(ctx.chat, ctx.characters, ctx.settings)}\n\nThe foes, in order:\n${foes.map((f, i) => `${i + 1}. ${f.who.name}: ${(f.who.personality || f.who.description).slice(0, 260)} ${f.about}`).join("\n")}\n\n- answers: one for each, in that order. why: under 12 words. Weigh how the fight goes for them, what they came for, and whether what was said gives them a reason to stop.` },
+      { role: "user", content: `${transcript(ctx, ctx.chat.messages.length, 5)}\n\nThe offer: ${offer}` },
+    ],
+  });
+  return foes.map((_, i) => r.answers?.[i]?.answer === "agrees");
+}

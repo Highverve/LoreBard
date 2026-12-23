@@ -1,11 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BicepsFlexed, HandCoins, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Flag, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
+import { BicepsFlexed, HandCoins, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
 import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
 import { fightOf, kinOf, movesOf, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
 import { AIMS, AIM_KEYS, isOut } from "../lib/intent";
-import { setIntent, castOnSomeone, castText, endFight, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
+import { setIntent, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
 import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
@@ -108,6 +108,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const st = me && states[me.id];
   const down = !me || !st || isDown(me, st);
   const aim = fight.intent;
+  const offering = fight.offer ? characters[fight.offer] : undefined;
   const AimIcon = aim ? AIM_ICON[aim.aim] : undefined;
   const busy = !!generating;
   const now = generating?.messageId ? chat.messages.find((m) => m.id === generating.messageId)?.characterId : undefined;
@@ -154,16 +155,33 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
           </button>
         )}
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
-          {now && now !== me?.id ? `${characters[now]?.name ?? "Someone"} acts…` : busy ? "The dice are falling…" : left.length ? "The round was stopped partway" : down ? `${me?.name ?? "You"} can't act` : "Your turn"}
+          {now && now !== me?.id ? `${characters[now]?.name ?? "Someone"} acts…` : busy ? "The dice are falling…" : offering ? "Waiting for your answer" : left.length ? "The round was stopped partway" : down ? `${me?.name ?? "You"} can't act` : "Your turn"}
         </span>
-        <button className="icon-btn" title="End the fight here (a truce, or it wasn't one)" disabled={busy} onClick={() => (onAct(), endFight(chatId))}>
-          <Flag size={13} />
+        <button
+          className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
+          title={fight.asked === fight.turns ? "You asked this round already" : "The fight ends only if they agree: likelier the worse they fare, and harder with dangerous creatures. It takes no turn, and you can ask once a round. If this isn't a fight, leave them out with the × on their card."}
+          disabled={busy || down || !!offering || fight.asked === fight.turns}
+          onClick={() => (onAct(), void offerTruce(chatId))}
+        >
+          <Handshake size={12} /> Offer truce
         </button>
         <button className="icon-btn" title={folded ? "Unfold" : "Fold"} aria-expanded={!folded} onClick={() => setFolded((f) => !f)}>
           <ChevronDown size={14} className={`transition ${folded ? "rotate-180" : ""}`} />
         </button>
       </header>
 
+      {offering && !busy && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-ember/20 bg-ember/10 px-3 py-2 text-xs text-amber-100">
+          <Handshake size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1">{offering.name} offers a truce.</span>
+          <button className="btn-primary px-2.5 py-1 text-xs" onClick={() => (onAct(), void answerOffer(chatId, true))}>
+            Accept
+          </button>
+          <button className="btn-ghost px-2.5 py-1 text-xs" onClick={() => (onAct(), void answerOffer(chatId, false))}>
+            Refuse
+          </button>
+        </div>
+      )}
       {choosing && !busy && <IntentRow intent={aim} onPick={(k, detail) => (setIntent(chatId, k, detail), setChoosing(false))} />}
       <div className="flex flex-wrap items-stretch gap-1.5 px-3 py-2">
         {party.map((c) => (
@@ -279,6 +297,7 @@ const OUTCOME = {
   escaped: { title: "You got away", icon: Footprints, cls: "border-sky-300/30 text-sky-200" },
   seized: { title: "Captured", icon: Link, cls: "border-rose-400/35 text-rose-200" },
   robbed: { title: "Robbed", icon: HandCoins, cls: "border-rose-400/35 text-rose-200" },
+  truce: { title: "Truce", icon: Handshake, cls: "border-emerald-300/30 text-emerald-200" },
   over: { title: "The fight is over", icon: DoorOpen, cls: "border-white/15 text-parchment" },
 };
 

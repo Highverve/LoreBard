@@ -10,7 +10,7 @@ import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { BEAT, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { END_LINES, LEFT_BEHIND, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
-import { byInstinct, optionsFor, type Option } from "./gameai";
+import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { asTheyAre, attributeName, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { BARE_HANDS, applyEvent, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
@@ -23,7 +23,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -45,7 +45,7 @@ import { buildFork } from "./fork";
 import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
-import { PLAYER } from "./relations";
+import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
 import { isMonsterCharacter, monstersForWorld, newInstances } from "./monsters";
@@ -519,12 +519,17 @@ async function spellTakesHold(caster: Character, action: Action, events: GameEve
   }
 }
 
+/** Whether it crosses their mind to stop: an Intelligence check. */
+const seesPeace = (who: Character, rules: ResolveContext) => resolveActions([{ kind: "check", actor: who.id, ability: "int", label: TRUCE_CHECK, dc: truceDc(who) }], rules);
+const passed = (events: GameEvent[]) => events.some((e) => e.type === "roll" && e.label.startsWith(TRUCE_CHECK) && /: success/.test(e.label));
+
 /** Rolls what someone chose, from the state just before their turn. A won contest's effect is read from the spell. */
 async function rollTurn(chatId: ID, idx: number, who: Character, option: Pick<Option, "label" | "kind" | "action" | "aim">, intent: string, signal: AbortSignal): Promise<KeptTurn> {
   const { chat, characters, world, settings } = context(chatId);
   const states = deriveStates(chat, characters, idx);
   const rules = { chat, characters, world, states, catalog: catalogFor(world?.id), yes: option.action && (await askAhead(chatId, [option.action], states, signal)) };
-  const events = option.action ? resolveActions([option.action], rules) : [];
+  const events: GameEvent[] = option.action ? resolveActions([option.action], rules) : option.kind === "truce" ? seesPeace(who, rules) : [];
+  if (option.kind === "truce" && passed(events)) events.push({ type: "combat", change: "offer", foes: [who.name], ids: [who.id] });
   if (option.action) events.push(...(await spellTakesHold(who, option.action, events, rules, settings, signal)));
   const was = option.kind === "flee" ? chat.participants.find((p) => p.characterId === who.id)?.status : undefined;
   return { plan: { label: option.label, kind: option.kind, ...(option.aim && { aim: option.aim }), intent: intent || undefined, action: option.action, rolled: events.length, was }, events };
@@ -566,7 +571,12 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
   if (option.kind === "talk" && options.some((o) => o.aim) && options.every((o) => o.aim || o.kind === "talk")) return undefined;
   // Steered, but to the same thing: the dice stand here too.
   if (keep && keep.plan.label === option.label) return { ...keep, plan: { ...keep.plan, intent: intent || keep.plan.intent } };
-  return rollTurn(chatId, idx, who, option, intent, abort.signal);
+  const turn = await rollTurn(chatId, idx, who, option, intent, abort.signal);
+  // It didn't cross their mind after all: they do the next best thing.
+  const next = option.kind === "truce" && !passed(turn.events) ? options.find((o) => o.kind !== "truce" && o.kind !== "talk") : undefined;
+  if (!next) return turn;
+  const instead = await rollTurn(chatId, idx, who, next, "", abort.signal);
+  return { plan: { ...instead.plan, rolled: turn.events.length + instead.events.length }, events: [...turn.events, ...instead.events] };
 }
 
 /** The words name the place, or show someone on their way. */
@@ -718,9 +728,12 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const before = chat.messages[idx - 1];
     const travelled = msg.role === "narrator" && !!before?.swipes[before.activeSwipe]?.events?.some((e) => e.type === "move");
     const creature = isMonsterCharacter(actor);
+    const inFight = !!fightOf(chat);
     const fresh = actions.filter((a) => {
       // Joining the group takes words to that effect (a merchant pitching wares isn't joining anyone).
       if (travelled && (a.kind === "wait" || a.kind === "move")) return false;
+      // Stepping back in a fight finds no new place (getting away is Escape).
+      if (inFight && a.kind === "move" && !knownPlace(chat, world, a.location)) return false;
       // A creature's doings never take the group along, pass the hours or open a shop.
       if (creature && (a.kind === "wait" || a.kind === "move" || a.kind === "rest" || a.kind === "trade" || a.kind === "enter")) return false;
       // You don't go shopping with yourself.
@@ -1250,6 +1263,7 @@ async function exchange(chatId: ID, text: string) {
     const { characters: all } = context(chatId);
     const called = sidesOf(fighting, all, fightOf(fighting)).bystanders.filter((c) => !isMonsterCharacter(c) && namedIn(trimmed.toLowerCase(), callName(c.name))).map((c) => c.id);
     if (called.length) await weighFight(chatId, called);
+    if (await heardPeace(chatId, trimmed)) return;
     const speaks = (r: SpeakerRef) => r.kind !== "character" || !fighting.monsters?.some((m) => m.id === r.id && !m.sheet.speaks);
     for (const ref of (await pickResponders(chatId)).filter(speaks).slice(0, 2)) {
       if (stopRequested) break;
@@ -1372,7 +1386,8 @@ async function fightRound(chatId: ID) {
   for (;;) {
     const { chat, characters } = context(chatId);
     const fight = chat && fightOf(chat);
-    if (!chat || !fight || stopRequested) return;
+    // An offer of a truce waits for your answer.
+    if (!chat || !fight || stopRequested || fight.offer) return;
     const next = stillToAct(chat, characters, deriveStates(chat, characters), fight)[0];
     if (!next) return syncFight(chatId, { over: true });
     const before = chat.messages.length;
@@ -1436,12 +1451,139 @@ export function leaveOut(chatId: ID, id: ID) {
   syncFight(chatId);
 }
 
-/** Ends a fight by hand (a truce, or it wasn't one). */
-export function endFight(chatId: ID) {
+/** The foes still up in a fight. */
+function parleyWith(chatId: ID) {
   const { chat, characters } = context(chatId);
   const fight = chat && fightOf(chat);
-  if (!chat || !fight || isBusy()) return;
-  closeFight(chatId, endEvent(chat, characters, fight, "over"));
+  if (!chat || !fight) return null;
+  const states = deriveStates(chat, characters);
+  const foes = sidesOf(chat, characters, fight).foes.filter((c) => states[c.id] && !isOut(c, states[c.id], fight.intent));
+  return { chat, characters, fight, states, foes };
+}
+
+/** Whether they answer in words: people, and creatures that speak. */
+const canSpeak = (chat: Chat, id: ID) => !chat.monsters?.some((m) => m.id === id && !m.sheet.speaks);
+
+/** Your words in a fight: if they ask for peace, or answer an offer, it's settled here. False when they mean something else. */
+async function heardPeace(chatId: ID, said: string): Promise<boolean> {
+  const at = parleyWith(chatId);
+  if (!at?.foes.length || (!at.fight.offer && (!PEACE.test(said) || at.fight.asked === at.fight.turns))) return false;
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat) return false;
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
+  let means: Awaited<ReturnType<typeof readPeace>> = "neither";
+  try {
+    means = await readPeace({ chat, characters, world, settings }, said, at.fight.offer && characters[at.fight.offer]?.name, abort.signal);
+  } catch (err) {
+    if (!abort.signal.aborted) console.warn("Reading an offer of peace failed", err);
+  } finally {
+    state().setGenerating(null);
+  }
+  if (abort.signal.aborted) return true;
+  if (means === "peace") {
+    await settleTruce(chatId, said);
+    return true;
+  }
+  if (means === "refuse" && at.fight.offer) {
+    addEvents(chatId, [{ type: "combat", change: "refuse", foes: [youName(chatId)], ids: chat.playerCharacterId ? [chat.playerCharacterId] : [] }]);
+    await fightRound(chatId);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Every foe still up answers your offer (whoever made one has agreed
+ * already). The fight ends if all of them agree; otherwise those who do step
+ * out of it, and the rest fight on. One of them says it.
+ */
+async function settleTruce(chatId: ID, offer: string) {
+  const at = parleyWith(chatId);
+  if (!at?.foes.length) return;
+  const { characters, fight, states, foes } = at;
+  const { world, settings } = context(chatId);
+  const you = at.chat.playerCharacterId;
+  addEvents(chatId, fight.offer ? [] : [{ type: "combat", change: "offer", foes: [youName(chatId)], ids: you ? [you] : [] }]);
+  const chat = context(chatId).chat!;
+  const sides = sidesOf(chat, characters, fight);
+  const party = sides.party.filter((c) => states[c.id] && !isDown(c, states[c.id])).length;
+  const part = sideHealth(sides.foes, states);
+  const threat = (id: ID) => chat.monsters?.find((m) => m.id === id)?.sheet.threat;
+  const lean = (c: Character) => (c.id === fight.offer ? 100 : truceLean({ part, threat: threat(c.id), like: scoreOf(states, c.id, you ?? PLAYER), aim: fight.intent?.aim, bold: natureOf(c).bold, foes: party, friends: foes.length }));
+  const leans = new Map(foes.map((c) => [c.id, lean(c)]));
+  // First it has to cross their mind at all. Nobody rolls who wouldn't hear of it, nor whoever offered it.
+  const rules = { chat, characters, world, states, catalog: catalogFor(world?.id) };
+  const considers = foes.filter((c) => {
+    if (c.id === fight.offer) return true;
+    if (leans.get(c.id)! <= SURE_NO) return false;
+    const rolled = seesPeace(c, rules);
+    addEvents(chatId, rolled);
+    return passed(rolled);
+  });
+  const mute = (c: Character) => !canSpeak(chat, c.id);
+  // Creatures without words go by instinct; what was said means nothing to them.
+  const yes = new Set(considers.filter((c) => leans.get(c.id)! >= SURE_YES || (mute(c) && Math.random() * 100 < leans.get(c.id)!)).map((c) => c.id));
+  const open = considers.filter((c) => !mute(c) && !yes.has(c.id));
+  if (open.length) {
+    const abort = new AbortController();
+    state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
+    try {
+      const hp = (c: Character) => {
+        const own = sideHealth([c], states);
+        return `They are ${own < 0.3 ? "badly hurt" : own < 0.7 ? "hurt" : "in good shape"}, and lean toward ${leans.get(c.id)! >= 50 ? "peace" : "fighting on"}.`;
+      };
+      const answers = await answerTruce({ chat, characters, world, settings }, open.map((who) => ({ who, about: hp(who) })), offer, abort.signal);
+      open.forEach((c, i) => answers[i] && yes.add(c.id));
+    } catch (err) {
+      if (!abort.signal.aborted) console.warn("Asking about the truce failed; going by how they lean", err);
+      for (const c of open) if (leans.get(c.id)! >= 50) yes.add(c.id);
+    } finally {
+      state().setGenerating(null);
+    }
+    // Stopped while they thought about it: nothing is agreed.
+    if (abort.signal.aborted) return;
+  }
+  const agreed = foes.filter((c) => yes.has(c.id));
+  const refused = foes.filter((c) => !yes.has(c.id));
+  const mark = (change: "agree" | "refuse" | "leave", list: Character[]): GameEvent[] => (list.length ? [{ type: "combat", change, foes: list.map((c) => c.name), ids: list.map((c) => c.id) }] : []);
+  const all = !refused.length;
+  addEvents(chatId, [...mark("agree", agreed), ...mark("refuse", refused), ...(all ? [] : mark("leave", agreed))]);
+  // Whoever says no speaks for them; else whoever was asked. Someone who offered it has said their piece.
+  const voice = refused.find((c) => !mute(c)) ?? refused[0] ?? agreed.find((c) => c.id !== fight.offer && !mute(c)) ?? agreed.find((c) => c.id !== fight.offer);
+  if (voice && !stopRequested && mute(voice))
+    await newTurn(chatId, { kind: "narrator" }, all ? `${voice.name} gives up the fight: show it in how it moves, without words. It draws back, wary, and lets ${youName(chatId)} be. The fight is over.` : `${youName(chatId)} tried to end the fight, and ${voice.name} won't have it: show it in how it moves, without words. The fight goes on, but no blow is struck yet.`, false);
+  else if (voice && !stopRequested) await newTurn(chatId, charRef(voice.id), all ? `${voice.name} agrees to the truce ${youName(chatId)} offered, and lowers their guard. The fight is over.` : `${voice.name} refuses the truce ${youName(chatId)} offered, in their own words. The fight goes on, but no blow is struck in this reply.`, false, true);
+  const now = context(chatId).chat;
+  const still = now && fightOf(now);
+  if (all && still) return closeFight(chatId, endEvent(now, context(chatId).characters, still, "truce"));
+  // They had offered it halfway through a round: whoever is left goes on.
+  if (!all && fight.offer) await fightRound(chatId);
+}
+
+/** The combat card's Offer a truce: free, once a round. */
+export async function offerTruce(chatId: ID) {
+  const at = parleyWith(chatId);
+  if (!at?.foes.length || isBusy() || at.fight.asked === at.fight.turns) return;
+  stopRequested = false;
+  const text = `${youName(chatId)} holds back, and offers a truce.`;
+  appendMessage(chatId, "system", text, {});
+  await settleTruce(chatId, text);
+  void rememberSoon(chatId);
+}
+
+/** Your answer to a foe's offer, from the combat card. */
+export async function answerOffer(chatId: ID, accept: boolean) {
+  const at = parleyWith(chatId);
+  if (!at?.fight.offer || isBusy()) return;
+  stopRequested = false;
+  const them = at.characters[at.fight.offer]?.name ?? "them";
+  const you = at.chat.playerCharacterId;
+  const text = accept ? `${youName(chatId)} accepts ${them}'s truce.` : `${youName(chatId)} refuses ${them}'s truce.`;
+  appendMessage(chatId, "system", text, {}, accept ? [] : [{ type: "combat", change: "refuse", foes: [youName(chatId)], ids: you ? [you] : [] }]);
+  if (accept) await settleTruce(chatId, text);
+  else await fightRound(chatId);
+  void rememberSoon(chatId);
 }
 
 /** Your whole side tries to get away: your Dexterity against the quickest foe's. Lost, the turn is spent. */

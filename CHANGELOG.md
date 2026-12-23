@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Truces take both sides.** Offer truce, on the combat card, replaces ending a fight at once; saying it in words works too ("Enough, Garrett. Peace?"). It takes no turn, and can be asked once a round.
+  - Foes are likelier to agree the worse their side fares (its average health), and less likely if they are bold, can't stand you or came to kill. In between, the model weighs what you said.
+  - Each foe first rolls Intelligence to consider it: people usually pass, creatures often don't. Creatures can agree too, without words, but less readily the greater their threat.
+  - If only some agree, they step out and the rest fight on.
+  - A foe can offer one to you. The fight waits while you accept or refuse; striking them is a refusal.
 - **Combat intent**: every fight is now about something. It can be to the death, to seize you, to rob you, or just a brawl, with a detail that goes with it ("to throw him in the city jail"). The model reads it from the scene when the fight begins, and it shows on the combat card; click it there to change it.
   - **To seize**: they try to grab hold of you. You get a turn to shake them off; if you don't, they lead you away and the fight ends with you captured.
   - **To rob**: they go for the thing they want, or half your coins, and run once they have it. Stop the thief and you get it back.
@@ -228,6 +233,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Clicking an equipped weapon puts it away, and clicking one in your pack readies it, as with armor. Attack from the combat card, or by typing it.
 - **Background figures become characters only through you.** Someone in the crowd is saved as a character once you have spoken to or of them in 3 of your messages (Settings → Dungeon Master → Promote crowd members). What the narrator and others say of them no longer counts, and it happens after everyone has replied.
 - **New characters are kept unlike those a world has.** Generated and promoted ones are told who lives there and which looks are worn out, and names that sound like someone else's there are turned down (Lucia beside Luciana, Corvus beside Corvinus).
 - Actions no longer have a range, which nothing used.
@@ -287,6 +293,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The picture of an item gained in the story no longer flickers while text is being written.
+- Backing away in a fight no longer invents a new place and moves you there.
 - What someone wears, plays or carries (a bard's lute, a traveler's hat) stays theirs, and isn't added to the objects of the place.
 - The same background figure under another word (barkeep, bartender) isn't added twice, and one who gives their name keeps their place under it instead of becoming a second person.
 - Someone you address or mention by name now answers, before anyone set to Always. The others are told to look on, not to answer in their place.

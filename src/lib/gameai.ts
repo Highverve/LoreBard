@@ -4,17 +4,17 @@
  * model then picks one of the best few (dm.ts chooseAction), the rules engine
  * rolls it, and the reply is written knowing how it went.
  */
-import type { Aim, Character, Chat, ID, Item, Spell } from "../types";
+import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
 import { BARE_HANDS, HP, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costsOf, roundsOf, shortOf } from "./rules";
 import { GRAB, SNATCH, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
 import { fightOf, SNEAK, sidesOf } from "./combat";
-import { isMonsterCharacter, isPeaceful } from "./monsters";
+import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { isDiceExpression } from "./dice";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
 
-export type OptionKind = "talk" | "attack" | "hinder" | "heal" | "call" | "flee";
+export type OptionKind = "talk" | "attack" | "hinder" | "heal" | "call" | "flee" | "truce";
 
 export interface Option {
   kind: OptionKind;
@@ -54,7 +54,9 @@ export function averageDice(dice?: string): number {
 export function recentBlows({ chat, characters }: Actors, upto = chat.messages.length, from = upto - FIGHT_MESSAGES): { from: ID; to: ID }[] {
   const here = chat.participants.filter(isPresent).map((p) => characters[p.characterId]).filter(Boolean);
   const out: { from: ID; to: ID }[] = [];
-  for (const m of chat.messages.slice(Math.max(0, from), upto)) {
+  // What came before a truce is settled.
+  const peace = chat.messages.slice(0, upto).map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.outcome === "truce")).lastIndexOf(true);
+  for (const m of chat.messages.slice(Math.max(0, from, peace + 1), upto)) {
     const by = m.characterId ?? (m.action && "actor" in m.action ? findParticipant({ chat, characters }, m.action.actor)?.id : undefined);
     if (!by) continue;
     const hit = new Set<ID>();
@@ -77,10 +79,16 @@ const peaceful = (chat: Chat, id: ID) => {
   return !!sheet && isPeaceful(sheet);
 };
 
+/** They agreed to a truce, and no blow has passed between them and anyone since. */
+function atPeace({ chat, characters }: Actors, id: ID): boolean {
+  const at = chat.messages.map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.change === "agree" && e.ids?.includes(id))).lastIndexOf(true);
+  return at >= 0 && !recentBlows({ chat, characters }, chat.messages.length, at + 1).some((b) => b.from === id || b.to === id);
+}
+
 /** Whether these two are on opposite sides: a monster and a person, or people who have come to blows. */
 export function opposed({ chat, characters }: Actors, a: ID, b: ID, blows: { from: ID; to: ID }[]): boolean {
   const [ma, mb] = [isMonsterCharacter(characters[a]), isMonsterCharacter(characters[b])];
-  if (ma !== mb && !peaceful(chat, ma ? a : b)) return true;
+  if (ma !== mb && !peaceful(chat, ma ? a : b) && !atPeace({ chat, characters }, ma ? a : b)) return true;
   if (ma && mb) return false;
   // A blow against one of the group is a blow against all of it.
   const inGroup = (id: ID) => id === chat.playerCharacterId || chat.participants.some((p) => p.characterId === id && p.status === "group");
@@ -319,6 +327,12 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     }
   }
 
+  // --- Asking for an end to it ----------------------------------------------
+  if (sides && isIn(sides.foes, actorId) && you && fight!.offer === undefined && (fight!.begged === undefined || fight!.turns - fight!.begged > 2)) {
+    const lean = truceLean({ part: sideHealth(sides.foes, states), threat: chat.monsters?.find((m) => m.id === actorId)?.sheet.threat, like: scoreOf(states, me.id, you.id), aim, bold, foes: foes.length, friends: friends.filter((c) => isIn(sides.foes, c.id) && !isOut(c, states[c.id], fight?.intent)).length + 1 });
+    if (lean >= 45) out.push({ kind: "truce", label: "Offer a truce", score: lean, why: part < 0.5 && mine ? `they are ${hurtWord(mine)}` : "it has gone far enough for them" });
+  }
+
   // Nobody else to turn on: the turn goes by.
   if (caught && !foes.length && !all) return [{ kind: "talk", label: `Hesitate (${caught.label})`, score: 100, why: `${characters[caught.by].name}'s ${caught.label} still has hold of them` }];
 
@@ -337,6 +351,33 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     : { kind: "talk", label: "Hold back, watchful", score: fighting ? 16 : 30 };
   return [...pick, talk];
 }
+
+/**
+ * How far someone leans toward ending the fight, 0 to 100, from how it goes
+ * for them, who they are and what they came for. Near the ends it's settled;
+ * in between, what was said decides.
+ */
+export function truceLean(a: { /** Health of their side, 0 to 1. */ part: number; /** Creatures only: the greater the threat, the less it gives way. */ threat?: Threat; like: number; aim?: Aim; bold: number; foes: number; friends: number }): number {
+  const why = { kill: -20, seize: -25, steal: -15, brawl: 20 };
+  // A beaten side wants out: below half its health, more and more.
+  const n = 40 + (0.65 - a.part) * 70 + Math.max(0, 0.5 - a.part) * 60 - (a.threat ? THREATS.findIndex((t) => t.key === a.threat) * 7 : 0) - a.bold * 15 + a.like / 4 + why[a.aim ?? "kill"] + Math.max(-10, Math.min(15, (a.foes - a.friends) * 6));
+  return Math.round(Math.max(0, Math.min(100, n)));
+}
+/** How a whole side fares, 0 to 1: the average health of everyone on it, the fallen counted in. */
+export function sideHealth(side: Character[], states: States): number {
+  const parts = side.flatMap((c) => {
+    const def = states[c.id] && resourceDef(c, HP);
+    return def ? [Math.max(0, states[c.id].resources[HP] ?? barMax(def, states[c.id])) / Math.max(1, barMax(def, states[c.id]))] : [];
+  });
+  return parts.length ? parts.reduce((n, x) => n + x, 0) / parts.length : 1;
+}
+/** The Intelligence check to so much as consider a truce: people nearly always see the point, creatures often don't. */
+export const TRUCE_CHECK = "Consider a truce";
+export const truceDc = (c: Character) => (isMonsterCharacter(c) ? 10 : 5);
+
+/** Leaning at least this far, they agree whatever is said; this little, they don't. */
+export const SURE_YES = 80;
+export const SURE_NO = 12;
 
 /** How long after a fight nobody starts another, in messages. */
 const QUIET = 8;

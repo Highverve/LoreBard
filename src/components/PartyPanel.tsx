@@ -621,14 +621,14 @@ function MemberCard({
                     <button
                       key={i.id}
                       disabled={busy || down || !canAct}
-                      title={[wearable ? (i.equipped ? "Click to take off" : "Click to put on") : "", i.effect, i.description].filter(Boolean).join(" — ")}
+                      title={[wearable ? (i.equipped ? "Click to take off" : "Click to put on") : i.kind === "weapon" ? (i.equipped ? "Click to put away" : "Click to ready") : "", i.effect, i.description].filter(Boolean).join(" — ")}
                       onClick={() =>
-                        wearable
-                          ? act({ kind: "equip", actor: c.id, item: i.name, equipped: !i.equipped }, `${c.name} ${i.equipped ? "takes off" : "puts on"} the ${i.name}.`)
+                        gear
+                          ? act({ kind: "equip", actor: c.id, item: i.name, equipped: !i.equipped }, `${c.name} ${i.kind === "weapon" ? (i.equipped ? "puts away" : "readies") : i.equipped ? "takes off" : "puts on"} the ${i.name}.`)
                           : (used(),
                             act(
                               { kind: "use_item", actor: c.id, item: i.name, target: target.id },
-                              (i.kind === "weapon" ? `${c.name} attacks with the ${i.name}` : `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}`) + (how ? `: ${how.replace(/\.?$/, "")}.` : "."),
+                              `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."),
                             ))
                       }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"

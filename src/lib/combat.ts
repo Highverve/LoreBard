@@ -30,6 +30,11 @@ export interface Fight {
   weighed?: boolean;
   /** Bystanders who took your side. */
   allies: Set<ID>;
+  /** The foe whose offer of a truce waits for your answer. */
+  offer?: ID;
+  /** The round you last asked for one in, and the round a foe last did: once each per round, and foes less often. */
+  asked?: number;
+  begged?: number;
   /** Your turns taken so far. */
   turns: number;
   /** Who has acted since you last did (you included). */
@@ -46,6 +51,10 @@ export function fightOf(chat: Chat): Fight | null {
     for (const e of marks) {
       if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, intent: e.intent, weighed: e.weighed, allies: new Set(), turns: 0, acted: new Set() };
       else if (e.change === "intent" && fight) fight.intent = e.intent ?? fight.intent;
+      else if (e.change === "offer" && fight) {
+        if (e.ids?.[0] === chat.playerCharacterId) fight.asked = fight.turns;
+        else [fight.offer, fight.begged] = [e.ids?.[0], fight.turns];
+      } else if ((e.change === "refuse" || e.change === "agree") && fight) fight.offer = undefined;
       else if (e.change === "join" && e.side) for (const id of e.ids ?? []) fight?.allies.add(id);
       else if (e.change === "join") for (const id of e.ids ?? []) (fight?.foes?.add(id), fight?.allies.delete(id));
       else if (e.change === "leave") for (const id of e.ids ?? []) fight?.foes?.delete(id);
@@ -53,6 +62,8 @@ export function fightOf(chat: Chat): Fight | null {
     if (fight) {
       if (m.turn) {
         fight.turns++;
+        // Going on with the fight is an answer too.
+        if (!marks.some((e) => e.change === "offer")) fight.offer = undefined;
         fight.acted = new Set(chat.playerCharacterId ? [chat.playerCharacterId] : []);
       } else if (m.role === "character" && m.characterId && !m.aside) fight.acted.add(m.characterId);
     }
@@ -178,6 +189,7 @@ export const END_LINES: Record<NonNullable<FightEvent["outcome"]>, string> = {
   defeat: "The fight is lost.",
   escaped: "The fight is left behind.",
   over: "The fighting stops.",
+  truce: "Both sides agree to a truce, and lower their weapons.",
   seized: "The fight is lost, and they have you.",
   robbed: "The fight is over, and what they took is gone.",
 };

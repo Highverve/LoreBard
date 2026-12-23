@@ -12,6 +12,7 @@ import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import { SNEAK, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
+import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
 import { HP, barMax, describeEvent, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
@@ -86,6 +87,7 @@ function planNote({ plan }: BuildArgs, name: string, characters: Record<string, 
   if (p.kind === "talk") return ` This turn ${name} doesn't attack, cast or use anything: words, looks and small movements only.${mind}`;
   if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
+  if (p.kind === "truce") return ` This turn ${name} ${events.some((e) => e.type === "combat") ? "holds back and offers a truce, in words. No attack, spell or item, and nobody has answered yet" : "falters, torn between fighting on and giving way. No attack, spell or item"}.${mind}`;
   const outcome = outcomeNote(p.action, events, characters, states);
   return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
 }
@@ -100,6 +102,8 @@ export function purpose(chat: Chat, characters: Record<string, Character>, setti
 function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
   const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
   const wound = events.find((e): e is Extract<GameEvent, { type: "hp" }> => e.type === "hp" && e.delta < 0);
+  if (events.some((e) => e.type === "combat" && e.change === "offer")) return "They hold back and show that they want the fight to end, in words only if they can speak. No blow is struck, and nobody has answered yet.";
+  if (!action && events.some((e) => e.type === "roll" && e.label.startsWith(TRUCE_CHECK))) return "They falter, torn between fighting on and giving way, and do neither.";
   if (action?.kind === "grab" || action?.kind === "snatch" || action?.kind === "haul") {
     const name = characters[action.target]?.name ?? "the target";
     if (action.kind === "haul") return `It WORKS: ${name} is held fast and led away, beaten, and can do nothing about it for now.`;
@@ -149,7 +153,7 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
     );
   else if (bout) out.push(`${bout.label} WORKS, whatever came of earlier tries: ${target?.name ?? "the target"} gives in to it now, does not resist, and for the moment does nothing back`);
   else if (events.some((e) => e.type === "hp" && e.delta > 0)) out.push(`It works: ${target?.name ?? "they"} ${target ? "is" : "are"} mended${st ? `, now ${part >= 0.99 ? "whole" : part < 0.3 ? "still badly hurt" : "better"}` : ""}`);
-  const check = events.find((e) => e.type === "roll" && / vs DC /.test(e.label));
+  const check = events.find((e) => e.type === "roll" && / vs DC /.test(e.label) && !e.label.startsWith(TRUCE_CHECK));
   if (check?.type === "roll") out.push(/success/.test(check.label) ? "The try succeeds" : "The try fails");
   return out.length ? `${out.join(". ")}.` : "";
 }

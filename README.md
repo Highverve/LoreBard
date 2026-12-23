@@ -3,7 +3,7 @@
 A local roleplay chat with light RPG mechanics, powered by a model you run yourself.
 
 - **Characters and worlds**: characters with portraits, stats, custom bars (HP, Mana, Stamina, anything) and actions; worlds with nested locations.
-- **Living scenes**: play as any character in your group; others come and go, travel with you, or stay behind. Background figures appear as the story mentions them and can be promoted to full characters.
+- **Living scenes**: play as any character in your group; others come and go, travel with you, or stay behind. Background figures appear as the story mentions them, and become full characters once you have dealt with them a few times.
 - **A DM that keeps the books**: after each message, the DM model spots spells, items, damage, checks and scene changes; the game engine rolls the dice and applies the results. The language model never owns the numbers.
 - **Message tools**: regenerate, regenerate with direction, swipes, edit, delete, delete-from-here.
 

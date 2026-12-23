@@ -128,6 +128,10 @@ export function CuratedPage(p: {
               <input type="checkbox" className="accent-amber-500" checked={!!plan.ownAttributes} onChange={(e) => p.setPlan({ ...plan, ownAttributes: e.target.checked || undefined })} />
               Its own attributes, not the classic six
             </label>
+            <label className="flex items-center gap-2 text-xs text-parchment" title="Chests, doors, lights and the like, for each place where things happen. Places without get theirs when a story first arrives">
+              <input type="checkbox" className="accent-amber-500" checked={!plan.noThings} onChange={(e) => p.setPlan({ ...plan, noThings: !e.target.checked || undefined })} />
+              Objects in its places
+            </label>
           </fieldset>
           <p className="text-xs text-muted">
             {low === high ? low : `${low}–${high}`} places, and people, creatures, items and quests to match: {durationRange(lowSecs, highSecs)}.

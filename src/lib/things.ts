@@ -1,0 +1,360 @@
+/**
+ * Objects: the things standing in a place that can be opened, broken, lit or
+ * taken, and what lies about loose. A place lists its own (Location.things);
+ * what became of them in an adventure is replayed from its messages, like HP,
+ * so undoing a message puts the lid back on the chest.
+ *
+ * Only the world, a first arrival and the story's own words (the narrator's
+ * and the characters') make objects. The player's never do: what they add to a
+ * scene comes out of their pack.
+ */
+import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
+import { copyFields, rarityOf } from "./items";
+import { chatPlaces } from "./scene";
+
+export type ThingEvent = Extract<GameEvent, { type: "thing" }>;
+
+/** What's in or on something, or lies on the ground of a place. */
+export interface Hold {
+  items: Ware[];
+  coins: number;
+}
+
+/** An object as it stands now. */
+export interface ThingNow {
+  thing: Thing;
+  placeId: ID;
+  open: boolean;
+  locked: boolean;
+  /** A botched try jammed the lock: only a key or force opens it now. */
+  jammed: boolean;
+  lit: boolean;
+  /** Durability left; undefined = can't be broken. */
+  left?: number;
+  broken: boolean;
+  /** Taken along, or gone from the story. */
+  gone: boolean;
+  state?: string;
+  /** What's in it is settled (drawn, or set by hand). */
+  filled: boolean;
+}
+
+export interface SceneThings {
+  things: ThingNow[];
+  holds: Record<ID, Hold>;
+  /** Places that were given their objects on arrival. */
+  furnished: Set<ID>;
+}
+
+const GROUND = "ground:";
+const BODY = "body:";
+/** What lies loose in a place. */
+export const groundOf = (placeId: ID | undefined): ID => `${GROUND}${placeId ?? ""}`;
+/** What a dead character has on them. */
+export const bodyOf = (characterId: ID): ID => `${BODY}${characterId}`;
+export const isGround = (hold: ID) => hold.startsWith(GROUND);
+/** The character whose body this is, if it's one. */
+export const bodyIn = (hold: ID): ID | undefined => (hold.startsWith(BODY) ? hold.slice(BODY.length) : undefined);
+
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function startOf(thing: Thing, placeId: ID): ThingNow {
+  const locked = !!thing.opens && !!thing.lock;
+  return {
+    thing,
+    placeId,
+    locked,
+    open: !thing.opens || (!!thing.open && !locked),
+    jammed: false,
+    lit: thing.light === "lit",
+    left: thing.durability,
+    broken: false,
+    gone: false,
+    state: thing.state,
+    filled: !thing.holds || !!thing.contents,
+  };
+}
+
+function start(scene: SceneThings, thing: Thing, placeId: ID) {
+  if (scene.things.some((t) => t.thing.id === thing.id)) return;
+  scene.things.push(startOf(thing, placeId));
+  if (thing.holds) scene.holds[thing.id] = { items: (thing.contents ?? []).map((w) => ({ ...w })), coins: thing.contents ? (thing.coins ?? 0) : 0 };
+}
+
+export function applyThing(scene: SceneThings, e: GameEvent) {
+  if (e.type !== "thing") return;
+  if (e.change === "add") {
+    if (e.arrival) scene.furnished.add(e.placeId);
+    for (const t of e.things) start(scene, t, e.placeId);
+    return;
+  }
+  if (e.change === "hold") {
+    // Broken things hold nothing: what goes in or out of one lies on the floor around it.
+    const wreck = scene.things.find((x) => x.thing.id === e.holdId && x.broken);
+    const h = (scene.holds[wreck ? groundOf(wreck.placeId) : e.holdId] ??= { items: [], coins: 0 });
+    h.coins = Math.max(0, h.coins + (e.coins ?? 0));
+    for (const w of e.items) {
+      const has = h.items.find((x) => same(x.name, w.name));
+      if (has) has.quantity += w.quantity;
+      else if (w.quantity > 0) h.items.push({ ...w });
+    }
+    h.items = h.items.filter((x) => x.quantity > 0);
+    const t = e.fill && scene.things.find((x) => x.thing.id === e.holdId);
+    if (t) t.filled = true;
+    return;
+  }
+  const t = scene.things.find((x) => x.thing.id === e.thingId);
+  if (!t) return;
+  if (e.open !== undefined) t.open = e.open;
+  if (e.locked !== undefined) t.locked = e.locked;
+  if (e.jammed) t.jammed = true;
+  if (e.lit !== undefined) t.lit = e.lit;
+  if (e.gone !== undefined) t.gone = e.gone;
+  if (e.state !== undefined) t.state = e.state || undefined;
+  if (e.hurt && t.left !== undefined) t.left = Math.max(0, t.left - e.hurt);
+  if (e.broken || t.left === 0) Object.assign(t, { broken: true, open: false, locked: false, lit: false, left: t.left === undefined ? undefined : 0 });
+  if (t.broken || (t.gone && e.how !== "taken")) spillOut(scene, t);
+}
+
+/** What was in it lies on the floor now. */
+function spillOut(scene: SceneThings, t: ThingNow) {
+  const h = scene.holds[t.thing.id];
+  if (!h || (!h.items.length && !h.coins)) return;
+  delete scene.holds[t.thing.id];
+  applyThing(scene, { type: "thing", change: "hold", holdId: groundOf(t.placeId), items: h.items, coins: h.coins });
+}
+
+/** Every object of the adventure as it stands before message `upto` (default: now), and what lies where. */
+export function deriveThings(chat: Chat, world: World | undefined, upto = chat.messages.length): SceneThings {
+  const scene: SceneThings = { things: [], holds: {}, furnished: new Set() };
+  for (const l of chatPlaces(chat, world)) for (const t of l.things ?? []) start(scene, t, l.id);
+  for (const m of chat.messages.slice(0, upto)) for (const e of m.swipes[m.activeSwipe]?.events ?? []) applyThing(scene, e);
+  return scene;
+}
+
+/** The objects still in a place. */
+export const thingsAt = (scene: SceneThings, placeId: ID | undefined) => scene.things.filter((t) => t.placeId === placeId && !t.gone);
+
+/** The dead who fell in this place, by character id (creatures leave their things on the ground instead). */
+export function bodiesAt(chat: Chat, placeId: ID | undefined, isDead: (id: ID) => boolean): ID[] {
+  const fell = new Map<ID, ID | undefined>();
+  for (const m of chat.messages) for (const e of m.swipes[m.activeSwipe]?.events ?? []) if (e.type === "scene" && e.change === "die") fell.set(e.characterId, e.locationId);
+  return chat.participants.filter((p) => !p.monster && p.characterId !== chat.playerCharacterId && !!placeId && fell.get(p.characterId) === placeId && isDead(p.characterId)).map((p) => p.characterId);
+}
+
+/** The short words an object's state is told in: "locked", "lit", "2/3". */
+export function stateWords(t: ThingNow): string[] {
+  const out: string[] = [];
+  if (t.broken) out.push("Broken");
+  else {
+    if (t.thing.opens) out.push(t.locked ? (t.jammed ? "Lock jammed" : "Locked") : t.open ? "Open" : "Closed");
+    if (t.thing.light) out.push(t.lit ? "Lit" : "Unlit");
+  }
+  if (t.state) out.push(t.state);
+  return out;
+}
+
+const DEEDS = ["open", "search", "close", "pick", "break", "light", "douse", "take"] as const;
+/** What can be done with an object. "search" looks through something that's open already. */
+export type Deed = (typeof DEEDS)[number];
+
+/** What can be done with it as it stands. */
+export function deedsFor(t: ThingNow): Deed[] {
+  const x = t.thing;
+  const out: Deed[] = [];
+  if (t.gone || t.broken) return out;
+  if (t.open && x.holds) out.push("search");
+  if (!t.open) out.push("open");
+  if (t.locked && !t.jammed) out.push("pick");
+  if (t.open && x.opens) out.push("close");
+  if (x.light) out.push(t.lit ? "douse" : "light");
+  if (x.takes) out.push("take");
+  if (x.durability) out.push("break");
+  return out;
+}
+
+/** How hard a blow has to be to tell on it: sturdier things have more durability and turn more blows. */
+export const breakDc = (x: Thing) => Math.min(18, 8 + (x.durability ?? 1));
+
+/** The roll a deed takes, if any. */
+export function deedRoll(x: Thing, deed: Deed): { ability: Ability; label: string; dc: number } | undefined {
+  if (deed === "pick") return { ability: "dex", label: `Pick the lock of the ${x.name}`, dc: x.lock ?? 12 };
+  if (deed === "break") return { ability: "str", label: `Break the ${x.name}`, dc: breakDc(x) };
+  return undefined;
+}
+
+/** "the Iron Chest", but "Mira's Trunk". */
+export const theThing = (name: string) => (/^(the|a|an)\s|['’]s\b/i.test(name) ? name : `the ${name}`);
+
+/** The game-log line for a deed. */
+export function deedText(who: string, t: Thing, deed: Deed, weapon?: string): string {
+  const it = theThing(t.name);
+  switch (deed) {
+    case "open":
+      return `${who} opens ${it}.`;
+    case "search":
+      return `${who} looks through ${it}.`;
+    case "close":
+      return `${who} closes ${it}.`;
+    case "pick":
+      return `${who} works at the lock of ${it}.`;
+    case "break":
+      return `${who} tries to break ${it}${weapon ? ` with the ${weapon}` : ""}.`;
+    case "light":
+      return `${who} lights ${it}.`;
+    case "douse":
+      return `${who} puts out ${it}.`;
+    case "take":
+      return `${who} takes ${it}.`;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Finding what's meant
+// ---------------------------------------------------------------------------
+
+const PLAIN = new Set("the a an of in on at to with and his her their my your some old small large big".split(" "));
+const wordsOf = (s: string) => (s.toLowerCase().match(/[a-z']+/g) ?? []).filter((w) => w.length > 2 && !PLAIN.has(w)).map((w) => w.replace(/(?<!s)s$/, ""));
+
+/** The one of these a name in the story means: by its whole name, else by its last word ("the chest"), when only one fits. */
+export function named<T>(list: T[], name: string, nameOf: (x: T) => string): T | undefined {
+  const exact = list.find((x) => same(nameOf(x), name.replace(/^(the|a|an)\s+/i, "")));
+  if (exact) return exact;
+  const want = wordsOf(name);
+  if (!want.length) return undefined;
+  const all = list.filter((x) => {
+    const have = wordsOf(nameOf(x));
+    return want.every((w) => have.includes(w)) || (have.length > 0 && have.every((w) => want.includes(w)));
+  });
+  if (all.length) return all.length === 1 ? all[0] : undefined;
+  const last = list.filter((x) => wordsOf(nameOf(x)).slice(-1)[0] === want[want.length - 1]);
+  return last.length === 1 ? last[0] : undefined;
+}
+
+/** Something by this name to be picked up here: loose on the ground, in something open, or an object that can be carried off. */
+export function findHere(scene: SceneThings, placeId: ID | undefined, name: string): { hold: ID; item: Ware } | { thing: ThingNow } | undefined {
+  const here = thingsAt(scene, placeId);
+  const holds = [groundOf(placeId), ...here.filter((t) => t.open && t.thing.holds).map((t) => t.thing.id)];
+  const found = named(holds.flatMap((hold) => (scene.holds[hold]?.items ?? []).map((item) => ({ hold, item }))), name, (x) => x.item.name);
+  if (found) return found;
+  const thing = named(here.filter((t) => t.thing.takes && !t.broken), name, (t) => t.thing.name);
+  return thing && { thing };
+}
+
+/** Where loose coins can be had here. */
+export const coinsHere = (scene: SceneThings, placeId: ID | undefined): ID | undefined =>
+  [groundOf(placeId), ...thingsAt(scene, placeId).filter((t) => t.open && t.thing.holds).map((t) => t.thing.id)].find((h) => (scene.holds[h]?.coins ?? 0) > 0);
+
+const LEFT = /\b(drop\w*|toss\w*|thr(?:ow|ew)\w*|(?:set|put|puts|sets|la(?:y|ys|id)|lies) (?:it |them )?(?:down|aside|on|in|into|inside|back)|put|left behind|leaves? behind|discard\w*|falls?|fell|let go|flung|flings?|stow\w*|stash\w*|places?d?|deposit\w*|sheds?)\b/i;
+const SPENT = /\b(destroy\w*|shatter\w*|torn|tear\w*|burn\w*|broken?|crush\w*|smash\w*|giv\w*|gave|hand(?:s|ed)?|sold|sell\w*|paid|pay\w*|dr[aiu]nk\w*|used?|eat\w*|ate|stolen|steal\w*|take[ns]?|consum\w*)\b/i;
+/** Whether something lost, by how it was lost, is still lying there. */
+export const isLeft = (how: string) => LEFT.test(how) && !SPENT.test(how);
+
+// ---------------------------------------------------------------------------
+// Loot
+// ---------------------------------------------------------------------------
+
+const rand = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
+const words4 = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+/** The level from which a rarity turns up in loot at all. */
+const FROM_LEVEL = { common: 1, uncommon: 1, rare: 2, very_rare: 6, legendary: 12, artifact: 17 } as const;
+
+/**
+ * Things drawn from the world's catalog: common ones often, rarer ones more
+ * as the level rises, and those that suit what they're found in or on first.
+ * `suits`: only what shares a word with it (a wolf carries no sword, but may leave a wolf pelt).
+ */
+export function drawItems({ catalog, level, about, count, luck = 1, suits = false }: { catalog: CatalogItem[]; level: number; about: string; count: number; luck?: number; suits?: boolean }): Ware[] {
+  const near = words4(about);
+  const pool = catalog
+    .filter((i) => i.kind !== "quest" && level >= FROM_LEVEL[i.rarity])
+    .map((i) => {
+      const echoes = [...words4(`${i.name} ${suits ? "" : i.description}`)].some((w) => near.has(w));
+      const fine = i.rarity === "common" ? 1 : (0.5 + level / 10) * luck;
+      return { i, w: suits && !echoes ? 0 : rarityOf(i.rarity).weight * fine * (echoes ? 3 : 1) };
+    })
+    .filter((p) => p.w > 0);
+  const out: Ware[] = [];
+  while (out.length < count && pool.length) {
+    let r = Math.random() * pool.reduce((s, p) => s + p.w, 0);
+    const k = pool.findIndex((p) => (r -= p.w) <= 0);
+    const { i } = pool.splice(k < 0 ? pool.length - 1 : k, 1)[0];
+    out.push({ ...copyFields(i), quantity: i.kind === "consumable" ? rand(1, 2) : 1 });
+  }
+  return out;
+}
+
+const SMALL = /\b(pouch|purse|drawer|box|jar|vase|urn|pot|basket|bowl|sack|satchel|bag|coat|cloak|bucket)\b/i;
+const RICH = /\b(treasure|hoard|strongbox|coffer|vault|safe|royal|gilded|jewel)/i;
+
+/** What's in something nobody has looked into yet. More behind a lock, and in a treasure chest; often nothing in a sack. */
+export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number): Hold {
+  const about = `${thing.name} ${thing.text} ${place?.name ?? ""} ${place?.description ?? ""}`;
+  const rich = RICH.test(`${thing.name} ${thing.text}`);
+  const small = !rich && SMALL.test(thing.name);
+  const sealed = !!thing.lock;
+  const count = Math.max(0, rand(small ? 0 : 1, small ? 1 : 3) + (sealed ? 1 : 0) + (rich ? 1 : 0));
+  const luck = (sealed ? 1.5 : 1) * (rich ? 2 : 1);
+  const purse = (rich ? 3 : sealed ? 1.6 : small ? 0.5 : 0.8) * (4 + level * 4);
+  // Most hold a few coins; an unlocked one about half the time.
+  const coins = sealed || rich || Math.random() < 0.5 ? Math.max(1, Math.round(purse * (0.5 + Math.random()))) : 0;
+  return { items: drawItems({ catalog, level, about, count, luck }), coins };
+}
+
+/** Kinds of creature that carry things and money. */
+const CARRIES = /humanoid|undead|giant|fiend|dragon|fey|celestial/i;
+const DROPS = { harmless: [0, 0], minion: [0.2, 0.3], standard: [0.45, 1], elite: [1.2, 2.5], boss: [2.4, 6], legendary: [3.4, 12] } as const;
+
+/** What a slain creature leaves on the ground. */
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[]): Hold {
+  const s = m.sheet;
+  const [items, purse] = DROPS[s.threat ?? "standard"];
+  const carries = CARRIES.test(s.type);
+  const count = Math.floor(items) + (Math.random() < items % 1 ? 1 : 0);
+  const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
+  const coins = carries && purse ? Math.round(purse * (2 + s.level * 2) * (0.4 + Math.random() * 1.2)) : 0;
+  return { items: count ? drawItems({ catalog, level: s.level, about, count, suits: !carries }) : [], coins };
+}
+
+// ---------------------------------------------------------------------------
+// Words
+// ---------------------------------------------------------------------------
+
+/** "Rope, 2 Healing Draughts and 12 coins"; "nothing" for nothing. */
+export function holdText(h: { items: { name: string; quantity: number }[]; coins?: number }): string {
+  const parts = h.items.map((i) => (Math.abs(i.quantity) > 1 ? `${Math.abs(i.quantity)} × ${i.name}` : i.name));
+  const coins = Math.abs(h.coins ?? 0);
+  if (coins) parts.push(`${coins} coin${coins === 1 ? "" : "s"}`);
+  return parts.length ? (parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`) : "nothing";
+}
+
+export function describeThing(e: ThingEvent): string {
+  if (e.change === "add") return e.arrival ? "" : `${e.things.map((t) => t.name).join(", ")} ${e.things.length === 1 ? "is" : "are"} here`;
+  if (e.change === "hold") return e.reason ? `${e.reason}: ${holdText(e)}` : "";
+  const it = e.name;
+  if (e.broken) return `${it} is broken${e.spill ? `. On the floor now: ${e.spill}` : ""}`;
+  if (e.hurt) return `${it} loses ${e.hurt} durability (${e.left} left)`;
+  if (e.gone) return e.how === "taken" ? "" : `${it} is gone`;
+  if (e.jammed) return `${it}: the lock is jammed`;
+  if (e.locked === false) return `${it} is unlocked${e.how ? ` with the ${e.how}` : ""}${e.open ? " and open" : ""}`;
+  if (e.open !== undefined) return `${it} is ${e.open ? "open" : "closed"}`;
+  if (e.lit !== undefined) return `${it} is ${e.lit ? "lit" : "out"}`;
+  if (e.state !== undefined) return e.state ? `${it}: ${e.state.toLowerCase()}` : "";
+  return "";
+}
+
+/** What stands and lies here, for the story: the storyteller keeps to it. */
+export function thingBriefing(scene: SceneThings, placeId: ID | undefined): string {
+  const here = thingsAt(scene, placeId);
+  const lines = here.slice(0, 12).map((t) => {
+    const state = [...stateWords(t).map((w) => w.toLowerCase()), !t.broken && t.left !== undefined && t.left < (t.thing.durability ?? 0) ? "damaged" : ""].filter(Boolean).join(", ");
+    const inside = !t.thing.holds || t.broken ? "" : !t.open ? " Nobody knows yet what's inside: don't say." : t.filled ? ` It holds ${holdText(scene.holds[t.thing.id] ?? { items: [] })}.` : " Nobody has looked through it yet.";
+    return `- ${t.thing.name}${state ? ` (${state})` : ""}${t.thing.text ? `: ${t.thing.text.replace(/\.?$/, ".")}` : ""}${inside}`;
+  });
+  const loose = scene.holds[groundOf(placeId)];
+  if (loose && (loose.items.length || loose.coins)) lines.push(`- Lying about: ${holdText(loose)}.`);
+  return lines.join("\n");
+}
+
+/** The fields an item keeps when it changes hands. */
+export const wareFields = ({ id: _i, quantity: _q, equipped: _e, own: _o, yes: _y, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;

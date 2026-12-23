@@ -1,20 +1,19 @@
 import { callName } from "../lib/callname";
 import { useMemo, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { Check, Coins, Handshake, LogOut, Minus, Store } from "lucide-react";
-import type { GameEvent, ID, Item } from "../types";
+import { motion } from "motion/react";
+import { Check, Coins, Handshake, LogOut, Store } from "lucide-react";
+import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { deriveStates } from "../lib/mechanics";
 import { playerOf } from "../lib/prompt";
 import { buyPrice, sellPrice, shopVisit } from "../lib/shop";
-import { rarityOf } from "../lib/items";
 import { haggle, leaveShop, tradeGoods } from "../lib/engine";
 import { Avatar } from "./Avatar";
-import { ItemIconBox } from "./ItemDialog";
+import { ItemTile, type TileItem } from "./ItemTile";
 import { iconKey } from "../lib/items";
 import { useChatCharacters } from "./useChatCharacters";
 
-type Tile = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect"> & { quantity: number; price: number; note?: string };
+type Tile = TileItem & { price: number };
 
 /**
  * A merchant's wares in the story: a grid to buy from, your pack to sell
@@ -150,44 +149,8 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
           <div className="col-span-5 py-6 text-center text-xs text-muted">{tab === "buy" ? `${merchant.name} has nothing left to sell.` : "Your pack is empty."}</div>
         )}
         {list.map((t) => {
-          const n = cart[t.name] ?? 0;
-          const r = rarityOf(t.rarity);
           const blocked = tab === "sell" && !!t.note;
-          return (
-            <div key={t.name} className="group/tile relative">
-              <button
-                disabled={blocked || n >= t.quantity}
-                onClick={() => add(t, 1)}
-                title={[t.name, `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.description, t.note].filter(Boolean).join("\n")}
-                className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${n ? "border-yellow-300/70 bg-yellow-300/10" : `${r.border} bg-ink-900/60 hover:bg-white/5`} ${blocked ? "opacity-40" : ""} disabled:cursor-default`}
-              >
-                <ItemIconBox icon={t.icon ?? chat?.itemIcons?.[iconKey(t.name)]} size={52} />
-                <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.name}</span>
-                <span className="flex items-center gap-1 text-[11px] tabular-nums text-yellow-100">
-                  <Coins size={10} className="text-yellow-300/80" />
-                  {blocked ? "—" : t.price.toLocaleString()}
-                </span>
-              </button>
-              {t.quantity > 1 && <span className="pointer-events-none absolute top-1 left-1.5 text-[10px] text-muted tabular-nums">×{t.quantity}</span>}
-              <AnimatePresence>
-                {n > 0 && (
-                  <motion.span
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    exit={{ scale: 0 }}
-                    className="pointer-events-none absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-yellow-300 text-[11px] font-bold text-ink-950 tabular-nums"
-                  >
-                    {n}
-                  </motion.span>
-                )}
-              </AnimatePresence>
-              {n > 0 && (
-                <button className="absolute top-1 right-5 hidden rounded-full bg-ink-950/80 p-0.5 text-muted hover:text-parchment group-hover/tile:block" title="One less" onClick={() => add(t, -1)}>
-                  <Minus size={11} />
-                </button>
-              )}
-            </div>
-          );
+          return <ItemTile key={t.name} item={t} icon={t.icon ?? chat?.itemIcons?.[iconKey(t.name)]} n={cart[t.name] ?? 0} price={t.price} blocked={blocked} onAdd={(d) => add(t, d)} />;
         })}
       </div>
 

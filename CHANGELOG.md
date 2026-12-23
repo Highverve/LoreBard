@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Objects in places**: chests, torches, doors, shelves and the like. Each can have a durability, a state in a word or two, a lock (with a key that opens it), a light, and room for things inside; small ones can be carried off.
+  - **Environment** (a new tab beside Cast and Quests) lists the objects where you are, and under Items what was dropped there or left by the dead. Click an object to open, unlock, pick, break, light, put out, search or take it. Hard tries roll dice, and a badly failed pick jams the lock.
+  - **Typing works too** ("I pick the lock of the chest"). You can only use what is really there: things and coins your own words make up are refused.
+  - **Looking inside** opens a card like a merchant's, with a tab for what's there and one for your pack, so you can take and leave things in one go. Contents are drawn from the world's items by rarity, level and place, with a few coins, the first time anyone looks. You can also set them by hand.
+  - **Breaking something scatters what was in it over the floor.** A broken object can't be opened or searched.
+  - **What you drop stays where you dropped it**, and slain foes leave things on the ground. Beasts leave only what comes from their kind.
+  - Set a place's objects in the Places tab, or have the model write them. A place with none is given some when a story first arrives (Settings → Furnish places on arrival). Objects that the story brings up later are added, and changes it tells of are kept.
+  - Both world generators can write objects for a world's places.
 - **Rules** (a new tab): what each world keeps track of, on four pages. A world without rules of its own plays as before, with the common effects built in.
   - **Bars** everyone in the world has, besides those on a character's own sheet. A bar can start full, empty or in between, run down or build up by the hour, change by things of a kind (anything marked food gives +30), and bring on an effect when it gets low or high. Hunger, Thirst, Energy, Drunkenness, Sanity, Stamina and Mana come ready-made, and everything on them can be changed. Adventures already running get them too.
   - **Attributes**: a world can have its own in place of the classic six. Each says what the game rolls it for, and existing characters' scores carry over.
@@ -208,6 +216,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Background figures become characters only through you.** Someone in the crowd is saved as a character once you have spoken to or of them in 3 of your messages (Settings → Dungeon Master → Promote crowd members). What the narrator and others say of them no longer counts, and it happens after everyone has replied.
+- **New characters are kept unlike those a world has.** Generated and promoted ones are told who lives there and which looks are worn out, and names that sound like someone else's there are turned down (Lucia beside Luciana, Corvus beside Corvinus).
 - Actions no longer have a range, which nothing used.
 - Holidays, history and names pick their places by ticking them in the tree of places, like elsewhere.
 - **The backdrop is blurred once**, when the picture, the blur setting or the window size changes, instead of on every frame. Animations and scrolling over it are smoother.
@@ -265,6 +275,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- What someone wears, plays or carries (a bard's lute, a traveler's hat) stays theirs, and isn't added to the objects of the place.
+- The same background figure under another word (barkeep, bartender) isn't added twice, and one who gives their name keeps their place under it instead of becoming a second person.
+- Someone you address or mention by name now answers, before anyone set to Always. The others are told to look on, not to answer in their place.
+- A background figure whom the world already has as a character becomes that character, not a second one of the same name. "The barkeep" is no longer added beside a tavern keeper who is there already.
+- A character who only talks of a place no longer moves the group there.
 - A creature's reply no longer moves the group to another place, passes the hours or opens a shop.
 - A creature left behind comes back as itself, wounds and all, instead of as a second one with a number in its name.
 - Several creatures of a kind are told apart by looks instead of numbers: Terra Imp, Scarred Terra Imp, Lean Terra Imp.

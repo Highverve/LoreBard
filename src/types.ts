@@ -422,6 +422,37 @@ export interface Location {
   interior?: boolean;
   /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
   between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind };
+  /** Objects standing here: chests, doors, torches. Unset = given some when a story first arrives (see lib/things.ts). */
+  things?: Thing[];
+}
+
+/** An object in a place, and how it is before anyone touches it. */
+export interface Thing {
+  id: ID;
+  name: string;
+  /** A short line on what it looks like. */
+  text: string;
+  /** Blows it stands before it breaks; sturdier things also turn more of them. Unset = can't be broken. */
+  durability?: number;
+  /** Can be opened and closed. */
+  opens?: boolean;
+  /** Stands open to begin with. */
+  open?: boolean;
+  /** Locked to begin with, and what a roll must reach to pick it. */
+  lock?: number;
+  /** The item that unlocks it, by name. */
+  key?: string;
+  /** Can be lit and put out, and which it is to begin with. */
+  light?: "lit" | "unlit";
+  /** Things can be kept in or on it. */
+  holds?: boolean;
+  /** Light enough to carry off: taken, it becomes an item. */
+  takes?: boolean;
+  /** What's in it, set by hand. Unset = drawn from the world's items when it's first looked into. */
+  contents?: Ware[];
+  coins?: number;
+  /** Any other word on how it is: "Humming", "Rusted shut". */
+  state?: string;
 }
 
 /** landmark: something ordinary by the road. stopover: people and rest. dungeon: a way in to danger. */
@@ -731,6 +762,8 @@ export interface CuratedPlan {
   pictures: boolean;
   /** Its own attributes, in place of the classic six. */
   ownAttributes?: boolean;
+  /** Leave its places without objects: each gets its own when a story arrives. */
+  noThings?: boolean;
   targets?: {
     /** Items in each category. */
     itemsEach: number;
@@ -979,7 +1012,31 @@ export type GameEvent =
   | { type: "shop"; change: "haggle"; merchantId: ID; buyerId: ID; won: boolean }
   | { type: "shop"; change: "close"; merchantId: ID }
   /** A settled trade (its coins and items are separate events beside it). */
-  | { type: "trade"; merchantId: ID; buyerId: ID; bought: TradeLine[]; sold: TradeLine[]; net: number };
+  | { type: "trade"; merchantId: ID; buyerId: ID; bought: TradeLine[]; sold: TradeLine[]; net: number }
+  /** Objects are found in a place: on arriving there, or because the story brings them up (see lib/things.ts). */
+  | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean }
+  /** What became of an object. `left`: the durability it has after `hurt`. `look`: it was looked into, which shows what's in it. */
+  | {
+      type: "thing";
+      change: "set";
+      thingId: ID;
+      name: string;
+      open?: boolean;
+      locked?: boolean;
+      jammed?: boolean;
+      lit?: boolean;
+      hurt?: number;
+      left?: number;
+      broken?: boolean;
+      gone?: boolean;
+      state?: string;
+      look?: boolean;
+      how?: string;
+      /** What fell to the floor as it broke, in words. */
+      spill?: string;
+    }
+  /** Items and coins go in (positive) or out of an object, or onto the ground. `fill`: what was in it all along. */
+  | { type: "thing"; change: "hold"; holdId: ID; items: Ware[]; coins?: number; fill?: boolean; reason?: string };
 
 /**
  * What happens to a quest in an adventure. Replayed like everything else, so
@@ -1004,7 +1061,7 @@ export interface CrowdMember {
   id: ID;
   /** Short label as the story calls them: "the bard", "a Lantern Guild patrolman". */
   name: string;
-  /** What we know about them, one detail per entry. Enough details promote them to a real character. */
+  /** What we know about them, one detail per entry. */
   details: string[];
   locationId?: ID;
   /** Portrait (an image ref), usually picked from the library. */
@@ -1222,10 +1279,12 @@ export interface Settings {
   decideFirst: boolean;
   /** The DM decides which "contextual" characters reply (otherwise: a name-mention heuristic). */
   dmDecideTurns: boolean;
-  /** Crowd members the story has fleshed out become saved characters of the world. */
+  /** A place with no objects of its own is given some when a story first arrives there. */
+  furnish: boolean;
+  /** Crowd members the player keeps dealing with become saved characters of the world. */
   promoteCrowd: boolean;
-  /** How many known details trigger automatic promotion. */
-  promoteAt: number;
+  /** How many of the player's messages have to do with someone before that. */
+  promoteAfter: number;
   /** Allow "Play as" on characters outside your group. */
   playAnyone: boolean;
   images: ImageSettings;

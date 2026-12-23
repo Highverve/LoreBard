@@ -5,6 +5,7 @@ import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import { InteriorSelect } from "./InteriorSelect";
+import { PlaceThings } from "./ThingEditor";
 import { GenerateButton, TextArea } from "./form";
 import { writeLocationDescription } from "../lib/fieldgen";
 import { Empty, SavedBadge } from "./CharacterEditor";
@@ -291,6 +292,10 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                           placeholder="What it looks, sounds and smells like; who's here."
                         />
                       </div>
+                      <PlaceThings world={w} loc={loc} onChange={(fn) =>
+                          setW((x) => ({ ...x, locations: x.locations.map((l) => (l.id === loc.id ? { ...l, things: fn(l.things ?? []) } : l)) }))
+                        }
+                      />
                     </div>
                   </div>
                 </motion.div>

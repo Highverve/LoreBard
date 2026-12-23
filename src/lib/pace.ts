@@ -10,13 +10,15 @@ import { readState, writeState } from "./storage";
 import { useModelStatus } from "./status";
 import { AT_ONCE, batchGain } from "./pool";
 
-export type TextKind = "world" | "place" | "item" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest" | "picturePrompt";
+export type TextKind = "world" | "place" | "objects" | "item" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest" | "picturePrompt";
 export type PictureTimeKind = "pictureWorld" | "picturePlace" | "pictureCharacter" | "pictureCreature" | "pictureItem";
 
 /** Starting guesses, replaced as real runs are measured. */
 const TOKENS: Record<TextKind, number> = {
   world: 900,
   place: 220,
+  /** The objects of one place. */
+  objects: 330,
   item: 170,
   characterIdea: 90,
   character: 800,

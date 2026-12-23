@@ -47,8 +47,9 @@ export const defaultSettings = (): Settings => ({
   dmResolveActions: true,
   decideFirst: true,
   dmDecideTurns: true,
+  furnish: true,
   promoteCrowd: true,
-  promoteAt: 5,
+  promoteAfter: 3,
   playAnyone: false,
   images: {
     enabled: true,

@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
+import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
@@ -17,6 +17,7 @@ import { fightOf } from "./combat";
 import { asTheyAre, attributeShort, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
+import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
@@ -251,7 +252,19 @@ export type Action =
   /** Monsters appear: one from the world's bestiary by name, else an improvised one of that threat. */
   | { kind: "monster_add"; name: string; count?: number; threat?: Threat; detail?: string }
   /** How `actor` feels about `target` (a character, or the player) changes by `amount`. */
-  | { kind: "relationship"; actor: string; target: string; amount: number; reason: string };
+  | { kind: "relationship"; actor: string; target: string; amount: number; reason: string }
+  // Objects (see lib/things.ts)
+  /** Something done with an object here, by its id or name. item: what they strike it with. */
+  | { kind: "thing"; actor: string; thing: string; deed: Deed; item?: string }
+  /** Items and coins taken out of an object, off the ground or a body, and put there. `coins` > 0 takes. */
+  | { kind: "swap"; actor: string; hold: ID; take?: { name: string; quantity: number }[]; put?: { name: string; quantity: number }[]; coins?: number; all?: boolean }
+  /** The story shows an object in another state. */
+  | { kind: "thing_now"; thing: ID; now: ThingChange; state?: string }
+  /** The story brings up an object that wasn't known to be here. */
+  | { kind: "thing_add"; thing: Thing };
+
+/** What a story can make of an object without anyone rolling for it. */
+export type ThingChange = "open" | "closed" | "unlocked" | "lit" | "out" | "damaged" | "broken" | "gone" | "changed";
 
 export interface ResolveContext {
   chat: Chat;
@@ -267,6 +280,11 @@ export interface ResolveContext {
   now?: number;
   /** The round it is, when that isn't plain from the chat yet (your own turn, not written down). */
   round?: number;
+  /**
+   * These come from the player's own words, and this is what the story has said lately. They can take only what
+   * is here or was spoken of: saying there's a crown on the floor doesn't put one there.
+   */
+  told?: string;
   /** What the model answered to the questions effects hang on. Unasked counts as no. */
   yes?: (question: string) => boolean;
 }
@@ -289,6 +307,211 @@ export const healsHp = (item: Item, c: Character): boolean =>
 
 /** The item name of a blow with no weapon. */
 export const BARE_HANDS = "bare hands";
+
+// ---------------------------------------------------------------------------
+// Objects
+// ---------------------------------------------------------------------------
+
+/** The objects here with what these events have done to them so far. */
+function sceneNow(ctx: Pick<ResolveContext, "chat" | "world">, events: GameEvent[]): SceneThings {
+  const scene = deriveThings(ctx.chat, ctx.world);
+  for (const e of events) applyThing(scene, e);
+  return scene;
+}
+
+/** Whether the story has spoken of such a thing lately. */
+function spokenOf(item: string, told: string): boolean {
+  const last = item.toLowerCase().match(/[a-z']{3,}/g)?.pop()?.replace(/s$/, "");
+  return !!last && told.toLowerCase().includes(last);
+}
+
+/** A d20 with an ability against a difficulty, and what helps or hinders them counted in. */
+function rollCheck(actor: Character | undefined, ability: Ability | undefined, label: string, dc: number | undefined, ctx: ResolveContext, events: GameEvent[], extra = 0): { total: number; nat: number } {
+  const { amount, help } = actor ? helpFor(actor, ctx.states[actor.id], label, ctx.yes) : { amount: 0, help: undefined };
+  const mod = (actor && ability ? abilityMod(actor.stats.abilities[ability] ?? 10) : 0) + amount + extra;
+  const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
+  const verdict = dc !== undefined ? ` vs DC ${dc}: ${r.total >= dc ? "success" : "failure"}` : "";
+  const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
+  events.push({
+    type: "roll",
+    actorId: actor?.id,
+    label: `${label}${ability ? ` (${attributeShort(ability, rulesOf(ctx.world))})` : ""}${help ? `, ${fmtMod(amount)} from ${help}` : ""}${verdict}${nat}`,
+    expression: r.expression,
+    rolls: r.rolls,
+    modifier: r.modifier,
+    total: r.total,
+  });
+  return { total: r.total, nat: r.rolls[0] };
+}
+
+/** What's in it is settled the moment it can be seen: set by hand, or drawn now and kept. */
+function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => void) {
+  if (t.filled || !t.thing.holds) return;
+  const me = ctx.chat.playerCharacterId;
+  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1);
+  push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
+}
+
+/** It breaks: whatever was in it scatters over the floor. Nothing is left to look into. */
+function smash(t: ThingNow, hurt: number | undefined, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  settleInside(t, ctx, push);
+  const held = sceneNow(ctx, events).holds[t.thing.id];
+  push({ type: "thing", change: "set", thingId: t.thing.id, name: t.thing.name, ...(hurt && { hurt, left: 0 }), broken: true, ...(held && (held.items.length || held.coins) && { spill: holdText(held) }) });
+}
+
+/** The weapon someone would swing at a door: the one in hand, else the heaviest they have. */
+export function breaker(inventory: Item[], name?: string): Item | undefined {
+  const arms = inventory.filter((i) => i.kind === "weapon");
+  const size = (i: Item) => { const m = /(\d*)d(\d+)/.exec(i.dice ?? ""); return m ? (Number(m[1]) || 1) * Number(m[2]) : 0; };
+  return (name && fuzzyFind(arms, name)) || arms.find((i) => i.equipped) || [...arms].sort((a, b) => size(b) - size(a))[0];
+}
+
+/** Someone does something with an object here. */
+function doDeed(a: Extract<Action, { kind: "thing" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const here = thingsAt(sceneNow(ctx, events), ctx.chat.currentLocationId);
+  const t = here.find((x) => x.thing.id === a.thing) ?? named(here, a.thing, (x) => x.thing.name);
+  if (!t) throw new Error(`There is no ${a.thing} here`);
+  const x = t.thing;
+  const it = theThing(x.name);
+  const set = (e: Omit<Extract<GameEvent, { type: "thing"; change: "set" }>, "type" | "change" | "thingId" | "name">) => push({ type: "thing", change: "set", thingId: x.id, name: x.name, ...e });
+  const inventory = ctx.states[actor.id]?.inventory ?? [];
+  // Opened already: then it's looked into.
+  const deed = a.deed === "open" && t.open && x.holds ? "search" : a.deed === "pick" && !t.locked && !t.open ? "open" : a.deed;
+  if (t.jammed && deed === "pick") throw new Error(`The lock of ${it} is jammed: only a key or force will do now`);
+  if (!deedsFor(t).includes(deed)) {
+    if (t.broken) throw new Error(`${cap(it)} is broken`);
+    if (deed === "light" || deed === "douse") throw new Error(x.light ? `${cap(it)} is ${t.lit ? "lit" : "out"} already` : `${cap(it)} can't be lit`);
+    if (deed === "open" || deed === "close" || deed === "search") throw new Error(x.opens ? `${cap(it)} is ${t.open ? "open" : "closed"}` : `${cap(it)} doesn't open`);
+    throw new Error(deed === "take" ? `${cap(it)} can't be carried off` : deed === "break" ? `${cap(it)} can't be broken` : `${cap(it)} isn't locked`);
+  }
+  switch (deed) {
+    case "open": {
+      const key = t.locked && x.key ? named(inventory, x.key, (i) => i.name) : undefined;
+      if (t.locked && !key) throw new Error(`${cap(it)} is locked`);
+      set({ open: true, ...(key && { locked: false, how: key.name }), look: x.holds || undefined });
+      return settleInside(t, ctx, push);
+    }
+    case "search":
+      set({ look: true });
+      return settleInside(t, ctx, push);
+    case "close":
+      return set({ open: false });
+    case "light":
+    case "douse":
+      return set({ lit: deed === "light" });
+    case "pick": {
+      const r = deedRoll(x, deed)!;
+      const { total, nat } = rollCheck(actor, r.ability, r.label, r.dc, ctx, events);
+      if (total >= r.dc) {
+        set({ locked: false, open: true, look: x.holds || undefined });
+        return settleInside(t, ctx, push);
+      }
+      if (nat === 1 || total <= r.dc - 8) set({ jammed: true });
+      return;
+    }
+    case "break": {
+      const r = deedRoll(x, deed)!;
+      const arm = a.item && norm(a.item) === BARE_HANDS ? undefined : breaker(inventory, a.item);
+      // Steel tells more than a shoulder; a heavy blow tells double.
+      const { total, nat } = rollCheck(actor, r.ability, r.label, r.dc, ctx, events, arm ? 2 : 0);
+      if (total < r.dc && nat !== 20) return;
+      const hurt = Math.min(t.left ?? 1, 1 + (total >= r.dc + 5 ? 1 : 0) + (nat === 20 ? 1 : 0));
+      const left = (t.left ?? 1) - hurt;
+      return left <= 0 ? smash(t, hurt, ctx, push, events) : set({ hurt, left });
+    }
+    case "take": {
+      const listed = catalogMatch(ctx.catalog ?? [], x.name);
+      set({ gone: true, how: "taken" });
+      push({ type: "item", actorId: actor.id, itemName: x.name, delta: 1, reason: "taken", item: listed ? copyFields(listed) : { name: x.name, description: x.text, ...guessItem(x.name) } });
+      return;
+    }
+  }
+}
+
+/** What the story made of an object. */
+function becomes(t: ThingNow, now: ThingChange, state: string | undefined, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const x = t.thing;
+  const set = (e: Omit<Extract<GameEvent, { type: "thing"; change: "set" }>, "type" | "change" | "thingId" | "name">) => push({ type: "thing", change: "set", thingId: x.id, name: x.name, ...e });
+  // A try that just failed stays failed, whatever the telling of it makes of it.
+  const failed = [...ctx.chat.messages.slice(-3).flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []), ...events].some((e) => e.type === "roll" && e.label.includes(x.name) && /: failure/.test(e.label));
+  const shut = t.locked && failed;
+  // A blow that was just counted is only being told: it doesn't land twice.
+  const struck = ctx.chat.messages.slice(-4).some((m) => (m.role === "system" || m.role === "user") && (m.swipes[m.activeSwipe]?.events ?? []).some((e) => e.type === "thing" && e.change === "set" && e.thingId === x.id && e.hurt));
+  if (now === "open" && x.opens && !t.open && !shut) {
+    set({ open: true, ...(t.locked && { locked: false }), look: x.holds || undefined });
+    settleInside(t, ctx, push);
+  } else if (now === "closed" && x.opens && t.open && !t.broken) set({ open: false });
+  else if (now === "unlocked" && t.locked && !shut) set({ locked: false });
+  else if (now === "lit" && x.light && !t.lit && !t.broken) set({ lit: true });
+  else if (now === "out" && x.light && t.lit) set({ lit: false });
+  else if (now === "damaged" && t.left !== undefined && t.left > 1 && !failed && !struck) set({ hurt: 1, left: t.left - 1 });
+  else if (now === "broken" && !t.broken && !failed && !struck) smash(t, t.left, ctx, push, events);
+  else if (now === "gone") set({ gone: true });
+  else if (now === "changed" && state?.trim() && norm(state) !== norm(t.state ?? "")) set({ state: cap(state.trim().slice(0, 40)) });
+}
+
+/** What's in a hold someone can reach now, and what it's called. Throws when they can't. */
+export function reach(ctx: Pick<ResolveContext, "chat" | "characters" | "states" | "world">, scene: SceneThings, hold: ID): Hold & { name: string } {
+  const place = ctx.chat.currentLocationId;
+  const body = bodyIn(hold);
+  if (body) {
+    const c = ctx.characters[body];
+    if (!c || !bodiesAt(ctx.chat, place, (id) => isDead(ctx.states[id])).includes(body)) throw new Error("They aren't lying here");
+    return { name: c.name, items: (ctx.states[body]?.inventory ?? []).map((i) => ({ ...wareFields(i), quantity: i.quantity })), coins: ctx.states[body]?.coins ?? 0 };
+  }
+  const has = scene.holds[hold] ?? { items: [], coins: 0 };
+  if (isGround(hold)) {
+    if (hold !== groundOf(place)) throw new Error("That lies somewhere else");
+    return { ...has, name: "the ground" };
+  }
+  const t = thingsAt(scene, place).find((x) => x.thing.id === hold);
+  if (!t) throw new Error("That isn't here");
+  if (t.broken) throw new Error(`${cap(theThing(t.thing.name))} is broken`);
+  if (!t.open || !t.thing.holds) throw new Error(`${cap(theThing(t.thing.name))} is ${t.locked ? "locked" : "closed"}`);
+  return { ...has, name: theThing(t.thing.name) };
+}
+
+/** Items and coins between someone and what they can reach here. */
+function swapGoods(a: Extract<Action, { kind: "swap" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const from = reach(ctx, sceneNow(ctx, events), a.hold);
+  const body = bodyIn(a.hold);
+  const take = a.all ? from.items.map((i) => ({ name: i.name, quantity: i.quantity })) : (a.take ?? []);
+  const coins = a.all ? from.coins : (a.coins ?? 0) > 0 ? Math.min(a.coins!, from.coins) : (a.coins ?? 0);
+  const where = isGround(a.hold) ? "" : from.name;
+  const moved: Ware[] = [];
+  for (const l of take) {
+    const w = from.items.find((i) => norm(i.name) === norm(l.name));
+    if (!w || l.quantity < 1 || l.quantity > w.quantity) throw new Error(`There is no ${l.quantity > 1 ? `${l.quantity} × ` : ""}${l.name} ${where ? "in" : "on"} ${from.name}`);
+    moved.push({ ...w, quantity: -l.quantity });
+    push({ type: "item", actorId: actor.id, itemName: w.name, delta: l.quantity, reason: where ? `from ${where}` : "picked up", item: wareFields(w) });
+    if (body) push({ type: "item", actorId: body, itemName: w.name, delta: -l.quantity, reason: `taken by ${actor.name}` });
+  }
+  for (const l of a.put ?? []) {
+    const i = ctx.states[actor.id]?.inventory.find((x) => norm(x.name) === norm(l.name));
+    if (!i || l.quantity < 1 || l.quantity > i.quantity) throw new Error(`${actor.name} has no ${l.quantity > 1 ? `${l.quantity} × ` : ""}${l.name}`);
+    moved.push({ ...wareFields(i), quantity: l.quantity });
+    push({ type: "item", actorId: actor.id, itemName: i.name, delta: -l.quantity, reason: where ? `left with ${where}` : "dropped" });
+    if (body) push({ type: "item", actorId: body, itemName: i.name, delta: l.quantity, reason: `from ${actor.name}`, item: wareFields(i) });
+  }
+  if (coins) {
+    if (coins < 0 && -coins > (ctx.states[actor.id]?.coins ?? 0)) throw new Error(`${actor.name} has only ${ctx.states[actor.id]?.coins ?? 0} coins`);
+    push({ type: "coins", actorId: actor.id, delta: coins, reason: coins > 0 ? (where ? `from ${where}` : "picked up") : where ? `left with ${where}` : "dropped" });
+    if (body) push({ type: "coins", actorId: body, delta: -coins, reason: coins > 0 ? `taken by ${actor.name}` : `from ${actor.name}` });
+  }
+  if (!moved.length && !coins) throw new Error(`There is nothing to take ${where ? "from" : "on"} ${from.name}`);
+  if (!body) push({ type: "thing", change: "hold", holdId: a.hold, items: moved, ...(coins && { coins: -coins }) });
+}
+
+/** The game-log line for a swap. */
+export function swapText(who: string, a: Pick<Extract<Action, { kind: "swap" }>, "take" | "put" | "coins" | "hold">, name: string): string {
+  const c = a.coins ?? 0;
+  const take = { items: a.take ?? [], coins: Math.max(0, c) };
+  const put = { items: a.put ?? [], coins: Math.max(0, -c) };
+  const ground = isGround(a.hold);
+  const got = take.items.length || take.coins ? (ground ? `picks up ${holdText(take)}` : `takes ${holdText(take)} from ${name}`) : "";
+  const left = put.items.length || put.coins ? (ground ? `drops ${holdText(put)}` : `leaves ${holdText(put)} ${bodyIn(a.hold) ? "with" : "in"} ${got ? "it" : name}`) : "";
+  return `${who} ${[got, left].filter(Boolean).join(" and ")}.`;
+}
 
 /** Finds a character by id, full name, first name, or partial match. */
 export function findByName(chars: Character[], who?: string): Character | undefined {
@@ -414,10 +637,14 @@ export function resolveActions(
   // and drop a "lose" that just mirrors a "gain" of the same thing (the DM
   // often attributes the giver's loss to the receiver).
   const gained = actions.filter((a): a is Extract<Action, { kind: "gain_item" }> => a.kind === "gain_item");
+  const opens = (a: Action) => a.kind === "thing" || a.kind === "thing_add" || a.kind === "thing_now";
   actions = [
+    // The lid comes off before anything is taken out.
+    ...actions.filter(opens),
     ...gained,
     ...actions.filter(
       (a) =>
+        !opens(a) &&
         a.kind !== "gain_item" &&
         !(a.kind === "lose_item" && gained.some((g) => norm(g.actor) === norm(a.actor) && (norm(g.item).includes(norm(a.item)) || norm(a.item).includes(norm(g.item))))),
     ),
@@ -470,6 +697,20 @@ export function resolveActions(
     actions = actions.filter((a) => a.kind !== "coins" || a === pay || Number(String(a.amount).replace(/[^\d-]/g, "")) !== -n);
   }
 
+  // Coins you say you pick up come out of what's here; ones nobody spoke of aren't there.
+  if (ctx.told !== undefined) {
+    const amounts = actions.flatMap((a) => (a.kind === "coins" ? [Number(String(a.amount).replace(/[^\d-]/g, "")) || 0] : []));
+    actions = actions.flatMap((a): Action[] => {
+      const n = a.kind === "coins" ? Number(String(a.amount).replace(/[^\d-]/g, "")) || 0 : 0;
+      if (a.kind !== "coins" || n <= 0 || amounts.includes(-n) || findParticipant(ctx, a.actor)?.id !== ctx.chat.playerCharacterId) return [a];
+      const hold = coinsHere(sceneNow(ctx, events), ctx.chat.currentLocationId);
+      if (hold) return [{ kind: "swap", actor: a.actor, hold, coins: n }];
+      if (/\b(coins?|gold|silver|copper|purse|pouch|pay(ment)?|reward|price)\b/i.test(ctx.told!)) return [a];
+      push({ type: "note", text: "There are no coins here to take" });
+      return [];
+    });
+  }
+
   // One blow per person per message: the DM sometimes lists the same hit several times.
   const struck = new Set<string>();
   actions = actions.filter((a) => {
@@ -515,8 +756,8 @@ function fallen(ctx: ResolveContext, events: GameEvent[], push: (e: GameEvent) =
     if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
     if (isMonsterCharacter(c)) {
       if (!ctx.states[id].conditions.includes(DEAD)) {
-        push({ type: "scene", change: "die", characterId: id, reason: "slain" });
-        victoryXp(ctx, push, c);
+        push({ type: "scene", change: "die", characterId: id, reason: "slain", locationId: ctx.chat.currentLocationId });
+        victory(ctx, push, c);
       }
       continue;
     }
@@ -563,9 +804,22 @@ function takeHold(uses: EffectUse[] | undefined, when: EffectUse["when"], from: 
   }
 }
 
-/** XP for a defeated monster. In a fight it waits for the end, and comes with the card that says how it went. */
-function victoryXp(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
-  if (!fightOf(ctx.chat)) shareXp(ctx, push, [monster]);
+/** What a defeated monster is worth: XP, and what it leaves on the ground. In a fight that waits for the end, and comes with the card that says how it went. */
+function victory(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
+  if (fightOf(ctx.chat)) return;
+  shareXp(ctx, push, [monster]);
+  dropSpoils(ctx, push, [monster]);
+}
+
+/** What the slain leave lying where they fell. */
+function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog">, push: (e: GameEvent) => void, slain: Character[]) {
+  const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
+  if (!place) return;
+  for (const c of slain) {
+    const m = ctx.chat.monsters?.find((x) => x.id === c.id);
+    const loot = m && drawSpoils(m, place, ctx.catalog ?? []);
+    if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
+  }
 }
 
 /** Everyone in the group shares in the victory, per their level: once for all of the slain. */
@@ -576,14 +830,17 @@ function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, pu
       giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), `defeated ${slain.map((c) => c.name).join(", ")}`);
 }
 
-/** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet. */
-export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number): GameEvent[] {
+/** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet, and what they leave behind. */
+export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number, world?: World, catalog?: CatalogItem[]): GameEvent[] {
   const slain = chat.messages.slice(from).flatMap((m) => {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     return events.flatMap((e) => (e.type === "scene" && e.change === "die" && isMonsterCharacter(characters[e.characterId]) && !events.some((x) => x.type === "xp" && x.reason === `defeated ${characters[e.characterId].name}`) ? [characters[e.characterId]] : []));
   });
   const events: GameEvent[] = [];
-  if (slain.length) shareXp({ chat, characters, states: deriveStates(chat, characters) }, (e) => events.push(e), slain);
+  if (slain.length) {
+    shareXp({ chat, characters, states: deriveStates(chat, characters) }, (e) => events.push(e), slain);
+    dropSpoils({ chat, world, catalog }, (e) => events.push(e), slain);
+  }
   return events;
 }
 
@@ -832,23 +1089,29 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
-    case "check": {
-      const actor = who(a.actor);
-      const { amount, help } = actor ? helpFor(actor, ctx.states[actor.id], a.label, ctx.yes) : { amount: 0, help: undefined };
-      const mod = (actor && a.ability ? abilityMod(actor.stats.abilities[a.ability] ?? 10) : 0) + amount;
-      const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
-      const verdict = a.dc !== undefined ? ` vs DC ${a.dc}: ${r.total >= a.dc ? "success" : "failure"}` : "";
-      const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
-      events.push({
-        type: "roll",
-        actorId: actor?.id,
-        label: `${a.label}${a.ability ? ` (${attributeShort(a.ability, rulesOf(ctx.world))})` : ""}${help ? `, ${fmtMod(amount)} from ${help}` : ""}${verdict}${nat}`,
-        expression: r.expression,
-        rolls: r.rolls,
-        modifier: r.modifier,
-        total: r.total,
-      });
+    case "check":
+      rollCheck(who(a.actor), a.ability, a.label, a.dc, ctx, events);
       return;
+
+    case "thing":
+      return doDeed(a, who(a.actor)!, ctx, push, events);
+
+    case "swap":
+      return swapGoods(a, who(a.actor)!, ctx, push, events);
+
+    case "thing_now": {
+      const t = sceneNow(ctx, events).things.find((x) => x.thing.id === a.thing);
+      if (t && !t.gone) becomes(t, a.now, a.state, ctx, push, events);
+      return;
+    }
+
+    case "thing_add": {
+      const place = ctx.chat.currentLocationId;
+      const scene = sceneNow(ctx, events);
+      if (!place || named(thingsAt(scene, place), a.thing.name, (t) => t.thing.name)) return;
+      // What lies in a chest or in someone's pack is an item, and counted there.
+      if (findHere(scene, place, a.thing.name) || Object.values(ctx.states).some((s) => named(s.inventory, a.thing.name, (i) => i.name))) return;
+      return push({ type: "thing", change: "add", placeId: place, things: [a.thing] });
     }
 
     case "roll": {
@@ -927,6 +1190,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "gain_item": {
       const actor = who(a.actor)!;
+      // Something lying here, or in something open: it's that one, and it's gone from there.
+      const place = ctx.chat.currentLocationId;
+      const found = findHere(sceneNow(ctx, events), place, a.item);
+      if (found && "thing" in found) return doDeed({ kind: "thing", actor: actor.id, thing: found.thing.thing.id, deed: "take" }, actor, ctx, push, events);
+      if (found) return swapGoods({ kind: "swap", actor: actor.id, hold: found.hold, take: [{ name: found.item.name, quantity: Math.min(found.item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
+      if (ctx.told !== undefined && actor.id === ctx.chat.playerCharacterId && !spokenOf(a.item, ctx.told)) throw new Error(`There is no ${itemName(a.item)} here to take`);
       const known = fuzzyFind(ctx.states[actor.id].inventory, a.item);
       const listed = !known || norm(known.name) !== norm(a.item) ? catalogMatch(ctx.catalog ?? [], a.item) : undefined;
       const name = listed ? listed.name : known && norm(known.name) === norm(a.item) ? known.name : itemName(a.item);
@@ -946,7 +1215,15 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const actor = who(a.actor)!;
       const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
       if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}" to lose`);
-      push({ type: "item", actorId: actor.id, itemName: item.name, delta: -Math.max(1, a.quantity ?? 1), reason: a.reason?.trim() || "lost" });
+      const how = a.reason?.trim() || "lost";
+      if (isLeft(how)) {
+        // Put down, not used up: it stays here, in the chest they name or on the ground.
+        const scene = sceneNow(ctx, events);
+        const place = ctx.chat.currentLocationId;
+        const into = thingsAt(scene, place).find((t) => t.open && t.thing.holds && how.toLowerCase().includes(t.thing.name.toLowerCase().split(" ").pop()!));
+        if (place) return swapGoods({ kind: "swap", actor: actor.id, hold: into?.thing.id ?? groundOf(place), put: [{ name: item.name, quantity: Math.min(item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
+      }
+      push({ type: "item", actorId: actor.id, itemName: item.name, delta: -Math.max(1, a.quantity ?? 1), reason: how });
       return;
     }
 
@@ -1055,8 +1332,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (a.kind === "leave_group") return p.status !== "group" ? undefined : push({ type: "scene", change: "part", characterId: c.id });
       // A monster the story kills outright counts as defeated too.
       const wasDead = isDead(ctx.states[c.id]);
-      push({ type: "scene", change: "die", characterId: c.id, reason: a.reason });
-      if (isMonsterCharacter(c) && !wasDead) victoryXp(ctx, push, c);
+      push({ type: "scene", change: "die", characterId: c.id, reason: a.reason, locationId: ctx.chat.currentLocationId });
+      if (isMonsterCharacter(c) && !wasDead) victory(ctx, push, c);
       return;
     }
 
@@ -1271,6 +1548,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       const m = characters[e.merchantId]?.name ?? "The merchant";
       return e.change === "open" ? `${m} shows their wares` : e.change === "close" ? `Done trading with ${m}` : `Haggling with ${m}: ${e.won ? "a better price" : "a worse price"}`;
     }
+    case "thing":
+      return describeThing(e);
     case "trade": {
       const m = characters[e.merchantId]?.name ?? "the merchant";
       const b = characters[e.buyerId]?.name ?? "Someone";

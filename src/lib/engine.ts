@@ -3,23 +3,26 @@
  * UI components call these; they read/write state through the store.
  */
 import { callName } from "./callname";
+import { livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
-import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
+import type { Chat, Character, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { BEAT, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { END_LINES, LEFT_BEHIND, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { byInstinct, optionsFor, type Option } from "./gameai";
 import { asTheyAre, attributeName, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { applyEvent, catchUp, contest, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { BARE_HANDS, applyEvent, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
+import { coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
+import { generateThings } from "./thinggen";
 import { journeyOf, landmarkKind, nextStop } from "./travel";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
 import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./calendar";
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -38,7 +41,7 @@ import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork } from "./fork";
-import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AT, type NewStory } from "./scene";
+import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
@@ -156,6 +159,12 @@ async function askAhead(chatId: ID, actions: Action[], states: States, signal: A
 
 /** Who rolls in an action, and what for, where something may help or hinder them. */
 function rollsOf(chat: Chat, characters: Record<ID, Character>, a: Action): { who: Character; roll: string }[] {
+  if (a.kind === "thing") {
+    const t = deriveThings(chat, chat.worldId ? state().worlds[chat.worldId] : undefined).things.find((x) => x.thing.id === a.thing);
+    const roll = t && deedRoll(t.thing, a.deed);
+    const by = roll && findParticipant({ chat, characters }, a.actor);
+    return by ? [{ who: by, roll: roll.label }] : [];
+  }
   if (a.kind !== "check" && a.kind !== "contest" && a.kind !== "cast") return [];
   const who = findParticipant({ chat, characters }, a.actor);
   if (!who) return [];
@@ -233,9 +242,9 @@ function syncFight(chatId: ID, when: { now?: boolean; over?: boolean } = {}) {
 
 /** Ends the fight with a card of its own, and what it earned under it. */
 function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
-  const { chat, characters } = context(chatId);
+  const { chat, characters, world } = context(chatId);
   const fight = chat && fightOf(chat);
-  if (chat && fight) appendMessage(chatId, "system", END_LINES[end.outcome ?? "over"], {}, [end, ...spoilsOf(chat, characters, fight.from)]);
+  if (chat && fight) appendMessage(chatId, "system", END_LINES[end.outcome ?? "over"], {}, [end, ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id))]);
 }
 
 /** Takes away the card a fight ended with, when the message that ended it is about to change. */
@@ -254,7 +263,6 @@ function reopenFight(chatId: ID, messageId: ID): boolean {
 function applyMoves(chatId: ID, events: GameEvent[]) {
   if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster")) return;
   update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
-  queuePromotions(chatId);
 }
 
 function reportError(err: unknown, what: string) {
@@ -475,10 +483,18 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
   return rollTurn(chatId, idx, who, option, intent, abort.signal);
 }
 
+/** The words name the place, or show someone on their way. */
+export function goesTo(said: string, place: string): boolean {
+  const words = (place.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(room|place|street|hall|house)$/.test(w));
+  return words.some((w) => said.includes(w)) || /\b(step|walk|head|lead|follow|go|return|climb|descend|cross|pass|emerge|enter|arrive|reach|slip|duck|stride|hurry|push|file|make (your|their|the) way)(e?s|ing|ed)?\b[^.!?"]{0,40}\b(into|in|to|out|back|through|inside|outside|upstairs|downstairs|onto)\b/.test(said);
+}
+
 /** Something the broad pass found that the player's own try already covers. */
-function echoes(a: Action, attempt: Action[]): boolean {
+function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefined): boolean {
   if (ATTEMPT_KINDS.has(a.kind)) return true;
   return attempt.some((t) => {
+    // What they took is counted once.
+    if (t.kind === "swap" || (t.kind === "thing" && t.deed === "take")) return (a.kind === "gain_item" || a.kind === "coins") && (!a.actor || a.actor === t.actor || a.actor.toLowerCase() === t.actor.toLowerCase() || by(a.actor) === t.actor) && (a.kind !== "coins" || !String(a.amount).trim().startsWith("-"));
     if (t.kind !== "use_item" && t.kind !== "cast") return false;
     if (a.kind === "heal" || a.kind === "damage" || a.kind === "enemy_attack") return true;
     return a.kind === "lose_item" && t.kind === "use_item" && a.item.toLowerCase() === t.item.toLowerCase();
@@ -551,9 +567,12 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const heals = (a: Action) => a.kind === "heal" || (a.kind === "resource" && /^(hp|health|hit points?)$/i.test(a.resource.trim()) && !String(a.amount).trim().startsWith("-"));
     const cured = !!attempt && !attempt.length && found.some(heals);
     const told = chat.messages[idx].role === "narrator" ? found : found.filter((a) => !heals(a));
-    const mechanics = attempt ? [...attempt, ...told.filter((a) => !echoes(a, attempt))] : told;
-    const people = signal.aborted || settled || acted ? [] : await detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), []));
-    const actions = turn && actor ? pastPlan([...mechanics, ...people], turn, actor, characters, chat) : [...mechanics, ...people];
+    const mechanics = attempt ? [...attempt, ...told.filter((a) => !echoes(a, attempt, (n) => findParticipant({ chat, characters }, n)?.id))] : told;
+    const [people, things] = signal.aborted || settled || acted ? [[], []] : await Promise.all([
+      detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), [])),
+      detectThings(dmCtx, idx, signal).catch((err) => (signal.aborted || console.warn("Objects pass failed", err), [])),
+    ]);
+    const actions = turn && actor ? pastPlan([...mechanics, ...people, ...things], turn, actor, characters, chat) : [...mechanics, ...people, ...things];
     if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
     const msg = chat.messages[idx];
@@ -586,6 +605,18 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
       .flatMap((e) => (e.type === "trade" ? [e.buyerId, e.merchantId] : []));
     const said = (msg.swipes[msg.activeSwipe]?.content ?? "").toLowerCase();
+    const looted = chat.messages
+      .slice(Math.max(0, idx - 2), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => ((e.type === "item" || e.type === "coins") && e.delta > 0 && /^(from |picked up)/.test(e.reason ?? "") ? [e] : []));
+    const lying = deriveThings(chat, world, idx);
+    const you = callName(characters[chat.playerCharacterId ?? ""]?.name ?? "").toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".");
+    const handed = new RegExp(`\\b(hand(s|ed|ing)|giv(es|ing)|gave|toss(es|ed|ing)?|throws?|threw|pass(es|ed|ing)|press(es|ed)|offer(s|ed|ing)|slid(es?)?|hold(s|ing)? (it|them|one) out|here, take)\\b|\\b(${you || "you"}|you)\\b (\\w+ )?(tak(e|es|ing)|took|pocket(s|ed)?|grab(s|bed)?|pick(s|ed)? up|gather(s|ed)?|scoop(s|ed)?)\\b`).test(said);
+    const taken = /\b(tak(es?|ing)|took|pockets?|pocketed|grab(s|bed|bing)?|snatch(es|ed)?|pick(s|ed)? (it |them )?up|gather(s|ed)?|scoop(s|ed)?|pull(s|ed)? (it |them )?out|(slips?|slipped|tucks?|tucked|stuff(s|ed)?|slings?|slung|drops?) \w+.{0,30}\b(into|in|over|under|around)|keeps?|helps? (herself|himself|themsel\w+) to|lifts? (it|them|out)|claims?|collects?)\b/.test(said);
+    const refused = chat.messages
+      .slice(Math.max(0, idx - 2), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => (e.type === "note" ? [e.text.toLowerCase()] : []));
     // The narrator telling of a journey the game has just made: its hours are counted already.
     const before = chat.messages[idx - 1];
     const travelled = msg.role === "narrator" && !!before?.swipes[before.activeSwipe]?.events?.some((e) => e.type === "move");
@@ -597,10 +628,25 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (creature && (a.kind === "wait" || a.kind === "move" || a.kind === "rest" || a.kind === "trade" || a.kind === "enter")) return false;
       // You don't go shopping with yourself.
       if (a.kind === "trade" && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId) return false;
+      // Someone who only talks of a place hasn't taken the group there.
+      if (a.kind === "move" && msg.role === "character" && !goesTo(said, a.location)) return false;
       if (a.kind === "join_group" && !/\b(join|come with|coming with|come along|travel(?:ling|ing)? with|go with|with you|follow|accompany|tag along|count me in|i'?m in|lead the way)\b/.test(said)) return false;
       if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
         const c = findParticipant({ chat, characters }, a.actor);
         if (c && traded.includes(c.id)) return false;
+      }
+      // Refused a moment ago, because it isn't here: the reply doesn't hand it over after all.
+      if ((a.kind === "gain_item" || a.kind === "coins") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && refused.some((t) => (a.kind === "coins" ? t.includes("no coins here") : t.includes(`no ${a.item.toLowerCase().replace(/^(the|a|an)\s+/, "")} here`)))) return false;
+      // Telling what's in the chest puts it in nobody's pack: that takes handing it over, or taking it (for you, your taking it).
+      if ((a.kind === "gain_item" || a.kind === "coins") && msg.role !== "user" && !handed && (!taken || findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId)) {
+        if (a.kind === "gain_item" ? findHere(lying, chat.currentLocationId, a.item) : coinsHere(lying, chat.currentLocationId)) return false;
+      }
+      // Taken from here by someone a moment ago: the next one to speak doesn't get the same things again, unless they're handed over.
+      if (a.kind === "gain_item" || a.kind === "coins") {
+        const id = findParticipant({ chat, characters }, a.actor)?.id;
+        const n = a.kind === "coins" ? Number(String(a.amount).replace(/[^\d-]/g, "")) || 0 : 0;
+        const given = actions.some((b) => (a.kind === "coins" ? b.kind === "coins" && Number(String(b.amount).replace(/[^\d-]/g, "")) === -n : b.kind === "lose_item" && b.item.toLowerCase() === a.item.toLowerCase()));
+        if (id && !given && looted.some((e) => e.actorId !== id && (a.kind === "coins" ? e.type === "coins" && n > 0 : e.type === "item" && (e.itemName.toLowerCase().includes(a.item.toLowerCase()) || a.item.toLowerCase().includes(e.itemName.toLowerCase()))))) return false;
       }
       if (a.kind === "coins") {
         const n = Number(String(a.amount).replace(/[^\d-]/g, "")) || 0;
@@ -624,7 +670,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     if (signal.aborted) return;
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
-    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.length && fightOf(chat) && !msg.turn ? 1 : 0) };
+    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, told: chat.messages[idx].role === "user" ? toldLately(chat, idx, placeOf(chat, world, chat.currentLocationId)) : undefined, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.length && fightOf(chat) && !msg.turn ? 1 : 0) };
     const resolved = fresh.length ? resolveActions(fresh, rules, { ignoreOutsiders: true, speakerId }) : [];
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
     if (mine && attempt?.[0]) resolved.push(...(await spellTakesHold(mine, attempt[0], resolved, rules, settings, signal, msg.swipes[msg.activeSwipe]?.content)));
@@ -639,6 +685,44 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   } catch (err) {
     if (!signal.aborted) console.warn("DM resolution failed", err);
   }
+}
+
+/** What the story (not the player) has said lately, and where it stands. */
+const toldLately = (chat: Chat, idx: number, place?: Location) =>
+  [place?.name ?? "", place?.description ?? "", ...chat.messages.slice(Math.max(0, idx - 12), idx).filter((m) => m.role === "narrator" || m.role === "character").map(activeText)].join("\n");
+
+/**
+ * A place without objects of its own gets some the first time the story is
+ * there. They're kept on the latest message, like the sky. False when it was
+ * stopped meanwhile; if it fails, it's tried again next turn.
+ */
+async function furnishHere(chatId: ID): Promise<boolean> {
+  const { chat, world, settings } = context(chatId);
+  const place = placeOf(chat, world, chat?.currentLocationId);
+  if (!chat || !world || !place || !settings.furnish || !chat.messages.length || place.things?.length || fightOf(chat)) return true;
+  const scene = deriveThings(chat, world);
+  if (scene.furnished.has(place.id)) return true;
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: "", abort, phase: "dm" });
+  try {
+    const things = await generateThings({
+      settings,
+      world,
+      places: chatPlaces(chat, world),
+      place,
+      count: 3,
+      avoid: thingsAt(scene, place.id).map((t) => t.thing.name),
+      now: chat.messages.slice(-2).map(activeText).join("\n") || chat.scenario,
+      signal: abort.signal,
+    });
+    const last = context(chatId).chat?.messages.slice(-1)[0];
+    if (!abort.signal.aborted && last && things.length) patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), { type: "thing", change: "add", placeId: place.id, things, arrival: true }] });
+  } catch (err) {
+    if (!abort.signal.aborted) console.warn("Furnishing the place failed", err);
+  } finally {
+    state().setGenerating(null);
+  }
+  return !abort.signal.aborted;
 }
 
 /**
@@ -887,6 +971,7 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, record
   const crowdName = ref.kind === "crowd" ? state().chats[chatId]?.crowd?.find((m) => m.id === ref.id)?.name : undefined;
   if (ref.kind === "crowd" && !crowdName) return;
   syncSky(chatId);
+  if (!(await furnishHere(chatId))) return;
   const message = appendMessage(
     chatId,
     ref.kind === "narrator" ? "narrator" : "character",
@@ -957,21 +1042,22 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const text = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
   // Someone a game-log action names (a spell cast on them, an item used on them) answers.
   const firstName = (id: ID) => callName(characters[id]?.name ?? "").toLowerCase();
-  const targeted = last?.role === "system" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
+  // So does someone the player speaks to or of by name.
+  const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
   const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name)).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
   const sameRef = (a: SpeakerRef, b: SpeakerRef) => a.kind === b.kind && "id" in a && "id" in b && a.id === b.id;
   const order = (refs: SpeakerRef[]) => {
     const crowdFirst = [...addressed, ...refs.filter((r) => r.kind === "crowd")];
     const monster = new Set(npcs.filter((p) => p.monster).map((p) => p.characterId));
-    const rest = [...always, ...refs.filter((r) => r.kind === "character")];
+    const rest = [...targeted, ...always, ...refs.filter((r) => r.kind === "character")];
     const all = [...crowdFirst, ...rest].filter((r, i, list) => list.findIndex((x) => sameRef(x, r)) === i);
     return [...all.filter((r) => !("id" in r) || !monster.has(r.id)), ...all.filter((r) => "id" in r && monster.has(r.id))];
   };
 
   if (settings.dmDecideTurns) {
     const candidates: Candidate[] = [
-      ...contextual.map((id) => ({ key: id, name: characters[id]?.name ?? "", about: characters[id]?.personality ?? "" })).filter((c) => c.name),
+      ...contextual.map((id) => ({ key: id, name: characters[id]?.name ?? "", about: [characters[id]?.stats.className, characters[id]?.personality].filter(Boolean).join(". ") })).filter((c) => c.name),
       ...crowd,
     ];
     const chosen = await dmDecide(chatId, candidates);
@@ -1001,6 +1087,8 @@ async function crowdReaction(chatId: ID): Promise<SpeakerRef | null> {
 export async function sendMessage(chatId: ID, text: string) {
   if (isBusy() || !state().chats[chatId]) return;
   await exchange(chatId, text);
+  // Once everyone has had their say, so nobody changes in the middle of a turn.
+  queuePromotions(chatId);
   void rememberSoon(chatId);
 }
 
@@ -1457,6 +1545,30 @@ function shopper(chatId: ID): Character | null {
   return c;
 }
 
+/** Something done with an object from the panel: open it, pick its lock, break it, light it, take it along. */
+export function useThing(chatId: ID, thingId: ID, deed: Deed) {
+  const c = shopper(chatId);
+  const { chat, characters, world } = context(chatId);
+  const t = chat && deriveThings(chat, world).things.find((x) => x.thing.id === thingId);
+  if (!c || !t || isBusy()) return;
+  const arm = deed === "break" ? breaker(deriveStates(chat, characters)[c.id]?.inventory ?? []) : undefined;
+  performAction(chatId, { kind: "thing", actor: c.id, thing: thingId, deed, ...(deed === "break" && { item: arm?.name ?? BARE_HANDS }) }, deed === "open" && t.locked ? `${c.name} tries to open ${theThing(t.thing.name)}.` : deedText(c.name, t.thing, deed, arm?.name));
+}
+
+/** Items and coins between your pack and something you can reach here: a chest, the ground, a body. */
+export function swapWith(chatId: ID, hold: ID, take: { name: string; quantity: number }[], put: { name: string; quantity: number }[], coins: number) {
+  const c = shopper(chatId);
+  const { chat, characters, world } = context(chatId);
+  if (!c || !chat || isBusy()) return;
+  try {
+    const from = reach({ chat, characters, world, states: deriveStates(chat, characters) }, deriveThings(chat, world), hold);
+    const action = { kind: "swap" as const, actor: c.id, hold, take, put, coins };
+    performAction(chatId, action, swapText(c.name, action, from.name));
+  } catch (err) {
+    state().setError(err instanceof Error ? `${err.message}.` : String(err));
+  }
+}
+
 /** A present character shows their wares (the Trade button, /trade), then says something about them. */
 export async function openShop(chatId: ID, merchantId: ID) {
   if (isBusy()) return;
@@ -1911,13 +2023,14 @@ export async function startStory(opts: NewStory) {
 
 const promotionQueue = new Set<ID>();
 
-/** Crowd members with enough known details become saved characters (when enabled). */
+/** Crowd members the player has dealt with often enough become saved characters (when enabled). */
 function queuePromotions(chatId: ID) {
-  const { chats, settings } = state();
+  const { chats, settings, characters } = state();
   const chat = chats[chatId];
   if (!settings.promoteCrowd || !chat?.worldId) return;
-  for (const m of chat.crowd ?? []) {
-    if (m.details.length >= (settings.promoteAt || PROMOTE_AT) && !promotionQueue.has(m.id)) void promoteCrowd(chatId, m.id);
+  const people = chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId).flatMap((p) => characters[p.characterId]?.name ?? []);
+  for (const m of crowdHere(chat)) {
+    if (timesMet(chat, m, people) >= (settings.promoteAfter || PROMOTE_AFTER) && !promotionQueue.has(m.id)) void promoteCrowd(chatId, m.id);
   }
 }
 
@@ -1937,24 +2050,36 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
       .slice(-8)
       .map((m) => `${m.role === "narrator" ? "Narrator" : m.role === "system" ? "Game" : m.crowdId ? crowdLabel(m.speakerName ?? member.name) : (characters[m.characterId ?? ""]?.name ?? "Player")}: ${m.swipes[m.activeSwipe]?.content ?? ""}`)
       .join("\n\n");
+    // Someone the world has already, met here under another label: they step in, no double is made.
+    const cast = worldCast(characters, world.id).filter((c) => c.id !== chat.playerCharacterId && !chat.participants.some((p) => p.characterId === c.id && p.status === "dead"));
+    const places = chatPlaces(chat, world);
+    const known =
+      cast.find((c) => member.name.toLowerCase() === c.name.toLowerCase() || member.details.some((d) => new RegExp(`\\b(named|name is|called)\\s+${callName(c.name).replace(/[^\p{L}\p{N} ]/gu, ".")}(?![\\p{L}])`, "iu").test(d))) ??
+      // "The barkeep" of a tavern that has one.
+      cast.find((c) => worksAs(c, member.name) && livesAt(c, places, member.locationId ?? chat.currentLocationId));
+    // The story called them by the name of someone the world has: that's who it was.
+    const twin = (name: string) => cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || (callName(c.name).toLowerCase() === callName(name).toLowerCase() && recent.includes(callName(c.name))));
     // Places found in play aren't on the world map, so don't list them as a haunt.
     const onMap = world.locations.some((l) => l.id === member.locationId);
-    const character = await generateCharacter({
+    const made = known ?? await generateCharacter({
       world,
       locationId: onMap ? member.locationId : undefined,
       settings,
       existingNames: Object.values(characters).map((c) => c.name),
+      cast: worldCast(characters, world.id),
       direction:
         `This person already appears in the story as "${member.name}". Keep every known detail and build on them: ${member.details.join("; ") || "no details yet"}.\n` +
         `If the story gave them a name, use it; otherwise invent one that fits. Their greeting should fit the moment they are in.\n\nRecent story:\n${recent}`,
     });
-    state().saveCharacter(character);
+    const character = twin(made.name) ?? made;
+    const isNew = character === made && !known;
+    if (isNew) state().saveCharacter(character);
     // Swap the crowd entry for the new character, at the same place.
     update(chatId, (c) => {
       // Drop the figure, and any other crowd entry the story already tied to this name.
       const first = callName(character.name).toLowerCase();
       const crowd = (c.crowd ?? []).filter(
-        (m) => m.id !== crowdId && m.name.toLowerCase() !== first && !m.details.some((d) => new RegExp(`\\b(named|name is|called)\\s+${first}\\b`, "i").test(d)),
+        (m) => m.id !== crowdId && m.name.toLowerCase() !== first && !(m.locationId === member.locationId && sameLabel(m.name, member.name)) && !m.details.some((d) => new RegExp(`\\b(named|name is|called)\\s+${first}\\b`, "i").test(d)),
       );
       const here = !member.locationId || member.locationId === c.currentLocationId;
       // Their earlier lines become the new character's, so the story stays theirs.
@@ -1962,9 +2087,15 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
       const next = { ...c, crowd, messages, whereabouts: { ...(c.whereabouts ?? {}), [character.id]: member.locationId } };
       return here ? applySceneEvents(next, [{ type: "scene", change: "enter", characterId: character.id }], { ...state().characters, [character.id]: character }) : next;
     });
+    // What's theirs was taken for the room's while they were a face in the crowd: they have it.
+    const now = state().chats[chatId];
+    const added = new Set(now?.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "thing" && e.change === "add" && !e.arrival ? e.things.map((t) => t.id) : [])));
+    const theirs = now ? thingsAt(deriveThings(now, world), member.locationId ?? now.currentLocationId).filter((t) => added.has(t.thing.id) && t.thing.takes && !!named(character.inventory, t.thing.name, (i) => i.name)) : [];
+    const kept: GameEvent[] = theirs.map((t) => ({ type: "thing", change: "set", thingId: t.thing.id, name: t.thing.name, gone: true, how: "taken" }));
     const label = member.name.charAt(0).toUpperCase() + member.name.slice(1);
     const who = label.toLowerCase() === character.name.toLowerCase() ? character.name : `${label} is ${character.name}, and`;
-    appendMessage(chatId, "system", `${who} is now a saved character of ${world.name} (${character.stats.className}).`);
+    if (isNew) appendMessage(chatId, "system", `${who} is now a saved character of ${world.name} (${character.stats.className}).`, {}, kept);
+    else if (who !== character.name || kept.length) appendMessage(chatId, "system", `${label} is ${character.name}.`, {}, kept);
   } catch (err) {
     console.warn("Crowd promotion failed", err);
   } finally {

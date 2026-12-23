@@ -2,6 +2,7 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
+import { callName } from "./callname";
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
 import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Message, Quest, Settings, TurnPlan, World } from "../types";
@@ -19,6 +20,7 @@ import { feelingsLines, PLAYER } from "./relations";
 import { memoriesForPrompt } from "./memory";
 import { skyBriefing } from "./climate";
 import { journeyOf, travelOf } from "./travel";
+import { deriveThings, thingBriefing } from "./things";
 import { historyBriefing, holidayBriefing, turnText } from "./culture";
 
 /** Length preset (instruction + token cap) for a speaker. */
@@ -102,6 +104,12 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
   out.push(...events.filter((e) => ["condition", "effect", "item", "equip", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  if (action?.kind === "thing" || action?.kind === "swap") {
+    const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
+    if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
+    out.push(...events.filter((e) => e.type === "thing" || e.type === "note").map((e) => describeEvent(e, characters)).filter(Boolean));
+    return out.join(". ");
+  }
   if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
   else if (wound && target && st && wound.actorId === target.id)
     out.push(
@@ -306,6 +314,8 @@ function sceneSections(args: BuildArgs): string[] {
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}${roadLines(args)}`);
   }
+  const things = location && thingBriefing(deriveThings(chat, world, history.length), location.id);
+  if (things) out.push(`## Things here (the game keeps how they stand)\n${things}\nBring them up where they fit, exactly as they stand: don't open, unlock, light or break them on your own say, and never add to what they hold.`);
   const names = nameGuide(world?.names, chatPlaces(chat, world), chat.currentLocationId);
   if (names) out.push(`## How people here are named (when someone new gives a name)\n${names}`);
   // The date and time, from the game's clock. The story keeps to it.
@@ -480,6 +490,11 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
+    // What came of trying something on an object: the roll, the lock, or why it couldn't be done.
+    if (m.action?.kind === "thing") {
+      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
+      if (came.length) return `${text} (${came.join("; ")})`;
+    }
     return did.some((e) => e.type === "contest") ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
   };
   const turns: ChatMessage[] = [];
@@ -514,8 +529,15 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     ask = direction?.trim()
       ? `[OOC: Write ${speakerLabel}'s next reply. Direction for this reply: ${direction.trim()} ${length}]`
       : `[OOC: ${length}]`;
-    const quiet = crowdHere(args.chat).filter((m) => !(speaker.kind === "crowd" && m.id === speaker.member.id)).map((m) => crowdLabel(m.name));
-    if (quiet.length) crowdReminder = ` Write only ${speakerLabel}: no dialogue for ${quiet.join(", ")}; they speak for themselves.`;
+    const others = args.chat.participants.filter((p) => isPresent(p) && p.characterId !== args.chat.playerCharacterId && !(speaker.kind === "character" && p.characterId === speaker.character.id)).map((p) => characters[p.characterId]?.name).filter((n): n is string => !!n);
+    const quiet = [...others, ...crowdHere(args.chat).filter((m) => !(speaker.kind === "crowd" && m.id === speaker.member.id)).map((m) => crowdLabel(m.name))];
+    // The player turned to someone else: the speaker looks on, and doesn't answer in their place.
+    const latest = [...history].reverse().find((m) => m.role !== "system");
+    const words = latest?.role === "user" ? activeText(latest).toLowerCase() : "";
+    const calls = (name: string) => new RegExp(`(^|[^\\p{L}])${callName(name).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".")}([^\\p{L}]|$)`, "u").test(words);
+    const to = words && speaker.kind === "character" && !calls(speaker.character.name) ? others.filter(calls) : [];
+    if (to.length) crowdReminder = ` That was meant for ${to.join(" and ")}, not for ${speakerLabel}: ${speakerLabel} only looks on, and reacts as ${speakerLabel}.`;
+    if (quiet.length) crowdReminder += ` Write only ${speakerLabel}: no dialogue, actions or thoughts for ${quiet.join(", ")}; they speak for themselves.`;
     ask = ask.replace(/\]$/, `${crowdReminder}]`);
   }
   // Game lines since the last story message (a panel action, a roll, someone leaving) read like bookkeeping

@@ -1,3 +1,4 @@
+import { worldCast } from "../lib/scene";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, ArrowRight, Check, Clock, Gem, Globe2, Loader2, MapPin, RefreshCw, Sparkles, Square, Star, Users, Wand2, X } from "lucide-react";
@@ -24,7 +25,9 @@ import { LocationTreePicker } from "./LocationTreePicker";
 import { Modal } from "./PortraitGrid";
 import { Field, TextArea } from "./form";
 import { CardButtons, Chips, Count, Empty, FeelFields, FoldSection, Range, RunDetail, Split, Tick, splitRunning } from "./wizardParts";
-import { duration, durationRange, estimate, left, measured, tally, useBatchEstimate, useEstimate, useLiveRate } from "../lib/pace";
+import { WizardThings } from "./ThingEditor";
+import { furnishWorld, withThings } from "../lib/thinggen";
+import { batchEstimate, duration, durationRange, estimate, left, measured, tally, useBatchEstimate, useEstimate, useLiveRate } from "../lib/pace";
 import { drawPictures, type PictureKind } from "../lib/drawMissing";
 import { writeBatch } from "../lib/batch";
 import { blankCurated } from "../lib/curated";
@@ -55,7 +58,7 @@ const STEPS = [
   { key: "time", title: "Time", hint: "Its calendar, eras and moons" },
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
   { key: "culture", title: "Culture", hint: "Its names, history and holidays" },
-  { key: "travel", title: "Travel", hint: "What lies between its places" },
+  { key: "travel", title: "Travel", hint: "What lies between its places, and stands in them" },
   { key: "rules", title: "Rules", hint: "Its bars, attributes, actions and effects" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
@@ -398,6 +401,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
           direction: charOpts.direction,
           settings,
           existingNames: Object.values(st.characters).map((x) => x.name),
+          cast: worldCast(useStore.getState().characters, w.id),
           catalog: itemsForWorld(Object.values(st.items), w.id),
           signal,
         });
@@ -833,6 +837,31 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                     <h4 className="label">Landmarks</h4>
                     <LandmarkCards world={world} open={openLandmark} setOpen={setOpenLandmark} run={{ running, start: work }} />
                   </div>
+                  <WizardThings
+                    world={world}
+                    running={!!running}
+                    onGenerate={(places) =>
+                      work("Placing objects…", async (signal) => {
+                        const learn = tally("objects", true);
+                        let done = 0;
+                        const say = () => setRunning(`Placing objects (${done} of ${places.length} places)${left(batchEstimate("objects", places.length - done))}…`);
+                        say();
+                        await furnishWorld({
+                          settings,
+                          world,
+                          places,
+                          signal,
+                          onPlace: (id, things) => {
+                            const w = useStore.getState().worlds[world.id];
+                            if (w) saveWorld(withThings(w, id, things));
+                            done++;
+                            say();
+                          },
+                        });
+                        learn(done);
+                      })
+                    }
+                  />
                 </div>
               )}
               {step.key === "rules" && world && (
@@ -953,6 +982,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         direction: charDirection(charOpts),
                         count: charOpts.count[0] + Math.floor(Math.random() * (charOpts.count[1] - charOpts.count[0] + 1)),
                         existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
+                        cast: worldCast(st.characters, world.id),
                         signal,
                         onBatch: (got) => {
                           made += got.length;
@@ -974,6 +1004,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         direction: charDirection(charOpts),
                         count: 1,
                         existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
+                        cast: worldCast(st.characters, world.id),
                         signal,
                       });
                       if (got) setIdeas((l) => l.map((x) => (x.key === idea.key ? { ...got, key: idea.key, keep: true } : x)));
@@ -1751,7 +1782,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "time", label: "Time", made: world.calendar ? `A calendar of ${yearDays(world.calendar)} days, ${n(world.calendar.moons.length, "moon")}; it is ${yearLabel(world.calendar, dateOf(world.calendar, world.calendar.present).year)}` : "The default calendar" },
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
     { key: "culture", label: "Culture", made: world.names?.length || world.history?.length || world.holidays?.length ? `${n(world.names?.length ?? 0, "kind")} of names, ${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
-    { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}` },
+    { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}; ${n(world.locations.reduce((t, l) => t + (l.things?.length ?? 0), 0), "object")}` },
     { key: "rules", label: "Rules", made: world.rules ? `${n(world.rules.bars.length, "bar")}, ${n(world.rules.actions.length, "action")}, ${n(world.rules.effects.length, "effect")}; ${world.rules.attributes.length ? `its own ${world.rules.attributes.length} attributes` : "the classic six attributes"}` : "Built-in" },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },

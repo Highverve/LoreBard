@@ -4,6 +4,7 @@
  * creatures, quests) come from how many places were made. The world is saved
  * after each step with `wizardStep`, so a stopped run picks up where it was.
  */
+import { worldCast } from "./scene";
 import { generateNameTypes } from "./names";
 import type { CatalogItem, CuratedPlan, ID, Location, Road, World, WorldFeel } from "../types";
 import { playedCharacters, useStore } from "../store";
@@ -21,7 +22,8 @@ import { generateClimate } from "./climategen";
 import { generateHistory, generateHolidays } from "./culturegen";
 import { generateLandmarks, withLandmarks } from "./landmarkgen";
 import { generateRules } from "./rulesgen";
-import { batchEstimate, estimate, measured, pictureEstimate, tally } from "./pace";
+import { barePlaces, furnishWorld, withThings } from "./thinggen";
+import { batchEstimate, estimate, left, measured, pictureEstimate, tally } from "./pace";
 
 /** The run's steps, keyed like the world generator's pages (times are kept under the same keys). */
 export const CURATED_STAGES = [
@@ -30,7 +32,7 @@ export const CURATED_STAGES = [
   { key: "time", label: "Calendar" },
   { key: "climate", label: "Climate" },
   { key: "culture", label: "Culture" },
-  { key: "travel", label: "Landmarks" },
+  { key: "travel", label: "Landmarks and objects" },
   { key: "rules", label: "Rules" },
   { key: "items", label: "Items" },
   { key: "characters", label: "Characters" },
@@ -76,7 +78,7 @@ export function curatedSeconds(plan: CuratedPlan, feel: WorldFeel): [number, num
     const items = t.itemsEach * t.categories.length;
     const text =
       estimate([["world", 2], ["item", items], ["characterIdea", t.characters], ["creatureIdea", t.creatures], ["questIdea", t.quests]]) +
-      batchEstimate("place", places) + batchEstimate("character", t.characters) + batchEstimate("creature", t.creatures) + batchEstimate("quest", t.quests);
+      batchEstimate("place", places) + (plan.noThings ? 0 : batchEstimate("objects", places - (plan.depth > 1 ? top : 0))) + batchEstimate("character", t.characters) + batchEstimate("creature", t.creatures) + batchEstimate("quest", t.quests);
     const pics = plan.pictures
       ? batchEstimate("picturePrompt", 1 + places + t.characters) + pictureEstimate([["pictureWorld", 1], ["picturePlace", places], ["pictureCharacter", t.characters], ["pictureCreature", t.creatures], ["pictureItem", items]])
       : 0;
@@ -234,13 +236,31 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     });
   });
 
-  // 6. What journeys can come to on its roads, beside the built-in landmarks.
+  // 6. What journeys can come to on its roads, beside the built-in landmarks, and the objects in its places.
   await stage("travel", stageNo("travel"), async () => {
     r.onProgress("Writing its landmarks…");
     await retried(async () => {
       const made = await generateLandmarks({ settings, world: world(), count: 8, signal });
       if (!signal.aborted) st().saveWorld(withLandmarks(world(), made, true));
     });
+    if (signal.aborted || (world().curated?.noThings ?? r.plan.noThings)) return;
+    const bare = barePlaces(world());
+    const learn = tally("objects", true);
+    let done = 0;
+    const say = () => r.onProgress(`Placing objects (${done} of ${bare.length} places)${left(batchEstimate("objects", bare.length - done))}…`);
+    if (bare.length) say();
+    await furnishWorld({
+      settings,
+      world: world(),
+      places: bare,
+      signal,
+      onPlace: (id, things) => {
+        st().saveWorld(withThings(world(), id, things));
+        done++;
+        say();
+      },
+    });
+    learn(done);
   });
 
   // 7. Its rules, before the goods, people and creatures that go by them.
@@ -294,6 +314,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
       direction: "A varied cast the player could meet: some friendly, some not, a few who could join the party.",
       count: need,
       existingNames: Object.values(st().characters).map((c) => c.name),
+      cast: worldCast(st().characters, w.id),
       signal,
     });
     learn(ideas.length);
@@ -311,6 +332,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
           direction: "",
           settings,
           existingNames: Object.values(st().characters).map((x) => x.name),
+          cast: worldCast(st().characters, w.id),
           catalog: itemsForWorld(Object.values(st().items), w.id),
           signal,
         });

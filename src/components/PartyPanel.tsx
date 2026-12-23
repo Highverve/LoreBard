@@ -3,7 +3,7 @@ import { InteriorSelect } from "./InteriorSelect";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Box, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Character, CrowdMember, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -24,6 +24,7 @@ import { ChatMap } from "./ChatMap";
 import { MonstersSection } from "./MonstersSection";
 import { PanelSection } from "./PanelSection";
 import { QuestPanel } from "./QuestPanel";
+import { ThingsPanel } from "./ThingsPanel";
 import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
 import { iconFor } from "../lib/library";
@@ -40,7 +41,7 @@ const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
 ];
 
 
-/** The right panel: the map and sound, then tabs for the cast (you, your group, others here, creatures, the crowd) and quests. */
+/** The right panel: the map and sound, then tabs for the cast (you, your group, others here, creatures, the crowd), what stands and lies in the place, and quests. */
 export function PartyPanel({ chatId }: { chatId: string }) {
   const chat = useStore((s) => s.chats[chatId]);
   const saved = useStore((s) => s.characters);
@@ -50,7 +51,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   const busy = useStore((s) => s.generating !== null);
   const [adding, setAdding] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
-  const [tab, setTabState] = useState<PanelTab>(() => (localStorage.getItem(TAB_KEY) === "quests" ? "quests" : "cast"));
+  const [tab, setTabState] = useState<PanelTab>(() => PANEL_TABS.find((t) => t.key === localStorage.getItem(TAB_KEY))?.key ?? "cast");
   const setTab = (t: PanelTab) => {
     setTabState(t);
     localStorage.setItem(TAB_KEY, t);
@@ -166,7 +167,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
 
       <PanelTabs chatId={chatId} tab={tab} onTab={setTab} />
 
-      {/* Both stay mounted, so each keeps its place and what's unfolded. */}
+      {/* All stay mounted, so each keeps its place and what's unfolded. */}
       <section key={`${chatId}-cast`} className={`flex-1 space-y-3 overflow-y-auto p-4 ${tab === "cast" ? "" : "hidden"}`}>
         <PanelSection id="you" title="You" icon={<Crown size={12} />} empty={!player} hint={player ? undefined : "Nobody picked yet"}>
           {player ? (
@@ -257,6 +258,9 @@ export function PartyPanel({ chatId }: { chatId: string }) {
           )}
         </PanelSection>
       </section>
+      <section key={`${chatId}-place`} className={`flex-1 space-y-3 overflow-y-auto p-4 ${tab === "place" ? "" : "hidden"}`}>
+        <ThingsPanel chatId={chatId} />
+      </section>
       <section key={`${chatId}-quests`} className={`flex-1 space-y-3 overflow-y-auto p-4 ${tab === "quests" ? "" : "hidden"}`}>
         <QuestPanel chatId={chatId} />
       </section>
@@ -265,9 +269,10 @@ export function PartyPanel({ chatId }: { chatId: string }) {
   );
 }
 
-type PanelTab = "cast" | "quests";
+type PanelTab = "cast" | "place" | "quests";
 const PANEL_TABS: { key: PanelTab; label: string; icon: typeof Users }[] = [
   { key: "cast", label: "Cast", icon: Users },
+  { key: "place", label: "Environment", icon: Box },
   { key: "quests", label: "Quests", icon: ScrollText },
 ];
 const TAB_KEY = "lorebard.panelTab";

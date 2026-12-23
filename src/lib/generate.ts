@@ -10,6 +10,7 @@ import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
 import { completeJSON } from "./llm";
 import { genderOf, withPerson, type Gender } from "./looks";
 import { callName } from "./callname";
+import { castNotes, nameClash } from "./alike";
 import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf, structureLine, typeBrief, typeLine } from "./names";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
@@ -143,6 +144,8 @@ export interface CharacterIdeasArgs {
   direction: string;
   count: number;
   existingNames: string[];
+  /** Who the world has: new people are kept unlike them. */
+  cast?: Character[];
   signal?: AbortSignal;
   onBatch?: (ideas: CharacterIdea[]) => void;
 }
@@ -178,6 +181,7 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
   while (places.length && order.length < count) order.push(...shuffled(places));
   const out: CharacterIdea[] = [];
   let failures = 0;
+  const refused = new Set<string>();
   while (out.length < count && !signal?.aborted) {
     const sounds = overusedWords([...taken], nameSound);
     const n = Math.min(IDEA_CHARS, count - out.length);
@@ -236,8 +240,8 @@ ${roles.length ? `- kind: what sort of person they are. Every one MUST be one of
 ${slots.length ? `Write them in this order; place = the place given, and each one has a reason to live there:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}${kinds[i] ? `; name: ${typeBrief(kinds[i]!)}` : ""}`).join("\n")}` : `They can be from anywhere in the world.${dealt.length ? ` Their kinds of names, in order: ${kinds.map((k, i) => `${i + 1}. ${typeBrief(k!)}`).join("; ")}.` : ""}`}${
               dealt.length ? `\nThe kinds of names:\n${dealt.map(typeLine).join("\n")}` : ""
             }
-Mix genders, ages and walks of life unless the request says otherwise.
-${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
+Mix genders, ages and walks of life unless the request says otherwise. No two may have the same work, the same story or names that sound alike.
+${refused.size ? `Refused, since they or someone too like them live here: ${[...refused].join(", ")}. Make up someone else.\n` : args.cast?.length ? `${castNotes(args.cast, world.locations, slots[0]?.id, `${world.name} ${world.description} ${loreOf(world)}`)}\n` : ""}${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}${
               sounds.length ? `\nMany names already start with these letters; start no new first name or family name with them: ${sounds.map((x) => x[0].toUpperCase() + x.slice(1)).join(", ")}.` : ""
             }`,
@@ -263,10 +267,13 @@ ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` 
       const kind = kinds[j] ?? kinds[i];
       const named = kind && buildName(kind, r as unknown as Record<string, unknown>);
       const name = kind ? named?.full : r.name?.trim();
-      if (!name || taken.has(name.toLowerCase())) return;
+      if (!name) return;
+      if (taken.has(name.toLowerCase())) return void refused.add(name);
       // Two Rodions in one cast are hard to tell apart.
       const first = callName(name).toLowerCase();
       if ([...out, ...fresh].some((x) => callName(x.name).toLowerCase() === first)) return;
+      // Nor a Lucia and a Luciana; let go when nothing else comes.
+      if (failures < 2 && nameClash(name, [...(args.cast ?? []), ...out, ...fresh].map((x) => x.name))) return void refused.add(name);
       if (roles.length && !roles.includes(r.kind ?? "")) return;
       taken.add(name.toLowerCase());
       fresh.push({ name, ...(named && { named }), title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[j]?.id });
@@ -296,6 +303,8 @@ export interface GenerateArgs {
   settings: Settings;
   /** Characters that already exist, so the model doesn't duplicate them. */
   existingNames: string[];
+  /** Who the world has: someone new is kept unlike them. */
+  cast?: Character[];
   signal?: AbortSignal;
 }
 
@@ -333,7 +342,16 @@ function withoutGear(c: Character): Character {
   return worn > 0 ? { ...c, stats: { ...c.stats, armorClass: Math.max(8, c.stats.armorClass - worn) } } : c;
 }
 
-export async function generateCharacter({ world, locationId, idea, direction, settings, existingNames, catalog = [], signal }: GenerateArgs): Promise<Character> {
+export async function generateCharacter(args: GenerateArgs): Promise<Character> {
+  const c = await writeCharacter(args);
+  if (args.idea || args.signal?.aborted) return c;
+  // A name asked for, or one the story uses, stands. One made up that sounds like someone else's gets a second try.
+  const clash = nameClash(c.name, (args.cast ?? []).map((x) => x.name));
+  if (!clash || args.direction.toLowerCase().includes(callName(c.name).toLowerCase())) return c;
+  return writeCharacter({ ...args, direction: `${args.direction}\n\nNot named ${c.name}, nor anything like it: ${clash} lives here already.` });
+}
+
+async function writeCharacter({ world, locationId, idea, direction, settings, existingNames, cast = [], catalog = [], signal }: GenerateArgs): Promise<Character> {
   // Mature: they get underwear too, from the catalog where something fits.
   const under = settings.allowNsfw ? catalog.filter((i) => (i.kind === "armor" || i.kind === "misc") && UNDERGARMENT.test(i.name)) : [];
   const underLine = settings.allowNsfw
@@ -411,7 +429,7 @@ Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name 
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none).
 - inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}${underLine}
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
-${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
+${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}${cast.length ? `\n${castNotes(cast, world.locations, locationId, `${world.name} ${world.description} ${loreOf(world)}`)}` : ""}`,
       },
       {
         role: "user",

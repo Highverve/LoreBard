@@ -240,27 +240,40 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "dm-furnish",
+      section: "dm",
+      words: "objects furnish places arrival chests doors torches environment things",
+      render: () => (
+        <ToggleRow
+          title="Furnish places on arrival"
+          hint="The first time a story comes to a place with no objects of its own, the DM notes a few that stand there: a chest, a torch, a door. Takes about ten seconds, once for each place. Off = only a place's own objects, and those the story brings up."
+          checked={draft.furnish}
+          onChange={(v) => setDraft((d) => ({ ...d, furnish: v }))}
+        />
+      ),
+    },
+    {
       id: "dm-promote",
       section: "dm",
-      words: "promote crowd members background figures save as character details",
+      words: "promote crowd members background figures save as character talk interact times",
       render: () => (
         <div className="space-y-1">
           <ToggleRow
             title="Promote crowd members"
-            hint="Once the story has fleshed out a background figure, save them as a full character of the world."
+            hint="Someone in the background becomes a full character of the world once you've dealt with them a few times. What the story says of them on its own doesn't count."
             checked={draft.promoteCrowd}
             onChange={(v) => setDraft((d) => ({ ...d, promoteCrowd: v }))}
           />
           {draft.promoteCrowd && (
             <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 px-3 py-2 text-xs text-muted">
-              Known details needed before promoting
+              Times you speak to or of them first
               <input
                 type="number"
                 min={1}
                 max={20}
                 className="field w-16 px-2 py-1 text-center tabular-nums"
-                value={draft.promoteAt ?? 5}
-                onChange={(e) => setDraft((d) => ({ ...d, promoteAt: Math.max(1, Math.min(20, Number(e.target.value) || 5)) }))}
+                value={draft.promoteAfter ?? 3}
+                onChange={(e) => setDraft((d) => ({ ...d, promoteAfter: Math.max(1, Math.min(20, Number(e.target.value) || 3)) }))}
               />
             </div>
           )}

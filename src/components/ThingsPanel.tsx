@@ -1,0 +1,169 @@
+import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Search, Skull } from "lucide-react";
+import type { ID } from "../types";
+import { useStore } from "../store";
+import { useThing } from "../lib/engine";
+import { deriveStates, isDead } from "../lib/mechanics";
+import { bodiesAt, bodyOf, deedRoll, deedsFor, deriveThings, groundOf, stateWords, thingsAt, type Deed, type ThingNow } from "../lib/things";
+import { iconKey, rarityOf } from "../lib/items";
+import { PanelSection } from "./PanelSection";
+import { HoldDialog } from "./HoldCard";
+import { ItemIconBox } from "./ItemDialog";
+import { Avatar } from "./Avatar";
+import { useChatCharacters } from "./useChatCharacters";
+
+const DEED: Record<Deed, { label: string; icon: typeof Box }> = {
+  open: { label: "Open", icon: DoorOpen },
+  search: { label: "Look inside", icon: PackageOpen },
+  close: { label: "Close", icon: DoorClosed },
+  pick: { label: "Pick the lock", icon: KeyRound },
+  break: { label: "Break", icon: Hammer },
+  light: { label: "Light", icon: Flame },
+  douse: { label: "Put out", icon: FlameKindling },
+  take: { label: "Take", icon: Hand },
+};
+
+/** What stands in the place you're in, and what lies about: the Environment tab. */
+export function ThingsPanel({ chatId }: { chatId: ID }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const furnish = useStore((s) => s.settings.furnish);
+  const busy = useStore((s) => s.generating !== null);
+  const characters = useChatCharacters(chatId);
+  const [open, setOpen] = useState<ID | null>(null);
+  const [hold, setHold] = useState<ID | null>(null);
+
+  const place = chat?.currentLocationId;
+  const { here, loose, bodies } = useMemo(() => {
+    if (!chat) return { here: [], loose: undefined, bodies: [] };
+    const scene = deriveThings(chat, world);
+    const states = deriveStates(chat, characters);
+    return { here: thingsAt(scene, place), loose: scene.holds[groundOf(place)], bodies: bodiesAt(chat, place, (id) => isDead(states[id])).map((id) => characters[id]).filter(Boolean) };
+  }, [chat, world, characters, place]);
+  if (!chat || !place) return <p className="text-xs text-muted">This adventure isn't in any place on the map, so there is nothing to list.</p>;
+  const player = chat.playerCharacterId ? characters[chat.playerCharacterId] : undefined;
+  const items = loose?.items ?? [];
+  const lying = items.length + (loose?.coins ? 1 : 0) + bodies.length;
+
+  return (
+    <>
+      <PanelSection id="things" title="Objects" icon={<Box size={12} />} count={here.length} empty={here.length === 0} hint={here.length ? "Click one to use it" : "Nothing noted yet"}>
+        {here.length === 0 ? (
+          <p className="text-xs text-muted/70">{furnish ? "Objects are noted here on the next reply, and as the story brings them up." : "The story adds objects as they come up. Places can have their own, in the Places tab."}</p>
+        ) : (
+          <div className="space-y-1.5">
+            <AnimatePresence initial={false}>
+              {here.map((t) => (
+                <ThingRow key={t.thing.id} t={t} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+              ))}
+            </AnimatePresence>
+          </div>
+        )}
+      </PanelSection>
+
+      <PanelSection
+        id="ground"
+        title="Items"
+        icon={<Package size={12} />}
+        count={lying}
+        empty={lying === 0}
+        hint={lying ? "Lying about" : "Nothing lies here"}
+        action={
+          <button className="icon-btn" title="Pick up, or drop something from your pack" disabled={!player} onClick={() => setHold(groundOf(place))}>
+            <Archive size={14} />
+          </button>
+        }
+      >
+        {lying === 0 ? (
+          <p className="text-xs text-muted/70">What you or others drop, and what fallen foes leave behind, lies here. Use the box above to drop something.</p>
+        ) : (
+          <div className="space-y-1">
+            {bodies.map((c) => (
+              <button key={c.id} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" title={`Look through what ${c.name} had on them`} onClick={() => setHold(bodyOf(c.id))}>
+                <Avatar name={c.name} color={c.color} src={c.avatar} size={28} />
+                <span className="min-w-0 flex-1 truncate text-parchment">{c.name}</span>
+                <span className="flex items-center gap-1 text-[10px] text-muted">
+                  <Skull size={11} /> dead
+                </span>
+              </button>
+            ))}
+            {items.map((i) => (
+              <button key={i.name} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" title={[i.effect, i.description].filter(Boolean).join(" — ") || undefined} onClick={() => setHold(groundOf(place))}>
+                <ItemIconBox icon={i.icon ?? chat.itemIcons?.[iconKey(i.name)]} size={28} />
+                <span className={`min-w-0 flex-1 truncate ${rarityOf(i.rarity).text}`}>{i.name}</span>
+                {i.quantity > 1 && <span className="tabular-nums text-muted">×{i.quantity}</span>}
+              </button>
+            ))}
+            {!!loose?.coins && (
+              <button className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" onClick={() => setHold(groundOf(place))}>
+                <span className="grid size-7 place-items-center rounded-lg bg-yellow-400/10">
+                  <Coins size={14} className="text-yellow-300/80" />
+                </span>
+                <span className="flex-1 text-yellow-100 tabular-nums">{loose.coins.toLocaleString()} coins</span>
+              </button>
+            )}
+          </div>
+        )}
+      </PanelSection>
+      <HoldDialog chatId={chatId} holdId={hold} onClose={() => setHold(null)} />
+    </>
+  );
+}
+
+function ThingRow({ t, open, onOpen, disabled, onDeed }: { t: ThingNow; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+  const x = t.thing;
+  const Icon = t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
+  return (
+    <motion.div layout="position" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/30" : "border-white/5"}`}>
+      <button className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left" onClick={onOpen}>
+        <Icon size={15} className={`shrink-0 ${t.broken ? "text-muted/50" : t.lit ? "text-amber-300" : "text-muted"}`} />
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{x.name}</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-1">
+            {stateWords(t).map((w) => (
+              <span key={w} className={`rounded-full px-1.5 py-px text-[10px] ${w === "Lit" ? "bg-amber-300/15 text-amber-200" : w === "Broken" || w === "Lock jammed" ? "bg-rose-500/15 text-rose-200" : w === "Locked" ? "bg-sky-400/10 text-sky-200" : "bg-white/6 text-muted"}`}>
+                {w}
+              </span>
+            ))}
+          </span>
+        </span>
+        {!t.broken && !!x.durability && (
+          <span className="shrink-0 text-[11px] tabular-nums text-muted" title="Durability: the blows it still stands">
+            {t.left}/{x.durability}
+          </span>
+        )}
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
+            <div className="space-y-2 px-2.5 pb-2.5">
+              {x.text && <p className="font-serif text-xs text-parchment/80">{x.text}</p>}
+              <div className="flex flex-wrap gap-1.5">
+                {deedsFor(t).map((d) => {
+                  const { label, icon: I } = DEED[d];
+                  const roll = deedRoll(x, d);
+                  const shut = d === "open" && t.locked;
+                  return (
+                    <button
+                      key={d}
+                      disabled={disabled}
+                      title={roll ? `Needs ${roll.dc} or more on a d20 with ${roll.ability === "dex" ? "Dexterity" : "Strength"}${d === "break" ? ". A weapon helps (+2); a strong blow counts double" : ". A bad failure jams the lock"}` : shut ? (x.key ? `Locked. It opens if you carry the ${x.key}` : "Locked") : undefined}
+                      onClick={() => onDeed(d)}
+                      className="flex items-center gap-1.5 rounded-lg border border-white/8 px-2 py-1 text-xs text-parchment transition hover:border-ember/40 hover:bg-ember/10 disabled:opacity-40"
+                    >
+                      {d === "search" && !x.opens ? <Search size={12} /> : <I size={12} />}
+                      {d === "search" && !x.opens ? "Search" : shut && x.key ? "Unlock" : label}
+                      {roll && <span className="text-[10px] tabular-nums text-muted">DC {roll.dc}</span>}
+                    </button>
+                  );
+                })}
+                {deedsFor(t).length === 0 && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}

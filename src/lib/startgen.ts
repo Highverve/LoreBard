@@ -4,6 +4,7 @@
  * situation), and the character, the opening situation and where it happens
  * are made from them.
  */
+import { worldCast } from "./scene";
 import { nameGuide } from "./names";
 import { callName } from "./callname";
 import { loreOf } from "./lore";
@@ -135,6 +136,7 @@ export async function generatePlayer(settings: Settings, world: World, a: StartA
     direction,
     settings,
     existingNames: Object.values(st.characters).map((x) => x.name),
+    cast: worldCast(st.characters, world.id),
     catalog: itemsForWorld(Object.values(st.items), world.id),
     signal,
   });

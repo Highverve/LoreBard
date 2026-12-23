@@ -256,7 +256,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       } else if (member) {
         // "add" for someone already here, or a new detail about them.
         // "named Mara": the serving woman now goes by her name (the old label stays as a detail).
-        const named = e.detail?.match(/^(?:named|name is|called|goes by)\s+([A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,2})\.?$/i)?.[1];
+        const named = e.detail?.match(/^(?:[Nn]amed|[Nn]ame is|[Cc]alled|[Gg]oes by)\s+(\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*){0,2})\.?$/u)?.[1];
         if (named && norm(named) !== norm(member.name)) {
           c.crowd = c.crowd!.map((m) => (m === member ? { ...m, name: named, details: [...m.details, `known before as "${m.name}"`] } : m));
         } else if (e.detail && !member.details.includes(e.detail)) {
@@ -270,5 +270,5 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
   return c;
 }
 
-/** Default for Settings.promoteAt: how many details make a crowd member worth saving as a character. */
-export const PROMOTE_AT = 5;
+/** Default for Settings.promoteAfter: how often the player deals with a crowd member before they're saved as a character. */
+export const PROMOTE_AFTER = 3;

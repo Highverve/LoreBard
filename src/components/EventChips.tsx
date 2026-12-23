@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { AlertCircle, Backpack, Hourglass, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store, CloudSun, PartyPopper } from "lucide-react";
+import { AlertCircle, Backpack, Hourglass, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store, CloudSun, PartyPopper, Box } from "lucide-react";
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
@@ -10,6 +10,7 @@ import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
 import { ShopCard } from "./ShopCard";
+import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
@@ -41,6 +42,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   holiday: { icon: PartyPopper, cls: "border-ember/30 bg-ember/10 text-amber-200" },
   shop: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
   trade: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
+  thing: { icon: Box, cls: "border-amber-600/35 bg-amber-700/15 text-amber-200" },
 };
 
 /** Counts through random values before landing on the real total. */
@@ -86,6 +88,16 @@ function useScoresBefore(chatId: ID | undefined, messageId: ID | undefined, even
     });
     return out;
   }, [chat, characters, messageId, events, big]);
+}
+
+/** What's in something that was opened: shown under the latest look into it, as long as it's in reach. */
+function LookInside({ chatId, messageId, thingId, fresh }: { chatId: ID; messageId: ID; thingId: ID; fresh: boolean }) {
+  const latest = useStore((s) => {
+    const all = s.chats[chatId]?.messages ?? [];
+    for (let i = all.length - 1; i >= 0; i--) if (all[i].swipes[all[i].activeSwipe]?.events?.some((e) => e.type === "thing" && e.change === "set" && e.look && e.thingId === thingId)) return all[i].id;
+    return undefined;
+  });
+  return latest === messageId ? <HoldCard chatId={chatId} holdId={thingId} fresh={fresh} /> : null;
 }
 
 export function EventChips({
@@ -168,6 +180,8 @@ export function EventChips({
           <QuestOfferCard key={`offer-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
         ) : e.type === "shop" && e.change === "open" ? (
           <ShopCard key={`shop-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
+        ) : e.type === "thing" && e.change === "set" && e.look ? (
+          <LookInside key={`look-${i}`} chatId={chatId} messageId={messageId} thingId={e.thingId} fresh={fresh} />
         ) : null,
       )}
     {events.map((e, i) =>

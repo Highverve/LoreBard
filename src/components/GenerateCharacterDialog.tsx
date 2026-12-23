@@ -1,3 +1,4 @@
+import { worldCast } from "../lib/scene";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, MapPin, Square, Wand2, X } from "lucide-react";
 import type { ID } from "../types";
@@ -97,6 +98,7 @@ export function GenerateCharacterDialog({
         direction,
         count: Math.max(1, Math.min(MAX, count)),
         existingNames: [...Object.values(characters).map((c) => c.name), ...drafts.map((d) => d.name)],
+        cast: worldCast(characters, world.id),
         signal: abort.current.signal,
         onBatch: (batch) => {
           // State updaters run later, so take this batch's first index now.
@@ -146,6 +148,7 @@ export function GenerateCharacterDialog({
           direction,
           settings,
           existingNames: Object.values(useStore.getState().characters).map((x) => x.name),
+          cast: worldCast(useStore.getState().characters, world.id),
           catalog: itemsForWorld(Object.values(useStore.getState().items), world.id),
           signal,
         });

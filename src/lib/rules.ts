@@ -1,0 +1,447 @@
+/**
+ * A world's rules: its bars, attributes, actions and effects. The engine
+ * decides what is true by them; the model only answers small questions of
+ * judgement ("is the wearer Celestine?") and tells what it all means.
+ *
+ * Characters are saved without any of this. In play they are looked at
+ * through their world's rules (`inPlay`), so the same character can live in
+ * several worlds, and editing the rules reaches adventures already running.
+ */
+import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Resource, Rules, Spell, World } from "../types";
+import { callName } from "./callname";
+import { roll } from "./dice";
+import { isMonsterCharacter, withMonsters } from "./monsters";
+import { isPresent } from "./scene";
+import { HP, abilityMod, barMax, barMin, barStart, isDead, resourceDef, resourceDefs, resourceEvent, type States } from "./mechanics";
+
+// ---------------------------------------------------------------------------
+// What comes built in
+// ---------------------------------------------------------------------------
+
+export const CLASSIC: AttributeDef[] = [
+  { key: "str", name: "Strength", short: "STR", as: ["str"], text: "Force: blows, grips, lifting" },
+  { key: "dex", name: "Dexterity", short: "DEX", as: ["dex"], text: "Quickness: aim, balance, stealth" },
+  { key: "con", name: "Constitution", short: "CON", as: ["con"], text: "Toughness: health, poison, strain" },
+  { key: "int", name: "Intelligence", short: "INT", as: ["int"], text: "Reason: lore, tricks, seeing through them" },
+  { key: "wis", name: "Wisdom", short: "WIS", as: ["wis"], text: "Will and senses: noticing, resisting" },
+  { key: "cha", name: "Charisma", short: "CHA", as: ["cha"], text: "Presence: charm, threats, lies" },
+];
+
+/** What the engine rolls each of the six for, to say what an attribute stands in for. */
+export const JOBS: Record<string, string> = {
+  str: "blows, grips and shoves",
+  dex: "aim, stealth and getting away",
+  con: "health, poison and strain",
+  int: "lore, tricks and illusions",
+  wis: "noticing things and strength of will",
+  cha: "charm, threats and lies",
+};
+
+const rounds = (n: number) => ({ n, unit: "rounds" as const });
+const fx = (id: string, name: string, text: string, lasts: Effect["lasts"], rest: Partial<Effect> = {}): Effect => ({ id: `fx:${id}`, name, text, lasts, ...rest });
+
+// ("hp" is spelled out: mechanics.ts and this file need each other, and its HP isn't there yet while this one loads.)
+export const BUILT_IN_EFFECTS: Effect[] = [
+  fx("charmed", "Charmed", "Taken with whoever charmed them, and willing to please", rounds(3), { calm: true, breaks: true }),
+  fx("frightened", "Frightened", "Shaking, eyes on the way out", rounds(3), { hit: -2, shake: "wis" }),
+  fx("restrained", "Restrained", "Held fast: can struggle and strike, but not get away", rounds(5), { hit: -2, abilities: { dex: -4 }, shake: "str" }),
+  fx("stunned", "Stunned", "Reeling, unable to act", rounds(1), { held: true }),
+  fx("asleep", "Asleep", "Fast asleep", { n: 10, unit: "minutes" }, { held: true, breaks: true, shake: "wis" }),
+  fx("paralyzed", "Paralyzed", "Rigid, unable to move a finger", rounds(2), { held: true, shake: "con" }),
+  fx("poisoned", "Poisoned", "Sick and sweating, the poison burning in them", rounds(3), { bars: [{ key: "hp", amount: "-1d4" }], every: "round", hit: -2, shake: "con" }),
+  fx("burning", "Burning", "On fire", rounds(3), { bars: [{ key: "hp", amount: "-1d6" }], every: "round", shake: "dex" }),
+  fx("bleeding", "Bleeding", "Losing blood from an open wound", rounds(4), { bars: [{ key: "hp", amount: "-1d4" }], every: "round", shake: "con" }),
+  fx("blinded", "Blinded", "Unable to see", rounds(2), { hit: -4, armor: -2 }),
+  fx("slowed", "Slowed", "Heavy-limbed and slow", rounds(3), { abilities: { dex: -4 } }),
+  fx("weakened", "Weakened", "Strength gone from their arms", rounds(3), { abilities: { str: -4 }, damage: -2 }),
+  fx("exhausted", "Exhausted", "Worn out, slow and clumsy", { n: 8, unit: "hours" }, { hit: -2, abilities: { str: -2, dex: -2, wis: -2 } }),
+  fx("drunk", "Drunk", "Merry, loud and unsteady", { n: 2, unit: "hours" }, { abilities: { dex: -2, wis: -2, cha: 1 } }),
+  fx("hungry", "Hungry", "Stomach growling, thoughts turning to food", "cured", { abilities: { str: -2, con: -2 } }),
+  fx("starving", "Starving", "Weak and light-headed from hunger", "cured", { abilities: { str: -4, con: -4 }, bars: [{ key: "hp", amount: "-1" }], every: "hour" }),
+  fx("thirsty", "Thirsty", "Mouth dry, thinking of water", "cured", { abilities: { con: -2, int: -2 } }),
+  fx("tired", "Tired", "Yawning, slow to notice things", "cured", { hit: -1, abilities: { wis: -2 } }),
+  fx("blessed", "Blessed", "Sure of hand, as if something watched over them", { n: 10, unit: "minutes" }, { good: true, hit: 2 }),
+  fx("shielded", "Shielded", "Guarded by something blows glance off", { n: 10, unit: "minutes" }, { good: true, armor: 3 }),
+  fx("mending", "Mending", "Wounds closing as you watch", rounds(3), { good: true, bars: [{ key: "hp", amount: "+1d4" }], every: "round" }),
+  fx("inspired", "Inspired", "Heartened, and carrying it in their bearing", { n: 1, unit: "hours" }, { good: true, hit: 1, abilities: { cha: 2 } }),
+];
+
+/** Bars to start from: they come set up, and everything on them can be changed. */
+export const BAR_PRESETS: BarRule[] = [
+  { key: "hunger", name: "Hunger", max: 100, color: "#f59e0b", who: "people", text: "How well fed they are", drift: { amount: -4, hours: 1 }, keep: true, tags: [{ tag: "food", amount: "+30" }], marks: [{ at: 25, side: "below", effect: "fx:hungry" }, { at: 0, side: "below", effect: "fx:starving" }] },
+  { key: "thirst", name: "Thirst", max: 100, color: "#38bdf8", who: "people", text: "How well watered they are", drift: { amount: -6, hours: 1 }, keep: true, tags: [{ tag: "drink", amount: "+40" }], marks: [{ at: 25, side: "below", effect: "fx:thirsty" }] },
+  { key: "energy", name: "Energy", max: 100, color: "#a3e635", who: "people", text: "How rested they are", drift: { amount: -5, hours: 1 }, marks: [{ at: 20, side: "below", effect: "fx:tired" }, { at: 0, side: "below", effect: "fx:exhausted" }] },
+  { key: "drunkenness", name: "Drunkenness", max: 100, start: 0, color: "#fb7185", who: "people", text: "How much they have had to drink", drift: { amount: -10, hours: 1 }, keep: true, tags: [{ tag: "alcohol", amount: "+20" }], marks: [{ at: 40, side: "above", effect: "fx:drunk" }] },
+  { key: "sanity", name: "Sanity", max: 100, color: "#e879f9", who: "people", text: "How firm their grip on what is real", marks: [{ at: 20, side: "below", effect: "fx:frightened" }] },
+  { key: "stamina", name: "Stamina", max: 20, color: "#22c55e", who: "people", text: "Breath and strength for hard effort" },
+  { key: "mana", name: "Mana", max: 20, color: "#8b5cf6", who: "people", text: "Power to spend on magic" },
+];
+
+export const DEFAULT_RULES: Rules = { bars: [], attributes: [], actions: [], effects: BUILT_IN_EFFECTS };
+
+export const rulesOf = (world?: Pick<World, "rules">): Rules => world?.rules ?? DEFAULT_RULES;
+/** The rules a character in play is under. */
+export const rulesFor = (c?: Character): Rules => c?.stats.rules ?? DEFAULT_RULES;
+export const attributesOf = (rules: Rules): AttributeDef[] => (rules.attributes.length ? rules.attributes : CLASSIC);
+
+/** An attribute by its key; one of the classic six gives the one standing in for it. */
+export const attributeOf = (key: Ability, rules: Rules): AttributeDef | undefined =>
+  attributesOf(rules).find((a) => a.key === key) ?? attributesOf(rules).find((a) => a.as.includes(key)) ?? CLASSIC.find((a) => a.key === key);
+export const attributeName = (key: Ability, rules: Rules) => attributeOf(key, rules)?.name ?? key;
+export const attributeShort = (key: Ability, rules: Rules) => attributeOf(key, rules)?.short ?? key.slice(0, 3).toUpperCase();
+
+/** Someone's score in an attribute; one they were made without comes from the ones it stands in for. */
+export function scoreIn(abilities: Record<Ability, number>, a: AttributeDef): number {
+  const own = abilities[a.key];
+  if (own !== undefined) return own;
+  const from = a.as.map((k) => abilities[k]).filter((n) => n !== undefined);
+  return from.length ? Math.round(from.reduce((n, x) => n + x, 0) / from.length) : 10;
+}
+
+/** Fills in the six the engine rolls from a world's own attributes. */
+function withClassic(abilities: Record<Ability, number>, rules: Rules): Record<Ability, number> {
+  if (!rules.attributes.length) return abilities;
+  const out = { ...abilities };
+  for (const a of rules.attributes) out[a.key] = scoreIn(abilities, a);
+  for (const { key } of CLASSIC) {
+    const a = rules.attributes.find((x) => x.key === key) ?? rules.attributes.find((x) => x.as.includes(key));
+    out[key] = a ? out[a.key] : (abilities[key] ?? 10);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Costs, items and words
+// ---------------------------------------------------------------------------
+
+/** Every bar an action touches. */
+export const barsOf = (s: Spell): BarChange[] => s.bars ?? (s.manaCost > 0 ? [{ key: s.costKey || "mana", amount: `-${s.manaCost}` }] : []);
+/** What it spends, as whole numbers. */
+export const costsOf = (s: Spell): { key: string; cost: number }[] =>
+  barsOf(s).flatMap(({ key, amount }) => (amount.trim().startsWith("-") && Number(amount) < 0 ? [{ key, cost: -Number(amount) }] : []));
+/** The same change kept the old way too, for what reads only the first cost. */
+export const withBars = (bars: BarChange[]): Pick<Spell, "bars" | "manaCost" | "costKey"> => {
+  const first = bars.find((b) => Number(b.amount) < 0);
+  return { bars, manaCost: first ? -Number(first.amount) : 0, costKey: first?.key };
+};
+/** The first thing they can't pay for. */
+export const shortOf = (s: Spell, c: Character, st?: ParticipantState) => costsOf(s).find(({ key, cost }) => !resourceDef(c, key) || (st?.resources[key] ?? 0) < cost);
+export const barName = (key: string, c?: Character, rules?: Rules) =>
+  (c && resourceDef(c, key)?.name) ?? rules?.bars.find((b) => b.key === key)?.name ?? BAR_PRESETS.find((b) => b.key === key)?.name ?? (key === HP ? "HP" : key.charAt(0).toUpperCase() + key.slice(1));
+/** "5 Mana, 2 Stamina", or "free". */
+export const costText = (s: Spell, c?: Character, rules?: Rules) => {
+  const all = barsOf(s).map((b) => (Number(b.amount) < 0 ? `${-Number(b.amount)} ${barName(b.key, c, rules)}` : `${signed(b.amount)} ${barName(b.key, c, rules)}`));
+  return all.length ? all.join(", ") : "free";
+};
+export const signed = (amount: string) => (/^[+-]/.test(amount.trim()) ? amount.trim() : `+${amount.trim()}`).replace(/^-/, "−");
+/** A bar amount as typed: "+10", "-5", "2d4+1". Undefined when it isn't one. */
+export const cleanAmount = (text: string): string | undefined => {
+  const t = text.replace(/\s+/g, "").replace(/^−/, "-");
+  if (!/^[+-]?(\d+|\d*d\d+([+-]\d+)?)$/i.test(t) || /^[+-]?0+$/.test(t)) return undefined;
+  return /^[+-]/.test(t) ? t : `+${t}`;
+};
+
+type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags">;
+let catalog: Record<ID, CatalogItem> = {};
+/** The store keeps this up to date, so a carried copy follows the catalog item it came from. */
+export const setCatalog = (items: Record<ID, CatalogItem>) => void (catalog = items);
+/** What an item does by rule: its own, or else its catalog item's. */
+export const itemRules = (i: Item): ItemRules => {
+  const from = i.catalogId ? catalog[i.catalogId] : undefined;
+  return { bars: i.bars ?? from?.bars, effects: i.effects ?? from?.effects, tags: i.tags ?? from?.tags };
+};
+export const hasRules = (i: ItemRules) => !!(i.bars?.length || i.effects?.length || i.tags?.length);
+
+const FOOD = /\b(bread|loaf|stew|meat|cheese|ration|rations|fruit|apple|berries|pie|soup|fish|jerky|porridge|cake|sausage|egg|eggs|meal|food|biscuit|hardtack|honey|mushrooms?|nuts|pastry)\b/i;
+const ALCOHOL = /\b(ale|beer|wine|mead|brandy|whisky|whiskey|rum|vodka|cider|liquor|spirits|kvass|grog)\b/i;
+const DRINK = /\b(water|tea|milk|juice|broth|coffee|waterskin|kvass|cider|ale|beer|wine|mead)\b/i;
+/** Kinds of things plain from a name: what a world's bars can go by. */
+export const tagsFrom = (name: string, kind?: Item["kind"], rules?: Rules): string[] | undefined => {
+  if (kind !== "consumable" && kind !== "misc") return undefined;
+  const words = name.toLowerCase().split(/[^a-z]+/);
+  // The world's own words, as they stand in the name: firewood, incense.
+  const theirs = (rules?.bars ?? []).flatMap((b) => (b.tags ?? []).map((t) => t.tag)).filter((t) => t && t.split(/[^a-z]+/).filter(Boolean).every((w) => words.includes(w)));
+  if (kind === "misc") return theirs.length ? [...new Set(theirs)] : undefined;
+  const tags = [...theirs, FOOD.test(name) && "food", DRINK.test(name) && "drink", ALCOHOL.test(name) && "alcohol"].filter(Boolean) as string[];
+  return tags.length ? [...new Set(tags)] : undefined;
+};
+
+const n0 = (n: number) => (n > 0 ? `+${n}` : `−${-n}`);
+const UNIT = { round: "round", hour: "hour", day: "day" };
+/** What an effect does, in one line: "−2 to hit, −1d4 HP each round". */
+export function effectDoes(e: Effect, rules: Rules): string {
+  const out = [
+    ...(e.bars ?? []).map((b) => `${signed(b.amount)} ${barName(b.key, undefined, rules)}${e.every ? ` each ${UNIT[e.every]}` : ""}`),
+    ...new Set(Object.entries(e.abilities ?? {}).filter(([, n]) => n).map(([k, n]) => `${n0(n)} ${attributeName(k, rules)}`)),
+    e.armor && `${n0(e.armor)} armor`,
+    e.hit && `${n0(e.hit)} to hit`,
+    e.damage && `${n0(e.damage)} damage dealt`,
+    e.helps?.with.trim() && e.helps.amount && `${n0(e.helps.amount)} on rolls ${/^to /i.test(e.helps.with.trim()) ? "" : "about "}${e.helps.with.trim()}`,
+    e.held && "can't act",
+    e.calm && "won't strike whoever did it",
+  ].filter(Boolean);
+  return out.length ? out.join(", ") : e.text.trim() ? "a note the story follows" : "nothing yet";
+}
+/** How long, and what ends it sooner. */
+export const lengthText = (l: Effect["lasts"]) => (l === "once" ? "at once" : l === "cured" ? "until cured" : `${l.n} ${l.n === 1 ? l.unit.slice(0, -1) : l.unit}`);
+export const effectLasts = (e: Effect, rules: Rules): string =>
+  [
+    lengthText(e.lasts),
+    e.breaks && "ends when hurt",
+    e.shake && `${attributeName(e.shake, rules)} each round shakes it off`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+/** An effect of an item's own goes by its own id. */
+export const idOfUse = (u: EffectUse): ID => u.is?.id ?? u.effect;
+export const effectOf = (u: EffectUse, rules: Rules): Effect | undefined => {
+  const e = u.is ?? rules.effects.find((x) => x.id === u.effect);
+  return e && u.lasts && u.when !== "worn" ? { ...e, lasts: u.lasts } : e;
+};
+/** The effect of this name, as a story or a model would write it ("charm", "is poisoned"). */
+export const effectNamed = (rules: Rules, name: string) => {
+  const q = name.trim().toLowerCase();
+  return rules.effects.find((e) => e.name.toLowerCase() === q);
+};
+
+// ---------------------------------------------------------------------------
+// Characters in play
+// ---------------------------------------------------------------------------
+
+const seen = new WeakMap<Character, { rules: Rules; me: boolean; out: Character }>();
+const tables = new WeakMap<Record<ID, Character>, { rules: Rules; me?: ID; out: Record<ID, Character> }>();
+
+function underRules(c: Character, rules: Rules, me: boolean): Character {
+  const hit = seen.get(c);
+  if (hit && hit.rules === rules && hit.me === me) return hit.out;
+  const beast = isMonsterCharacter(c);
+  const theirs = rules.bars.filter((b) => (b.who === "all" ? true : b.who === "player" ? me : !beast));
+  const own = resourceDefs(c);
+  const resources: Resource[] = [
+    // Their own size and colour of a bar the world has rules for.
+    ...own.map((r) => {
+      const b = rules.bars.find((x) => x.key === r.key);
+      return b ? { ...b, ...r, start: r.start ?? b.start } : r;
+    }),
+    ...theirs.filter((b) => !own.some((r) => r.key === b.key)),
+  ];
+  const known = new Set(c.spells.map((s) => s.name.toLowerCase()));
+  const shared = beast ? [] : rules.actions.filter((a) => a.everyone && a.name.trim() && !known.has(a.name.toLowerCase()));
+  const out: Character = { ...c, spells: shared.length ? [...c.spells, ...shared] : c.spells, stats: { ...c.stats, resources, abilities: withClassic(c.stats.abilities, rules), rules } };
+  seen.set(c, { rules, me, out });
+  return out;
+}
+
+/** Everyone a chat may need, its creatures included, under its world's rules. The same objects until something changes. Never save these. */
+export function inPlay(chat: Chat | undefined, characters: Record<ID, Character>, world?: Pick<World, "rules">): Record<ID, Character> {
+  const all = withMonsters(chat, characters);
+  const rules = world?.rules;
+  if (!chat || !rules) return all;
+  const hit = tables.get(all);
+  if (hit && hit.rules === rules && hit.me === chat.playerCharacterId) return hit.out;
+  const out = Object.fromEntries(Object.entries(all).map(([id, c]) => [id, underRules(c, rules, id === chat.playerCharacterId)]));
+  tables.set(all, { rules, me: chat.playerCharacterId, out });
+  return out;
+}
+
+export interface Holding extends Omit<ActiveEffect, "at" | "round"> {
+  /** Where it comes from: laid on them, a bar's level, or something worn. */
+  from: "effect" | "bar" | "item";
+  at?: number;
+  round?: number;
+}
+
+/** The mark a bar stands past on each side: the furthest one. */
+function marksOf(r: Resource, value: number, max: number): BarMark[] {
+  if (!r.marks?.length) return [];
+  const min = barMin(r);
+  const at = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  const low = r.marks.filter((m) => m.side === "below" && at <= m.at).sort((a, b) => a.at - b.at)[0];
+  const high = r.marks.filter((m) => m.side === "above" && at >= m.at).sort((a, b) => b.at - a.at)[0];
+  return [low, high].filter(Boolean);
+}
+
+/** Something worn may only work for some: asked when it was put on, or plain from the wearer's name. */
+const suits = (u: EffectUse, i: Item, c: Character) => !u.only?.trim() || !!i.yes?.includes(idOfUse(u)) || u.only.toLowerCase().includes(callName(c.name).toLowerCase());
+
+/** Every effect on someone now: laid on them, from their bars, and from what they wear. */
+export function effectsOn(c: Character, st: ParticipantState | undefined): Holding[] {
+  if (!st) return [];
+  const rules = rulesFor(c);
+  const find = (id: ID) => rules.effects.find((e) => e.id === id);
+  const out: Holding[] = (st.effects ?? []).map((a) => ({ ...a, from: "effect" }));
+  for (const r of resourceDefs(c))
+    for (const m of marksOf(r, st.resources[r.key] ?? barStart(r), barMax(r, st))) {
+      const effect = find(m.effect);
+      if (effect) out.push({ effect, from: "bar" });
+    }
+  for (const i of st.inventory) {
+    // A ring, a cord, a relic: nobody puts those on in play, so having it is enough.
+    if (!i.equipped && i.kind !== "misc" && i.kind !== "quest") continue;
+    for (const u of itemRules(i).effects ?? []) {
+      const effect = u.when === "worn" && suits(u, i, c) ? effectOf(u, rules) : undefined;
+      if (effect) out.push({ effect, from: "item" });
+    }
+  }
+  return out;
+}
+
+/** What may help or hinder them on a roll, each once. Whether it bears on this one is for the model to say. */
+export const helpsOn = (c: Character, st: ParticipantState | undefined): { name: string; with: string; amount: number }[] => {
+  const out = effectsOn(c, st).flatMap(({ effect: e }) => (e.helps?.with.trim() && e.helps.amount ? [{ name: e.name, with: e.helps.with.trim(), amount: e.helps.amount }] : []));
+  return out.filter((h, i) => out.findIndex((x) => x.name === h.name && x.with === h.with) === i);
+};
+/** The question a help hangs on, as the answers are kept by it. */
+export const helpKey = (who: ID, roll: string, about: string) => `roll:${who}|${roll.trim().toLowerCase()}|${about.trim().toLowerCase()}`;
+/** What bears on this roll: the strongest help and the strongest hindrance, so a full wardrobe doesn't pile up. */
+export function helpFor(c: Character, st: ParticipantState | undefined, roll: string, yes?: (question: string) => boolean): { amount: number; help?: string } {
+  const fit = yes ? helpsOn(c, st).filter((h) => yes(helpKey(c.id, roll, h.with))) : [];
+  const best = fit.filter((h) => h.amount > 0).sort((a, b) => b.amount - a.amount)[0];
+  const worst = fit.filter((h) => h.amount < 0).sort((a, b) => a.amount - b.amount)[0];
+  const counted = [best, worst].filter(Boolean);
+  return { amount: counted.reduce((n, h) => n + h.amount, 0), help: counted.map((h) => h.name).join(", ") || undefined };
+}
+
+/** Can't act: the name of what holds them, if anything does. */
+export const heldBy = (c: Character, st: ParticipantState | undefined) => effectsOn(c, st).find((h) => h.effect.held)?.effect.name;
+
+/** Someone as they are right now: attributes, armor and blows with every effect on them counted in. */
+export function asTheyAre(c: Character, st: ParticipantState | undefined): Character {
+  const on = effectsOn(c, st);
+  if (!on.length) return c;
+  const rules = rulesFor(c);
+  const sum = (pick: (e: Effect) => number | undefined) => on.reduce((n, h) => n + (pick(h.effect) ?? 0), 0);
+  const abilities = { ...c.stats.abilities };
+  for (const { effect } of on) {
+    // Two of the six that one attribute stands in for count once: the stronger.
+    const by = new Map<string, number>();
+    for (const [k, n] of Object.entries(effect.abilities ?? {})) {
+      const key = attributeOf(k, rules)?.key ?? k;
+      if (Math.abs(n) > Math.abs(by.get(key) ?? 0)) by.set(key, n);
+    }
+    for (const [key, n] of by) {
+      // The six the engine rolls follow the world's attribute that stands in for them.
+      const twins = rules.attributes.length ? CLASSIC.filter((x) => x.key !== key && attributeOf(x.key, rules)?.key === key).map((x) => x.key) : [];
+      for (const x of [key, ...twins]) abilities[x] = (abilities[x] ?? 10) + n;
+    }
+  }
+  return {
+    ...c,
+    stats: { ...c.stats, abilities, armorClass: c.stats.armorClass + sum((e) => e.armor), bonus: { hit: sum((e) => e.hit), damage: sum((e) => e.damage) } },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Time
+// ---------------------------------------------------------------------------
+
+/** How many rounds have gone by: each of your messages, and in a fight each turn you used. */
+export function roundsOf(chat: Chat, upto = chat.messages.length): number {
+  let n = 0;
+  let fight = false;
+  for (const m of chat.messages.slice(0, upto)) {
+    if (m.turn || (m.role === "user" && !fight)) n++;
+    for (const e of m.swipes[m.activeSwipe]?.events ?? []) if (e.type === "combat" && (e.change === "start" || e.change === "end")) fight = e.change === "start";
+  }
+  return n;
+}
+
+const MINUTES = { minutes: 1, hours: 60 };
+/** When an effect with a length in time is over. */
+const endsAt = (h: { effect: Effect; at?: number }, dayMinutes: number) => {
+  const l = h.effect.lasts;
+  return typeof l === "string" || l.unit === "rounds" || h.at === undefined ? Infinity : h.at + l.n * (l.unit === "days" ? dayMinutes : MINUTES[l.unit]);
+};
+const endsRound = (h: { effect: Effect; round?: number }) => {
+  const l = h.effect.lasts;
+  return typeof l === "string" || l.unit !== "rounds" || h.round === undefined ? Infinity : h.round + l.n;
+};
+/** What's left of it: "2 rounds", "about 3 hours". */
+export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinutes: number): string | undefined {
+  const r = endsRound(h) - now.round;
+  if (Number.isFinite(r)) return `${Math.max(1, r)} round${r > 1 ? "s" : ""}`;
+  const m = endsAt(h, dayMinutes) - now.at;
+  if (!Number.isFinite(m)) return undefined;
+  return m >= dayMinutes ? `${Math.round(m / dayMinutes)}d` : m >= 60 ? `${Math.round(m / 60)}h` : `${Math.max(1, Math.round(m))} min`;
+}
+
+/** Roll to shake an effect off: d20 and the attribute, against this. */
+const SHAKE = 12;
+/** Why a bar changed by itself. Not worth a line each time. */
+export const WITH_TIME = "with time";
+export const quiet = (e: GameEvent) => e.type === "clock" || (e.type === "resource" && e.reason === WITH_TIME);
+
+/**
+ * Carries the rules forward to now: bars drift, effects do what they do each
+ * round, hour or day, get shaken off, and run out. Changes `states` as it goes.
+ */
+export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; dayMinutes: number }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
+  const { chat, characters, states, dayMinutes } = ctx;
+  let last: Extract<GameEvent, { type: "clock" }> | undefined;
+  for (let i = chat.messages.length - 1; i >= 0 && !last; i--)
+    for (const e of chat.messages[i].swipes[chat.messages[i].activeSwipe]?.events ?? []) if (e.type === "clock") last = e;
+  const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId] && states[p.characterId]);
+  const ours = here.filter((p) => p.status === "group" || p.characterId === chat.playerCharacterId);
+  const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0).map((r) => r.key)))].sort();
+  const busy = here.some((p) => effectsOn(characters[p.characterId], states[p.characterId]).some((h) => h.from === "effect" || h.effect.every));
+  if (!drifting.length && !busy) return;
+  const stamp = () => push({ type: "clock", at: now.at, round: now.round, bars: drifting });
+  // The first time, there is nothing to catch up on.
+  const from: { at: number; round: number; bars: string[] } = last ?? { ...now, bars: [] };
+  const crossed = (minutes: number, since: number, until = now.at) => Math.max(0, Math.floor(until / minutes) - Math.floor(since / minutes));
+
+  for (const p of here) {
+    const c = characters[p.characterId];
+    const st = states[c.id];
+    if (isDead(st)) continue;
+    const before = new Set(effectsOn(c, st).filter((h) => h.from === "bar").map((h) => h.effect.name));
+    const change = (key: string, amount: number, reason: string) => {
+      const def = resourceDef(c, key);
+      if (!def) return;
+      const have = st.resources[key] ?? barStart(def);
+      const to = Math.max(barMin(def), Math.min(barMax(def, st), have + amount));
+      if (to !== have) push(resourceEvent(c.id, key, to - have, reason));
+    };
+    if (ours.includes(p))
+      for (const r of resourceDefs(c)) {
+        if (!r.drift?.amount || !(r.drift.hours > 0) || !from.bars.includes(r.key)) continue;
+        const n = crossed(r.drift.hours * 60, from.at);
+        if (n) change(r.key, n * r.drift.amount, WITH_TIME);
+      }
+    const kept = asTheyAre(c, st);
+    for (const h of effectsOn(c, st)) {
+      const e = h.effect;
+      const since = Math.max(from.at, h.at ?? 0);
+      const passed = Math.max(0, Math.min(now.round, endsRound(h)) - Math.max(from.round, h.round ?? 0));
+      const times = e.every === "round" ? passed : e.every ? crossed(e.every === "hour" ? 60 : dayMinutes, since, Math.min(now.at, endsAt(h, dayMinutes))) : 0;
+      if (times)
+        for (const b of e.bars ?? []) {
+          const sign = b.amount.startsWith("-") ? -1 : 1;
+          let sum = 0;
+          for (let i = 0; i < Math.min(times, 200); i++) sum += roll(b.amount.replace(/^[+-]/, "")).total;
+          change(b.key, sign * sum, e.name);
+        }
+      if (h.from !== "effect") continue;
+      const end = (reason: string) => push({ type: "effect", change: "end", actorId: c.id, effect: e, at: now.at, round: now.round, reason });
+      if (now.round >= endsRound(h) || now.at >= endsAt(h, dayMinutes)) {
+        end("wore off");
+        continue;
+      }
+      if (!e.shake || !passed) continue;
+      const mod = abilityMod(kept.stats.abilities[e.shake] ?? 10);
+      const r = roll("1d20");
+      const won = r.total + mod >= SHAKE;
+      push({ type: "roll", actorId: c.id, label: `Shake off ${e.name} (${attributeShort(e.shake, rulesFor(c))}) vs ${SHAKE}: ${won ? "success" : "failure"}`, expression: `1d20${mod < 0 ? mod : `+${mod}`}`, rolls: r.rolls, modifier: mod, total: r.total + mod });
+      if (won) end("shaken off");
+    }
+    // Something a bar brought on (or that has passed) is worth saying.
+    const after = effectsOn(c, st).filter((h) => h.from === "bar").map((h) => h.effect.name);
+    for (const name of after) if (!before.has(name)) push({ type: "note", text: `${c.name} is now ${name.toLowerCase()}` });
+  }
+  // Kept only when there's something new to remember.
+  if (!last || from.round !== now.round || crossed(60, from.at) || drifting.join() !== from.bars.join()) stamp();
+}
+
+/** The questions an item or action hangs on, for the model to answer before it's used that way. */
+export const questionsIn = (uses: EffectUse[] | undefined, when: EffectUse["when"]): string[] => (uses ?? []).flatMap((u) => (u.only?.trim() && u.when === when ? [u.only.trim()] : []));

@@ -4,7 +4,7 @@
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
 import { loreOf } from "./lore";
-import type { Ability, CatalogItem, Character, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Settings, Spell, Threat, World } from "../types";
+import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
 import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
 import { completeJSON } from "./llm";
@@ -13,6 +13,8 @@ import { callName } from "./callname";
 import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf, structureLine, typeBrief, typeLine } from "./names";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
+import { attributesOf, effectNamed, rulesOf } from "./rules";
+import { readItem } from "./rulesgen";
 import { isDiceExpression } from "./dice";
 import { bornYearsBefore, calendarOf, yearsForAge } from "./calendar";
 
@@ -42,7 +44,7 @@ interface Draft {
   maxHp: number;
   abilities: Record<Ability, number>;
   extraBars: { name: string; max: number }[];
-  actions: { name: string; description: string; group: string; cost: number; costBar: string; dice: string; effect: (typeof EFFECTS)[number] }[];
+  actions: { name: string; description: string; group: string; cost: number; costBar: string; dice: string; effect: (typeof EFFECTS)[number]; leaves?: string }[];
   inventory: { name: string; description: string; kind: ItemKind; quantity: number; dice: string; effect: string }[];
 }
 
@@ -94,8 +96,8 @@ const SCHEMA = {
       maxItems: 5,
       items: {
         type: "object",
-        properties: { name: str, description: str, group: str, effect: { type: "string", enum: EFFECTS }, dice: str, cost: int, costBar: str },
-        required: ["name", "description", "group", "effect", "dice", "cost", "costBar"],
+        properties: { name: str, description: str, group: str, effect: { type: "string", enum: EFFECTS }, dice: str, cost: int, costBar: str, leaves: str },
+        required: ["name", "description", "group", "effect", "dice", "cost", "costBar", "leaves"],
       },
     },
     inventory: {
@@ -325,6 +327,12 @@ export const PORTRAIT_PICTURE_RULE =
 export const UNDERGARMENT =
   /\b(underwear|undergarments?|underclothes|underclothing|smallclothes|small ?clothes|bra|brassiere|briefs|panties|knickers|loincloth|lingerie|chemise|corset|bindings?|breast ?band|drawers|undershirt|garters?|stockings|thong|bodice|braies|shift)\b/i;
 
+/** The armor written on a sheet counts what they wear; what the game adds for it by rule comes off again. */
+function withoutGear(c: Character): Character {
+  const worn = c.inventory.filter((i) => i.equipped).flatMap((i) => i.effects ?? []).reduce((n, u) => n + (u.when === "worn" ? (u.is?.armor ?? 0) : 0), 0);
+  return worn > 0 ? { ...c, stats: { ...c.stats, armorClass: Math.max(8, c.stats.armorClass - worn) } } : c;
+}
+
 export async function generateCharacter({ world, locationId, idea, direction, settings, existingNames, catalog = [], signal }: GenerateArgs): Promise<Character> {
   // Mature: they get underwear too, from the catalog where something fits.
   const under = settings.allowNsfw ? catalog.filter((i) => (i.kind === "armor" || i.kind === "misc") && UNDERGARMENT.test(i.name)) : [];
@@ -353,11 +361,15 @@ export async function generateCharacter({ world, locationId, idea, direction, se
       ? `\n- name: if the request already gives them a name, keep it. Otherwise ${usual ? `build it as ${structureLine(usual)}. ${usual.style.trim()}` : "build it in the way that fits them"}${special.length ? `\n  Only if they are one of these people, like this instead:\n${nameGuide(special, [])}` : ""}`
       : "";
 
-  const { name: _, ...sheet } = SCHEMA.properties;
+  const rules = rulesOf(world);
+  // Measured by the world's own attributes.
+  const keys = attributesOf(rules).map((a) => a.key);
+  const SHEET = { ...SCHEMA, properties: { ...SCHEMA.properties, abilities: { type: "object", properties: Object.fromEntries(keys.map((k) => [k, int])), required: keys } } };
+  const { name: _, ...sheet } = SHEET.properties;
   // An idea already says who this is: the sheet can only carry that name.
   const base = idea
-    ? { ...SCHEMA, properties: { ...SCHEMA.properties, name: { type: "string", enum: [idea.name] }, gender: { type: "string", enum: [idea.gender] } } }
-    : { ...SCHEMA, properties: { name: str, firstName: str, lastName: str, ...sheet }, required: ["name", "firstName", "lastName", ...SCHEMA.required.slice(1)] };
+    ? { ...SHEET, properties: { ...SHEET.properties, name: { type: "string", enum: [idea.name] }, gender: { type: "string", enum: [idea.gender] } } }
+    : { ...SHEET, properties: { name: str, firstName: str, lastName: str, ...sheet }, required: ["name", "firstName", "lastName", ...SCHEMA.required.slice(1)] };
   const draft = await completeJSON<Draft>({
     profile: settings.chatModel,
     signal,
@@ -394,9 +406,9 @@ Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name 
 - age: their age in whole years${idea ? ` (they are ${idea.age})` : ""}.
 - className: their role or archetype in this world (it need not be a D&D class).
 - coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
-- level 1-10; abilities 3-18 (10 is average); armorClass 10-18; maxHp roughly 6-12 per level.
-- extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.
-- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names (or "" when cost is 0). ${ABILITY_RULE}
+- level 1-10; abilities 3-18 (10 is average)${rules.attributes.length ? `: ${rules.attributes.map((a) => `${a.key} = ${a.name}, ${a.text ?? ""}`).join("; ")}` : ""}; armorClass 10-18; maxHp roughly 6-12 per level.
+- extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.${rules.bars.length ? ` Everyone here already has these; don't list them, but actions may cost them: ${rules.bars.map((b) => b.name).join(", ")}.` : ""}
+- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none).
 - inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}${underLine}
 ${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
 ${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}`,
@@ -445,6 +457,12 @@ function looseMatch(catalog: CatalogItem[], name: string): CatalogItem | undefin
     .sort((a, b) => b.name.length - a.name.length)[0];
 }
 
+/** The effect an action was said to leave, if it's one the world has. */
+const leaving = (name: string | undefined, rules: Rules): Pick<Spell, "effects"> => {
+  const e = name?.trim() ? effectNamed(rules, name) : undefined;
+  return e ? { effects: [{ effect: e.id, when: "use" }] } : {};
+};
+
 const clamp = (n: unknown, lo: number, hi: number, fallback: number) =>
   typeof n === "number" && Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : fallback;
 const dice = (d?: string) => (d && isDiceExpression(d.trim()) ? d.trim() : undefined);
@@ -453,11 +471,14 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
   const now = Date.now();
   const level = clamp(d.level, 1, 20, 1);
 
+  const rules = rulesOf(world);
   const resources: Resource[] = [{ ...RESOURCE_PRESETS.find((r) => r.key === HP)!, max: clamp(d.maxHp, 1, 999, 8 * level) }];
   for (const b of d.extraBars ?? []) {
     const name = b.name?.trim();
     if (!name || name.toLowerCase() === "hp" || name.toLowerCase() === "health") continue;
     const key = toKey(name);
+    // The world gives everyone this one.
+    if (rules.bars.some((x) => x.key === key || x.name.toLowerCase() === name.toLowerCase())) continue;
     if (resources.some((r) => r.key === key)) continue;
     const preset = RESOURCE_PRESETS.find((p) => p.key === key);
     resources.push({ key, name, max: clamp(b.max, 1, 999, 10), color: preset?.color ?? PALETTE[resources.length % PALETTE.length] });
@@ -465,9 +486,9 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
 
   const spells: Spell[] = (d.actions ?? []).filter((a) => a.name?.trim()).map((a) => {
     let cost = clamp(a.cost, 0, 999, 0);
-    let costKey = a.costBar?.trim() ? toKey(a.costBar) : undefined;
+    let costKey = a.costBar?.trim() ? (rules.bars.find((b) => b.name.toLowerCase() === a.costBar.trim().toLowerCase())?.key ?? toKey(a.costBar)) : undefined;
     // The model named a bar it didn't create: add it rather than leave the action unpayable.
-    if (cost > 0 && costKey && !resources.some((r) => r.key === costKey)) {
+    if (cost > 0 && costKey && !resources.some((r) => r.key === costKey) && !rules.bars.some((r) => r.key === costKey)) {
       const preset = RESOURCE_PRESETS.find((p) => p.key === costKey);
       resources.push({ key: costKey, name: a.costBar.trim(), max: Math.max(10, cost * 3), color: preset?.color ?? PALETTE[resources.length % PALETTE.length] });
     }
@@ -480,12 +501,13 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       manaCost: cost,
       costKey,
       ...settleEffect(a),
+      ...leaving(a.leaves, rules),
     };
   });
 
-  const abilities = Object.fromEntries(ABILITIES.map((a) => [a, clamp(d.abilities?.[a], 1, 30, 10)])) as Record<Ability, number>;
+  const abilities = Object.fromEntries(attributesOf(rules).map(({ key }) => [key, clamp(d.abilities?.[key], 1, 30, 10)])) as Record<Ability, number>;
 
-  return {
+  return withoutGear({
     id: newId(),
     name: d.name?.trim() || "Nameless",
     color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
@@ -505,6 +527,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       quantity: clamp(i.quantity, 1, 99, 1),
       dice: dice(i.dice),
       effect: i.effect?.trim() || undefined,
+      ...readItem({ name: i.name.trim(), kind: KINDS.includes(i.kind) ? i.kind : "misc", dice: dice(i.dice), effect: i.effect }, rules),
       equipped: i.kind === "weapon" || i.kind === "armor" || /cloth|cloak|coat|robe|dress|boots|hat|ring|amulet|necklace|belt/i.test(i.name) ? true : undefined,
     })),
     coins: clamp(d.coins, 0, 100000, 0) || undefined,
@@ -513,7 +536,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
     born: bornYearsBefore(calendarOf(world), calendarOf(world).present, clamp(d.age, 1, 5000, yearsForAge("adult"))),
     createdAt: now,
     updatedAt: now,
-  };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +555,10 @@ export interface ItemDraft {
   effect?: string;
   /** What its icon shows. */
   picture?: string;
+  /** What its effect comes to by rule, where that's plain. */
+  bars?: BarChange[];
+  effects?: EffectUse[];
+  tags?: string[];
 }
 
 /** For an item's icon: the object alone, in everyday words, since made-up names mislead the picture model. */
@@ -614,7 +641,7 @@ Field guide:
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
-- effect: a short mechanical note like "+1 AC", "Restores 10 mana", "Advantage on stealth"; "" if none. Common items rarely have one.
+- effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} Common items rarely have one.
 - ${ITEM_PICTURE_RULE}
 ${kind ? `- kind: always ${kind}.` : ""}
 ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
@@ -647,6 +674,7 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
         effect: r.effect?.trim() || undefined,
         picture: r.picture?.trim() || undefined,
       });
+      Object.assign(fresh[fresh.length - 1], readItem(fresh[fresh.length - 1], rulesOf(world)));
     }
     // A batch of only repeats twice running: the model has run out of ideas.
     if (!fresh.length && ++failures >= 2) break;
@@ -809,7 +837,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     hp: number;
     abilities: Record<string, number>;
     speaks: boolean;
-    attacks: { name: string; description: string; dice: string }[];
+    attacks: { name: string; description: string; dice: string; leaves: string }[];
   }>({
     profile: settings.chatModel,
     signal,
@@ -831,7 +859,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
           type: "array",
           minItems: 1,
           maxItems: 3,
-          items: { type: "object", properties: { name: str, description: str, dice: str }, required: ["name", "description", "dice"] },
+          items: { type: "object", properties: { name: str, description: str, dice: str, leaves: { type: "string", enum: ["", ...rulesOf(world).effects.filter((e) => !e.good).map((e) => e.name)] } }, required: ["name", "description", "dice", "leaves"] },
         },
       },
       required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "attacks"],
@@ -846,7 +874,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
 - A ${t.label.toLowerCase()} is usually level ${t.level.join("-")}, HP ${t.hp.join("-")}, AC ${t.ac.join("-")}, attacks around ${t.dice}.
 - abilities 1-30 (10 is an average person).
 - speaks: true only if it can talk (most beasts can't).
-- attacks: 1-3, each with dice like "1d6+2" for the damage it does.`,
+- attacks: 1-3, each with dice like "1d6+2" for the damage it does. leaves: the effect a hit leaves (a venomous bite: Poisoned; a web: Restrained), or "" for most.`,
       },
       { role: "user", content: worldBlock(world) + `## Monster\n${idea.name} (${t.label} ${idea.type}): ${idea.description}` },
     ],
@@ -855,7 +883,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
   const attacks = (r.attacks ?? [])
     .filter((a) => a.name?.trim())
     .slice(0, 3)
-    .map((a) => attack(a.name.trim(), a.dice?.trim() && isDiceExpression(a.dice.trim()) ? a.dice.trim() : t.dice, a.description?.trim() ?? ""));
+    .map((a) => ({ ...attack(a.name.trim(), a.dice?.trim() && isDiceExpression(a.dice.trim()) ? a.dice.trim() : t.dice, a.description?.trim() ?? ""), ...leaving(a.leaves, rulesOf(world)) }));
   return {
     ...idea,
     description: r.description?.trim() || idea.description,

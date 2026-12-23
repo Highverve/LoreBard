@@ -124,6 +124,10 @@ export function CuratedPage(p: {
               <input type="checkbox" className="accent-amber-500" checked={plan.pictures} onChange={(e) => p.setPlan({ ...plan, pictures: e.target.checked })} />
               Draw pictures of everything{settings.images.enabled ? "" : " (pictures are off in Settings)"}
             </label>
+            <label className="flex items-center gap-2 text-xs text-parchment" title="People here are measured by words of this world's own, in place of Strength, Dexterity and the rest">
+              <input type="checkbox" className="accent-amber-500" checked={!!plan.ownAttributes} onChange={(e) => p.setPlan({ ...plan, ownAttributes: e.target.checked || undefined })} />
+              Its own attributes, not the classic six
+            </label>
           </fieldset>
           <p className="text-xs text-muted">
             {low === high ? low : `${low}–${high}`} places, and people, creatures, items and quests to match: {durationRange(lowSecs, highSecs)}.
@@ -161,6 +165,7 @@ function Progress({ world, stage, running, last }: { world?: World; stage: Curat
     climate: world?.climate ? `${world.climate.climates.length} climate${world.climate.climates.length === 1 ? "" : "s"}` : "",
     culture: world?.names?.length || world?.history?.length || world?.holidays?.length ? `${world.names?.length ?? 0} kinds of names, ${world.history?.length ?? 0} events, ${world.holidays?.length ?? 0} holidays` : "",
     travel: world?.travel?.landmarks ? `${world.travel.landmarks.length} landmarks` : "",
+    rules: world?.rules ? `${world.rules.bars.length} bars, ${world.rules.effects.length} effects, ${world.rules.actions.length} actions` : "",
     items: id ? `${itemsForWorld(Object.values(items), id).filter((i) => i.worldIds?.includes(id)).length}${t ? ` of ${t.itemsEach * t.categories.length}` : ""}` : "",
     characters: id ? `${Object.values(characters).filter((c) => c.homes?.some((h) => h.worldId === id)).length}${t ? ` of ${t.characters}` : ""}` : "",
     creatures: id ? `${Object.values(monsters).filter((m) => m.worldIds.includes(id)).length}${t ? ` of ${t.creatures}` : ""}` : "",

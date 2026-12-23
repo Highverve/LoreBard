@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Flag, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
 import type { Character, GameEvent, ID, ParticipantState } from "../types";
@@ -241,18 +241,22 @@ const OUTCOME = {
 };
 
 /** The card in the story where a fight begins, and where it ends. */
-export function CombatBanner({ event, fresh }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean }) {
+/** `children`: what a fight earned, under its end. */
+export function CombatBanner({ event, fresh, children }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean; children?: ReactNode }) {
   const start = event.change === "start";
   const o = start ? { title: event.unseen ? "Ambush" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : OUTCOME[event.outcome ?? "over"];
   const line = start ? `Against ${event.foes.join(", ")}` : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
   return (
     <AnimatePresence>
-      <motion.div initial={fresh ? { opacity: 0, scale: 0.94, y: 8 } : false} animate={{ opacity: 1, scale: 1, y: 0 }} className={`mx-auto mt-3 flex w-full max-w-sm items-center gap-3 rounded-xl border bg-ink-950/70 px-4 py-2.5 text-left not-italic ${o.cls}`}>
-        <o.icon size={20} className="shrink-0" />
-        <span className="min-w-0">
-          <span className="block font-display text-base">{o.title}</span>
-          <span className="block font-sans text-xs text-muted">{line}</span>
+      <motion.div initial={fresh ? { opacity: 0, scale: 0.94, y: 8 } : false} animate={{ opacity: 1, scale: 1, y: 0 }} className={`mx-auto mt-3 w-full max-w-sm rounded-xl border bg-ink-950/70 px-4 py-2.5 text-left not-italic ${o.cls}`}>
+        <span className="flex items-center gap-3">
+          <o.icon size={20} className="shrink-0" />
+          <span className="min-w-0">
+            <span className="block font-display text-base">{o.title}</span>
+            <span className="block font-sans text-xs text-muted">{line}</span>
+          </span>
         </span>
+        {children}
       </motion.div>
     </AnimatePresence>
   );

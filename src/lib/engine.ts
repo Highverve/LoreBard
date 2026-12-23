@@ -8,9 +8,10 @@ import type { Chat, Character, GameEvent, ID, Item, Message, MessageRole, Quest,
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
 import { BEAT, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { SNEAK, endEvent, fightChange, fightOf, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
+import { END_LINES, LEFT_BEHIND, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { byInstinct, optionsFor, type Option } from "./gameai";
-import { applyEvent, contest, deriveStates, findParticipant, isDown, isVague, knownPlace, resolveActions, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { asTheyAre, attributeName, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
+import { applyEvent, catchUp, contest, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { journeyOf, landmarkKind, nextStop } from "./travel";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
@@ -18,7 +19,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, chooseAction, readAttempt, placeInside, spellEffect, type Candidate } from "./dm";
+import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -41,9 +42,9 @@ import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER } from "./relations";
-import { ABILITY_NAMES, ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
+import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
-import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
+import { isMonsterCharacter, monstersForWorld, newInstances } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -91,7 +92,10 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
   update(chatId, (c) => ({ ...c, messages: [...c.messages, message] }));
   if (events) applyMoves(chatId, events);
   // A rest or a journey: the sky may have changed by the end of it.
-  if (role === "system" && events?.some((e) => e.type === "time" || e.type === "move")) syncSky(chatId);
+  if (role === "system" && events?.some((e) => e.type === "time" || e.type === "move")) {
+    syncSky(chatId);
+    syncRules(chatId);
+  }
   return message;
 }
 
@@ -110,6 +114,84 @@ function syncSky(chatId: ID) {
   const last = chat.messages[chat.messages.length - 1];
   if (!last) appendMessage(chatId, "system", events.map(turnText).filter(Boolean).join(" "), {}, events);
   else patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
+}
+
+/** Carries the world's rules forward to the end of the story: bars that drift, effects that work and wear off. Kept on the latest message, like the sky. */
+function syncRules(chatId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const last = chat?.messages[chat.messages.length - 1];
+  if (!chat || !last) return;
+  const events = catchUp({ chat, characters, world, states: deriveStates(chat, characters) });
+  if (!events.length) return;
+  patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
+  applyMoves(chatId, events);
+}
+
+/**
+ * Asks the model whatever the effects of these actions hang on ("is the wearer
+ * Celestine?"), before they are resolved. Undefined when they hang on nothing.
+ */
+async function askAhead(chatId: ID, actions: Action[], states: States, signal: AbortSignal): Promise<ResolveContext["yes"]> {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat) return undefined;
+  const answers = new Map<string, boolean>();
+  for (const a of actions) {
+    for (const r of rollsOf(chat, characters, a)) {
+      const about = [...new Set(helpsOn(r.who, states[r.who.id]).map((h) => h.with))].filter((x) => !answers.has(helpKey(r.who.id, r.roll, x)));
+      if (!about.length) continue;
+      const fits = await bearsOn({ chat, characters, world, settings }, r.roll, r.who, about, signal).catch((err) => (console.warn("Judging a roll failed", err), []));
+      about.forEach((x, i) => answers.set(helpKey(r.who.id, r.roll, x), !!fits[i]));
+    }
+    if (a.kind !== "cast" && a.kind !== "use_item" && a.kind !== "equip") continue;
+    const who = findParticipant({ chat, characters }, a.actor);
+    const thing = who && (a.kind === "cast" ? findByName(who.spells, a.spell) : findByName(states[who.id]?.inventory ?? [], a.item));
+    if (!who || !thing) continue;
+    const item = "quantity" in thing ? thing : undefined;
+    const asks = item ? questionsIn(itemRules(item).effects, a.kind === "equip" ? "worn" : item.kind === "weapon" ? "hit" : "use") : questionsIn(thing.effects, "use");
+    const target = a.kind !== "equip" && a.target ? findParticipant({ chat, characters }, a.target) : undefined;
+    for (const q of asks) if (!answers.has(q)) answers.set(q, await judge({ chat, characters, world, settings }, q, thing, who, target ?? who, signal).catch((err) => (console.warn("Judging an effect failed", err), false)));
+  }
+  return answers.size ? (q) => !!answers.get(q) : undefined;
+}
+
+/** Who rolls in an action, and what for, where something may help or hinder them. */
+function rollsOf(chat: Chat, characters: Record<ID, Character>, a: Action): { who: Character; roll: string }[] {
+  if (a.kind !== "check" && a.kind !== "contest" && a.kind !== "cast") return [];
+  const who = findParticipant({ chat, characters }, a.actor);
+  if (!who) return [];
+  if (a.kind === "check") return [{ who, roll: a.label }];
+  const target = a.target ? findParticipant({ chat, characters }, a.target) : undefined;
+  if (!target || target.id === who.id) return [];
+  if (a.kind === "contest") return [who, target].map((c) => ({ who: c, roll: a.label }));
+  const spell = findByName(who.spells, a.spell);
+  return spell && resistOf(spell) ? [who, target].map((c) => ({ who: c, roll: spell.name })) : [];
+}
+
+/** The same for something done from a button or a command: shows that the game is thinking while it asks. */
+async function askFirst(chatId: ID, action: Action): Promise<ResolveContext["yes"]> {
+  if (!asksSomething(chatId, action)) return undefined;
+  const { chat, characters } = context(chatId);
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: "", abort, phase: "dm" });
+  try {
+    return await askAhead(chatId, [action], chat ? deriveStates(chat, characters) : {}, abort.signal);
+  } finally {
+    state().setGenerating(null);
+  }
+}
+
+/** Whether anything about it is for the model to judge. */
+function asksSomething(chatId: ID, action: Action): boolean {
+  const { chat, characters } = context(chatId);
+  if (chat) {
+    const states = deriveStates(chat, characters);
+    if (rollsOf(chat, characters, action).some((r) => helpsOn(r.who, states[r.who.id]).length)) return true;
+  }
+  if (!chat || (action.kind !== "cast" && action.kind !== "use_item" && action.kind !== "equip")) return false;
+  const who = findParticipant({ chat, characters }, action.actor);
+  if (!who) return false;
+  const uses = action.kind === "cast" ? findByName(who.spells, action.spell)?.effects : (() => { const i = findByName(deriveStates(chat, characters)[who.id]?.inventory ?? [], action.item); return i && itemRules(i).effects; })();
+  return !!uses?.some((u) => u.only?.trim());
 }
 
 /** Words that make a first blow an ambush. */
@@ -142,9 +224,27 @@ function syncFight(chatId: ID, when: { now?: boolean; over?: boolean } = {}) {
   if (!chat || !settings.dmResolveActions) return;
   const change = fightChange(chat, characters, deriveStates(chat, characters), when);
   if (!change) return;
+  // The end is a card of its own, with what was earned.
+  if (change.change === "end") return closeFight(chatId, change);
   const last = chat.messages[chat.messages.length - 1];
   const extra = change.change === "start" && last.turn && SNEAKY.test(activeText(last)) ? ambush(chat, characters) : undefined;
   patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...(extra ?? [change])] });
+}
+
+/** Ends the fight with a card of its own, and what it earned under it. */
+function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
+  const { chat, characters } = context(chatId);
+  const fight = chat && fightOf(chat);
+  if (chat && fight) appendMessage(chatId, "system", END_LINES[end.outcome ?? "over"], {}, [end, ...spoilsOf(chat, characters, fight.from)]);
+}
+
+/** Takes away the card a fight ended with, when the message that ended it is about to change. */
+function reopenFight(chatId: ID, messageId: ID): boolean {
+  const chat = state().chats[chatId];
+  const next = chat?.messages[chat.messages.findIndex((m) => m.id === messageId) + 1];
+  if (!next || !isEndCard(next)) return false;
+  update(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== next.id) }));
+  return true;
 }
 
 /**
@@ -167,7 +267,8 @@ function reportError(err: unknown, what: string) {
 function context(chatId: ID) {
   const { chats, characters, worlds, settings } = state();
   const chat = chats[chatId];
-  return { chat, characters: withMonsters(chat, characters), settings, world: chat?.worldId ? worlds[chat.worldId] : undefined };
+  const world = chat?.worldId ? worlds[chat.worldId] : undefined;
+  return { chat, characters: inPlay(chat, characters, world), settings, world };
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +379,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     await resolveMessage(chatId, messageId, swipeIndex, abort.signal);
   }
   syncSky(chatId);
+  syncRules(chatId);
   syncFight(chatId);
   state().setGenerating(null);
 }
@@ -315,7 +417,8 @@ async function spellTakesHold(caster: Character, action: Action, events: GameEve
   const won = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.won);
   const spell = action.kind === "cast" ? caster.spells.find((s) => s.name === action.spell) : undefined;
   const target = won && rules.characters[won.targetId];
-  if (!spell || !target || spell.effect === "damage") return [];
+  // Its own effects say what it does, unless this use was described.
+  if (!spell || !target || spell.effect === "damage" || (spell.effects?.length && !detail)) return [];
   try {
     return resolveActions(await spellEffect({ chat: rules.chat, characters: rules.characters, world: rules.world, settings }, caster, target, spell, rules.states, signal, detail), rules);
   } catch (err) {
@@ -328,7 +431,7 @@ async function spellTakesHold(caster: Character, action: Action, events: GameEve
 async function rollTurn(chatId: ID, idx: number, who: Character, option: Pick<Option, "label" | "kind" | "action">, intent: string, signal: AbortSignal): Promise<KeptTurn> {
   const { chat, characters, world, settings } = context(chatId);
   const states = deriveStates(chat, characters, idx);
-  const rules = { chat, characters, world, states, catalog: catalogFor(world?.id) };
+  const rules = { chat, characters, world, states, catalog: catalogFor(world?.id), yes: option.action && (await askAhead(chatId, [option.action], states, signal)) };
   const events = option.action ? resolveActions([option.action], rules) : [];
   if (option.action) events.push(...(await spellTakesHold(who, option.action, events, rules, settings, signal)));
   const was = option.kind === "flee" ? chat.participants.find((p) => p.characterId === who.id)?.status : undefined;
@@ -391,6 +494,7 @@ function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters:
     switch (a.kind) {
       case "cast":
       case "use_item":
+      case "consume":
       case "enemy_attack":
       case "damage":
       case "heal":
@@ -520,7 +624,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     if (signal.aborted) return;
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
-    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now };
+    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.length && fightOf(chat) && !msg.turn ? 1 : 0) };
     const resolved = fresh.length ? resolveActions(fresh, rules, { ignoreOutsiders: true, speakerId }) : [];
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
     if (mine && attempt?.[0]) resolved.push(...(await spellTakesHold(mine, attempt[0], resolved, rules, settings, signal, msg.swipes[msg.activeSwipe]?.content)));
@@ -1000,25 +1104,30 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   const on = target && target.id !== c.id ? ` on ${target.name}` : "";
 
   if (name === "check") {
-    const ability = findAbility(what);
+    const ability = findAbility(what, c);
     if (!ability) return state().setError("Usage: /check <ability>, e.g. /check dex or /check wisdom");
-    logAction(chatId, { kind: "check", actor: c.id, ability, label: `${ABILITY_NAMES[ability]} check` }, `${c.name} makes a ${ABILITY_NAMES[ability]} check.`);
+    const check: Action = { kind: "check", actor: c.id, ability, label: `${attributeName(ability, rulesFor(c))} check` };
+    logAction(chatId, check, `${c.name} makes a ${attributeName(ability, rulesFor(c))} check.`, await askFirst(chatId, check));
   } else if (name === "action") {
     const spell = findByName(c.spells, what);
     if (!spell) return state().setError(what ? `${c.name} has no action called "${what}".` : "Usage: /action <action>. Type /action and a space to see the list.");
-    logAction(chatId, { kind: "cast", actor: c.id, spell: spell.name, target: target!.id, detail }, castText(c, spell, target, detail));
+    const cast: Action = { kind: "cast", actor: c.id, spell: spell.name, target: target!.id, detail };
+    logAction(chatId, cast, castText(c, spell, target, detail), await askFirst(chatId, cast));
     // Aimed at someone else: if it took hold, its effect comes first.
     if (target && target.id !== c.id) await applySpellEffect(chatId, detail);
   } else {
     const item = findByName(st?.inventory ?? [], what);
     if (!item) return state().setError(what ? `${c.name} isn't carrying "${what}".` : "Usage: /item <item>. Type /item and a space to see the list.");
     if (item.kind === "armor") {
-      logAction(chatId, { kind: "equip", actor: c.id, item: item.name, equipped: !item.equipped }, `${c.name} ${item.equipped ? "takes off" : "puts on"} the ${item.name}.`);
+      const wear: Action = { kind: "equip", actor: c.id, item: item.name, equipped: !item.equipped };
+      logAction(chatId, wear, `${c.name} ${item.equipped ? "takes off" : "puts on"} the ${item.name}.`, await askFirst(chatId, wear));
     } else {
+      const use: Action = { kind: "use_item", actor: c.id, item: item.name, target: target!.id };
       logAction(
         chatId,
-        { kind: "use_item", actor: c.id, item: item.name, target: target!.id },
+        use,
         (item.kind === "weapon" ? `${c.name} attacks with the ${item.name}${on}` : `${c.name} uses ${item.name}${on}`) + (detail ? `: ${detail.replace(/\.?$/, "")}.` : "."),
+        await askFirst(chatId, use),
       );
     }
   }
@@ -1064,7 +1173,11 @@ async function tellMove(chatId: ID) {
 /** Everyone still to act this round takes their turn: your side first, then the foes. */
 async function fightRound(chatId: ID) {
   await tellMove(chatId);
-  if (!stopRequested) syncFight(chatId, { now: true });
+  if (!stopRequested) {
+    // Even when nobody can act (all of them stunned), the round goes by.
+    syncRules(chatId);
+    syncFight(chatId, { now: true });
+  }
   for (;;) {
     const { chat, characters } = context(chatId);
     const fight = chat && fightOf(chat);
@@ -1089,6 +1202,13 @@ async function endTurnNow(chatId: ID) {
     appendMessage(chatId, "system", me && states[me.id] && isDown(me, states[me.id]) ? `The fight goes on around ${me.name}.` : `${youName(chatId)} holds back this turn.`, { turn: true });
   }
   await fightRound(chatId);
+}
+
+/** Takes an effect or condition off someone by hand. */
+export function endEffect(chatId: ID, who: ID, name: string) {
+  const { chat, characters } = context(chatId);
+  if (!chat || !characters[who] || isBusy()) return;
+  appendMessage(chatId, "system", `${characters[who].name} is no longer ${name.toLowerCase()}.`, {}, [{ type: "condition", actorId: who, condition: name, add: false }]);
 }
 
 /** The combat card's End turn (and Continue, when a round was stopped halfway). */
@@ -1130,7 +1250,7 @@ export function endFight(chatId: ID) {
   const { chat, characters } = context(chatId);
   const fight = chat && fightOf(chat);
   if (!chat || !fight || isBusy()) return;
-  appendMessage(chatId, "system", "The fighting stops.", {}, [endEvent(chat, characters, fight, "over")]);
+  closeFight(chatId, endEvent(chat, characters, fight, "over"));
 }
 
 /** Your whole side tries to get away: your Dexterity against the quickest foe's. Lost, the turn is spent. */
@@ -1145,11 +1265,9 @@ export async function escapeFight(chatId: ID) {
   if (!quickest || isDown(me, states[me.id])) return;
   stopRequested = false;
   const events: GameEvent[] = [];
-  const away = contest(me, "dex", quickest, "dex", "Get away", events);
-  if (away) {
-    for (const f of foes) events.push({ type: "scene", change: "leave", characterId: f.id, reason: "left behind" });
-    events.push(endEvent(chat, characters, fight, "escaped"));
-  }
+  const away = contest(asTheyAre(me, states[me.id]), "dex", asTheyAre(quickest, states[quickest.id]), "dex", "Get away", events);
+  // With no foe near any more, the fight ends once this is told.
+  if (away) for (const f of foes) events.push({ type: "scene", change: "leave", characterId: f.id, reason: LEFT_BEHIND });
   appendMessage(chatId, "system", away ? `${me.name} breaks away from the fight, and gets clear.` : `${me.name} tries to break away from the fight, and is cut off.`, { turn: true }, events);
   await letSceneAnswer(chatId);
   void rememberSoon(chatId);
@@ -1168,7 +1286,7 @@ async function applySpellEffect(chatId: ID, detail?: string) {
   const caster = characters[won.actorId];
   const target = characters[won.targetId];
   const spell = caster?.spells.find((s) => s.name === won.label);
-  if (!caster || !target || !spell) return;
+  if (!caster || !target || !spell || (spell.effects?.length && !detail)) return;
   const abort = new AbortController();
   state().setGenerating({ chatId, messageId: msg.id, abort, phase: "dm" });
   try {
@@ -1193,7 +1311,7 @@ async function applySpellEffect(chatId: ID, detail?: string) {
  */
 export async function castOnSomeone(chatId: ID, action: Action, description: string) {
   if (isBusy()) return;
-  logAction(chatId, action, description);
+  logAction(chatId, action, description, await askFirst(chatId, action));
   stopRequested = false;
   await applySpellEffect(chatId, action.kind === "cast" ? action.detail : undefined);
   syncFight(chatId);
@@ -1233,7 +1351,12 @@ export function castText(caster: Character, spell: Character["spells"][number], 
 /** A mechanical action the player triggered from the UI (cast, use item, rest, check). */
 export function performAction(chatId: ID, action: Action, description: string) {
   if (isBusy()) return;
-  logAction(chatId, action, description);
+  if (asksSomething(chatId, action)) return void askFirst(chatId, action).then((yes) => finishAction(chatId, action, description, yes));
+  finishAction(chatId, action, description);
+}
+
+function finishAction(chatId: ID, action: Action, description: string, yes?: ResolveContext["yes"]) {
+  logAction(chatId, action, description, yes);
   // Used your turn in a fight: the others take theirs.
   const { chat } = context(chatId);
   if (!chat || !fightOf(chat) || !chat.messages[chat.messages.length - 1]?.turn) return;
@@ -1242,14 +1365,14 @@ export function performAction(chatId: ID, action: Action, description: string) {
 }
 
 /** Resolves an action and writes its game line. */
-function logAction(chatId: ID, action: Action, description: string) {
+function logAction(chatId: ID, action: Action, description: string, yes?: ResolveContext["yes"]) {
   if (isBusy()) return;
   const { chat, characters, world } = context(chatId);
   if (!chat) return;
   const states = deriveStates(chat, characters);
-  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
   // What you try uses your turn, unless the engine refused it.
   const mine = "actor" in action && findParticipant({ chat, characters }, action.actor)?.id === chat.playerCharacterId;
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), yes, round: roundsOf(chat) + (mine && ATTEMPT_KINDS.has(action.kind) ? 1 : 0) });
   const turn = mine && ATTEMPT_KINDS.has(action.kind) && events.some((e) => e.type !== "note");
   appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
   syncFight(chatId);
@@ -1280,7 +1403,8 @@ export async function rerollAction(chatId: ID, messageId: ID) {
   const { chat, characters, world } = context(chatId);
   if (!chat) return;
   const states = deriveStates(chat, characters, k);
-  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id) });
+  const yes = await askFirst(chatId, action);
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), now: chatTime(chat, world, k), yes });
   patchMessage(chatId, messageId, (m) => ({
     ...m,
     swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, events, createdAt: Date.now() } : s)),
@@ -1532,6 +1656,7 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string, 
     steer = [msg.instruction, steer].filter(Boolean).join(". Also: ") || undefined;
   } else return;
 
+  reopenFight(chatId, messageId);
   if (msg.characterId) unflee(chatId, msg.characterId, shown?.plan);
 
   const swipeIndex = msg.swipes.length;
@@ -1545,8 +1670,8 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string, 
 
 /** Whether a character's turn can be rolled again: it was settled by dice, and it's the latest thing in the story. */
 export function canRerollTurn(chat: Chat, messageId: ID): boolean {
-  const m = chat.messages[chat.messages.length - 1];
-  if (m?.id !== messageId || m.role !== "character") return false;
+  const m = chat.messages.find((x) => x.id === messageId);
+  if (!m || !isLatest(chat, messageId) || m.role !== "character") return false;
   return !!turnOf(m.swipes[m.activeSwipe])?.events.some((e) => e.type === "roll" || e.type === "contest");
 }
 
@@ -1564,15 +1689,18 @@ export function swipe(chatId: ID, messageId: ID, delta: 1 | -1) {
   const msg = chat?.messages.find((m) => m.id === messageId);
   if (!chat || !msg) return;
   const next = msg.activeSwipe + delta;
-  const isLast = chat.messages[chat.messages.length - 1]?.id === messageId;
+  const isLast = isLatest(chat, messageId);
   if (next >= msg.swipes.length) {
     if (isLast) void regenerate(chatId, messageId);
     return;
   }
   if (next < 0) return;
+  if (isLast) reopenFight(chatId, messageId);
   if (msg.characterId) unflee(chatId, msg.characterId, msg.swipes[msg.activeSwipe]?.plan);
   patchMessage(chatId, messageId, (m) => ({ ...m, activeSwipe: next }));
   refleeShown(chatId, messageId);
+  // This version may end the fight too (or no longer).
+  if (isLast) syncFight(chatId);
 }
 
 export function editMessage(chatId: ID, messageId: ID, content: string) {
@@ -1599,7 +1727,10 @@ export function removeEvent(chatId: ID, messageId: ID, eventIndex: number) {
 }
 
 export function deleteMessage(chatId: ID, messageId: ID) {
+  const reopened = reopenFight(chatId, messageId);
   update(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== messageId) }));
+  // Over all the same (only its telling went): the card comes back.
+  if (reopened) syncFight(chatId, { now: true });
 }
 
 /** Deletes this message and everything after it. */

@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, CatalogItem, Character, Chat, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
+import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, roll } from "./dice";
@@ -13,6 +13,8 @@ import { holidayText } from "./culture";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
+import { fightOf } from "./combat";
+import { asTheyAre, attributeShort, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 
@@ -116,7 +118,7 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     }
     case "equip": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
-      if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped } : i));
+      if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped, yes: e.yes } : i));
       break;
     }
     case "coins":
@@ -144,7 +146,19 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       s.conditions = e.add
         ? [...new Set([...s.conditions, e.condition])]
         : s.conditions.filter((x) => x.toLowerCase() !== e.condition.toLowerCase());
+      if (!e.add) s.effects = s.effects?.filter((x) => x.effect.name.toLowerCase() !== e.condition.toLowerCase());
       break;
+    case "effect": {
+      // Laid on again: it starts over.
+      const name = e.effect.name.toLowerCase();
+      s.effects = (s.effects ?? []).filter((x) => x.effect.id !== e.effect.id);
+      s.conditions = s.conditions.filter((x) => x.toLowerCase() !== name);
+      if (e.change === "start") {
+        s.effects.push({ effect: e.effect, by: e.by, at: e.at, round: e.round });
+        s.conditions.push(name);
+      }
+      break;
+    }
   }
 }
 
@@ -197,11 +211,14 @@ export type Action =
   | { kind: "heal"; target: string; amount: string | number; reason: string }
   /** Changes any resource by key or name, e.g. Stamina -5. Amount may be dice; a leading "-" spends. */
   | { kind: "resource"; target: string; resource: string; amount: string | number; reason: string }
+  /** Eats, drinks or uses up something nobody was carrying, of a kind the world's bars go by ("food"). */
+  | { kind: "consume"; actor: string; what: string; tag: string }
   | { kind: "gain_item"; actor: string; item: string; quantity?: number; description?: string; itemKind?: Item["kind"] }
   | { kind: "lose_item"; actor: string; item: string; quantity?: number; reason?: string }
   /** Puts on / takes off clothing or armor, readies / stows a weapon. */
   | { kind: "equip"; actor: string; item: string; equipped: boolean }
-  | { kind: "condition"; actor: string; condition: string; add: boolean }
+  /** by: who brought it on them, when that matters (a charm). */
+  | { kind: "condition"; actor: string; condition: string; add: boolean; by?: ID }
   /** detail: a one-line description, used when the place is new. */
   | {
       kind: "move";
@@ -248,6 +265,10 @@ export interface ResolveContext {
   bestiary?: Monster[];
   /** The in-game time the actions happen at (for "wait until evening"). Unset = the end of the chat. */
   now?: number;
+  /** The round it is, when that isn't plain from the chat yet (your own turn, not written down). */
+  round?: number;
+  /** What the model answered to the questions effects hang on. Unasked counts as no. */
+  yes?: (question: string) => boolean;
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -264,7 +285,7 @@ function otherBars(item: Item, c: Character): { key: string; amount: number }[] 
 
 /** Whether using this item gives someone HP back. */
 export const healsHp = (item: Item, c: Character): boolean =>
-  !!item.dice && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
+  itemRules(item).bars ? !!resourceDef(c, HP) && itemRules(item).bars!.some((b) => b.key === HP && !b.amount.startsWith("-")) : !!item.dice && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
 
 /** The item name of a blow with no weapon. */
 export const BARE_HANDS = "bare hands";
@@ -412,6 +433,9 @@ export function resolveActions(
       return findParticipant(ctx, a.actor)?.id === opts.speakerId;
     });
   }
+  // Everyone as they are now, with what's on them counted in.
+  const given = ctx;
+  ctx = { ...ctx, characters: Object.fromEntries(Object.entries(ctx.characters).map(([id, c]) => [id, asTheyAre(c, ctx.states[id])])) };
   // Time skips last: a journey or a rest in the same message already passes the time.
   actions = [...actions.filter((a) => a.kind !== "wait"), ...actions.filter((a) => a.kind === "wait")];
   const push = (e: GameEvent) => {
@@ -470,11 +494,23 @@ export function resolveActions(
     }
   }
 
-  // A non-player character brought to 0 HP here falls unconscious (dying takes the DM saying so).
-  // A monster at 0 HP is slain.
+  fallen(ctx, events, push);
+  // Places found and figures added along the way count for whatever is resolved next.
+  given.chat = ctx.chat;
+  return events;
+}
+
+/**
+ * What HP lost in these events brings: a non-player character at 0 falls
+ * unconscious (dying takes the DM saying so), a monster is slain, and effects
+ * that a blow ends are over.
+ */
+function fallen(ctx: ResolveContext, events: GameEvent[], push: (e: GameEvent) => void) {
   const hurt = new Set(events.filter((e) => e.type === "hp" && e.delta < 0).map((e) => (e as { actorId: ID }).actorId));
   for (const id of hurt) {
     const c = ctx.characters[id];
+    for (const a of ctx.states[id]?.effects ?? [])
+      if (a.effect.breaks && !events.some((e) => e.type === "effect" && e.actorId === id && e.effect.id === a.effect.id)) push({ type: "effect", change: "end", actorId: id, effect: a.effect, at: a.at, round: a.round, reason: "hurt" });
     if (id === ctx.chat.playerCharacterId || !c || !isDown(c, ctx.states[id])) continue;
     if (events.some((e) => e.type === "scene" && e.characterId === id && e.change === "die")) continue;
     if (isMonsterCharacter(c)) {
@@ -487,22 +523,75 @@ export function resolveActions(
     if (ctx.states[id].conditions.some((x) => norm(x) === "unconscious")) continue;
     push({ type: "condition", actorId: id, condition: "unconscious", add: true });
   }
+}
+
+/** Carries the rules forward to the end of the story: what time and rounds did to everyone since they last were. */
+export function catchUp(ctx: ResolveContext): GameEvent[] {
+  const events: GameEvent[] = [];
+  const push = (e: GameEvent) => {
+    events.push(e);
+    applyEvent(ctx.states, e, ctx.characters);
+  };
+  passTime({ ...ctx, dayMinutes: calendarOf(ctx.world).hoursPerDay * 60 }, { at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: roundsOf(ctx.chat) }, push);
+  fallen(ctx, events, push);
   return events;
 }
 
-/** XP for a defeated monster: everyone in the group shares in the victory, per their level. */
+/** Lays an effect on someone. What only changes bars and leaves nothing behind just does that. */
+function layOn(effect: Effect, target: Character, by: ID | undefined, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  if (!ctx.states[target.id] || isDead(ctx.states[target.id])) return;
+  if (!effect.every) for (const b of effect.bars ?? []) changeBar(b, target, effect.name, push, events);
+  if (effect.lasts === "once") return;
+  push({ type: "effect", change: "start", actorId: target.id, effect, by: by === target.id ? undefined : by, at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: ctx.round ?? roundsOf(ctx.chat) });
+}
+
+/** A bar filled or drained by rule. Someone without that bar is left alone. */
+function changeBar(b: BarChange, target: Character, reason: string, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const def = resourceDef(target, b.key);
+  if (!def) return;
+  const amount = amountOf(b.amount, `${reason} ${def.name}`, target.id, events);
+  if (amount) push(resourceEvent(target.id, b.key, amount, reason));
+}
+
+/** The effects an item or action brings when it takes hold of someone. */
+function takeHold(uses: EffectUse[] | undefined, when: EffectUse["when"], from: Character, target: Character | undefined, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const rules = rulesOf(ctx.world);
+  for (const u of uses ?? []) {
+    const effect = u.when === when ? effectOf(u, rules) : undefined;
+    const whom = u.self ? from : target;
+    if (effect && whom && (!u.only?.trim() || ctx.yes?.(u.only.trim()))) layOn(effect, whom, from.id, ctx, push, events);
+  }
+}
+
+/** XP for a defeated monster. In a fight it waits for the end, and comes with the card that says how it went. */
 function victoryXp(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
-  const xp = threatOf(ctx.chat.monsters?.find((m) => m.id === monster.id)?.sheet.threat).xp;
+  if (!fightOf(ctx.chat)) shareXp(ctx, push, [monster]);
+}
+
+/** Everyone in the group shares in the victory, per their level: once for all of the slain. */
+function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
+  const xp = slain.reduce((n, c) => n + threatOf(ctx.chat.monsters?.find((m) => m.id === c.id)?.sheet.threat).xp, 0);
   for (const p of ctx.chat.participants)
     if (p.status === "group" && !p.monster && ctx.states[p.characterId] && !isDead(ctx.states[p.characterId]))
-      giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), `defeated ${monster.name}`);
+      giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), `defeated ${slain.map((c) => c.name).join(", ")}`);
+}
+
+/** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet. */
+export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number): GameEvent[] {
+  const slain = chat.messages.slice(from).flatMap((m) => {
+    const events = m.swipes[m.activeSwipe]?.events ?? [];
+    return events.flatMap((e) => (e.type === "scene" && e.change === "die" && isMonsterCharacter(characters[e.characterId]) && !events.some((x) => x.type === "xp" && x.reason === `defeated ${characters[e.characterId].name}`) ? [characters[e.characterId]] : []));
+  });
+  const events: GameEvent[] = [];
+  if (slain.length) shareXp({ chat, characters, states: deriveStates(chat, characters) }, (e) => events.push(e), slain);
+  return events;
 }
 
 /** Someone's level now in this adventure. */
-const levelOf = (ctx: ResolveContext, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
+const levelOf = (ctx: Pick<ResolveContext, "characters" | "states">, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
 
 /** Experience for someone, marking the event when it takes them up a level. */
-function giveXp(ctx: ResolveContext, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
+function giveXp(ctx: Pick<ResolveContext, "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
   const c = ctx.characters[id];
   const st = ctx.states[id];
   if (!c || !st || amount <= 0) return;
@@ -526,9 +615,10 @@ function strike(
   label: string,
   push: (e: GameEvent) => void,
   events: GameEvent[],
+  onHit?: (target: Character) => void,
 ): boolean {
   if (!target || target.id === attacker.id || !resourceDef(target, HP)) return false;
-  const atk = roll(`1d20${fmtMod(bonus)}`);
+  const atk = roll(`1d20${fmtMod(bonus + (attacker.stats.bonus?.hit ?? 0))}`);
   const nat = atk.rolls[0];
   const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
   events.push({
@@ -541,8 +631,9 @@ function strike(
     total: atk.total,
   });
   if (hit) {
-    const amt = amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events);
-    push({ type: "hp", actorId: target.id, delta: -Math.abs(amt), reason: label });
+    const amt = Math.max(1, amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events) + (attacker.stats.bonus?.damage ?? 0));
+    push({ type: "hp", actorId: target.id, delta: -amt, reason: label });
+    onHit?.(target);
   }
   return true;
 }
@@ -564,7 +655,7 @@ const doubleDice = (dice: string) => dice.replace(/(\d*)d(\d+)/g, (_, n, d) => `
 export function resistOf(spell: Spell): Ability | undefined {
   if (spell.resist === "none") return undefined;
   if (spell.resist) return spell.resist;
-  if (spell.effect !== "utility") return undefined;
+  if (spell.effect === "damage" || spell.effect === "healing" || (!spell.effect && !spell.effects?.length)) return undefined;
   return guessResist(`${spell.name} ${spell.description}`);
 }
 
@@ -605,11 +696,12 @@ const contestAbility = (c: Character, resist: Ability): Ability => {
 };
 
 /** Rolls a contest and records it. True when the actor wins. */
-export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[]): boolean {
+export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[], ctx?: Pick<ResolveContext, "states" | "yes">): boolean {
   const side = (c: Character, ab: Ability) => {
-    const mod = abilityMod(c.stats.abilities[ab]);
+    const { amount, help } = helpFor(c, ctx?.states[c.id], label, ctx?.yes);
+    const mod = abilityMod(c.stats.abilities[ab] ?? 10) + amount;
     const r = roll("1d20");
-    return { ability: ab, roll: r.total, mod, total: r.total + mod };
+    return { ability: ab, roll: r.total, mod, total: r.total + mod, ...(help && { help }) };
   };
   const a = side(actor, ability);
   const t = side(target, resist);
@@ -634,36 +726,42 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     return c;
   };
 
+  // Held by something in a fight: the turn goes by.
+  if ((a.kind === "cast" || a.kind === "use_item" || a.kind === "contest") && fightOf(ctx.chat)) {
+    const me = findParticipant(ctx, a.actor);
+    const held = me && heldBy(me, ctx.states[me.id]);
+    if (held) return push({ type: "note", text: `${me.name} can't act: ${held.toLowerCase()}` });
+  }
+
   switch (a.kind) {
     case "cast": {
       const caster = who(a.actor)!;
       const spell = fuzzyFind(caster.spells, a.spell);
       if (!spell) return push({ type: "note", text: `${caster.name} doesn't know "${a.spell}"` });
       const st = ctx.states[caster.id];
-      if (spell.manaCost > 0) {
-        const key = spellCostKey(spell);
+      for (const { key, cost } of costsOf(spell)) {
         const def = resourceDef(caster, key);
-        if (!def) return push({ type: "note", text: `${caster.name} has no ${key} to pay for ${spell.name}` });
+        if (!def) return push({ type: "note", text: `${caster.name} has no ${barName(key, undefined, rulesOf(ctx.world))} to pay for ${spell.name}` });
         const have = st.resources[key] ?? 0;
-        if (have < spell.manaCost) {
-          return push({ type: "note", text: `${caster.name} lacks the ${def.name} for ${spell.name} (needs ${spell.manaCost}, has ${have})` });
-        }
-        push(resourceEvent(caster.id, key, -spell.manaCost, spell.name));
+        if (have < cost) return push({ type: "note", text: `${caster.name} lacks the ${def.name} for ${spell.name} (needs ${cost}, has ${have})` });
       }
+      for (const b of barsOf(spell)) changeBar(b, caster, spell.name, push, events);
+      const land = (target: Character) => takeHold(spell.effects, "use", caster, target, ctx, push, events);
       // Aimed at someone who can resist it: an opposed roll. If they win, nothing else happens.
       // The player's details can say what it does this time ("convince her to drop the knife").
       const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}` } : spell);
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
-      if (contested && !contest(caster, contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events)) return;
+      if (contested && !contest(caster, contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx)) return;
       // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
       if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
         const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
-        push({ type: "hp", actorId: aimedAt!.id, delta: -Math.abs(amt), reason: spell.name });
+        push({ type: "hp", actorId: aimedAt!.id, delta: -Math.max(1, Math.abs(amt) + (caster.stats.bonus?.damage ?? 0)), reason: spell.name });
+        land(aimedAt!);
         return;
       }
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
-      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events)) return;
+      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events, land)) return;
       if (spell.dice) {
         const r = roll(spell.dice);
         const label = `${spell.name} ${spell.effect === "healing" ? "healing" : spell.effect === "damage" ? "damage" : ""}`.trim();
@@ -673,6 +771,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
           if (resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: r.total, reason: spell.name });
         }
       }
+      land(aimedAt ?? caster);
       return;
     }
 
@@ -700,15 +799,24 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       if (item.kind === "weapon") {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
-        if (item.dice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${item.dice}${fmtMod(mod)}`, item.name, push, events)) return;
+        if (item.dice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${item.dice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(item).effects, "hit", user, hit, ctx, push, events))) return;
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
         if (item.dice) amountOf(`${item.dice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
         return;
       }
 
-      if (item.kind === "consumable") push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
-      // "Restores 10 mana", "+5 stamina": any non-HP bar the target has, by name or key.
+      // By its rules: bars, and what the world's bars make of its kind ("food").
+      const rules = itemRules(item);
+      // Bread is food, whether or not anyone has said so.
+      const tags = rules.tags ?? tagsFrom(item.name, item.kind, rulesFor(target));
+      const burns = item.kind === "misc" && resourceDefs(target).some((r) => r.tags?.some((t) => tags?.some((x) => norm(x) === norm(t.tag))));
+      if (item.kind === "consumable" || burns) push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
+      for (const r of resourceDefs(target)) for (const t of r.tags ?? []) if (tags?.some((x) => norm(x) === norm(t.tag)) && !rules.bars?.some((b) => b.key === r.key)) changeBar({ key: r.key, amount: t.amount }, target, item.name, push, events);
+      for (const b of rules.bars ?? []) changeBar(b, target, item.name, push, events);
+      takeHold(rules.effects, "use", user, target, ctx, push, events);
+      if (rules.bars) return;
+      // Without: "Restores 10 mana", "+5 stamina" in its words, for any non-HP bar the target has.
       for (const { key, amount } of otherBars(item, target)) push(resourceEvent(target.id, key, amount, item.name));
       if (healsHp(item, target)) {
         const amt = amountOf(item.dice!, `${item.name} healing`, target.id, events);
@@ -720,20 +828,21 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "contest": {
       const actor = who(a.actor)!;
       const target = who(a.target)!;
-      if (actor.id !== target.id) contest(actor, a.ability, target, a.resist, a.label, events);
+      if (actor.id !== target.id) contest(actor, a.ability, target, a.resist, a.label, events, ctx);
       return;
     }
 
     case "check": {
       const actor = who(a.actor);
-      const mod = actor && a.ability ? abilityMod(actor.stats.abilities[a.ability]) : 0;
+      const { amount, help } = actor ? helpFor(actor, ctx.states[actor.id], a.label, ctx.yes) : { amount: 0, help: undefined };
+      const mod = (actor && a.ability ? abilityMod(actor.stats.abilities[a.ability] ?? 10) : 0) + amount;
       const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
       const verdict = a.dc !== undefined ? ` vs DC ${a.dc}: ${r.total >= a.dc ? "success" : "failure"}` : "";
       const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
       events.push({
         type: "roll",
         actorId: actor?.id,
-        label: `${a.label}${a.ability ? ` (${a.ability.toUpperCase()})` : ""}${verdict}${nat}`,
+        label: `${a.label}${a.ability ? ` (${attributeShort(a.ability, rulesOf(ctx.world))})` : ""}${help ? `, ${fmtMod(amount)} from ${help}` : ""}${verdict}${nat}`,
         expression: r.expression,
         rolls: r.rolls,
         modifier: r.modifier,
@@ -787,8 +896,32 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const q = norm(a.resource);
       const def = resourceDefs(target).find((r) => r.key === q || norm(r.name) === q) ?? resourceDefs(target).find((r) => norm(r.name).includes(q));
       if (!def) throw new NotInPartyError(`${target.name} has no "${a.resource}" bar`);
+      // What people eat and drink does to them is the engine's to say: the model takes Hunger down for a meal.
+      if (def.tags?.length) return;
       const amt = amountOf(a.amount, `${def.name} (${a.reason})`, target.id, events);
       if (amt) push(resourceEvent(target.id, def.key, amt, a.reason));
+      return;
+    }
+
+    case "consume": {
+      const actor = who(a.actor)!;
+      const said = `${a.tag} ${a.what}`.toLowerCase().split(/[^a-z]+/);
+      // Told of twice (in your words, then in the answer to them), it's still one meal.
+      const { messages } = ctx.chat;
+      const from = messages.reduce((n, m, i) => (m.role === "user" || m.action ? i : n), 0);
+      const words = (s: string) => s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3);
+      const what = words(a.what);
+      // Nor is it another one when it's still being talked about a few messages on.
+      const early = Math.min(from, Math.max(0, messages.length - 8));
+      const had = new Set(
+        messages.slice(early).flatMap((m, i) =>
+          (m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "resource" && e.actorId === actor.id && e.reason !== WITH_TIME && (early + i >= from || words(e.reason).some((w) => what.includes(w))) ? [e.key] : [])),
+        ),
+      );
+      for (const r of resourceDefs(actor)) {
+        const t = r.tags?.find((t) => said.includes(norm(t.tag)));
+        if (t && !had.has(r.key)) changeBar({ key: r.key, amount: t.amount }, actor, a.what, push, events);
+      }
       return;
     }
 
@@ -822,7 +955,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
       if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
       if (!!item.equipped === a.equipped) return;
-      push({ type: "equip", actorId: actor.id, itemName: item.name, equipped: a.equipped });
+      const yes = a.equipped ? (itemRules(item).effects ?? []).filter((u) => u.when === "worn" && u.only?.trim() && ctx.yes?.(u.only.trim())).map(idOfUse) : [];
+      push({ type: "equip", actorId: actor.id, itemName: item.name, equipped: a.equipped, ...(yes.length && { yes }) });
       return;
     }
 
@@ -847,6 +981,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const condition = conditionWord(a.condition);
       const has = ctx.states[actor.id].conditions.some((x) => norm(x) === norm(condition));
       if (has === a.add) return;
+      // One the world has rules for: it does what they say, for as long as they say.
+      const ruled = a.add ? effectNamed(rulesOf(ctx.world), condition) : undefined;
+      if (ruled) return layOn(ruled, actor, a.by, ctx, push, events);
       push({ type: "condition", actorId: actor.id, condition, add: a.add });
       return;
     }
@@ -966,6 +1103,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const st = ctx.states[actor.id];
       if (!st) return;
       for (const r of resourceDefs(actor)) {
+        if (r.keep) continue;
         // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
         const start = r.start === undefined ? barMax(r, st) : barStart(r);
         const cur = st.resources[r.key] ?? start;
@@ -1051,7 +1189,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name ? `${name}: ` : ""}${e.label} — ${e.expression} = ${e.total}`;
     case "contest": {
       const t = characters[e.targetId]?.name ?? "Someone";
-      const side = (s: ContestSide) => `${s.ability.toUpperCase()} ${s.total}`;
+      const side = (s: ContestSide) => `${attributeShort(s.ability, rulesFor(characters[e.actorId]))} ${s.total}`;
       return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.won ? `${name} wins, it succeeds against ${t}` : `${t} resists`}`;
     }
     case "hp":
@@ -1061,7 +1199,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       const key = e.type === "mana" ? "mana" : e.key;
       const c = characters[e.actorId];
       const bar = (c && resourceDef(c, key)?.name) ?? key;
-      return `${name} ${e.delta >= 0 ? "regains" : "spends"} ${Math.abs(e.delta)} ${bar} (${e.reason})`;
+      return `${name} ${e.delta >= 0 ? "gains" : "loses"} ${Math.abs(e.delta)} ${bar} (${e.reason})`;
     }
     case "item":
       return e.delta > 0
@@ -1073,6 +1211,10 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
     case "condition":
       return `${name} ${e.add ? "is now" : "is no longer"} ${conditionWord(e.condition)}`;
+    case "effect":
+      return e.change === "start" ? `${name} is ${e.effect.name.toLowerCase()} now` : `${name} is no longer ${e.effect.name.toLowerCase()}${e.reason ? ` (${e.reason})` : ""}`;
+    case "clock":
+      return "";
     case "coins":
       return `${name} ${e.delta >= 0 ? "gets" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
     case "xp":

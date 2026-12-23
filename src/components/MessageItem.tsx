@@ -9,6 +9,7 @@ import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
 import { EventChips } from "./EventChips";
 import { bubbleStyle } from "../lib/appearance";
+import { isEndCard } from "../lib/combat";
 import { stripOOC } from "../lib/prompt";
 import { useImage } from "../lib/images";
 import { pictureMessage, removeMessagePicture, usePictureBusy } from "../lib/pictures";
@@ -104,6 +105,8 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   if (message.role === "system") {
     // The weather (and holiday) an adventure opens in: the cards say it all.
     const skyOnly = events.length > 0 && events.some((e) => e.type === "sky" && e.changed.includes("opening")) && events.every((e) => e.type === "sky" || e.type === "holiday");
+    // Nor does a fight's end need words around it.
+    const bare = skyOnly || isEndCard(message);
     return (
       <motion.div
         data-message={message.id}
@@ -113,8 +116,8 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         exit="gone"
         className="story-body group relative flex justify-center px-6 py-2"
       >
-        <div className={`flex max-w-2xl flex-col items-center text-center ${skyOnly ? "" : "rounded-2xl border border-white/5 bg-ink-950/40 px-4 py-2"}`}>
-          {!skyOnly && (
+        <div className={`flex max-w-2xl flex-col items-center text-center ${bare ? "" : "rounded-2xl border border-white/5 bg-ink-950/40 px-4 py-2"}`}>
+          {!bare && (
             <div className="flex items-center gap-2 text-sm italic text-muted">
               <Dices size={14} className="text-ember" /> {text}
             </div>

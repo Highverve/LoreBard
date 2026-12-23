@@ -44,6 +44,9 @@ import { generateNameTypes } from "../lib/names";
 import { LandmarkCards, StopsPicker } from "./LandmarksPage";
 import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
 import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
+import { ActionList, AttributeList, BarList, EffectList } from "./RulesView";
+import { Tick as TickBox } from "./ruleParts";
+import { generateRules } from "../lib/rulesgen";
 
 /** The wizard's pages, in order. `wizardStep` on a world counts the ones saved. */
 const STEPS = [
@@ -53,6 +56,7 @@ const STEPS = [
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
   { key: "culture", title: "Culture", hint: "Its names, history and holidays" },
   { key: "travel", title: "Travel", hint: "What lies between its places" },
+  { key: "rules", title: "Rules", hint: "Its bars, attributes, actions and effects" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -156,6 +160,8 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
   /** Each quest line's parts saved so far, by line key. */
   const chains = useRef<Record<string, Chain>>({});
   // Step 7
+  const [openRule, setOpenRule] = useState<string | null>(null);
+  const [ownAttributes, setOwnAttributes] = useState(false);
   const [pictureKinds, setPictureKinds] = useState<PictureKind[]>(["world", "places", "characters", "creatures", "items"]);
   const [picturePrompts, setPicturePrompts] = useState<Record<string, string>>({});
   const [drawn, setDrawn] = useState(0);
@@ -529,6 +535,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (step.key === "climate") bumpStep(stepNo("climate"));
     if (step.key === "culture") bumpStep(stepNo("culture"));
     if (step.key === "travel") bumpStep(stepNo("travel"));
+    if (step.key === "rules") bumpStep(stepNo("rules"));
     if (step.key === "items") saveItemsStep();
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
     if (writer) {
@@ -583,7 +590,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
             <CuratedPage feel={feel} setFeel={setFeel} plan={plan} setPlan={setPlan} avoid={avoid} abort={abort} running={running} setRunning={setRunning} onDone={curatedDone} />
           ) : (
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={step.key} className={`h-full ${["time", "climate", "culture", "travel"].includes(step.key) ? "overflow-y-auto p-5" : ""}`} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
+            <motion.div key={step.key} className={`h-full ${["time", "climate", "culture", "travel", "rules"].includes(step.key) ? "overflow-y-auto p-5" : ""}`} initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -16 }} transition={{ duration: 0.18 }}>
               {step.key === "world" && (
                 <WorldPage
                   feel={feel}
@@ -826,6 +833,50 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                     <h4 className="label">Landmarks</h4>
                     <LandmarkCards world={world} open={openLandmark} setOpen={setOpenLandmark} run={{ running, start: work }} />
                   </div>
+                </div>
+              )}
+              {step.key === "rules" && world && (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-xl text-parchment">The rules of {world.name}</h3>
+                      <p className="text-sm text-muted">What everyone there has to live with, what they can do, and what can take hold of them. Its items, people and creatures are made to fit. You can go on without: the built-in rules work anywhere.</p>
+                    </div>
+                    <button
+                      className="btn-primary shrink-0"
+                      disabled={!!running}
+                      onClick={() =>
+                        work("Writing its rules…", async (signal) => {
+                          const rules = await generateRules({ settings, world, signal, own: ownAttributes, onStage: setRunning });
+                          const w = useStore.getState().worlds[world.id];
+                          if (!signal.aborted && w) saveWorld({ ...w, rules, updatedAt: Date.now() });
+                        })
+                      }
+                    >
+                      <Sparkles size={15} /> {world.rules ? "Write them again" : "Write its rules"}
+                    </button>
+                  </div>
+                  <TickBox on={ownAttributes} onChange={setOwnAttributes} label="Its own attributes, in place of Strength, Dexterity and the rest" />
+                  {world.rules && (
+                    <>
+                      <div className="space-y-2">
+                        <h4 className="label">Bars</h4>
+                        <BarList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
+                      <div className="space-y-2">
+                        <h4 className="label">Attributes</h4>
+                        <AttributeList world={world} />
+                      </div>
+                      <div className="space-y-2">
+                        <h4 className="label">Actions</h4>
+                        <ActionList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
+                      <div className="space-y-2">
+                        <h4 className="label">Effects</h4>
+                        <EffectList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
               {step.key === "items" && world && (
@@ -1701,6 +1752,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
     { key: "culture", label: "Culture", made: world.names?.length || world.history?.length || world.holidays?.length ? `${n(world.names?.length ?? 0, "kind")} of names, ${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
     { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}` },
+    { key: "rules", label: "Rules", made: world.rules ? `${n(world.rules.bars.length, "bar")}, ${n(world.rules.actions.length, "action")}, ${n(world.rules.effects.length, "effect")}; ${world.rules.attributes.length ? `its own ${world.rules.attributes.length} attributes` : "the classic six attributes"}` : "Built-in" },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

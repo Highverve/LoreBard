@@ -4,8 +4,9 @@
  * whose turn it is follows from the messages since, so undoing, swiping or
  * forking the story takes the fight along.
  */
-import type { Character, Chat, GameEvent, ID, ParticipantState } from "../types";
-import { BARE_HANDS, HP, healsHp, isDown, resistOf, resourceDef, spellCostKey, type Action, type States } from "./mechanics";
+import type { Character, Chat, GameEvent, ID, Message, ParticipantState } from "../types";
+import { BARE_HANDS, HP, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import { costText, heldBy, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
@@ -84,7 +85,7 @@ export function stillToAct(chat: Chat, characters: Record<ID, Character>, states
   const byHand = new Set(chat.participants.filter((p) => p.turnMode === "manual").map((p) => p.characterId));
   return standing(fight.unseen && fight.turns === 1 ? party : [...party, ...foes], states)
     .map((c) => c.id)
-    .filter((id) => id !== chat.playerCharacterId && !fight.acted.has(id) && !byHand.has(id));
+    .filter((id) => id !== chat.playerCharacterId && !fight.acted.has(id) && !byHand.has(id) && !heldBy(characters[id], states[id]));
 }
 
 /** The round it is now: once everyone has acted, the next one waits for you. */
@@ -138,8 +139,29 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
   }
   if (up.length && standing(party, states).length) return null;
   if (!now && chat.messages[last].turn) return null;
-  return endEvent(chat, characters, fight, up.length ? "defeat" : undefined);
+  const away = !up.length && eventsOf(chat, last).concat(last ? eventsOf(chat, last - 1) : []).some((e) => e.type === "scene" && e.change === "leave" && e.reason === LEFT_BEHIND);
+  return endEvent(chat, characters, fight, up.length ? "defeat" : away ? "escaped" : undefined);
 }
+
+/** Why a foe is gone when your side got away from it. */
+export const LEFT_BEHIND = "left behind";
+
+/** The line a fight's end is kept under in the story. Its card says it better, so it's only shown to the model. */
+export const END_LINES: Record<NonNullable<FightEvent["outcome"]>, string> = {
+  victory: "The fight is won.",
+  defeat: "The fight is lost.",
+  escaped: "The fight is left behind.",
+  over: "The fighting stops.",
+};
+
+/** Whether this message is only the card a fight ended with. */
+export const isEndCard = (m: Message | undefined) => m?.role === "system" && !m.action && !m.turn && !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.change === "end");
+
+/** Whether a message is the latest thing in the story, but for the card its fight ended with. */
+export const isLatest = (chat: Chat, messageId: ID) => {
+  const last = chat.messages[chat.messages.length - 1];
+  return last?.id === messageId || (isEndCard(last) && chat.messages[chat.messages.length - 2]?.id === messageId);
+};
 
 export const startEvent = (foes: Character[], unseen = false): FightEvent => ({ type: "combat", change: "start", foes: foes.map((f) => f.name), ids: foes.map((f) => f.id), ...(unseen && { unseen }) });
 
@@ -174,16 +196,16 @@ export function movesOf(me: Character, st: ParticipantState): Move[] {
     moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", dice, at: "foe", about, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
   for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description);
   for (const s of me.spells) {
-    const bar = resourceDef(me, spellCostKey(s));
-    const short = s.manaCost > 0 && (st.resources[spellCostKey(s)] ?? 0) < s.manaCost;
+    const cost = costText(s, me);
+    const short = shortOf(s, me, st);
     const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }) ? "hinder" : "other";
     moves.push({
       key: `s:${s.id}`,
       name: s.name,
       kind,
       dice: s.dice,
-      cost: s.manaCost > 0 ? `${s.manaCost} ${bar?.name ?? spellCostKey(s)}` : undefined,
-      blocked: short ? `Not enough ${bar?.name ?? spellCostKey(s)}` : undefined,
+      cost: cost === "free" ? undefined : cost,
+      blocked: short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
       at: kind === "heal" ? "friend" : kind === "other" ? "self" : "foe",
       about: s.description,
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),
@@ -193,7 +215,8 @@ export function movesOf(me: Character, st: ParticipantState): Move[] {
   for (const i of st.inventory)
     if (i.kind === "consumable" && i.quantity > 0)
       moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
-  return moves;
+  const held = heldBy(me, st);
+  return held ? moves.map((m) => ({ ...m, blocked: held })) : moves;
 }
 
 /** Health as shown on the card; undefined without an HP bar. */

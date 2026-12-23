@@ -3,11 +3,14 @@ import { NumberField } from "./NumberField";
 import { ageAt, bornYearsBefore, calendarOf, dateOf, yearLabel, yearMinutes } from "../lib/calendar";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Cake, Check, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
-import type { Ability, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
+import { Cake, Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
+import type { Ability, BarRule, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
-import { ABILITIES, HP, abilityMod, barStart, fmtMod, spellCostKey, toKey, xpToNext } from "../lib/mechanics";
+import { HP, abilityMod, barStart, fmtMod, toKey, xpToNext } from "../lib/mechanics";
+import { attributesOf, barsOf, costsOf, hasRules, itemRules, rulesOf, scoreIn, withBars } from "../lib/rules";
+import { draftText } from "../lib/rulesgen";
+import { BarChanges, EffectUses, barOptions } from "./ruleParts";
 import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
@@ -18,9 +21,8 @@ import { writeCharacterField, writeCharacterPicture, type CharacterField } from 
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { copyFields, rarityOf } from "../lib/items";
-import { ItemIconBox } from "./ItemDialog";
+import { ItemIconBox, ItemRules } from "./ItemDialog";
 
-const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 const TABS = [
   ["identity", "Identity"],
   ["stats", "Stats"],
@@ -102,6 +104,11 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
   const [c, setC] = useState<Character>(original);
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("identity");
   const [pickingItems, setPickingItems] = useState(false);
+  const [rulesOfItem, setRulesOfItem] = useState<string | null>(null);
+  // Measured by the first world they call home.
+  const world = useStore((s) => (c.homes?.[0] ? s.worlds[c.homes[0].worldId] : undefined));
+  const rules = rulesOf(world);
+  const learnable = rules.actions.filter((a) => !a.everyone && !c.spells.some((s) => s.name.toLowerCase() === a.name.toLowerCase()));
   /** Writes one of the text fields from the rest of the sheet. */
   const write = (field: CharacterField) => async () => {
     const { settings, worlds } = useStore.getState();
@@ -352,19 +359,19 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                   </Field>
                 </div>
                 <Birthday c={c} onChange={(born) => patch({ born })} />
-                <div className="grid grid-cols-6 gap-2">
-                  {ABILITIES.map((a) => (
-                    <div key={a} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={ABILITY_NAMES[a]}>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{a}</div>
+                <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(6, attributesOf(rules).length)}, minmax(0, 1fr))` }}>
+                  {attributesOf(rules).map((a) => (
+                    <div key={a.key} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={[a.name, a.text].filter(Boolean).join(": ")}>
+                      <div className="truncate text-[11px] font-semibold uppercase tracking-wider text-muted">{rules.attributes.length ? a.name : a.short}</div>
                       <input
                         type="number"
                         className="w-full bg-transparent text-center font-display text-2xl outline-none"
-                        value={c.stats.abilities[a]}
+                        value={scoreIn(c.stats.abilities, a)}
                         min={1}
                         max={30}
-                        onChange={(e) => setAbility(a, Number(e.target.value) || 0)}
+                        onChange={(e) => setAbility(a.key, Number(e.target.value) || 0)}
                       />
-                      <div className="text-xs text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
+                      <div className="text-xs text-ember">{fmtMod(abilityMod(scoreIn(c.stats.abilities, a)))}</div>
                     </div>
                   ))}
                 </div>
@@ -373,8 +380,13 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
 
               <Section
                 title="Bars"
-                action={<AddBarMenu existing={resources} onAdd={addResource} />}
+                action={<AddBarMenu existing={resources} world={rules.bars} onAdd={addResource} />}
               >
+                {rules.bars.length > 0 && (
+                  <p className="text-xs text-muted">
+                    {world?.name} gives everyone {rules.bars.map((b) => b.name).join(", ")} (Rules tab). Add one here only to give {c.name || "them"} their own size of it.
+                  </p>
+                )}
                 {resources.length === 0 && <Empty icon={<Gauge size={18} />} text="No bars. Nothing about this character is tracked." />}
                 <AnimatePresence initial={false}>
                   {resources.map((r) => (
@@ -435,7 +447,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                         />
                       </div>
                       <span className="w-24 shrink-0 text-[11px] text-muted">
-                        {r.key === HP ? "Damage & healing" : c.spells.some((s) => s.manaCost > 0 && spellCostKey(s) === r.key) ? "Pays for actions" : ""}
+                        {r.key === HP ? "Damage & healing" : c.spells.some((s) => costsOf(s).some((x) => x.key === r.key)) ? "Pays for actions" : ""}
                       </span>
                       <button className="icon-btn" title="Remove bar" onClick={() => setResources(resources.filter((x) => x.key !== r.key))}>
                         <X size={14} />
@@ -450,9 +462,31 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
             <Section
               title="Actions"
               action={
-                <button className="btn-ghost" onClick={addAction}>
-                  <Plus size={14} /> Add action
-                </button>
+                <div className="flex gap-1">
+                  {learnable.length > 0 && (
+                    <select
+                      className="field w-52 py-1 text-sm"
+                      value=""
+                      title={`Actions of ${world?.name}`}
+                      onChange={(e) => {
+                        const a = learnable.find((x) => x.id === e.target.value);
+                        if (!a) return;
+                        const { everyone: _, ...spell } = a;
+                        patch({ spells: [...c.spells, { ...spell, id: newId() }] });
+                      }}
+                    >
+                      <option value="">From {world?.name}…</option>
+                      {learnable.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button className="btn-ghost" onClick={addAction}>
+                    <Plus size={14} /> Add action
+                  </button>
+                </div>
               }
             >
               {c.spells.length === 0 && <Empty icon={<Swords size={18} />} text="No actions. Spells, techniques, prayers: anything with a cost or dice." />}
@@ -466,36 +500,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                   <motion.div key={s.id} layout initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0 }} className="rounded-xl border border-white/5 bg-ink-950/40 p-3">
                     <div className="grid grid-cols-12 gap-2">
                       <input className="field col-span-3 font-semibold" value={s.name} onChange={(e) => updateSpell(s.id, { name: e.target.value })} placeholder="Name" />
-                      <div className="col-span-4 flex items-center gap-1.5" title="What it costs, and which bar pays">
-                        <span className="text-xs text-muted">Cost</span>
-                        <input
-                          type="number"
-                          min={0}
-                          className="field w-16 shrink-0 tabular-nums"
-                          value={s.manaCost}
-                          onChange={(e) => {
-                            const manaCost = Number(e.target.value) || 0;
-                            // Becoming costly: make sure it's paid from a bar that exists (prefer a non-HP one).
-                            const valid = resources.some((r) => r.key === spellCostKey(s));
-                            const fallback = resources.find((r) => r.key !== HP) ?? resources[0];
-                            updateSpell(s.id, { manaCost, ...(manaCost > 0 && !valid && fallback ? { costKey: fallback.key } : {}) });
-                          }}
-                        />
-                        <select
-                          className="field min-w-0 flex-1"
-                          value={s.manaCost === 0 ? "" : spellCostKey(s)}
-                          disabled={s.manaCost === 0}
-                          onChange={(e) => updateSpell(s.id, { costKey: e.target.value })}
-                        >
-                          {s.manaCost === 0 && <option value="">Free</option>}
-                          {resources.map((r) => (
-                            <option key={r.key} value={r.key}>
-                              {r.name}
-                            </option>
-                          ))}
-                          {s.manaCost > 0 && !resources.some((r) => r.key === spellCostKey(s)) && <option value={spellCostKey(s)}>{spellCostKey(s)} (no such bar)</option>}
-                        </select>
-                      </div>
+                      <input className="field col-span-4" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
                       <DiceInput className="col-span-2" value={s.dice ?? ""} onChange={(v) => updateSpell(s.id, { dice: v || undefined })} />
                       <select className="field col-span-2" value={s.effect ?? "utility"} onChange={(e) => updateSpell(s.id, { effect: e.target.value as Spell["effect"] })}>
                         <option value="damage">Damage</option>
@@ -505,10 +510,20 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove action" onClick={() => patch({ spells: c.spells.filter((x) => x.id !== s.id) })}>
                         <X size={14} />
                       </button>
-                      <input className="field col-span-3" value={s.group ?? ""} onChange={(e) => updateSpell(s.id, { group: e.target.value || undefined })} placeholder="Group, e.g. Spellbook" list="action-groups" />
-                      <input className="field col-span-2" value={s.range ?? ""} onChange={(e) => updateSpell(s.id, { range: e.target.value })} placeholder="Range, e.g. 60 ft" />
-                      <input className="field col-span-4" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
-                      <ResistSelect className="col-span-3" spell={s} onChange={(resist) => updateSpell(s.id, { resist })} />
+                      <input className="field col-span-9" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                      <ResistSelect className="col-span-3" spell={s} rules={rules} onChange={(resist) => updateSpell(s.id, { resist })} />
+                    </div>
+                    <div className="mt-2 grid gap-2">
+                      <div className="flex items-start gap-2" title="What it spends (−) or gives back (+)">
+                        <span className="w-14 shrink-0 pt-2 text-xs text-muted">Bars</span>
+                        <BarChanges value={barsOf(s)} options={barOptions(rules, resources)} start="-5" add={barsOf(s).length ? "Bar" : "Free: add a cost"} onChange={(bars) => updateSpell(s.id, withBars(bars))} />
+                      </div>
+                      <div className="flex items-start gap-2" title="What it leaves on whoever it takes hold of">
+                        <span className="w-14 shrink-0 pt-2 text-xs text-muted">Leaves</span>
+                        <div className="min-w-0 flex-1">
+                          <EffectUses action value={s.effects ?? []} rules={rules} name={s.name} onChange={(effects) => updateSpell(s.id, { effects: effects.length ? effects : undefined })} />
+                        </div>
+                      </div>
                     </div>
                   </motion.div>
                 ))}
@@ -575,12 +590,23 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       </button>
                       <input className="field col-span-6" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
                       <input className="field col-span-6" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
+                      <div className="col-span-12">
+                        <button className="flex items-center gap-1 text-xs text-muted hover:text-parchment" onClick={() => setRulesOfItem(rulesOfItem === i.id ? null : i.id)}>
+                          <ChevronDown size={12} className={rulesOfItem === i.id ? "rotate-180" : ""} /> By rule: {draftText({ bars: itemRules(i).bars ?? [], effects: itemRules(i).effects ?? [], tags: itemRules(i).tags ?? [] }, rules) || "nothing"}
+                          {i.catalogId && !i.bars && !i.effects && !i.tags && hasRules(itemRules(i)) ? " (from the catalog)" : ""}
+                        </button>
+                        {rulesOfItem === i.id && (
+                          <div className="mt-2">
+                            <ItemRules item={{ name: i.name, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? []])) : p)} />
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </motion.div>
                 ))}
               </AnimatePresence>
               <p className="text-xs text-muted/80">
-                Consumables are used up. An effect mentioning “N mana” restores mana; dice plus “HP/heal/restore” heals. Weapons roll attack + damage.
+                Consumables are used up; weapons roll attack + damage. What an item does by rule the game carries out itself; the written effect is for the story.
               </p>
             </Section>
           )}
@@ -612,9 +638,10 @@ export function Empty({ icon, text }: { icon: ReactNode; text: string }) {
 }
 
 /** "Add bar" menu: presets the character doesn't have yet, plus a custom bar. */
-function AddBarMenu({ existing, onAdd }: { existing: Resource[]; onAdd: (r: Resource) => void }) {
+function AddBarMenu({ existing, world, onAdd }: { existing: Resource[]; world: BarRule[]; onAdd: (r: Resource) => void }) {
   const [open, setOpen] = useState(false);
-  const available = RESOURCE_PRESETS.filter((p) => !existing.some((r) => r.key === p.key));
+  const theirs = world.map(({ key, name, max, min, start, color }): Resource => ({ key, name, max, min, start, color }));
+  const available = [...theirs, ...RESOURCE_PRESETS.filter((p) => !world.some((b) => b.key === p.key))].filter((p) => !existing.some((r) => r.key === p.key));
   return (
     <div className="relative" onMouseLeave={() => setOpen(false)}>
       <button className="btn-ghost" onClick={() => setOpen((o) => !o)}>

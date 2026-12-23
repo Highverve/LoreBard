@@ -5,7 +5,8 @@
  * rolls it, and the reply is written knowing how it went.
  */
 import type { Character, Chat, ID, Item, Spell } from "../types";
-import { BARE_HANDS, HP, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, spellCostKey, type Action, type States } from "./mechanics";
+import { BARE_HANDS, HP, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import { costsOf, shortOf } from "./rules";
 import { fightOf, SNEAK, sidesOf } from "./combat";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isDiceExpression } from "./dice";
@@ -149,6 +150,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     if (events.some((e) => e.type === "hp" && e.actorId === actorId && e.delta < 0)) return [];
     return events.flatMap((e) => (e.type === "contest" && e.won && e.targetId === actorId && e.label !== SNEAK ? [{ by: e.actorId, label: e.label }] : []));
   });
+  // The same for as long as a charm lasts.
+  for (const a of st.effects ?? []) if (a.effect.calm && a.by) swayed.push({ by: a.by, label: a.effect.name });
   const enemies = others.filter((c) => !isDown(c, states[c.id]) && against(actorId, c.id));
   const foes = enemies.filter((c) => !swayed.some((s) => s.by === c.id));
   const caught = swayed.find((s) => enemies.some((c) => c.id === s.by));
@@ -159,9 +162,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   /** What they can pay for, and what share of the bar it takes. */
   const price = (s: Spell): number | null => {
-    if (!(s.manaCost > 0)) return 0;
-    const have = resourceDef(me, spellCostKey(s)) ? (st.resources[spellCostKey(s)] ?? 0) : 0;
-    return have >= s.manaCost ? s.manaCost / have : null;
+    if (shortOf(s, me, st)) return null;
+    return Math.max(0, ...costsOf(s).map(({ key, cost }) => cost / Math.max(1, st.resources[key] ?? 0)));
   };
   const out: Option[] = [];
 

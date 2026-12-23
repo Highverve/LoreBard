@@ -9,6 +9,8 @@ import { writeMonsterField } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
 import { MONSTER_TYPES, THREATS, attack, monsterAvoid, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
 import { ABILITIES } from "../lib/mechanics";
+import { rulesOf } from "../lib/rules";
+import { EffectUses } from "./ruleParts";
 import { writeMonsterPicture } from "../lib/generate";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
 import { resizeImage, saveImage, useImage } from "../lib/images";
@@ -275,6 +277,12 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                   <X size={14} />
                 </button>
                 <input className="field col-span-11 mb-1" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
+                <div className="col-span-11 mb-2 flex items-start gap-2" title="What a hit leaves on whoever it strikes">
+                  <span className="shrink-0 pt-1.5 text-xs text-muted">Leaves</span>
+                  <div className="min-w-0 flex-1">
+                    <EffectUses action value={a.effects ?? []} rules={rulesOf(worlds[d.worldIds[0]])} name={a.name} onChange={(effects) => setAttack(a.id, { effects: effects.length ? effects : undefined })} />
+                  </div>
+                </div>
               </div>
             ))}
             <button className="btn-ghost py-1 text-xs" onClick={() => patch({ attacks: [...d.attacks, attack("", t.dice)] })}>

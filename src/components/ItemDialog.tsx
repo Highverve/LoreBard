@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X } from "lucide-react";
-import type { CatalogItem, ItemKind, Rarity } from "../types";
+import type { CatalogItem, ItemKind, Rarity, Rules } from "../types";
+import { rulesOf, signed } from "../lib/rules";
+import { BarChanges, EffectUses, TagsInput, barOptions, type BarOption } from "./ruleParts";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
@@ -39,6 +41,33 @@ export function ItemIconBox({ icon, size = 56, state }: { icon?: string; size?: 
           {state === "painting" ? <Loader2 size={size * 0.35} className="animate-spin" /> : <Clock size={size * 0.3} />}
         </div>
       )}
+    </div>
+  );
+}
+
+/** What an item does by rule. Its written effect is for the reader and the storyteller; this is what the game carries out. */
+/** What its kinds come to here: "food: +30 Hunger". An amount set above goes first. */
+function countsAs(item: Pick<CatalogItem, "bars" | "tags">, rules: Rules): string {
+  const does = rules.bars.flatMap((b) => (b.tags ?? []).filter((t) => item.tags?.includes(t.tag)).map((t) => (item.bars?.some((x) => x.key === b.key) ? `${b.name} goes by the amount above` : `${t.tag}: ${signed(t.amount)} ${b.name}, unless you set its own amount above`)));
+  return does.length ? `${does.join(". ")}.` : "What kind of thing it is, for bars that go by it: food for Hunger.";
+}
+
+export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags"> & { kind?: CatalogItem["kind"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags">) => void; rules: Rules; bars?: BarOption[] }) {
+  return (
+    <div className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
+      <div>
+        <h3 className="font-display text-ember">What it does by rule</h3>
+        <p className="text-xs text-muted">The game carries this out by itself. The effect above is how it reads.</p>
+      </div>
+      <Field label="When used, changes bars">
+        <BarChanges value={item.bars ?? []} options={barOptions(rules, bars)} onChange={(v) => onChange({ bars: v.length ? v : undefined })} />
+      </Field>
+      <Field label="Brings effects">
+        <EffectUses carried={item.kind === "misc" || item.kind === "quest"} value={item.effects ?? []} rules={rules} name={item.name} onChange={(v) => onChange({ effects: v.length ? v : undefined })} />
+      </Field>
+      <Field label="Counts as" hint={countsAs(item, rules)}>
+        <TagsInput value={item.tags ?? []} rules={rules} onChange={(v) => onChange({ tags: v.length ? v : undefined })} />
+      </Field>
     </div>
   );
 }
@@ -218,6 +247,7 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
         >
           <TextArea serif minRows={3} value={d.description} onChange={(v) => patch({ description: v })} placeholder="A slim blade of blue-white steel, always cold to the touch…" />
         </Field>
+        <ItemRules item={d} onChange={patch} rules={rulesOf(worlds[d.worldIds[0]])} />
         <Field
           label="Picture"
           hint="What its icon shows, in plain words: the object alone. Empty: its name and the first sentence of the description."

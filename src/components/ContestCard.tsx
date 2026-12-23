@@ -3,7 +3,7 @@ import { motion } from "motion/react";
 import { Swords, X } from "lucide-react";
 import type { Character, ContestSide, GameEvent, ID } from "../types";
 import { fmtMod } from "../lib/mechanics";
-import { ABILITY_NAMES } from "../lib/commands";
+import { attributeName, rulesFor } from "../lib/rules";
 import { Avatar } from "./Avatar";
 
 type Contest = Extract<GameEvent, { type: "contest" }>;
@@ -62,7 +62,8 @@ function Side({ c, side, animate, delay, onLanded, winner, align }: { c?: Charac
           {c?.name ?? "Someone"}
         </div>
         <div className="text-[11px] text-muted">
-          {ABILITY_NAMES[side.ability]} {fmtMod(side.mod)}
+          {attributeName(side.ability, rulesFor(c))} {fmtMod(side.mod)}
+          {side.help && <span className="block text-ember/80">with {side.help}</span>}
         </div>
       </div>
       <Die value={side.roll} animate={animate} delay={delay} onLanded={onLanded} />

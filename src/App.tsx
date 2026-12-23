@@ -17,6 +17,7 @@ import { NewChatDialog } from "./components/NewChatDialog";
 import { PlacesView } from "./components/PlacesView";
 import { CultureView } from "./components/CultureView";
 import { ClimateView } from "./components/ClimateView";
+import { RulesView } from "./components/RulesView";
 
 function Placeholder({ title, text }: { title: string; text: string }) {
   return (
@@ -59,7 +60,7 @@ export default function App() {
   const key =
     view.kind === "chat"
       ? `chat-${activeChatId}`
-      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate"
+      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate" || view.kind === "rules"
         ? view.kind
         : `${view.kind}-${view.editingId ?? "none"}`;
 
@@ -88,6 +89,8 @@ export default function App() {
     content = <CultureView />;
   } else if (view.kind === "climate") {
     content = <ClimateView />;
+  } else if (view.kind === "rules") {
+    content = <RulesView />;
   } else {
     content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new adventure from the sidebar." />;
   }

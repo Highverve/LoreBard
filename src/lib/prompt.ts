@@ -11,7 +11,8 @@ import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import { SNEAK } from "./combat";
 import type { ChatMessage } from "./llm";
-import { HP, barMax, describeEvent, isDown, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
+import { HP, barMax, describeEvent, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
+import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
@@ -100,7 +101,7 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => ["condition", "item", "equip", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => ["condition", "effect", "item", "equip", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
   else if (wound && target && st && wound.actorId === target.id)
     out.push(
@@ -224,28 +225,48 @@ function ageLine(c: Character, clock?: Clock): string {
   return `Age ${age}${isBirthday(clock.cal, c.born, clock.time) ? " (today is their birthday)" : ""}.`;
 }
 
+const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n).replace(/\s+\S*$/, "")}…`);
+
 function characterSheet(c: Character, states: States, clock?: Clock): string {
   const s = c.stats;
-  const a = s.abilities;
   const st = states[c.id];
+  const now = asTheyAre(c, st);
+  const rules = rulesFor(c);
   const items = st?.inventory ?? c.inventory;
   const label = (i: (typeof items)[number]) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`;
   // What they have on matters: undressed characters should know it.
   const worn = items.filter((i) => i.kind === "armor" && i.equipped).map(label);
   const off = items.filter((i) => i.kind === "armor" && !i.equipped).map(label);
   const inv = items.filter((i) => i.kind !== "armor").map((i) => `${label(i)}${i.kind === "weapon" && i.equipped ? " (in hand/ready)" : ""}`);
+  // What things do, in their own words, so the story can make use of it. What is on or in hand comes first.
+  const does = items
+    .filter((i) => i.effect?.trim())
+    .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
+    .slice(0, 8)
+    .map((i) => `${i.name}: ${clip(i.effect!.trim().replace(/[.;]+$/, ""), 120)}`);
   const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`);
-  const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}`);
+  // A world's bar says what it measures: a full "Hunger" would read as starving.
+  const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}${(r as { text?: string }).text && r.tags?.length ? ` (${(r as { text?: string }).text!.charAt(0).toLowerCase()}${(r as { text?: string }).text!.slice(1)})` : ""}`);
   const coins = st?.coins ?? c.coins ?? 0;
+  // What holds them, each with what it's like: the words follow it.
+  const on = effectsOn(c, st);
+  const states_ = [
+    ...new Set([
+      ...(st?.conditions ?? []).filter((x) => !on.some((h) => h.effect.name.toLowerCase() === x.toLowerCase())),
+      // (An item's own effect goes by the item's name: its words are given with it below.)
+      ...on.filter((h) => h.from !== "item" || h.effect.text).map((h) => `${h.effect.name.toLowerCase()}${h.effect.text ? ` (${h.effect.text.charAt(0).toLowerCase()}${h.effect.text.slice(1)})` : ""}`),
+    ]),
+  ];
   return [
     ageLine(c, clock),
-    `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${s.armorClass}. Coins: ${coins}.`,
-    `STR ${a.str} DEX ${a.dex} CON ${a.con} INT ${a.int} WIS ${a.wis} CHA ${a.cha}.`,
+    `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${now.stats.armorClass}. Coins: ${coins}.`,
+    `${attributesOf(rules).map((a) => `${rules.attributes.length ? a.name : a.short} ${now.stats.abilities[a.key] ?? 10}`).join(rules.attributes.length ? ", " : " ")}.`,
     spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
     `Wearing: ${worn.length ? worn.join(", ") : off.length ? "nothing (undressed)" : "nothing tracked"}.`,
     off.length ? `Has but is NOT wearing: ${off.join(", ")}.` : "",
     inv.length ? `Carrying: ${inv.join(", ")}.` : "",
-    st?.conditions.length ? `Conditions: ${st.conditions.join(", ")}.` : "",
+    does.length ? `What some of it does: ${does.join("; ")}.` : "",
+    states_.length ? `Right now: ${states_.join("; ")}.` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -253,9 +274,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
 
 /** "6 Mana", "free". */
 export function spellCost(c: Character, sp: Character["spells"][number]): string {
-  if (!sp.manaCost) return "free";
-  const key = spellCostKey(sp);
-  return `${sp.manaCost} ${resourceDef(c, key)?.name ?? key}`;
+  return costText(sp, c);
 }
 
 function contentRules(settings: Settings): string {
@@ -456,7 +475,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   /** A game line with its contest results: "Bram casts Coerce on Lyra… (Coerce: Bram (CHA 9) vs Lyra (WIS 17): Lyra resists)". */
   const gameLine = (m: Message) => {
     // What it did, past the cost: a contest, and what a spell that took hold changed.
-    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note");
+    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note" && e.type !== "clock");
     const sky = did.map(turnText).filter((s) => s && !activeText(m).includes(s));
     const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
@@ -471,7 +490,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       else if (m.role === "system") turns.push({ role: "user", content: `[Game: ${text}]` });
       else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}: ${text}` });
     }
-    const events = m.swipes[m.activeSwipe]?.events ?? [];
+    const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e));
     if (events.length && m.role !== "system") {
       turns.push({ role: "user", content: `[Game: ${events.map((e) => describeEvent(e, characters)).join("; ")}]` });
     }

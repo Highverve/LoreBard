@@ -17,7 +17,12 @@ export type ID = string;
 // D&D mechanics
 // ---------------------------------------------------------------------------
 
-export type Ability = "str" | "dex" | "con" | "int" | "wis" | "cha";
+/**
+ * An attribute's key. The classic six ("str", "dex", "con", "int", "wis",
+ * "cha") are what the engine rolls with; a world can have its own, each
+ * standing in for some of them (see AttributeDef).
+ */
+export type Ability = string;
 
 export type AbilityScores = Record<Ability, number>;
 
@@ -43,7 +48,10 @@ export interface Spell {
    * to the target). "none": never resisted. Unset: guessed from the text.
    */
   resist?: Ability | "none";
-  range?: string;
+  /** Every bar it touches when used: "-5" is spent (and has to be there), "+5" gained. Unset: manaCost and costKey say it. */
+  bars?: BarChange[];
+  /** What it leaves on whoever it takes hold of (or on the user, when nobody else is aimed at). */
+  effects?: EffectUse[];
 }
 
 export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
@@ -110,6 +118,10 @@ export interface CatalogItem {
   value: number;
   dice?: string;
   effect?: string;
+  /** What it does by rule: bars it fills or drains when used, effects it brings, and what kind of thing it is ("food"). */
+  bars?: BarChange[];
+  effects?: EffectUse[];
+  tags?: string[];
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Icon (an image ref). */
@@ -131,6 +143,12 @@ export interface Item {
   /** Free-form mechanical notes shown to the DM, e.g. "+1 AC", "restores 10 mana". */
   effect?: string;
   equipped?: boolean;
+  /** By rule, as on a catalog item. Unset: as the catalog item says. */
+  bars?: BarChange[];
+  effects?: EffectUse[];
+  tags?: string[];
+  /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
+  yes?: ID[];
   /** The catalog item this is a copy of. */
   catalogId?: ID;
   rarity?: Rarity;
@@ -153,9 +171,123 @@ export interface Resource {
   /** Value when the character joins a chat or rests (default: max). */
   start?: number;
   color: string;
+  // --- From the world's rules, on characters in play (see lib/rules.ts) ---
+  /** Changes by itself as time passes: this much every so many hours. For you and your group. */
+  drift?: { amount: number; hours: number };
+  /** Using something of this kind changes it: food, +30. */
+  tags?: { tag: string; amount: string }[];
+  /** What it brings while it is this low or this high. */
+  marks?: BarMark[];
+  /** A long rest leaves it as it is. */
+  keep?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// A world's rules (the Rules tab; see lib/rules.ts)
+// ---------------------------------------------------------------------------
+
+/** A change to a bar, by its key: "+10", "-5" or dice ("2d4+2"). */
+export interface BarChange {
+  key: string;
+  amount: string;
+}
+
+/** At or below (or at or above) this share of the bar, in percent, an effect holds. */
+export interface BarMark {
+  at: number;
+  side: "below" | "above";
+  effect: ID;
+}
+
+export interface BarRule extends Resource {
+  /** Who has it: people, only you, or creatures too. */
+  who: "people" | "player" | "all";
+  /** What it means, for the model and the reader. */
+  text?: string;
+}
+
+export interface AttributeDef {
+  key: string;
+  name: string;
+  /** Three or four letters, for tight spots. */
+  short: string;
+  text?: string;
+  /** Which of the classic six the engine rolls it for. */
+  as: Ability[];
+}
+
+/** How an effect gets onto someone: from an item or an action. */
+export interface EffectUse {
+  /** One of the world's effects, or "own". */
+  effect: ID;
+  /** An effect of its own, in no catalog: a +1 to armor. */
+  is?: Effect;
+  /** Items: when used, when a blow with it lands, or for as long as it's worn or held. Actions: always "use". */
+  when: "use" | "hit" | "worn";
+  /** On the one using it, not on the target. */
+  self?: boolean;
+  /** Only if the model says yes to this: "the wearer is Celestine". */
+  only?: string;
+  /** How long it holds from this one, when not as long as the effect usually does. */
+  lasts?: Effect["lasts"];
+}
+
+/** Something that holds someone for a while: what it does, how long, and how often. */
+export interface Effect {
+  id: ID;
+  name: string;
+  /** What it's like, in a few words: the model plays it. */
+  text: string;
+  good?: boolean;
+  /** "once": over as it happens. "cured": until something takes it away. */
+  lasts: "once" | "cured" | { n: number; unit: "rounds" | "minutes" | "hours" | "days" };
+  /** Bars it changes: as it starts, or each time `every` comes round. */
+  bars?: BarChange[];
+  every?: "round" | "hour" | "day";
+  /** Attributes raised or lowered while it holds, by key. */
+  abilities?: Record<Ability, number>;
+  armor?: number;
+  /** To their attack rolls, and to the damage of their blows. */
+  hit?: number;
+  damage?: number;
+  /** To their checks and contests, when the model says the roll is about this: "deciphering old texts", +2. */
+  helps?: { with: string; amount: number };
+  /** They can't act in a fight. */
+  held?: boolean;
+  /** They won't strike whoever did this to them. */
+  calm?: boolean;
+  /** Being hurt ends it. */
+  breaks?: boolean;
+  /** Each round they roll this to shake it off. */
+  shake?: Ability;
+}
+
+/** An action anyone in the world can learn, or that everyone simply has. */
+export interface RuleAction extends Spell {
+  everyone?: boolean;
+}
+
+export interface Rules {
+  bars: BarRule[];
+  /** Empty: the classic six. */
+  attributes: AttributeDef[];
+  actions: RuleAction[];
+  effects: Effect[];
+}
+
+/** An effect holding someone now, as it was when it began. */
+export interface ActiveEffect {
+  effect: Effect;
+  by?: ID;
+  /** In-game minutes, and the round, it began at. */
+  at: number;
+  round: number;
 }
 
 export interface CharacterStats {
+  /** Only on characters in play: their world's rules, and what effects add to their blows. Never saved. */
+  rules?: Rules;
+  bonus?: { hit: number; damage: number };
   className: string;
   level: number;
   abilities: AbilityScores;
@@ -362,6 +494,8 @@ export interface World {
   curated?: CuratedPlan;
   /** How the world counts time (see lib/calendar.ts). Unset = the default calendar. */
   calendar?: Calendar;
+  /** Its bars, attributes, actions and effects (see lib/rules.ts). Unset = the built-in effects, the classic six, no bars of its own. */
+  rules?: Rules;
   /** Its past, as a timeline (see lib/culture.ts). In no particular order. */
   history?: HistoryEvent[];
   holidays?: Holiday[];
@@ -595,6 +729,8 @@ export interface CuratedPlan {
   top: [number, number];
   depth: number;
   pictures: boolean;
+  /** Its own attributes, in place of the classic six. */
+  ownAttributes?: boolean;
   targets?: {
     /** Items in each category. */
     itemsEach: number;
@@ -651,6 +787,8 @@ export interface ParticipantState {
   xp?: number;
   /** Bar maximums gained from levelling up in this adventure, by bar key. */
   barBonus?: Record<string, number>;
+  /** Effects holding them now. Each one's name is among the conditions too. */
+  effects?: ActiveEffect[];
   /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
   relations?: Record<ID, number>;
 }
@@ -762,6 +900,8 @@ export interface ContestSide {
   roll: number;
   mod: number;
   total: number;
+  /** What helped or hindered them, counted in `mod`: "Scholar's Cloak". */
+  help?: string;
 }
 
 export type GameEvent =
@@ -789,7 +929,7 @@ export type GameEvent =
       toward?: { id: ID; name: string };
     }
   /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */
-  | { type: "equip"; actorId: ID; itemName: string; equipped: boolean }
+  | { type: "equip"; actorId: ID; itemName: string; equipped: boolean; /** Conditional effects that hold for them. */ yes?: ID[] }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string; discovered?: Location }
   /** A monster appears in the scene. Applied to the chat directly. */
@@ -804,6 +944,10 @@ export type GameEvent =
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
   | { type: "combat"; change: "start" | "end" | "join" | "leave"; foes: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over"; rounds?: number }
+  /** An effect takes hold of someone, or ends (see lib/rules.ts). */
+  | { type: "effect"; change: "start" | "end"; actorId: ID; effect: Effect; by?: ID; at: number; round: number; reason?: string }
+  /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */
+  | { type: "clock"; at: number; round: number; bars: string[] }
   /** In-game time passes: travel, a rest, waiting, "the next morning". */
   | { type: "time"; minutes: number; reason: string }
   /**

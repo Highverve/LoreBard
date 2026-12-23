@@ -1,13 +1,13 @@
-import type { Ability, Spell } from "../types";
-import { ABILITIES, guessResist } from "../lib/mechanics";
-import { ABILITY_NAMES } from "../lib/commands";
+import type { Rules, Spell } from "../types";
+import { guessResist } from "../lib/mechanics";
+import { DEFAULT_RULES, attributeName, attributesOf } from "../lib/rules";
 
 /**
  * Which ability resists an action aimed at someone (they roll against the
  * user). "Guess" reads it from the name and description; damage is aimed at
  * armor unless an ability is picked.
  */
-export function ResistSelect({ spell, onChange, className = "" }: { spell: Spell; onChange: (resist: Spell["resist"]) => void; className?: string }) {
+export function ResistSelect({ spell, onChange, className = "", rules = DEFAULT_RULES }: { rules?: Rules; spell: Spell; onChange: (resist: Spell["resist"]) => void; className?: string }) {
   const guess = spell.effect === "utility" || !spell.effect ? guessResist(`${spell.name} ${spell.description}`) : undefined;
   return (
     <select
@@ -16,11 +16,11 @@ export function ResistSelect({ spell, onChange, className = "" }: { spell: Spell
       value={spell.resist ?? ""}
       onChange={(e) => onChange((e.target.value || undefined) as Spell["resist"])}
     >
-      <option value="">{guess ? `Resisted: guess (${ABILITY_NAMES[guess]})` : spell.effect === "damage" ? "Resisted: armor" : "Resisted: guess (none)"}</option>
+      <option value="">{guess ? `Resisted: guess (${attributeName(guess, rules)})` : spell.effect === "damage" ? "Resisted: armor" : "Resisted: guess (none)"}</option>
       <option value="none">Not resisted</option>
-      {ABILITIES.map((a: Ability) => (
-        <option key={a} value={a}>
-          Resisted by {ABILITY_NAMES[a]}
+      {attributesOf(rules).map((a) => (
+        <option key={a.key} value={a.key}>
+          Resisted by {a.name}
         </option>
       ))}
     </select>

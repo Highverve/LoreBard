@@ -7,6 +7,7 @@ import { deleteImage } from "./lib/images";
 import { headOf, infoOf, type ChatHead, type ChatInfo } from "./lib/chatinfo";
 import { migrateWorld } from "./lib/lore";
 import { defaultSettings, sampleCharacter, samplePlayer, sampleWorld, seedChat, migrateCharacter, migrateChat } from "./lib/defaults";
+import { setCatalog } from "./lib/rules";
 import { noteChatModel } from "./lib/comfy";
 import { withCatalogIcons } from "./lib/items";
 
@@ -56,7 +57,8 @@ export type View =
   | { kind: "ambiences" }
   | { kind: "places"; worldId?: ID }
   | { kind: "culture"; worldId?: ID }
-  | { kind: "climate"; worldId?: ID };
+  | { kind: "climate"; worldId?: ID }
+  | { kind: "rules"; worldId?: ID };
 
 interface AppState {
   loaded: boolean;
@@ -581,6 +583,7 @@ export const useStore = create<AppState>((set, get) => ({
 
 // "Boyar Oleg" is Oleg: the titles worlds use aren't anyone's first name.
 useStore.subscribe((s, was) => {
+  if (s.items !== was.items) setCatalog(s.items);
   if (s.characters !== was.characters) learnNames(Object.values(s.characters));
   if (s.worlds !== was.worlds) learnTitles(Object.values(s.worlds).flatMap((w) => (w.names ?? []).flatMap((t) => t.parts.flatMap((p) => (p.kind === "title" && p.text ? [p.text] : [])))));
 });

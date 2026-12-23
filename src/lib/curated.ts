@@ -20,6 +20,7 @@ import { generateCalendar } from "./timegen";
 import { generateClimate } from "./climategen";
 import { generateHistory, generateHolidays } from "./culturegen";
 import { generateLandmarks, withLandmarks } from "./landmarkgen";
+import { generateRules } from "./rulesgen";
 import { batchEstimate, estimate, measured, pictureEstimate, tally } from "./pace";
 
 /** The run's steps, keyed like the world generator's pages (times are kept under the same keys). */
@@ -30,6 +31,7 @@ export const CURATED_STAGES = [
   { key: "climate", label: "Climate" },
   { key: "culture", label: "Culture" },
   { key: "travel", label: "Landmarks" },
+  { key: "rules", label: "Rules" },
   { key: "items", label: "Items" },
   { key: "characters", label: "Characters" },
   { key: "creatures", label: "Creatures" },
@@ -241,7 +243,15 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     });
   });
 
-  // 7. Items, kept all at once.
+  // 7. Its rules, before the goods, people and creatures that go by them.
+  await stage("rules", stageNo("rules"), async () => {
+    await retried(async () => {
+      const rules = await generateRules({ settings, world: world(), signal, own: world().curated?.ownAttributes ?? r.plan.ownAttributes, onStage: (doing) => r.onProgress(doing) });
+      if (!signal.aborted) st().saveWorld({ ...world(), rules, updatedAt: Date.now() });
+    });
+  });
+
+  // 8. Items, kept all at once.
   await stage("items", stageNo("items"), async () => {
     const t = targets();
     const w = world();

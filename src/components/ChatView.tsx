@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { narrate, sendMessage, stopGeneration } from "../lib/engine";
 import { suggest } from "../lib/commands";
 import { deriveStates } from "../lib/mechanics";
+import { isLatest } from "../lib/combat";
 import { chatPlaces, placeOf } from "../lib/scene";
 import { useImage } from "../lib/images";
 import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
@@ -215,7 +216,7 @@ export function ChatView({ chatId }: { chatId: string }) {
                   key={m.id}
                   chatId={chatId}
                   message={m}
-                  isLast={first + i === total - 1}
+                  isLast={isLatest(chat, m.id)}
                   character={m.characterId ? characters[m.characterId] : undefined}
                   still={first + i < (seen.current ?? 0)}
                 />

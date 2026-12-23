@@ -1,6 +1,6 @@
 import { useEffect, useMemo, type ReactNode, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Images, MapPin, MessagesSquare, Plus, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
+import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Images, MapPin, MessagesSquare, Plus, Scale, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
 import { DeleteIcon } from "./form";
 import { allHeads, useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
@@ -35,6 +35,9 @@ const TAB_ROWS: NavTab[][] = [
     { kind: "monsters", label: "Creatures", icon: Skull },
     { kind: "items", label: "Items", icon: Gem },
     { kind: "quests", label: "Quests", icon: ScrollText },
+  ],
+  [
+    { kind: "rules", label: "Rules", icon: Scale },
   ],
 ];
 
@@ -93,7 +96,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           {(view.kind === "chat" || view.kind === "ambiences") && <ChatList />}
           {view.kind === "library" && <GalleryWorlds world={view.world ?? ""} />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
-          {(view.kind === "culture" || view.kind === "climate" || view.kind === "places") && <OneWorld kind={view.kind} worldId={view.worldId} />}
+          {(view.kind === "culture" || view.kind === "climate" || view.kind === "places" || view.kind === "rules") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -366,7 +369,7 @@ function GalleryWorlds({ world }: { world: string }) {
 }
 
 /** The Places, Culture and Climate tabs' worlds: they show one at a time. */
-function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate"; worldId?: string }) {
+function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate" | "rules"; worldId?: string }) {
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
@@ -386,6 +389,7 @@ function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate"; w
           <span className="min-w-0 flex-1 truncate">{w.name}</span>
           {kind === "places" && <span className="text-xs text-muted tabular-nums">{w.locations.length}</span>}
           {kind === "culture" && !w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
+          {kind === "rules" && !w.rules && <span className="text-[10px] text-muted" title="Uses the built-in rules: the classic six attributes and common effects">built-in</span>}
           {kind === "climate" && !w.climate && <span className="text-[10px] text-muted" title="Uses built-in climates, picked from its regions' names">built-in</span>}
         </button>
       ))}

@@ -4,6 +4,7 @@ import { AlertCircle, Backpack, Hourglass, Coins, Dices, ScrollText, Star, Dropl
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
+import { effectDoes, effectLasts, quiet, rulesFor } from "../lib/rules";
 import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mechanics";
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
@@ -31,6 +32,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   move: { icon: MapPin, cls: "border-emerald-400/25 bg-emerald-500/10 text-emerald-200" },
   relation: { icon: HeartHandshake, cls: "border-pink-300/25 bg-pink-400/10 text-pink-100" },
   quest: { icon: ScrollText, cls: "border-orange-300/30 bg-orange-400/10 text-orange-100" },
+  effect: { icon: Sparkles, cls: "border-amber-300/25 bg-amber-300/10 text-amber-100" },
+  clock: { icon: Hourglass, cls: "" },
   note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
   time: { icon: Hourglass, cls: "border-indigo-300/25 bg-indigo-400/10 text-indigo-100" },
   combat: { icon: Swords, cls: "border-rose-400/30 bg-rose-500/10 text-rose-200" },
@@ -103,11 +106,15 @@ export function EventChips({
   const before = useScoresBefore(chatId, messageId, events);
   if (!events.length) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
-  return (
-    <>
-    <div className="mt-2 flex flex-wrap gap-1.5">
+  // Everything after a fight's end came of it: it goes under that card.
+  const over = events.findIndex((e) => e.type === "combat" && e.change === "end");
+  const chips = (from: number, to: number, cls = "mt-2") => (
+    <div className={`${cls} flex flex-wrap gap-1.5`}>
       {events.map((e, i) => {
+        if (i < from || i >= to) return null;
         if (isBig(e) && chatId) return null;
+        // Bars drifting with the hours show in the panel; a line for each would drown the rest.
+        if (quiet(e)) return null;
         // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
         if (e.type === "contest" || (e.type === "combat" && (e.change === "start" || e.change === "end")) || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
@@ -126,7 +133,7 @@ export function EventChips({
             transition={{ delay: fresh ? i * 0.12 : 0, type: "spring", stiffness: 420, damping: 26 }}
             className={`event-chip group/chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-xs ${cls}`}
             style={tint}
-            title={e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : undefined}
+            title={e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
           >
             <Icon size={12} />
             {e.type === "roll" ? (
@@ -150,6 +157,10 @@ export function EventChips({
         );
       })}
     </div>
+  );
+  return (
+    <>
+    {over !== 0 && chips(0, over < 0 ? events.length : over)}
     {chatId &&
       messageId &&
       events.map((e, i) =>
@@ -174,7 +185,7 @@ export function EventChips({
         onRemove={onRemove ? () => onRemove(i) : undefined}
       />
     ))}
-    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh} /> : null))}
+    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh}>{i === over && over < events.length - 1 && chips(over + 1, events.length, "mt-2.5 border-t border-white/8 pt-2.5")}</CombatBanner> : null))}
     {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : e.type === "holiday" ? <HolidayCard key={`holiday-${i}`} event={e} fresh={fresh} /> : null))}
     </>
   );

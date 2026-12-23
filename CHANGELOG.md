@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Rules** (a new tab): what each world keeps track of, on four pages. A world without rules of its own plays as before, with the common effects built in.
+  - **Bars** everyone in the world has, besides those on a character's own sheet. A bar can start full, empty or in between, run down or build up by the hour, change by things of a kind (anything marked food gives +30), and bring on an effect when it gets low or high. Hunger, Thirst, Energy, Drunkenness, Sanity, Stamina and Mana come ready-made, and everything on them can be changed. Adventures already running get them too.
+  - **Attributes**: a world can have its own in place of the classic six. Each says what the game rolls it for, and existing characters' scores carry over.
+  - **Actions** to give to characters from their sheet, or that everyone in the world can do. An action can spend or give back several bars at once.
+  - **Effects**: what takes hold of someone, what it does, for how long and how often. An item or action that brings one on can set its own length. They can wear away bars each round, hour or day, change attributes, armor, hits and damage, keep someone from acting, or stay a hand (Charmed). They end by themselves, when hurt, or when shaken off with a roll. 22 are built in, such as Poisoned, Restrained and Blessed.
+  - Any page can be written by the model, all at once or from an idea.
+- **Items, actions and creatures' attacks by rule.** They can change bars, bring effects (when used, when a blow lands, or while worn) and count as a kind of thing, such as food. An effect can hang on a condition in plain words ("the wearer is Celestine"), which the model answers in play.
+- **Helps with**: an effect, or something worn or carried, can add to rolls about one thing only, such as "deciphering ancient texts" +2. When a roll comes up the model says whether it fits, and the roll names what helped. Only the strongest help counts.
+- The story is told what people's things do, in the words of their effects, not only their names.
+- **Rules from words** (Rules → Effects): the model reads what your items and actions say they do and drafts their rules. Nothing changes until you have checked them and applied.
+- Effects show on each character's card with the time they have left. Point at one to read what it does; click it to end it.
+- Both world generators write a world's rules, before its items, people and creatures, which are then made to fit. Attributes of its own are optional.
 - **Combat in rounds.** The first blow between you and a foe starts a fight, marked by a card in the story. A combat card then stays above the message box with the round, everyone's health and who has acted.
   - Click a foe or a friend to aim, then one of your weapons, actions or items. Typing what you do works as well.
   - You act first, then your companions, then the foes. Talking doesn't use up your turn.
@@ -15,7 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A contest you win against a foe (a charm, a shove, a threat) keeps it from striking at you on its next turn.
   - **The narrator tells every move**, yours first, before anyone else acts. Each is told once, in one or two sentences, and companions may add a line of their own.
   - **End turn** holds back, **Escape** is a Dexterity contest against the quickest foe, and the flag ends the fight (a truce, or it wasn't one). **Start combat** begins one before anyone has struck.
-  - A card sums up the end: victory, defeat or escape, the rounds and the slain. Undoing or going back to another version takes the fight along.
+  - A card of its own sums up the end: victory, defeat or escape, the rounds, the slain, and the XP and other rewards. Undoing or going back to another version takes the fight along.
 - **Decide, roll, write.** In a fight, or when someone nearby is badly hurt, characters and creatures now choose what to do and the dice fall *before* their reply is written, so the story matches the result. Off: the dice follow the reply, as before (Settings → Dungeon Master → Decide and roll before writing).
   - **A game AI** scores what each of them could do from their health, items, actions, personality, feelings and foes: attack, hamper a foe, heal themselves or a friend, call for help, flee, or just talk. The model picks one as that character would; creatures that can't speak go by instinct, without asking the model.
   - **What they chose** shows beside their name; point at it to read what was on their mind.
@@ -196,6 +208,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Actions no longer have a range, which nothing used.
 - Holidays, history and names pick their places by ticking them in the tree of places, like elsewhere.
 - **The backdrop is blurred once**, when the picture, the blur setting or the window size changes, instead of on every frame. Animations and scrolling over it are smoother.
 - **Long adventures stay light.** Only the latest 20 messages are drawn (Settings → Appearance changes how many); scrolling up brings older ones back without the page jumping.

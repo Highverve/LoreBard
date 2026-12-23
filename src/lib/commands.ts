@@ -5,7 +5,8 @@
  */
 import { callName } from "./callname";
 import type { Ability, Character, Chat, Settings } from "../types";
-import { ABILITIES, abilityMod, fmtMod, resourceDef, spellCostKey, type States } from "./mechanics";
+import { abilityMod, fmtMod, type States } from "./mechanics";
+import { attributesOf, barName, costText, rulesFor, shortOf } from "./rules";
 import { playerOf } from "./prompt";
 import { isPresent } from "./scene";
 
@@ -37,7 +38,6 @@ export const ALIASES: Record<string, string> = {
   d: "describe",
 };
 
-export const ABILITY_NAMES: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
 export interface Suggestion {
   /** What the box holds after picking it. */
@@ -95,10 +95,11 @@ export function splitTarget(rest: string): { what: string; who?: string } {
   return m ? { what: m[1].trim(), who: m[2].trim() } : { what: rest.trim() };
 }
 
-export function findAbility(query: string): Ability | undefined {
+export function findAbility(query: string, c?: Character): Ability | undefined {
   const q = norm(query);
   if (!q) return undefined;
-  return ABILITIES.find((a) => a === q.slice(0, 3) || norm(ABILITY_NAMES[a]).startsWith(q));
+  const list = attributesOf(rulesFor(c));
+  return (list.find((a) => norm(a.name).startsWith(q)) ?? list.find((a) => a.key === q || norm(a.short) === q || norm(a.short) === q.slice(0, 3)))?.key;
 }
 
 /** Who you can aim an action at: your character and the others present. */
@@ -182,15 +183,13 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
   if (name === "action") {
     if (!character.spells.length) return [{ fill: text, label: `${character.name} has no actions`, disabled: "Add some in the character editor" }];
     return character.spells.filter((s) => match(s.name)).map((s) => {
-      const key = spellCostKey(s);
-      const cost = resourceDef(character, key);
-      const short = s.manaCost > 0 && (st?.resources[key] ?? 0) < s.manaCost;
+      const short = shortOf(s, character, st);
       return {
         fill: `/action ${s.name} `,
         label: s.name,
-        detail: [s.dice, s.manaCost ? `${s.manaCost} ${cost?.name ?? key}` : "free"].filter(Boolean).join(" · "),
+        detail: [s.dice, costText(s, character)].filter(Boolean).join(" · "),
         hint: s.description,
-        disabled: short ? `Needs ${s.manaCost} ${cost?.name ?? key}` : undefined,
+        disabled: short ? `Needs ${short.cost} ${barName(short.key, character)}` : undefined,
       };
     });
   }
@@ -204,9 +203,9 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
       hint: [i.effect, i.description].filter(Boolean).join(" — "),
     }));
   }
-  return ABILITIES.filter((a) => match(a) || match(ABILITY_NAMES[a])).map((a) => ({
-    fill: `/check ${a}`,
-    label: ABILITY_NAMES[a],
-    detail: fmtMod(abilityMod(character.stats.abilities[a])),
+  return attributesOf(rulesFor(character)).filter((a) => match(a.key) || match(a.name)).map((a) => ({
+    fill: `/check ${a.name.toLowerCase()}`,
+    label: a.name,
+    detail: fmtMod(abilityMod(character.stats.abilities[a.key] ?? 10)),
   }));
 }

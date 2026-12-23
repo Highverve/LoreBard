@@ -5,12 +5,15 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
-import type { Ability, Character, CrowdMember, ID, Location, ParticipantState, Resource, SceneStatus, TurnMode } from "../types";
+import type { Character, CrowdMember, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, movePlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  endEffect,
 } from "../lib/engine";
-import { ABILITIES, abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs, spellCostKey } from "../lib/mechanics";
+import { calendarOf, chatTime } from "../lib/calendar";
+import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, itemRules, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
+import { abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
@@ -36,7 +39,6 @@ const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
   { value: "manual", label: "Manual", hint: "Only speaks when you press Speak" },
 ];
 
-const ABILITY_LABEL: Record<Ability, string> = { str: "Strength", dex: "Dexterity", con: "Constitution", int: "Intelligence", wis: "Wisdom", cha: "Charisma" };
 
 /** The right panel: the map and sound, then tabs for the cast (you, your group, others here, creatures, the crowd) and quests. */
 export function PartyPanel({ chatId }: { chatId: string }) {
@@ -395,6 +397,11 @@ function MemberCard({
   const how = detail.trim() || undefined;
   const used = () => setDetail("");
   const down = isDown(c, st);
+  // With every effect on them counted in.
+  const now = asTheyAre(c, st);
+  const on = effectsOn(c, st);
+  const rules = rulesFor(c);
+  const plain = st.conditions.filter((x) => !on.some((h) => h.effect.name.toLowerCase() === x.toLowerCase()));
   const bars = resourceDefs(c);
 
   const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
@@ -426,7 +433,7 @@ function MemberCard({
             <ChevronDown size={13} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
           </div>
           <div className="text-xs text-muted">
-            Lv {st.level ?? c.stats.level} {c.stats.className} · AC {c.stats.armorClass}
+            Lv {st.level ?? c.stats.level} {c.stats.className} · AC {now.stats.armorClass}
           </div>
         </div>
         {!isPlayer && (
@@ -463,9 +470,12 @@ function MemberCard({
       {open && (
       <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
       <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} />
-      {st.conditions.length > 0 && (
+      {(plain.length > 0 || on.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">
-          {st.conditions.map((x) => (
+          {on.map((h, i) => (
+            <EffectPill key={`${h.effect.id}-${i}`} chatId={chatId} who={c.id} held={h} rules={rules} />
+          ))}
+          {plain.map((x) => (
             <span key={x} className="rounded-full border border-amber-400/25 bg-amber-400/10 px-2 py-0.5 text-[11px] capitalize text-amber-200">
               {x}
             </span>
@@ -566,14 +576,14 @@ function MemberCard({
                   c.spells.map((s, i) => {
                     const group = s.group?.trim() || "Actions";
                     const showGroup = new Set(c.spells.map((x) => x.group?.trim() || "Actions")).size > 1 && (i === 0 || (c.spells[i - 1].group?.trim() || "Actions") !== group);
-                    const cost = resourceDef(c, spellCostKey(s));
-                    const short = s.manaCost > 0 && (st.resources[spellCostKey(s)] ?? 0) < s.manaCost;
+                    const cost = resourceDef(c, barsOf(s)[0]?.key ?? "");
+                    const short = shortOf(s, c, st);
                     return (
                       <div key={s.id}>
                       {showGroup && <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted/70">{group}</div>}
                       <button
-                        disabled={busy || short || down || !canAct}
-                        title={short ? `Needs ${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : s.description}
+                        disabled={busy || !!short || down || !canAct}
+                        title={short ? `Needs ${short.cost} ${barName(short.key, c)}` : [s.description, costText(s, c)].join(" — ")}
                         onClick={() =>
                           (used(),
                           target.id !== c.id
@@ -586,7 +596,7 @@ function MemberCard({
                         <span className="flex-1 truncate text-parchment">{s.name}</span>
                         {s.dice && <span className="font-mono text-muted">{s.dice}</span>}
                         <span className="w-16 truncate text-right tabular-nums" style={{ color: cost?.color ?? "#9d93a8" }}>
-                          {s.manaCost ? `${s.manaCost} ${cost?.name ?? spellCostKey(s)}` : "free"}
+                          {costText(s, c)}
                         </span>
                       </button>
                       </div>
@@ -600,7 +610,7 @@ function MemberCard({
                 ) : (
                   st.inventory.map((i) => {
                     // Clothing and armor: clicking puts it on or takes it off.
-                    const wearable = i.kind === "armor";
+                    const wearable = i.kind === "armor" || (i.kind === "misc" && !!itemRules(i).effects?.some((u) => u.when === "worn" && u.only?.trim()));
                     const gear = wearable || i.kind === "weapon";
                     return (
                     <button
@@ -635,16 +645,16 @@ function MemberCard({
               {tab === "checks" && (
                 <>
                   <div className="grid grid-cols-3 gap-1">
-                    {ABILITIES.map((a) => (
+                    {attributesOf(rules).map((a) => (
                       <button
-                        key={a}
+                        key={a.key}
                         disabled={busy || !canAct}
-                        title={`${ABILITY_LABEL[a]} check`}
-                        onClick={() => act({ kind: "check", actor: c.id, ability: a, label: `${ABILITY_LABEL[a]} check` }, `${c.name} makes a ${ABILITY_LABEL[a]} check.`)}
+                        title={[`${a.name} check`, a.text].filter(Boolean).join(": ")}
+                        onClick={() => act({ kind: "check", actor: c.id, ability: a.key, label: `${a.name} check` }, `${c.name} makes a ${a.name} check.`)}
                         className="rounded-lg border border-white/5 bg-ink-950/50 py-1.5 text-xs transition hover:border-ember/30 hover:bg-ember/5 disabled:opacity-40"
                       >
-                        <div className="font-semibold uppercase text-muted">{a}</div>
-                        <div className="text-ember">{fmtMod(abilityMod(c.stats.abilities[a]))}</div>
+                        <div className="font-semibold uppercase text-muted">{a.short}</div>
+                        <div className="text-ember">{fmtMod(abilityMod(now.stats.abilities[a.key] ?? 10))}</div>
                       </button>
                     ))}
                   </div>
@@ -752,6 +762,35 @@ function PurseLine({ coins, level, xp }: { coins: number; level: number; xp: num
         </span>
       </div>
     </div>
+  );
+}
+
+/** An effect on someone: what it does and how long it has left, on hover. Click to end it. */
+function EffectPill({ chatId, who, held, rules }: { chatId: string; who: ID; held: Holding; rules: Rules }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const busy = useStore((s) => s.generating !== null);
+  const { effect: e, from } = held;
+  const left = chat && from === "effect" ? timeLeft(held, { at: chatTime(chat, world), round: roundsOf(chat) }, calendarOf(world).hoursPerDay * 60) : undefined;
+  const source = from === "bar" ? "until the bar behind it is better" : from === "item" ? "from something worn" : (left ?? "until cured");
+  const cls = `inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${e.good ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" : "border-amber-400/25 bg-amber-400/10 text-amber-200"}`;
+  const inside = (
+    <>
+      {e.name}
+      {left && <span className="opacity-60">{left}</span>}
+    </>
+  );
+  const title = `${[e.text, effectDoes(e, rules)].filter(Boolean).join(". ")} (${source})`;
+  if (from !== "effect")
+    return (
+      <span className={cls} title={title}>
+        {inside}
+      </span>
+    );
+  return (
+    <button className={`${cls} hover:brightness-125`} disabled={busy} title={`${title}. Click to end it.`} onClick={() => endEffect(chatId, who, e.name)}>
+      {inside}
+    </button>
   );
 }
 

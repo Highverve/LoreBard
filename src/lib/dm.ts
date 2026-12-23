@@ -9,7 +9,8 @@ import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
 import { activeText, authorName, playerOf, spellCost } from "./prompt";
 import { PLAYER, scoreOf, tierOf } from "./relations";
-import { ABILITIES, BARE_HANDS, resistOf, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
+import { JOBS, attributeOf, attributesOf, quiet, rulesOf } from "./rules";
+import { BARE_HANDS, resistOf, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
@@ -35,7 +36,7 @@ function transcript(ctx: Ctx, upto: number, count: number): string {
   return ctx.chat.messages
     .slice(Math.max(0, upto - count), upto)
     .map((m) => {
-      const events = m.swipes[m.activeSwipe]?.events ?? [];
+      const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e));
       const ev = events.length ? `\n  [${events.map((e) => describeEvent(e, ctx.characters)).join("; ")}]` : "";
       return `${nameOf(ctx, m)}: ${activeText(m)}${ev}`;
     })
@@ -140,6 +141,7 @@ const ACTION_KINDS = [
   "add_condition",
   "remove_condition",
   "resource",
+  "consume",
   "move",
   "leave",
   "join_group",
@@ -186,7 +188,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
     return `- ${c.name} (${c.stats.className}), ${at ? (at === here ? "HERE, not yet noticed" : `at ${locName(at) ?? "somewhere"}`) : "whereabouts unknown"}`;
   });
   const crowd = crowdHere(ctx.chat);
-  const customBars = [...new Set(ctx.chat.participants.flatMap((p) => resourceDefs(ctx.characters[p.characterId] ?? { stats: {} } as never).filter((r) => r.key !== HP).map((r) => r.name)))];
+  const customBars = [...new Set(ctx.chat.participants.flatMap((p) => resourceDefs(ctx.characters[p.characterId] ?? { stats: {} } as never).filter((r) => r.key !== HP && !r.tags?.length).map((r) => r.name)))];
   const names = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.name).filter(Boolean) as string[];
   const locations = chatPlaces(ctx.chat, ctx.world).map((l) => l.name);
   const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
@@ -199,6 +201,11 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
     ? [player.name, ...names.filter((n) => n !== feeler.name && n !== player.name)]
     : [];
 
+  const rules = rulesOf(ctx.world);
+  const attributes = attributesOf(rules);
+  const key = (k: Ability) => attributeOf(k, rules)?.key ?? k;
+  /** What the world's bars go by: "food", "drink". */
+  const kinds = [...new Set(rules.bars.flatMap((b) => (b.tags ?? []).map((t) => t.tag)).filter(Boolean))];
   const result = await completeJSON<{ actions: RawAction[]; feelings?: RawFeeling[] }>({
     profile: dmProfile(ctx.settings),
     signal,
@@ -213,14 +220,14 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
           items: {
             type: "object",
             properties: {
-              kind: { type: "string", enum: [...ACTION_KINDS] },
+              kind: { type: "string", enum: ACTION_KINDS.filter((k) => k !== "consume" || kinds.length) },
               actor: { type: "string", enum: names.length ? names : undefined },
               target: { type: "string" },
               name: { type: "string" },
               amount: { type: "string" },
               quantity: { type: "integer" },
-              ability: { type: "string", enum: ABILITIES },
-              resist: { type: "string", enum: ABILITIES },
+              ability: { type: "string", enum: attributes.map((a) => a.key) },
+              resist: { type: "string", enum: attributes.map((a) => a.key) },
               dc: { type: "integer" },
               detail: { type: "string" },
             },
@@ -249,8 +256,8 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
 Action kinds:
 - cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions; for damaging ones, who it's aimed at (a monster, or for a monster, who it attacks).
 - use_item: the speaker uses/drinks/attacks with an item they hold. name = item name. target = who they attack or use it on (always name the monster they attack; the engine rolls to hit).
-- check: an uncertain, risky attempt against the world (climbing, picking a lock, spotting, recalling lore). actor, ability (str/dex/con/int/wis/cha), name = short label like "Athletics", optional dc.
-- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Only the speaker of the latest message can start one, and only when the message shows them actually attempting it, with the outcome left open (both sides roll; the dice decide what happens next). Talking, arguing, shouting, insults, jokes, questions and denials are NOT contests. At most one contest per message. actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (str to break a grip, dex to dodge, con against poison, int to see through a trick, wis against fear, charm or compulsion, cha against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.
+- check: an uncertain, risky attempt against the world (climbing, picking a lock, spotting, recalling lore). actor, ability (${attributes.map((a) => (a.key === a.short.toLowerCase() ? a.key : `${a.key}: ${a.text || a.as.map((x) => JOBS[x]).join(", ")}`)).join("/")}), name = short label like "Athletics", optional dc.
+- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Only the speaker of the latest message can start one, and only when the message shows them actually attempting it, with the outcome left open (both sides roll; the dice decide what happens next). Talking, arguing, shouting, insults, jokes, questions and denials are NOT contests. At most one contest per message. actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (${key("str")} to break a grip, ${key("dex")} to dodge, ${key("con")} against poison, ${key("int")} to see through a trick, ${key("wis")} against fear, charm or compulsion, ${key("cha")} against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.
 - enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
 - damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = the cause, naming the injury (e.g. "sword cut", "burned by the torch", "punched in the jaw"). One entry per blow that lands, never the same blow twice.
   Only real bodily injury (cuts, burns, blows that land with force). Words, insults, torn clothing, fear, shame, a slap, being groped, shoved, tripped or falling over are NOT damage. amount must be dice or a number.
@@ -261,7 +268,7 @@ Action kinds:
 - equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
-- add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma").
+- add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 - trade: shopping starts with a present character who could sell: the player asks what they have for sale, or wants to buy or sell something with them, or they show or offer their wares. actor = the seller. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
@@ -560,6 +567,8 @@ function toAction(r: RawAction): Action | null {
       const target = r.target || actor;
       return target && name && r.amount ? { kind: "resource", target, resource: name, amount: r.amount, reason: "the scene" } : null;
     }
+    case "consume":
+      return actor && name ? { kind: "consume", actor, what: name, tag: r.detail?.trim() || "" } : null;
     case "move":
       return name && !isPosition(name) ? { kind: "move", location: name, detail: r.detail } : null;
     case "join_group":
@@ -627,7 +636,7 @@ ${target.name} right now: inventory ${inv}.${st?.conditions.length ? ` Condition
 List what it does to ${target.name} immediately, exactly as described, nothing more:
 - unequip_item / equip_item: a piece of clothing, armor or a weapon comes off (or goes on). name = the exact inventory name. Taking off "all clothes" is one unequip_item for EVERY item marked (worn); "armor" means the armor pieces.
 - lose_item: something is taken, destroyed or dropped for good. name = exact inventory name.
-- add_condition / remove_condition: a lasting state, name = adjective (charmed, frightened, asleep, slowed, compelled, restrained, pinned, prone, grappled…).
+- add_condition / remove_condition: a lasting state, name = adjective (charmed, frightened, asleep, slowed, compelled, restrained, pinned, prone, grappled…). When one of these fits, use its exact name: ${rulesOf(ctx.world).effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.
 - resource: a bar other than HP changes. name = bar, amount = signed number or dice.
 - damage / heal: HP changes. amount = dice or number, name = the cause.
 Only what the description and how it was used say. Clothing or gear comes off ONLY if they say so: pinning, tackling, grabbing or hurting someone doesn't undress them.
@@ -642,7 +651,55 @@ An effect that only makes them say or feel something has no entries.`,
   return (result.actions ?? [])
     .map((r) => toAction({ ...r, actor: target.name, target: target.name }))
     .filter((a): a is Action => a !== null)
+    .map((a) => (a.kind === "condition" ? { ...a, by: caster.id } : a))
     .filter((a) => (a.kind !== "equip" && a.kind !== "lose_item") || gearWords || namesSpell(said, "item" in a ? a.item : ""));
+}
+
+/** One small question about a character, which an effect hangs on: "the wearer is Celestine". */
+export async function judge(ctx: Ctx, question: string, thing: { name: string; description: string }, user: Character, target: Character, signal?: AbortSignal): Promise<boolean> {
+  const who = (c: Character) => `${c.name}: ${c.description.slice(0, 700)}`;
+  const r = await completeJSON<{ why: string; answer: "yes" | "no" }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "judge",
+    maxTokens: 80,
+    temperature: 0,
+    schema: { type: "object", properties: { why: { type: "string" }, answer: { type: "string", enum: ["yes", "no"] } }, required: ["why", "answer"] },
+    messages: [
+      { role: "system", content: "You judge one condition in a roleplay game: is it true right now? Go by what is written, and answer no when nothing says so.\n- why: under 12 words.\n- answer: yes or no." },
+      {
+        role: "user",
+        content: `${thing.name}: ${thing.description}\n\nUsed or worn by ${who(user)}${target.id !== user.id ? `\n\nUsed on ${who(target)}` : ""}\n\nJust before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\nThe condition: ${question}\nIs it true?`,
+      },
+    ],
+  });
+  return r.answer === "yes";
+}
+
+/** Which of these bear on a roll about to be made: "deciphering old texts" on reading a stone tablet. In the order given. */
+export async function bearsOn(ctx: Ctx, roll: string, who: Character, about: string[], signal?: AbortSignal): Promise<boolean[]> {
+  const r = await completeJSON<{ trying: string; fits: string[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "bears_on",
+    maxTokens: 220,
+    temperature: 0,
+    schema: {
+      type: "object",
+      properties: { trying: { type: "string", maxLength: 120 }, fits: { type: "array", maxItems: 4, items: { type: "string", enum: about } } },
+      required: ["trying", "fits"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `In a roleplay game, someone is about to roll dice. Each knack below gives a bonus or a penalty on tasks it fits.
+- trying: what they are trying to do, under 12 words.
+- fits: the knacks that fit this task, from the list. A knack fits when an ordinary reader would say the task is a case of it, even if the words differ: digging out a wall is excavation, reading runes is deciphering old texts. It doesn't fit when it is only loosely related. Often none fit: then an empty list.`,
+      },
+      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\n${who.name} rolls: ${roll}\n\nKnacks:\n${about.map((a) => `- ${a}`).join("\n")}` },
+    ],
+  });
+  return about.map((a) => !!r.fits?.includes(a));
 }
 
 // ---------------------------------------------------------------------------

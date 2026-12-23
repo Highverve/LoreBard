@@ -256,10 +256,10 @@ export function sampleCharacter(world: World): Character {
       resources: [preset("hp", 32), preset("mana", 40)],
     },
     spells: [
-      { id: newId(), name: "Fire Bolt", description: "A mote of fire hurled at a target.", manaCost: 0, dice: "2d10", effect: "damage", ability: "cha", range: "120 ft", group: "Spellbook" },
-      { id: newId(), name: "Scorching Ray", description: "Three rays of fire streak toward targets.", manaCost: 6, dice: "6d6", effect: "damage", ability: "cha", range: "120 ft", group: "Spellbook" },
-      { id: newId(), name: "Fireball", description: "A bright streak that blossoms into an explosion of flame.", manaCost: 15, dice: "8d6", effect: "damage", ability: "cha", range: "150 ft", group: "Spellbook" },
-      { id: newId(), name: "Ember Mend", description: "Cauterising warmth that knits wounds closed.", manaCost: 8, dice: "2d8+4", effect: "healing", ability: "cha", range: "Touch", group: "Spellbook" },
+      { id: newId(), name: "Fire Bolt", description: "A mote of fire hurled at a target.", manaCost: 0, dice: "2d10", effect: "damage", ability: "cha", group: "Spellbook" },
+      { id: newId(), name: "Scorching Ray", description: "Three rays of fire streak toward targets.", manaCost: 6, dice: "6d6", effect: "damage", ability: "cha", group: "Spellbook" },
+      { id: newId(), name: "Fireball", description: "A bright streak that blossoms into an explosion of flame.", manaCost: 15, dice: "8d6", effect: "damage", ability: "cha", group: "Spellbook" },
+      { id: newId(), name: "Ember Mend", description: "Cauterising warmth that knits wounds closed.", manaCost: 8, dice: "2d8+4", effect: "healing", ability: "cha", group: "Spellbook" },
     ],
     inventory: [
       { id: newId(), name: "Emberstone Vial", description: "Restores mana when crushed.", kind: "consumable", quantity: 3, effect: "Restores 10 mana" },

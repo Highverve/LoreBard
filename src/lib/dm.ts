@@ -341,6 +341,8 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     .filter((a) => a.kind !== "contest" || !justContested(ctx, messageIndex, a.actor, a.target))
     // Only the speaker starts a contest, and only one per message.
     .filter((a) => a.kind !== "contest" || sameName(a.actor, speaker))
+    // Strength against strength takes words of force: leading someone by the hand is none.
+    .filter((a) => a.kind !== "contest" || a.ability !== "str" || a.resist !== "str" || !!fightOf(ctx.chat) || byForce(text))
     .filter((a, i, list) => a.kind !== "contest" || list.findIndex((b) => b.kind === "contest") === i)
     // Putting on or taking off: the message has to name the item, and it has to change something
     // (the DM otherwise repeats an earlier undressing on a message that doesn't mention it).
@@ -838,6 +840,11 @@ function namedIn(words: string, hold: { items: { name: string; quantity: number;
 const IN_EARNEST = /\b(kill\w*|murder\w*|maim\w*|cripple\w*|wound\w*|injure\w*|for real|in earnest|draw(s|ing)? blood|break(s|ing)? (his|her|their|its) (nose|jaw|arm|leg|neck|ribs?|bones?|fingers?|skull|face|wrist|knee)|(stab|slash|gut|slit)(s|bing|ting|ing)? (him|her|them|it|his|her|their|\p{Lu}\w*)|as hard as|with all (my|his|her|their) (might|strength)|no longer (playing|a game)|enough (games|playing))\b/iu;
 /** Blows meant to hurt, whoever strikes them. Any other rough handling is a shove or a hold, and wounds nobody. */
 const BLOWS = /\b(attack\w*|punch\w*|hit(s|ting)?|str(ike|ikes|iking|uck)|kick\w*|head-?butt\w*|elbow(s|ed|ing)|knee(s|d|ing)?|fists?|smash\w*|bash\w*|beat(s|ing)?|slug(s|ged|ging)?|sock(s|ed)|jab\w*|uppercut\w*|haymaker|swing(s|ing)? (at|for|my|his|her|their|a)|chok\w*|strangl\w*|throttl\w*|claw(s|ed|ing)?|goug\w*|bit(e|es|ing)|lash\w* out|pummel\w*|batter\w*|clobber\w*|thrash\w*|maul\w*|lung(e|es|ing) (at|for)|squeez\w* (his|her|their|its) (throat|neck)|stomp\w*|deck(s|ed)|hurt\w*|brain(s|ed)|crack(s|ing)? (him|her|them|his|her|their))\b/i;
+const FORCE = /\b(shov\w*|push\w*|grab\w*|grappl\w*|wrestl\w*|tackl\w*|trip(s|ped|ping)?|pin(s|ned|ning)?|restrain\w*|drag\w*|yank\w*|haul\w*|seiz\w*|throw\w*|threw|hurl\w*|slam\w*|forc\w*|wrench\w*|tear\w*|rip(s|ped|ping)?|overpower\w*|twist\w*|knock\w*|block\w*|chok\w*|strangl\w*|jerk\w*|pull\w*|catch\w*|tie(s|d)?|bind\w*|bound|kick\w*|shoulder(s|ed|ing)|ram(s|med|ming)?|charg\w*|bowl(s|ed|ing)? over|sweep\w*|lung\w*|hold(s|ing)? \S+( \S+)? (down|back|still|fast)|struggl\w*|against (his|her|their) will)\b/i;
+/** Taking someone's hand, or drawing them close, is no wrestling hold. */
+const HANDS = /\b(grab|catch|seiz|pull|tak|hold|clasp|squeez)\w*\s+(?:gently |softly |quickly )?(?:(?:his|her|their|your|both|the|\p{Lu}[\p{L}'’]*['’]s?)\s+)+(?:\p{L}+\s+)?hands?\b/giu;
+/** Whether these words lay hold of someone by strength. */
+export const byForce = (words: string) => FORCE.test(words.replace(HANDS, " "));
 const PLAYFUL = /\b(playful\w*|gent(ly|le)|light(ly)?|soft(ly)?|teasing\w*|jok(ing|ingly)|friendly|affectionate\w*|tender(ly)?|fond(ly)?|mock(ing)?ly|pretend\w*|in jest|barely)\b/i;
 
 const DIFFICULTY = { easy: 10, moderate: 14, hard: 18 } as const;
@@ -1014,6 +1021,8 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
     if (PLAYFUL.test(done) && !free.length) a = null;
     else if (a.item === BARE_HANDS && !BLOWS.test(done)) a = /\b(slap|smack|pat|poke|nudge|pinch|tickl|hug|kiss|tap|spank|strok|caress)\w*/i.test(done) ? null : (menu.get(BOUTS[0][0])?.(a.target, "moderate") ?? null);
   }
+  // Neither does a hand held out and taken: a hold takes force.
+  if (!fight && a?.kind === "contest" && a.label === OVERPOWER && !byForce(done)) a = null;
   // Horseplay between friends takes no dice.
   if (!fight && a?.kind === "contest" && a.label === OVERPOWER && PLAYFUL.test(done) && !creatures.some((c) => c.id === (a as { target?: string }).target)) a = null;
   // "I smash the pillar so it comes down on the wolf": breaking it is only how.
@@ -1152,6 +1161,15 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const dead = new Set(ctx.chat.participants.filter((p) => p.status === "dead").map((p) => p.characterId));
   const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id) && !dead.has(c.id));
   const crowd = crowdHere(ctx.chat);
+  // Only those the story names, or who are about here, can be the one it means: from a list of the whole
+  // world, "the archivist" turns into an archivist who lives a day's journey away.
+  const lately = ctx.chat.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1).map(activeText).join("\n").toLowerCase();
+  const near = cast.filter(
+    (c) =>
+      (c.name.toLowerCase().match(/\p{L}[\p{L}'’-]{2,}/gu) ?? []).some((w) => !/^(the|of|von|van|der)$/.test(w) && new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "u").test(lately)) ||
+      ctx.chat.whereabouts?.[c.id] === ctx.chat.currentLocationId ||
+      livesAt(c, chatPlaces(ctx.chat, ctx.world), ctx.chat.currentLocationId),
+  );
 
   const bestiary = ctx.bestiary ?? [];
   const result = await completeJSON<{ people: RawPerson[]; creatures: { name: string; count: number; threat: Threat; looks: string }[] }>({
@@ -1210,7 +1228,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${c.stats.className})`).join(", ") || "nobody"}\n` +
-          `KNOWN: ${[...cast.map((c) => `${c.name} (${c.stats.className})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
+          `KNOWN: ${[...near.map((c) => `${c.name} (${c.stats.className})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
           `BESTIARY: ${bestiary.slice(0, 60).map(monsterLine).join("; ") || "empty"}`,
       },
       {
@@ -1232,7 +1250,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     const fact = p.new_fact?.trim();
     // The same figure under another label is no one new.
     const member = findCrowd(crowd, name) ?? crowd.find((m) => sameLabel(m.name, name, [genderIn(m.tags), genderIn([p.gender])]));
-    const known = cast.find((c) => c.name.toLowerCase() === name.toLowerCase() || callName(c.name).toLowerCase() === name.toLowerCase());
+    const known = near.find((c) => c.name.toLowerCase() === name.toLowerCase() || callName(c.name).toLowerCase() === name.toLowerCase());
     // "Name's Corren," says the bard: that's the bard's name, not someone else.
     const speaker = msg.crowdId ? crowd.find((m) => m.id === msg.crowdId) : undefined;
     if (speaker && !known && saysTheirName(activeText(msg), name)) {
@@ -1334,6 +1352,9 @@ ${THING_GUIDE}`,
     ],
   });
   const actions: Action[] = [];
+  // Just arrived: what the way here led through (the marble door) stayed behind.
+  const came = ctx.chat.messages.slice(Math.max(0, messageIndex - 3), messageIndex).reverse().find((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "move"));
+  const left = came ? activeText(came).toLowerCase() : "";
   for (const c of result.changes ?? []) {
     const t = here.find((x) => x.thing.name === c.object);
     // The object has to be in the words, and a new state too.
@@ -1348,6 +1369,7 @@ ${THING_GUIDE}`,
     // It has to be in the words, and be told of for the first time.
     const last = thing?.name.toLowerCase().split(/\s+/).pop() ?? "";
     if (!thing || !text.toLowerCase().includes(last) || named(here, thing.name, (t) => t.thing.name) || named(carried, thing.name, (i) => i.name)) continue;
+    if (left && last.length > 2 && new RegExp(`\\b${last.replace(/[^\p{L}]/gu, ".")}\\b`, "u").test(left) && !place.description.toLowerCase().includes(last)) continue;
     // "The bard strums his lute": it's the bard's, not the room's.
     if ((thing.takes || ON_THEM.test(thing.name)) && (/\p{L}['’]s\s/u.test(r.name) || belongs(text, last) || crowdHere(ctx.chat).some((m) => m.details.some((d) => d.toLowerCase().includes(last))))) continue;
     actions.push({ kind: "thing_add", thing });

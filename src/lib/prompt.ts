@@ -173,6 +173,9 @@ export function beatEnd(text: string): string | undefined {
   return undefined;
 }
 
+/** Whether someone says something aloud in this: words in quotes, double or (as some write) single. */
+export const speaksIn = (text: string) => /["“][^"”]*\p{L}[^"”]*["”]/u.test(text) || /(^|[\s*])['‘]\p{Lu}[^\n]*?[.!?,…—]['’](?=[\s*]|$)/u.test(text);
+
 /** Cuts a beat that ran out of room back to its last whole sentence. */
 export function wholeSentences(text: string): string {
   const t = text.trim();
@@ -387,6 +390,9 @@ function sceneSections(args: BuildArgs): string[] {
   return out;
 }
 
+/** Someone who doesn't talk, by their own sheet. */
+const MUTE = /\b(is mute|born mute|a mute|mute since|cannot speak|can't speak|unable to speak|never speaks|does not speak|doesn't speak|vow of silence|lost (his|her|their) (voice|tongue)|has no voice|communicates (only )?(through|with|by) (signs?|gestures?|sign language))\b/i;
+
 /** Present participants other than the player, split into the group and the rest of the scene. */
 function company(chat: Chat, characters: Record<string, Character>, exclude: (string | undefined)[]) {
   const here = chat.participants.filter((p) => isPresent(p) && !exclude.includes(p.characterId));
@@ -579,6 +585,14 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     const calls = (name: string) => new RegExp(`(^|[^\\p{L}])${callName(name).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".")}([^\\p{L}]|$)`, "u").test(words);
     const to = words && speaker.kind === "character" && !calls(speaker.character.name) ? others.filter(calls) : [];
     if (to.length) crowdReminder = ` That was meant for ${to.join(" and ")}, not for ${speakerLabel}: ${speakerLabel} only looks on, and reacts as ${speakerLabel}.`;
+    // Asked something, or silent for a while: they say it, instead of being told to be about to.
+    const latestSaid = latest?.role === "user" && speaksIn(activeText(latest));
+    const mineLately = history.filter(isMine).slice(-2);
+    const still = mineLately.length > 1 && !mineLately.some((m) => speaksIn(activeText(m)));
+    const asked = latestSaid && !to.length && (calls(speakerLabel) || quiet.length === 0);
+    const able = speaker.kind === "crowd" || (!args.chat.monsters?.some((m) => m.id === speaker.character.id && !m.sheet.speaks) && !isDown(speaker.character, args.states[speaker.character.id]) && !MUTE.test(`${speaker.character.description} ${speaker.character.personality}`));
+    if (able && (asked || still) && !args.beat && (!args.plan || args.plan.plan.kind === "talk") && !direction?.trim())
+      crowdReminder += ` ${speakerLabel} SPEAKS ALOUD in this reply: open with or come quickly to at least one full line of ${speakerLabel}'s own words in "double quotes"${asked ? ", answering what was just said to them" : ""}. Even someone of few words says a few. Don't write that they are about to speak, or that something is understood without words: write the words.`;
     if (quiet.length) crowdReminder += ` Write only ${speakerLabel}: no dialogue, actions or thoughts for ${quiet.join(", ")}; they speak for themselves.`;
     ask = ask.replace(/\]$/, `${crowdReminder}]`);
   }

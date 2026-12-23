@@ -504,7 +504,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
       },
     });
     const said = cleanReply(text, name).trim();
-    const final = beat && !abort.signal.aborted ? wholeSentences(said) : said;
+    const final = beat && !abort.signal.aborted ? wholeSentences(said) : !abort.signal.aborted && /[\p{L}\p{N},;][*_]*$/u.test(said) ? wholeSentences(said) : said;
     if (final) {
       patchSwipe(chatId, messageId, swipeIndex, { content: final });
       ok = !abort.signal.aborted;
@@ -839,6 +839,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const good = effectNamed(rulesOf(world), a.condition);
         if (good?.good && (msg.role === "user" || !said.includes(good.name.toLowerCase().replace(/(ing|ed)$/, "")))) return false;
       }
+      // Handed to someone: it's in their hands, not lying about as well.
+      if (a.kind === "thing_add" && actions.some((b) => b.kind === "gain_item" && sameName(b.item, a.thing.name))) return false;
       // A rubbing of the plate isn't the plate.
       if (a.kind === "gain_item" && msg.role === "user" && thingsAt(lying, chat.currentLocationId).some((t) => sameName(t.thing.name, a.item)) && !carriesOff(said)) return false;
       // The way here was counted when you set out.

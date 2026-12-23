@@ -308,6 +308,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Characters speak**: someone who is asked something, or who has been silent for two replies, now says something aloud instead of only being described. Anyone whose sheet says they are mute stays silent.
+- **Taking someone's hand takes no dice**: Overpower is rolled only for words of force, such as shoving, grabbing or holding someone down.
+- People who live elsewhere in the world no longer turn up because the story mentions someone in their line of work: they come in when they are named, or when they are about in that place.
+- What you came through on the way ("the marble door") is no longer listed among the objects of the place you came to, and something handed to a character isn't also left lying about.
+- A reply that stops in the middle of a sentence is cut back to the last whole one.
 - **A failed roll stops you**: when you type that you force a hatch and climb down, and the roll fails, you stay where you are, nothing is gained by it, and the reply shows it failing instead of going along with your words.
 - **Time no longer repeats**: a night's sleep or a journey counts once. Time passes only when the message itself says so, and nobody sleeps the night again within a few hours.
 - Making a rubbing, a sketch or a copy of something no longer puts the thing itself in your pack.

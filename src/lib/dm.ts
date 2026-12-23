@@ -6,13 +6,13 @@
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
 import { genderIn, livesAt, sameLabel, worksAs } from "./alike";
-import type { Aim, Ability, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
+import type { Aim, Ability, GameEvent, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
 import { activeText, authorName, contentRules, playerOf, purpose, spellCost } from "./prompt";
 import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
-import { JOBS, attributeOf, attributesOf, quiet, rulesOf } from "./rules";
+import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesOf } from "./rules";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -37,12 +37,15 @@ interface Ctx {
 
 const nameOf = (ctx: Ctx, m: Chat["messages"][number]) => authorName(m, ctx.characters, ctx.settings);
 
+/** What the game counts by itself as time passes. Shown to the pass that looks for what happens, it gets reported as happening again. */
+const passing = (e: GameEvent) => e.type === "time" || e.type === "sky" || e.type === "holiday" || (e.type === "resource" && e.reason === WITH_TIME);
+
 /** Plain-text transcript of the last `count` messages before `upto`. */
-function transcript(ctx: Ctx, upto: number, count: number): string {
+function transcript(ctx: Ctx, upto: number, count: number, timeless = false): string {
   return ctx.chat.messages
     .slice(Math.max(0, upto - count), upto)
     .map((m) => {
-      const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e));
+      const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e) && !(timeless && passing(e)));
       const ev = events.length ? `\n  [${events.map((e) => describeEvent(e, ctx.characters)).join("; ")}]` : "";
       return `${nameOf(ctx, m)}: ${activeText(m)}${ev}`;
     })
@@ -318,7 +321,7 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
       {
         role: "user",
         content:
-          `Earlier context:\n${transcript(ctx, messageIndex, 4) || "(none)"}\n\n` +
+          `Earlier context:\n${transcript(ctx, messageIndex, 4, true) || "(none)"}\n\n` +
           `LATEST MESSAGE (${speaker}):\n${activeText(msg)}\n\nList the actions.`,
       },
     ],
@@ -704,9 +707,13 @@ export async function judge(ctx: Ctx, question: string, thing: { name: string; d
   return r.answer === "yes";
 }
 
+const WHILE = /\b(?:(?:only\s+)?(?:while|when|whenever|during)\s+.+|(?:at|by) (?:night|day)|under ?water|in the .+|on (?:the )?.+)$/i;
 /** Which of these bear on a roll about to be made: "deciphering old texts" on reading a stone tablet. In the order given. */
 export async function bearsOn(ctx: Ctx, roll: string, who: Character, about: string[], signal?: AbortSignal): Promise<boolean[]> {
   const FITS = ["it is this very task, right now", "related, but another task", "nothing to do with it"];
+  // "Balance, while diving": whether they are diving is asked on its own, or it gets overlooked.
+  const only = about.map((a) => WHILE.exec(a)?.[0]);
+  const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   const r = await completeJSON<{ trying: string } & Record<string, string>>({
     profile: dmProfile(ctx.settings),
     signal,
@@ -715,20 +722,23 @@ export async function bearsOn(ctx: Ctx, roll: string, who: Character, about: str
     temperature: 0,
     schema: {
       type: "object",
-      properties: { trying: { type: "string", maxLength: 120 }, ...Object.fromEntries(about.map((_, i) => [`knack_${i + 1}`, { type: "string", enum: FITS }])) },
-      required: ["trying", ...about.map((_, i) => `knack_${i + 1}`)],
+      properties: {
+        trying: { type: "string", maxLength: 120 },
+        ...Object.fromEntries(about.flatMap((_, i) => [...(only[i] ? [[`now_${i + 1}`, { type: "string", enum: ["yes", "no"] }]] : []), [`knack_${i + 1}`, { type: "string", enum: FITS }]])),
+      },
+      required: ["trying", ...about.flatMap((_, i) => [...(only[i] ? [`now_${i + 1}`] : []), `knack_${i + 1}`])],
     },
     messages: [
       {
         role: "system",
         content: `In a roleplay game, someone is about to roll dice. Each knack below gives a bonus or a penalty on tasks it fits.
 - trying: what they are trying to do, under 12 words.
-- knack_1 and so on: how each knack stands to this task. "${FITS[0]}" when an ordinary reader would say the task is a case of it, even if the words differ: digging out a wall is excavation, reading runes is deciphering old texts. A knack with a condition ("while swimming", "at night") needs that condition met at this moment too: talking about the sea is not swimming. Playing cards is not balance; arguing is not concentration. Often none fit.`,
+- knack_1 and so on: how each knack stands to this task. "${FITS[0]}" when an ordinary reader would say the task is a case of it, even if the words differ: digging out a wall is excavation, reading runes is deciphering old texts. A knack with a condition ("while swimming", "at night") needs that condition met at this moment too: talking about the sea is not swimming. Playing cards is not balance; arguing is not concentration, and lifting or forcing something is not balance. Often none fit.${only.some(Boolean) ? `\n- now_1 and so on: whether that knack's condition is true at this very moment, where they are and as they roll. Having done it earlier, or being dressed for it, is "no".` : ""}`,
       },
-      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\n${who.name} rolls: ${roll}\n\nKnacks:\n${about.map((a, i) => `knack_${i + 1}: ${a}`).join("\n")}` },
+      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\n${place ? `Where they are: ${place.name}\n` : ""}${who.name} rolls: ${roll}\n\nKnacks:\n${about.map((a, i) => `knack_${i + 1}: ${a}${only[i] ? ` (now_${i + 1}: is it true right now: "${only[i]}"?)` : ""}`).join("\n")}` },
     ],
   });
-  return about.map((_, i) => r[`knack_${i + 1}`] === FITS[0]);
+  return about.map((_, i) => r[`knack_${i + 1}`] === FITS[0] && (!only[i] || r[`now_${i + 1}`] === "yes"));
 }
 
 // ---------------------------------------------------------------------------
@@ -807,6 +817,12 @@ function meansItem(text: string, about: string): boolean {
 const EVERYTHING = /\b(everything|anything|whatever|all of (it|them)|(it|them) all|take all|the lot|contents|loot|empt(y|ies)|clear|ransack)\b/i;
 const TAKES = /\b(?:take|takes|taking|grab|grabs|grabbing|pocket|pockets|snatch|snatches|scoop|scoops|collect|collects|gather|gathers|pick up|picks up|help myself to)\b(.*)/i;
 
+/** A rubbing, a sketch or a copy of something leaves it where it is. */
+const COPIES = /\b(rubbings?|cop(y|ies)|sketch(es)?|tracings?|drawings?|notes?|measure(ments?)?|impressions?|imprint|likeness|pictures?|readings?|samples?)\s+(of|from)\b/i;
+const CARRIES = /\b(tak(e|es|ing)|took|grab\w*|pocket(s|ed|ing)?|snatch\w*|scoop\w*|collect\w*|gather\w*|pick\w* (\S+ ){0,4}up|lift\w*|carr(y|ies|ying|ied)|haul\w*|pull\w*|pry\w*|pries|unhook\w*|unscrew\w*|remov\w*|steal\w*|stole|swip\w*|slip\w*|tuck\w*|stow\w*|put\w*|pack(s|ed|ing)?|keep\w*|claim\w*|help myself|fetch\w*|bring\w*|shoulder(s|ed|ing)|drag\w*)\b/i;
+/** Whether these words carry something off, by any wording. */
+export const carriesOff = (words: string) => CARRIES.test(words) && !COPIES.test(words);
+
 /** The things and coins their words name, of what a place holds. */
 function namedIn(words: string, hold: { items: { name: string; quantity: number; description: string }[]; coins: number }, actor: ID, id: ID): Extract<Action, { kind: "swap" }> | undefined {
   const lots = /\b(all|every|each|both)\b/i.test(words);
@@ -863,7 +879,7 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
     const at = done.toLowerCase();
     return creatures.includes(o) ? at.includes(n) : at.includes(`${n}'s`) || at.includes(`from ${n}`) || at.includes(`off ${n}`);
   });
-  if (taking && !noThings && !theirs && !EVERYTHING.test(taking) && !/^\s*(a|an|another|one|my|the)?\s*((deep|long|quick|slow|small|closer|careful|good|last|step|few)\s+)*(breath|look|step|steps|moment|seat|sip|swig|swing|bow|break|walk|guess|cover|aim|care|stock|in)\b/i.test(taking)) {
+  if (taking && !COPIES.test(taking) && !noThings && !theirs && !EVERYTHING.test(taking) && !/^\s*(a|an|another|one|my|the)?\s*((deep|long|quick|slow|small|closer|careful|good|last|step|few)\s+)*(breath|look|step|steps|moment|seat|sip|swig|swing|bow|break|walk|guess|cover|aim|care|stock|in)\b/i.test(taking)) {
     const open = [place && groundOf(place), ...here.filter((t) => t.thing.holds && !t.locked && (!t.thing.opens || t.open)).map((t) => t.thing.id)];
     for (const id of open) {
       const within = id && scene.holds[id];
@@ -1012,7 +1028,9 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
   const all = `${done} ${said}`;
   // An object has to be in their words, by its name or its looks ("it" will do): a brazier that isn't here is no reason to open the chest.
   const meant = a?.kind === "thing" ? here.find((t) => t.thing.id === (a as { thing: string }).thing) : undefined;
-  if (meant && !sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)) return readAttempt(ctx, messageIndex, me, states, signal, true, noStunt);
+  // Taking it takes words of taking: a rubbing of the plate leaves the plate on the wall.
+  const kept = a?.kind === "thing" && a.deed === "take" && !carriesOff(done);
+  if (meant && (kept || (!sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)))) return readAttempt(ctx, messageIndex, me, states, signal, true, noStunt);
   // A try on an object by another name: working at the only lock here, or pocketing something that lies there, not someone's.
   if (a?.kind === "check" && locked.length && /\b(lock\w*|pick(s|ing|ed)?|tumblers?)\b/i.test(done) && a.label === "Sleight of hand") {
     const t = locked.length === 1 ? locked[0] : locked.find((x) => done.toLowerCase().includes(x.thing.name.toLowerCase().split(" ").pop()!));

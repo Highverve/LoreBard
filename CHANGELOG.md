@@ -308,6 +308,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **A failed roll stops you**: when you type that you force a hatch and climb down, and the roll fails, you stay where you are, nothing is gained by it, and the reply shows it failing instead of going along with your words.
+- **Time no longer repeats**: a night's sleep or a journey counts once. Time passes only when the message itself says so, and nobody sleeps the night again within a few hours.
+- Making a rubbing, a sketch or a copy of something no longer puts the thing itself in your pack.
+- Help that comes with a condition ("balance, while diving") counts only while the condition is true.
+- Good effects, such as mending or a blessing, no longer appear out of nowhere: they take an action, an item, or the story naming them.
 - **Places that weren't places**: walking over to a table, or people passing by, no longer takes the group to a new place called after them. New places also know at once whether they have a roof, and what lies behind a door gets a name of its own.
 - **People come along**: a background figure who follows you to another place is there, and can answer.
 - **Deleting a message puts everyone back** where they were without it, along with the places, creatures and figures it brought in. So does showing another version of a reply, regenerating it, or taking off a single event.

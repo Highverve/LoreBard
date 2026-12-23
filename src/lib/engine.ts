@@ -12,7 +12,7 @@ import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, c
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
-import { asTheyAre, attributeName, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
+import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
@@ -23,7 +23,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
+import { isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -806,7 +806,21 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const travelled = msg.role === "narrator" && !!before?.swipes[before.activeSwipe]?.events?.some((e) => e.type === "move");
     const creature = isMonsterCharacter(actor);
     const inFight = !!fightOf(chat);
-    const movedLately = chat.messages.slice(Math.max(0, idx - 2), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "move"));
+    const movedLately = chat.messages.slice(Math.max(0, idx - 6), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "move"));
+    // Someone bedded down a moment ago, by the story's clock: the next to speak sleeps the same sleep.
+    let since = 0;
+    const rested = chat.messages
+      .slice(Math.max(0, idx - 10), idx)
+      .reverse()
+      .some((m, back) =>
+        [...(m.swipes[m.activeSwipe]?.events ?? [])].reverse().some((e) => {
+          if (e.type !== "time") return false;
+          if (/rest$/.test(e.reason) && (e.reason.startsWith("long") ? since < 240 : back < 3 && since < 30)) return true;
+          since += e.minutes;
+          return false;
+        }),
+      );
+    const hours = new RegExp(`${HOURS.source}|\\b(${calendarOf(world).dayParts.map((p) => escapeRe(p.name)).join("|")})\\b`, "i");
     const figures = [...(chat.crowd ?? []).map((m) => m.name), ...chat.participants.map((p) => characters[p.characterId]?.name ?? ""), ...actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []))].filter(Boolean);
     // A table across the room, or the people at it, are no place of their own.
     const noPlace = (to: string) => !knownPlace(chat, world, to) && (isSpot(to) || figures.some((n) => sameName(n, to)));
@@ -817,6 +831,16 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (a.kind === "leave" && a.destination && noPlace(a.destination)) return false;
       // Someone else on their way ("the fishers hurry past") takes nobody along.
       if (a.kind === "move" && msg.role === "character" && !withYou.test(said)) return false;
+      // Time passes only where the words say so, and a night isn't slept twice.
+      if (a.kind === "rest" && (rested || !RESTS.test(said))) return false;
+      if (a.kind === "wait" && (!hours.test(said) || (rested && msg.role !== "user" && !/\b(hours?|days?|weeks?) later\b/.test(said)))) return false;
+      // Nobody mends or is blessed by the telling: that takes an action, an item, or the story naming it.
+      if (a.kind === "condition" && a.add) {
+        const good = effectNamed(rulesOf(world), a.condition);
+        if (good?.good && (msg.role === "user" || !said.includes(good.name.toLowerCase().replace(/(ing|ed)$/, "")))) return false;
+      }
+      // A rubbing of the plate isn't the plate.
+      if (a.kind === "gain_item" && msg.role === "user" && thingsAt(lying, chat.currentLocationId).some((t) => sameName(t.thing.name, a.item)) && !carriesOff(said)) return false;
       // The way here was counted when you set out.
       if (a.kind === "wait" && movedLately && /\bway (to|there|back|here)\b/i.test(a.reason ?? "")) return false;
       // Warmer feelings aren't paid out in coins.
@@ -889,6 +913,10 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     if (!signal.aborted) console.warn("DM resolution failed", err);
   }
 }
+
+/** Words of rest, and of time going by. */
+const RESTS = /\b(sleep\w*|slept|asleep|doz(e|es|ed|ing)|nap(s|ped|ping)?|slumber\w*|bed(s|ded|ding|rolls?)?|camp(s|ed|ing|fire)?|rest(s|ed|ing)?|breather|break|bandag\w*|meal|eat(s|ing)?|ate|hours?|nights?|dream\w*)\b/i;
+const HOURS = /\b(minutes?|hours?|days?|nights?|weeks?|months?|later|until|till|dawn|daybreak|sunrise|morning|noon|midday|afternoon|dusk|sunset|sundown|evening|midnight|tomorrow|wait(s|ed|ing)?)\b/i;
 
 /** What the story (not the player) has said lately, and where it stands. */
 const toldLately = (chat: Chat, idx: number, place?: Location) =>

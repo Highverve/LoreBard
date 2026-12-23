@@ -14,7 +14,7 @@ import { SNEAK, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
-import { HP, barMax, describeEvent, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
+import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
@@ -608,6 +608,15 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
             })() : `Show how it affects ${speakerLabel} in this reply (it takes hold unless something in the story stops it).`}` : "") +
           (other.length ? ` ${own.length ? "Also just happened" : "Just happened"}: ${text(other)} React to it if ${speakerLabel} would notice.` : "");
     ask = ask.replace(/\]$/, `${note}]`);
+  }
+  // They wrote it as done, but the dice said no: without this the reply goes along with the words.
+  const mine = history[lastStory];
+  const missed = mine?.role === "user" && mine.characterId ? (mine.swipes[mine.activeSwipe]?.events ?? []).find((e) => failedTry(e) && "actorId" in e && e.actorId === mine.characterId) : undefined;
+  if (missed?.type === "roll" && !missed.label.startsWith(TRUCE_CHECK) && !args.plan) {
+    const what = missed.label.split(/ \(|, [+-]| vs /)[0];
+    const seeks = /^(Perception|Lore|Survival)/.test(what);
+    const at = placeOf(args.chat, args.world, args.chat.currentLocationId)?.name;
+    ask = ask.replace(/\]$/, ` The dice decided: ${characters[mine.characterId!]?.name ?? "the player"}'s try (${what}) FAILS, whatever their message says came of it. ${seeks ? "They don't find or make out what they were after: give no answer to it by that try" : `It holds, slips or goes wrong, and nothing that hung on it has happened${at ? `; they are still at ${at}` : ""}`}. Let that show plainly in this reply; another way may still be found later.]`);
   }
   if (args.plan && speaker.kind === "character") ask = ask.replace(/\]$/, `${planNote(args, speakerLabel, characters, args.states)}]`);
   const about = speaker.kind === "character" && purpose(args.chat, characters, settings);

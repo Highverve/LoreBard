@@ -328,6 +328,9 @@ function sceneNow(ctx: Pick<ResolveContext, "chat" | "world">, events: GameEvent
   return scene;
 }
 
+/** A try against the world that the dice went against. */
+export const failedTry = (e: GameEvent) => e.type === "roll" && / vs DC \d+: failure/.test(e.label);
+
 /** Whether the story has spoken of such a thing lately. */
 function spokenOf(item: string, told: string): boolean {
   const last = item.toLowerCase().match(/[a-z']{3,}/g)?.pop()?.replace(/s$/, "");
@@ -692,13 +695,17 @@ export function resolveActions(
   const figures = actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []));
   actions = actions.filter((a) => a.kind !== "thing_add" || !figures.some((n) => sameName(n, a.thing.name)));
   const opens = (a: Action) => a.kind === "thing" || a.kind === "thing_add" || a.kind === "thing_now";
+  // What the player tries comes before what they write comes of it.
+  const tries = (a: Action) => ctx.told !== undefined && a.kind === "check";
   actions = [
+    ...actions.filter(tries),
     // The lid comes off before anything is taken out.
     ...actions.filter(opens),
     ...gained,
     ...actions.filter(
       (a) =>
         !opens(a) &&
+        !tries(a) &&
         a.kind !== "gain_item" &&
         !(a.kind === "lose_item" && gained.some((g) => norm(g.actor) === norm(a.actor) && (norm(g.item).includes(norm(a.item)) || norm(a.item).includes(norm(g.item))))),
     ),
@@ -777,8 +784,15 @@ export function resolveActions(
     return true;
   });
 
+  let failed = false;
   for (const a of actions) {
     const before = events.length;
+    // The hatch held: nobody has climbed down through it, or taken what lies below.
+    if (failed && (a.kind === "move" || a.kind === "gain_item")) {
+      const text = `It didn't work, so ${a.kind === "move" ? `nobody gets to ${a.location}` : `${a.item} stays out of reach`}`;
+      if (a.kind === "gain_item" || norm(a.location) !== norm(placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId)?.name ?? "")) push({ type: "note", text });
+      continue;
+    }
     const snapshot = structuredClone(ctx.states);
     try {
       resolveOne(a, ctx, push, events);
@@ -789,6 +803,7 @@ export function resolveActions(
       if (err instanceof NotInPartyError && opts.ignoreOutsiders) continue;
       push({ type: "note", text: err instanceof Error ? err.message : String(err) });
     }
+    if (ctx.told !== undefined && (a.kind === "thing" || (a.kind === "check" && /^(Athletics|Acrobatics|Sleight of hand)\b/.test(a.label)))) failed ||= events.slice(before).some((e) => failedTry(e));
   }
 
   fallen(ctx, events, push);

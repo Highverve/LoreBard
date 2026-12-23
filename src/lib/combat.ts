@@ -4,12 +4,13 @@
  * whose turn it is follows from the messages since, so undoing, swiping or
  * forking the story takes the fight along.
  */
-import type { Character, Chat, GameEvent, ID, Message, ParticipantState } from "../types";
-import { BARE_HANDS, HP, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import type { Character, Chat, FightIntent, GameEvent, ID, Message, ParticipantState } from "../types";
+import { BARE_HANDS, HP, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costText, heldBy, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
+import { isOut, theftsIn, turnsDeadly } from "./intent";
 
 /** The contest of an ambush: your Dexterity against the most watchful one's Wisdom. */
 export const SNEAK = "Sneak attack";
@@ -23,6 +24,12 @@ export interface Fight {
   foes?: Set<ID>;
   /** Begun unseen: its foes lose their first turn, and their kind only notice after it. */
   unseen?: boolean;
+  /** What it's for, once known. */
+  intent?: FightIntent;
+  /** The model has read that, and who takes sides. */
+  weighed?: boolean;
+  /** Bystanders who took your side. */
+  allies: Set<ID>;
   /** Your turns taken so far. */
   turns: number;
   /** Who has acted since you last did (you included). */
@@ -37,8 +44,10 @@ export function fightOf(chat: Chat): Fight | null {
   chat.messages.forEach((m, i) => {
     const marks = eventsOf(chat, i).filter((e): e is FightEvent => e.type === "combat");
     for (const e of marks) {
-      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, turns: 0, acted: new Set() };
-      else if (e.change === "join") for (const id of e.ids ?? []) fight?.foes?.add(id);
+      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, intent: e.intent, weighed: e.weighed, allies: new Set(), turns: 0, acted: new Set() };
+      else if (e.change === "intent" && fight) fight.intent = e.intent ?? fight.intent;
+      else if (e.change === "join" && e.side) for (const id of e.ids ?? []) fight?.allies.add(id);
+      else if (e.change === "join") for (const id of e.ids ?? []) (fight?.foes?.add(id), fight?.allies.delete(id));
       else if (e.change === "leave") for (const id of e.ids ?? []) fight?.foes?.delete(id);
     }
     if (fight) {
@@ -56,7 +65,7 @@ export interface Sides {
   /** You first, then your group, then others here on your side. */
   party: Character[];
   foes: Character[];
-  /** Creatures here that are no part of it. */
+  /** Those here who are no part of it: creatures, and in a fight between people whoever hasn't picked a side. */
   bystanders: Character[];
 }
 
@@ -67,23 +76,26 @@ export function sidesOf(chat: Chat, characters: Record<ID, Character>, fight?: F
   const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId]);
   const lead = me ?? here.find((p) => p.status === "group")?.characterId;
   const foes = here.filter((p) => fight?.foes ? fight.foes.has(p.characterId) : p.characterId !== lead && !!lead && opposed({ chat, characters }, lead, p.characterId, blows)).map((p) => characters[p.characterId]);
+  // Against creatures everyone here is on your side. Between people, only those who chose it.
+  const among = !!fight?.foes && [...fight.foes].some((id) => characters[id] && !isMonsterCharacter(characters[id]));
+  const ours = (p: (typeof here)[number]) => !among || p.characterId === me || p.status === "group" || fight!.allies.has(p.characterId);
   const rank = (id: ID, status: string) => (id === me ? 0 : status === "group" ? 1 : 2);
   const party = here
-    .filter((p) => !foes.some((f) => f.id === p.characterId) && !isMonsterCharacter(characters[p.characterId]))
+    .filter((p) => !foes.some((f) => f.id === p.characterId) && !isMonsterCharacter(characters[p.characterId]) && ours(p))
     .sort((a, b) => rank(a.characterId, a.status) - rank(b.characterId, b.status))
     .map((p) => characters[p.characterId]);
-  const bystanders = here.map((p) => characters[p.characterId]).filter((c) => isMonsterCharacter(c) && !foes.includes(c));
+  const bystanders = here.map((p) => characters[p.characterId]).filter((c) => !foes.includes(c) && !party.includes(c));
   return { party, foes, bystanders };
 }
 
-const standing = (list: Character[], states: States) => list.filter((c) => states[c.id] && !isDown(c, states[c.id]));
+const standing = (list: Character[], states: States, intent?: FightIntent) => list.filter((c) => states[c.id] && !isOut(c, states[c.id], intent));
 
 /** Who still has a turn before yours comes round again, in order. Those set to act only by hand are left out. */
 export function stillToAct(chat: Chat, characters: Record<ID, Character>, states: States, fight: Fight): ID[] {
   if (!fight.turns) return [];
   const { party, foes } = sidesOf(chat, characters, fight);
   const byHand = new Set(chat.participants.filter((p) => p.turnMode === "manual").map((p) => p.characterId));
-  return standing(fight.unseen && fight.turns === 1 ? party : [...party, ...foes], states)
+  return standing(fight.unseen && fight.turns === 1 ? party : [...party, ...foes], states, fight.intent)
     .map((c) => c.id)
     .filter((id) => id !== chat.playerCharacterId && !fight.acted.has(id) && !byHand.has(id) && !heldBy(characters[id], states[id]));
 }
@@ -114,7 +126,7 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
   if (last < 0) return null;
   const fight = fightOf(chat);
   const { party, foes } = sidesOf(chat, characters, fight);
-  const up = standing(foes, states);
+  const up = standing(foes, states, fight?.intent);
   if (!fight) {
     if (!up.length || !standing(party, states).length || eventsOf(chat, last).some((e) => e.type === "combat")) return null;
     const sides = new Set([...party, ...foes].map((c) => c.id));
@@ -137,10 +149,24 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
     const joining = standing([...drawn].filter((id) => !fight.foes!.has(id) && characters[id]).map((id) => characters[id]), states);
     if (joining.length) return { type: "combat", change: "join", foes: joining.map((c) => c.name), ids: joining.map((c) => c.id) };
   }
-  if (up.length && standing(party, states).length) return null;
+  if (fight.foes) {
+    // A bystander who strikes at your foes, or is struck by them, is with you now.
+    const [ours, theirs] = [new Set(party.map((c) => c.id)), new Set(foes.map((c) => c.id))];
+    const with_ = [...new Set(recentBlows({ chat, characters }, chat.messages.length, last).flatMap((b) => (theirs.has(b.from) ? [b.to] : theirs.has(b.to) ? [b.from] : [])))].filter((id) => !ours.has(id) && !theirs.has(id) && characters[id] && !isMonsterCharacter(characters[id]));
+    if (with_.length) return { type: "combat", change: "join", side: "party", foes: with_.map((id) => characters[id].name), ids: with_ };
+  }
+  if (fight.intent?.aim === "brawl" && !fight.intent.bout && fight.weighed && up.length && turnsDeadly(eventsOf(chat, last), characters)) return { type: "combat", change: "intent", foes: [], intent: { aim: "kill", detail: fight.intent.detail } };
+  const you = characters[chat.playerCharacterId ?? ""];
+  const taken = eventsOf(chat, last).some((e) => e.type === "combat" && e.change === "taken");
+  // A brawl is over once you've had enough.
+  const spent = fight.intent?.aim === "brawl" && !!you && !!states[you.id] && isOut(you, states[you.id], fight.intent);
+  if (up.length && standing(party, states, fight.intent).length && !taken && !spent) return null;
   if (!now && chat.messages[last].turn) return null;
   const away = !up.length && eventsOf(chat, last).concat(last ? eventsOf(chat, last - 1) : []).some((e) => e.type === "scene" && e.change === "leave" && e.reason === LEFT_BEHIND);
-  return endEvent(chat, characters, fight, up.length ? "defeat" : away ? "escaped" : undefined);
+  // What was taken left with whoever took it.
+  const robbed = theftsIn(chat, characters, fight.from).some((t) => !foes.some((f) => f.id === t.by));
+  const lost = fight.intent?.aim === "seize" ? "seized" : fight.intent?.aim === "steal" ? "robbed" : "defeat";
+  return endEvent(chat, characters, fight, taken ? "seized" : up.length ? lost : away ? "escaped" : robbed ? "robbed" : undefined, states);
 }
 
 /** Why a foe is gone when your side got away from it. */
@@ -152,6 +178,8 @@ export const END_LINES: Record<NonNullable<FightEvent["outcome"]>, string> = {
   defeat: "The fight is lost.",
   escaped: "The fight is left behind.",
   over: "The fighting stops.",
+  seized: "The fight is lost, and they have you.",
+  robbed: "The fight is over, and what they took is gone.",
 };
 
 /** Whether this message is only the card a fight ended with. */
@@ -163,14 +191,15 @@ export const isLatest = (chat: Chat, messageId: ID) => {
   return last?.id === messageId || (isEndCard(last) && chat.messages[chat.messages.length - 2]?.id === messageId);
 };
 
-export const startEvent = (foes: Character[], unseen = false): FightEvent => ({ type: "combat", change: "start", foes: foes.map((f) => f.name), ids: foes.map((f) => f.id), ...(unseen && { unseen }) });
+export const startEvent = (foes: Character[], unseen = false, intent?: FightIntent): FightEvent => ({ type: "combat", change: "start", foes: foes.map((f) => f.name), ids: foes.map((f) => f.id), ...(unseen && { unseen }), ...(intent && { intent }) });
 
-export function endEvent(chat: Chat, characters: Record<ID, Character>, fight: Fight, outcome?: FightEvent["outcome"]): FightEvent {
+export function endEvent(chat: Chat, characters: Record<ID, Character>, fight: Fight, outcome?: FightEvent["outcome"], states?: States): FightEvent {
   const slain = chat.messages
     .flatMap((_, i) => (i >= fight.from ? eventsOf(chat, i) : []))
     .flatMap((e) => (e.type === "scene" && e.change === "die" && isMonsterCharacter(characters[e.characterId]) ? [characters[e.characterId].name] : []));
   const unseen = fight.unseen && fight.turns <= 1 && slain.length > 0;
-  return { type: "combat", change: "end", ...(unseen && { unseen }), outcome: outcome ?? (slain.length ? "victory" : "over"), rounds: Math.max(1, fight.turns), foes: [...new Set(slain)] };
+  const beaten = states ? sidesOf(chat, characters, fight).foes.filter((c) => !isMonsterCharacter(c) && states[c.id] && isOut(c, states[c.id], fight.intent)).map((c) => c.name) : [];
+  return { type: "combat", change: "end", ...(unseen && { unseen }), outcome: outcome ?? (slain.length || beaten.length ? "victory" : "over"), ...(beaten.length && { beaten }), ...(fight.intent && { intent: fight.intent }), rounds: Math.max(1, fight.turns), foes: [...new Set(slain)] };
 }
 
 /** One thing you can do with your turn. */
@@ -190,10 +219,12 @@ export interface Move {
 }
 
 /** Everything a character can do with a turn: weapons, actions, then what they carry. */
-export function movesOf(me: Character, st: ParticipantState): Move[] {
+export function movesOf(me: Character, st: ParticipantState, brawl = false): Move[] {
   const moves: Move[] = [];
   const strike = (name: string, dice: string | undefined, about?: string) =>
     moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", dice, at: "foe", about, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
+  const mod = Math.floor((Math.max(me.stats.abilities.str, me.stats.abilities.dex) - 10) / 2);
+  if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Fists, as befits a brawl");
   for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description);
   for (const s of me.spells) {
     const cost = costText(s, me);
@@ -211,7 +242,7 @@ export function movesOf(me: Character, st: ParticipantState): Move[] {
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),
     });
   }
-  if (!moves.some((m) => m.key.startsWith("w:"))) strike(BARE_HANDS, "1d2");
+  if (!brawl) strike(BARE_HANDS, "1d2");
   for (const i of st.inventory)
     if (i.kind === "consumable" && i.quantity > 0)
       moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });

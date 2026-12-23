@@ -855,6 +855,18 @@ export interface Participant {
 
 export type MessageRole = "user" | "character" | "narrator" | "system";
 
+/** What a fight is for (see lib/intent.ts). */
+export type Aim = "kill" | "seize" | "steal" | "brawl";
+export interface FightIntent {
+  aim: Aim;
+  /** "to throw them in the city jail", "after the silver amulet". */
+  detail?: string;
+  /** Agreed on beforehand: weapons are allowed, and nobody means harm. */
+  bout?: boolean;
+  /** In a brawl: the HP at which each gives up. */
+  low?: Record<ID, number>;
+}
+
 /** One alternative version of a message (regenerate creates new swipes). */
 /** A turn settled before its words: what they chose, and what came of it. */
 export interface TurnPlan {
@@ -863,6 +875,8 @@ export interface TurnPlan {
   kind: import("./lib/gameai").OptionKind;
   /** What's on their mind as they do it. */
   intent?: string;
+  /** What they start a fight for, if this is the blow that starts it. */
+  aim?: Aim;
   /** What the engine rolled; none for talk. Kept so it can be rolled again. */
   action?: import("./lib/mechanics").Action;
   /** How many of the swipe's events (its first ones) are this action's results. The rest came from the words. */
@@ -976,7 +990,7 @@ export type GameEvent =
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
-  | { type: "combat"; change: "start" | "end" | "join" | "leave"; foes: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over"; rounds?: number }
+  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken"; foes: string[]; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed"; rounds?: number }
   /** An effect takes hold of someone, or ends (see lib/rules.ts). */
   | { type: "effect"; change: "start" | "end"; actorId: ID; effect: Effect; by?: ID; at: number; round: number; reason?: string }
   /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */
@@ -1013,6 +1027,8 @@ export type GameEvent =
   | { type: "shop"; change: "close"; merchantId: ID }
   /** A settled trade (its coins and items are separate events beside it). */
   | { type: "trade"; merchantId: ID; buyerId: ID; bought: TradeLine[]; sold: TradeLine[]; net: number }
+  /** Something of the surroundings used against someone (see lib/stunts.ts). When it worked, `what` is used up in that place. `result`: what comes of it, in words. */
+  | { type: "stunt"; actorId: ID; what: string; thingId?: ID; placeId?: ID; targetIds: ID[]; won: boolean; weak?: boolean; result: string }
   /** Objects are found in a place: on arriving there, or because the story brings them up (see lib/things.ts). */
   | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean }
   /** What became of an object. `left`: the durability it has after `hurt`. `look`: it was looked into, which shows what's in it. */

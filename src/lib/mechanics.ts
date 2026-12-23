@@ -14,6 +14,7 @@ import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart
 import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
+import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeShort, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
@@ -200,6 +201,9 @@ export type Action =
   /** detail: what exactly they do with it this time (the player's words). */
   | { kind: "cast"; actor: string; spell: string; target?: string; detail?: string }
   | { kind: "use_item"; actor: string; item: string; target?: string }
+  /** What foes do who don't mean to kill: take hold of someone, lead them off, take what they carry (see lib/intent.ts). */
+  | { kind: "grab" | "haul"; actor: string; target: string }
+  | { kind: "snatch"; actor: string; target: string; what?: string }
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
   /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
   | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string }
@@ -253,6 +257,8 @@ export type Action =
   | { kind: "monster_add"; name: string; count?: number; threat?: Threat; detail?: string }
   /** How `actor` feels about `target` (a character, or the player) changes by `amount`. */
   | { kind: "relationship"; actor: string; target: string; amount: number; reason: string }
+  /** Something of the surroundings turned on someone, as judged in lib/stunts.ts. need: the least their score must be. refused: why it can't be tried at all. */
+  | { kind: "stunt"; actor: string; what: string; thing?: ID; targets: ID[]; ability: Ability; dc: number; need: number; dice?: string; effect?: ID; spent?: boolean; result: string; refused?: string }
   // Objects (see lib/things.ts)
   /** Something done with an object here, by its id or name. item: what they strike it with. */
   | { kind: "thing"; actor: string; thing: string; deed: Deed; item?: string }
@@ -364,6 +370,30 @@ export function breaker(inventory: Item[], name?: string): Item | undefined {
   const arms = inventory.filter((i) => i.kind === "weapon");
   const size = (i: Item) => { const m = /(\d*)d(\d+)/.exec(i.dice ?? ""); return m ? (Number(m[1]) || 1) * Number(m[2]) : 0; };
   return (name && fuzzyFind(arms, name)) || arms.find((i) => i.equipped) || [...arms].sort((a, b) => size(b) - size(a))[0];
+}
+
+/** Someone turns the surroundings on their foes: one roll, and the turn is spent whether or not it works. */
+function pullOff(a: Extract<Action, { kind: "stunt" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  if (a.refused) throw new Error(a.refused);
+  const targets = a.targets.flatMap((id) => (ctx.characters[id] && ctx.states[id] && !isDead(ctx.states[id]) ? [ctx.characters[id]] : []));
+  if (!targets.length) throw new Error("There is nobody there to use it on");
+  const has = actor.stats.abilities[a.ability] ?? 10;
+  const mark = (won: boolean, weak?: boolean) =>
+    push({ type: "stunt", actorId: actor.id, what: a.what, ...(a.thing && { thingId: a.thing }), placeId: ctx.chat.currentLocationId, targetIds: targets.map((t) => t.id), won, ...(weak && { weak }), result: weak ? `It takes ${attributeShort(a.ability, rulesOf(ctx.world))} ${a.need}, and ${actor.name} has ${has}` : a.result });
+  if (has < a.need) return mark(false, true);
+  const { total, nat } = rollCheck(actor, a.ability, `Use the ${a.what}`, a.dc, ctx, events);
+  // A natural 20 always does it, a natural 1 never.
+  const won = nat === 20 || (nat !== 1 && total >= a.dc);
+  mark(won);
+  if (!won) return;
+  const amount = a.dice ? Math.max(1, amountOf(nat === 20 ? doubleDice(a.dice) : a.dice, `${cap(a.what)} damage`, actor.id, events)) : 0;
+  targets.forEach((t, i) => {
+    // The first bears the brunt of it.
+    if (amount && resourceDef(t, HP)) push({ type: "hp", actorId: t.id, delta: -Math.max(1, i ? Math.floor(amount / 2) : amount), reason: a.what });
+    if (a.effect && (i === 0 || !amount) && !isDown(t, ctx.states[t.id])) takeHold([{ effect: a.effect, when: "use" }], "use", actor, t, ctx, push, events);
+  });
+  const t = a.thing && thingsAt(sceneNow(ctx, events), ctx.chat.currentLocationId).find((x) => x.thing.id === a.thing);
+  if (t && a.spent && !t.broken && !t.gone) smash(t, t.left, ctx, push, events);
 }
 
 /** Someone does something with an object here. */
@@ -984,7 +1014,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
   };
 
   // Held by something in a fight: the turn goes by.
-  if ((a.kind === "cast" || a.kind === "use_item" || a.kind === "contest") && fightOf(ctx.chat)) {
+  if ((a.kind === "cast" || a.kind === "use_item" || a.kind === "contest" || a.kind === "grab" || a.kind === "snatch" || a.kind === "haul") && fightOf(ctx.chat)) {
     const me = findParticipant(ctx, a.actor);
     const held = me && heldBy(me, ctx.states[me.id]);
     if (held) return push({ type: "note", text: `${me.name} can't act: ${held.toLowerCase()}` });
@@ -1037,7 +1067,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const st = ctx.states[user.id];
       if (a.item === BARE_HANDS) {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
-        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, "1d2", "Unarmed strike", push, events)) {
+        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, fightOf(ctx.chat)?.intent?.aim === "brawl" ? `1d4${mod > 0 ? fmtMod(mod) : ""}` : "1d2", "Unarmed strike", push, events)) {
           const r = roll(`1d20${fmtMod(mod + 2)}`);
           events.push({ type: "roll", actorId: user.id, label: "Unarmed strike", expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
         }
@@ -1089,9 +1119,33 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "grab": {
+      const [actor, target] = [who(a.actor)!, who(a.target)!];
+      const { str, dex } = target.stats.abilities;
+      if (!contest(actor, "str", target, dex > str ? "dex" : "str", GRAB, events, ctx)) return;
+      const hold = rulesOf(ctx.world).effects.find((e) => /^(restrained|grappled)$/i.test(e.name));
+      if (hold) return layOn(hold, target, actor.id, ctx, push, events);
+      return push({ type: "condition", actorId: target.id, condition: "restrained", add: true });
+    }
+
+    case "haul":
+      return push({ type: "combat", change: "taken", foes: [who(a.actor)!.name], ids: [who(a.target)!.id] });
+
+    case "snatch": {
+      const [actor, target] = [who(a.actor)!, who(a.target)!];
+      const loot = lootOf(ctx.states[target.id], a.what);
+      if (!loot) return push({ type: "note", text: `${target.name} has nothing to take` });
+      // Down, or held: nobody stops them.
+      if (!isDown(target, ctx.states[target.id]) && !contest(actor, "dex", target, "dex", SNATCH, events, ctx)) return;
+      return takeEvents(target, actor, loot).forEach(push);
+    }
+
     case "check":
       rollCheck(who(a.actor), a.ability, a.label, a.dc, ctx, events);
       return;
+
+    case "stunt":
+      return pullOff(a, who(a.actor)!, ctx, push, events);
 
     case "thing":
       return doDeed(a, who(a.actor)!, ctx, push, events);
@@ -1464,6 +1518,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
   switch (e.type) {
     case "roll":
       return `${name ? `${name}: ` : ""}${e.label} — ${e.expression} = ${e.total}`;
+    case "stunt":
+      return e.won ? cap(e.result) : e.weak ? `The ${e.what} is too much for ${name}: ${e.result.charAt(0).toLowerCase()}${e.result.slice(1)}` : `Nothing comes of the ${e.what}`;
     case "contest": {
       const t = characters[e.targetId]?.name ?? "Someone";
       const side = (s: ContestSide) => `${attributeShort(s.ability, rulesFor(characters[e.actorId]))} ${s.total}`;
@@ -1493,7 +1549,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "clock":
       return "";
     case "coins":
-      return `${name} ${e.delta >= 0 ? "gets" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
+      return `${name} ${e.delta >= 0 ? "gets" : e.reason.startsWith("stolen") ? "loses" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
     case "xp":
       return `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
     case "relation": {
@@ -1532,10 +1588,13 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "note":
       return e.text;
     case "combat":
+      if (e.change === "intent") return AIMS[e.intent?.aim ?? "kill"].now;
+      if (e.change === "taken") return `${characters[e.ids?.[0] ?? ""]?.name ?? "Someone"} is led off by ${e.foes.join(", ")}`;
+      if (e.change === "join" && e.side) return `${e.foes.join(", ")} ${e.foes.length > 1 ? "take" : "takes"} your side`;
       if (e.change === "join") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "join" : "joins"} the fight`;
       if (e.change === "leave") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "stay" : "stays"} out of the fight`;
       if (e.change === "start") return `Combat begins${e.foes.length ? ` against ${e.foes.join(", ")}` : ""}`;
-      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : "it is over"}`;
+      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : e.outcome === "seized" ? "captured" : e.outcome === "robbed" ? "robbed" : "it is over"}`;
     case "sky":
       return skyText(e);
     case "holiday":

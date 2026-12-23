@@ -10,7 +10,8 @@ import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } 
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
-import { SNEAK } from "./combat";
+import { SNEAK, fightOf, sidesOf } from "./combat";
+import { fightLine } from "./intent";
 import type { ChatMessage } from "./llm";
 import { HP, barMax, describeEvent, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
@@ -89,10 +90,23 @@ function planNote({ plan }: BuildArgs, name: string, characters: Record<string, 
   return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
 }
 
+/** What the fight going on is for, in a line; empty outside one. */
+export function purpose(chat: Chat, characters: Record<string, Character>, settings: Settings): string {
+  const fight = fightOf(chat);
+  return fight ? fightLine(fight.intent, sidesOf(chat, characters, fight).foes.map((f) => f.name), playerOf(chat, characters, settings).name) : "";
+}
+
 /** What the dice made of an action, in words the prose can't argue with. No numbers: they'd end up in the story. */
 function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
   const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
   const wound = events.find((e): e is Extract<GameEvent, { type: "hp" }> => e.type === "hp" && e.delta < 0);
+  if (action?.kind === "grab" || action?.kind === "snatch" || action?.kind === "haul") {
+    const name = characters[action.target]?.name ?? "the target";
+    if (action.kind === "haul") return `It WORKS: ${name} is held fast and led away, beaten, and can do nothing about it for now.`;
+    if (bout && !bout.won) return `It FAILS: ${name} ${action.kind === "grab" ? "slips free of their grip" : "keeps what is theirs"}, unharmed.`;
+    const took = events.find((e) => (e.type === "coins" || e.type === "item") && e.delta > 0);
+    return action.kind === "grab" ? `It WORKS: ${name} is held fast, unharmed, and still struggling. Not led away yet.` : took ? `It WORKS: they have ${took.type === "coins" ? `a handful of ${name}'s coins` : took.type === "item" ? `${name}'s ${took.itemName}` : ""} in their hands now. They haven't left yet.` : `It FAILS: there is nothing to take.`;
+  }
   const strike = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs .+ \(AC /.test(e.label));
   const named = strike?.label.match(/ vs (.+) \(AC /)?.[1];
   const targetId = (action && "target" in action && action.target) || bout?.targetId || wound?.actorId || Object.values(characters).find((c) => c.name === named)?.id;
@@ -110,7 +124,23 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
     out.push(...events.filter((e) => e.type === "thing" || e.type === "note").map((e) => describeEvent(e, characters)).filter(Boolean));
     return out.join(". ");
   }
-  if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
+  const stunt = events.find((e): e is Extract<GameEvent, { type: "stunt" }> => e.type === "stunt");
+  if (stunt) {
+    const them = stunt.targetIds.flatMap((id) => (characters[id] ? [characters[id]] : []));
+    const names = them.map((c) => c.name).join(" and ");
+    if (!stunt.won) return `${[...out, stunt.weak ? `It FAILS: the ${stunt.what} is far too much for them to move; it stays as it was` : `It FAILS: the ${stunt.what} does nothing to anyone, and everything here stands as it did`].join(". ")}. ${names} ${them.length > 1 ? "are" : "is"} untouched by it, and the try is wasted.`;
+    const after = them.map((c) => {
+      const s = states[c.id];
+      const bar = resourceDef(c, HP);
+      if (!s || !bar || !events.some((e) => e.type === "hp" && e.actorId === c.id && e.delta < 0)) return `${c.name} is caught by it`;
+      if (isDown(c, s)) return `${c.name} goes down${isMonsterCharacter(c) ? ", slain" : ", unconscious"}`;
+      const left = (s.resources[HP] ?? 0) / Math.max(1, barMax(bar, s));
+      return `${c.name} is ${left < 0.3 ? "badly hurt" : left < 0.7 ? "hurt" : "barely slowed"}, and still up`;
+    });
+    return `It WORKS: ${stunt.result}. ${[...after, ...out].join(". ")}.`;
+  }
+  if (strike && !bout && /: miss$/.test(strike.label)) out.push(`It MISSES: ${target?.name ?? "the target"} dodges it, or it goes wide. ${target?.name ?? "The target"} is unhurt`);
+  else if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
   else if (wound && target && st && wound.actorId === target.id)
     out.push(
       isDown(target, st)
@@ -151,7 +181,7 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
   const place = placeOf(chat, args.world, chat.currentLocationId);
   const outcome = outcomeNote(action, events, characters, states);
   const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
-  const targetId = (action && "target" in action && action.target) || bout?.targetId;
+  const targetId = (action && "target" in action && action.target) || bout?.targetId || events.find((e): e is Extract<GameEvent, { type: "stunt" }> => e.type === "stunt")?.targetIds[0];
   const target = targetId ? characters[targetId] : undefined;
   const looks = [who, target].filter((c): c is Character => !!c && c.id !== player.character?.id).filter((c, i, l) => l.indexOf(c) === i).map((c) => `${c.name}: ${c.description.slice(0, 260)}`);
   const system =
@@ -160,6 +190,7 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
     `Tell only the move you're given and its result. Nobody else acts, answers or speaks, and nothing told already is told again.\n` +
     (speaks ? `${who.name} may say one short line in "quotes", if it suits them, in their own voice: ${who.personality.slice(0, 300)}${who.exampleDialogue.trim() ? `\nHow they talk: ${who.exampleDialogue.trim().slice(0, 300)}` : ""}\n` : "") +
     `${contentRules(settings)}` +
+    (purpose(chat, characters, settings) ? `\n\n${purpose(chat, characters, settings)}` : "") +
     (place ? `\n\nWhere: ${place.name}.` : "") +
     (looks.length ? `\n\n${looks.join("\n")}` : "");
   const before = history.filter((m) => m.role !== "system").slice(-3).map((m) => `${authorName(m, characters, settings)}: ${activeText(m).slice(-300)}`).join("\n");
@@ -568,6 +599,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     ask = ask.replace(/\]$/, `${note}]`);
   }
   if (args.plan && speaker.kind === "character") ask = ask.replace(/\]$/, `${planNote(args, speakerLabel, characters, args.states)}]`);
+  const about = speaker.kind === "character" && purpose(args.chat, characters, settings);
+  if (about) ask = ask.replace(/\]$/, ` ${about}]`);
   // A change in the sky that came with the last lines of the story: worth noticing once.
   const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type === "sky" || e.type === "holiday");
   // The latest turn of the sky, and any holiday.

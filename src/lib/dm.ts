@@ -4,11 +4,13 @@
  * *who* acts and *what mechanically happened*.
  */
 import { callName } from "./callname";
+import { judgeStunt } from "./stunts";
 import { genderIn, livesAt, sameLabel, worksAs } from "./alike";
-import type { Ability, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
+import type { Aim, Ability, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
-import { activeText, authorName, playerOf, spellCost } from "./prompt";
+import { activeText, authorName, playerOf, purpose, spellCost } from "./prompt";
+import { AIM_KEYS, STANCES, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { JOBS, attributeOf, attributesOf, quiet, rulesOf } from "./rules";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
@@ -729,6 +731,7 @@ const BOUTS: [string, string, Ability, Ability, boolean][] = [
   ["Charm, seduce or talk an unwilling person into something", "Persuade", "cha", "wis", true],
   ["Pick someone's pocket or snatch what they hold", "Steal", "dex", "wis", false],
 ];
+const STUNT = "Use something of the surroundings against someone";
 /** Answers that roll nothing. They come first on the menu: most messages are one of these. */
 const NO_DICE = {
   ordinary: "No dice: talk, a question, a gesture, a look, walking, sitting, eating or drinking",
@@ -784,7 +787,7 @@ const DIFFICULTY = { easy: 10, moderate: 14, hard: 18 } as const;
  * character can really do. One narrow question, asked beside the broad
  * "what happened" pass, which tends to miss an attack among everything else.
  */
-export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character, states: States, signal?: AbortSignal, noThings = false): Promise<Action[]> {
+export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character, states: States, signal?: AbortSignal, noThings = false, noStunt = false): Promise<Action[]> {
   const msg = ctx.chat.messages[messageIndex];
   const st = states[me.id];
   if (!msg || !st) return [];
@@ -819,6 +822,7 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
   // Words alone don't strike, cast or climb.
   if (done) {
   for (const i of st.inventory.filter((i) => i.kind === "weapon")) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
+  if (others.length && !noStunt) menu.set(STUNT, () => ({ kind: "stunt", actor: me.id, what: "", targets: [], ability: "str", dc: 0, need: 0, result: "" }));
   menu.set(`Attack with ${BARE_HANDS}`, (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }));
   for (const s of me.spells) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
   for (const i of st.inventory.filter((i) => i.kind === "consumable")) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
@@ -878,7 +882,8 @@ Here with them: ${others.map((o) => `${o.name}${creatures.includes(o) ? " (creat
 - difficulty: how hard it is.
 
 How to choose:
-- A blow struck now is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
+${menu.has(STUNT) ? `- "${STUNT}" is for hurting or hindering someone with something that belongs to the place, not with what they carry: making it fall, tip, spill or burn on them, driving them into it or off it, throwing what stands there. Smashing something SO THAT it hits someone is this too, whatever they smash it with.
+` : ""}- A blow struck now is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
 - Drinking, applying or breaking open something they carry from the list is using it up, not ordinary. If it isn't on the list they don't have it: ordinary.
 - Casting, invoking or speaking a spell's or action's name, or doing plainly what it describes, is using that action. Don't pick an action the message neither names nor describes.
 ${things ? `- Opening, searching, lighting, putting out, breaking or carrying off an object from the list is that entry, not ordinary, and not an attack. An object that isn't on the list isn't here: ordinary. Picking up one thing among others, or putting something down, is ordinary too.
@@ -892,7 +897,10 @@ Examples:
 - Says: "Mira, heal him, quick!" → ${NO_DICE.asks}
 - Says: "I once fought three wolves with a ladle." → ${NO_DICE.tells}
 - Does: "lashes out at the wolf" → an attack
-- Does: "quaffs the elixir" → that elixir, if it's on the list
+${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre" → ${STUNT}
+- Does: "hurls a chair at the thug", "flings sand in his eyes" or "slams him into the wall" → ${STUNT}
+- Does: "kicks the door open" → not that: nobody is hit
+` : ""}- Does: "quaffs the elixir" → that elixir, if it's on the list
 - Does: "calls on the Ward of Thorns" → that action, if it's on the list
 - Does: "grabs the guard by the collar", says: "Talk, or you go out the window." → Threaten or frighten someone`,
       },
@@ -908,10 +916,19 @@ Examples:
   const named = others.filter(calls);
   if (named.length === 1 && creatures.includes(named[0]) && target && !creatures.some((c) => c.id === target) && target !== me.id) target = named[0].id;
   let a = menu.get(result.does)?.(target, result.difficulty) ?? null;
+  // "I smash the pillar so it comes down on the wolf": breaking it is only how.
+  const onto = !noStunt && (a?.kind === "check" || (a?.kind === "thing" && a.deed === "break")) && others.some((o) => (creatures.includes(o) || calls(o)) && calls(o)) && /\b(on|onto|into|at|over|against|toward|towards|upon|under|beneath|down)\b/i.test(done);
+  // "I slam it into the altar" is more than getting hold of it.
+  const against = !noStunt && a?.kind === "contest" && a.label === "Overpower" && !!/\b(?:into|onto|off|over|through|against|down)\s+(?:the|a|an|that|those|some)\s+(?!ground\b|floor\b|dirt\b|side\b|way\b|back\b)\p{L}/iu.test(done);
+  if (a?.kind === "stunt" || onto || against) {
+    const found = await judgeStunt({ chat: ctx.chat, world: ctx.world, me, states, others, upto: messageIndex, done, before: transcript(ctx, messageIndex, 6), profile: dmProfile(ctx.settings), signal });
+    if (found) return [found];
+    if (a?.kind === "stunt") return readAttempt(ctx, messageIndex, me, states, signal, noThings, true);
+  }
   const all = `${done} ${said}`;
   // An object has to be in their words, by its name or its looks ("it" will do): a brazier that isn't here is no reason to open the chest.
   const meant = a?.kind === "thing" ? here.find((t) => t.thing.id === (a as { thing: string }).thing) : undefined;
-  if (meant && !sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)) return readAttempt(ctx, messageIndex, me, states, signal, true);
+  if (meant && !sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)) return readAttempt(ctx, messageIndex, me, states, signal, true, noStunt);
   // A try on an object by another name: working at the only lock here, or pocketing something that lies there, not someone's.
   if (a?.kind === "check" && locked.length && /\b(lock\w*|pick(s|ing|ed)?|tumblers?)\b/i.test(done) && a.label === "Sleight of hand") {
     const t = locked.length === 1 ? locked[0] : locked.find((x) => done.toLowerCase().includes(x.thing.name.toLowerCase().split(" ").pop()!));
@@ -945,7 +962,7 @@ Examples:
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
-export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "check", "contest", "thing", "swap"]);
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap"]);
 
 // ---------------------------------------------------------------------------
 // What a character does on their turn
@@ -979,13 +996,13 @@ export async function chooseAction(ctx: Ctx, idx: number, who: Character, option
         content: `You decide what ${who.name} does this turn in a D&D-style roleplay with ${player.name}.
 
 ${who.name}: ${who.personality || who.description}
-Right now: ${bars || "unhurt"}.${st?.conditions.length ? ` ${st.conditions.join(", ")}.` : ""}${feelings ? `\nFeelings: ${feelings}.` : ""}
+Right now: ${bars || "unhurt"}.${st?.conditions.length ? ` ${st.conditions.join(", ")}.` : ""}${feelings ? `\nFeelings: ${feelings}.` : ""}${purpose(ctx.chat, ctx.characters, ctx.settings) ? `\n${purpose(ctx.chat, ctx.characters, ctx.settings)}` : ""}
 
 Their options, the strongest instinct first:
 ${options.map((o) => `- ${o.label}${o.why ? ` (${o.why})` : ""}`).join("\n")}
 
 - mind: what ${who.name} wants and feels at this moment, in under 20 words. The aim or feeling behind it, not a description of the action.
-- choice: the option that fits who ${who.name} is and what was just said. If someone asked them for something, weigh it by how they feel about that person.${options.some((o) => o.kind === "talk") ? " Talking is right when words matter more than blows now: a parley, a plea, a surrender." : " They are in a fight, and this is their move."}`,
+- choice: the option that fits who ${who.name} is and what was just said. If someone asked them for something, weigh it by how they feel about that person.${options.some((o) => o.kind === "talk") ? " Talking is right when words matter more than blows now: a parley, a plea, a surrender." : " They are in a fight, and this is their move."}${options.some((o) => o.aim) ? " Starting a fight has a price: they do it only if they have truly been pushed to it, here and now." : ""}`,
       },
       {
         role: "user",
@@ -1402,4 +1419,46 @@ errand: asked = true only when ${speaker} directly asks ${player.name} for a spe
   });
   const errand = result.errand?.asked && result.errand.takes_time && result.errand.title?.trim() && result.errand.goal?.trim() ? { ...result.errand, coins: Math.max(0, Math.min(200, Math.round(result.errand.coins || 0))) } : undefined;
   return { offered: result.offered ?? [], progress: result.progress ?? [], errand };
+}
+
+/** One reading of the scene as a fight begins: what it's for, and what the bystanders do. */
+export async function weighIntent(a: { chat: Chat; characters: Record<ID, Character>; world?: World; settings: Settings; states: States; player: Character; foes: Character[]; near: Character[]; aim?: Aim; signal?: AbortSignal }): Promise<Weighed> {
+  const { player, foes, near, states } = a;
+  const about = (c: Character) => `- ${c.name}${isMonsterCharacter(c) ? "" : `, ${c.stats.className || "commoner"}`}: ${(c.personality || c.description).slice(0, 220)}${isMonsterCharacter(c) ? "" : ` Toward ${player.name}: ${tierOf(scoreOf(states, c.id, player.id)).label}.${near.includes(c) ? foes.map((f) => ` Toward ${f.name}: ${tierOf(scoreOf(states, c.id, f.id)).label}.`).join("") : ""}`}`;
+  return completeJSON<Weighed>({
+    profile: dmProfile(a.settings),
+    signal: a.signal,
+    schemaName: "fight_intent",
+    maxTokens: 260,
+    temperature: 0,
+    schema: {
+      type: "object",
+      properties: {
+        detail: { type: "string", maxLength: 90 },
+        aim: { type: "string", enum: a.aim ? [a.aim] : AIM_KEYS },
+        agreed: { type: "boolean" },
+        sides: { type: "array", minItems: near.length, maxItems: near.length, items: { type: "object", properties: { name: { type: "string", enum: near.length ? near.map((c) => c.name) : [""] }, stance: { type: "string", enum: STANCES } }, required: ["name", "stance"] } },
+      },
+      required: ["detail", "aim", "agreed", "sides"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You are the game master of a D&D-style roleplay. A fight has just begun between ${player.name} (the player) and ${foes.map((f) => f.name).join(", ")}. Read from the scene what it is for.
+
+Against ${player.name}:
+${foes.map(about).join("\n")}
+${near.length ? `\nAlso here:\n${near.map(about).join("\n")}\n` : ""}
+- detail: what it's about, from THEIR side, in under 12 words. Take it from the scene itself: what was said, who they are, what they asked for. What started the quarrel, where they'd take a prisoner, or what exactly they want to have. Invent nothing the scene doesn't hint at; if it says little, keep to what it says.
+- aim: what ${foes.map((f) => f.name).join(" and ")} would want out of it.
+  kill = deadly hatred, or fighting for their own life against blades or deadly magic.
+  seize = guards and the like, or anyone who wants the player caught alive.
+  steal = robbers, after coins or a certain thing.
+  brawl = a quarrel settled with fists, a tavern fight, a contest. The usual thing between people when nobody has drawn a weapon.
+- agreed: true only for a match both sides consented to beforehand (sparring, a festival bout).
+- sides: for each person also here, what they do. Most people keep out of a stranger's fight. They help only someone they care for, or against someone they can't stand.`,
+      },
+      { role: "user", content: `${transcript(a, a.chat.messages.length, 6)}\n\nWhat is this fight for?` },
+    ],
+  });
 }

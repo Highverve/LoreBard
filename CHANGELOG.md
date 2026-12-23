@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Combat intent**: every fight is now about something. It can be to the death, to seize you, to rob you, or just a brawl, with a detail that goes with it ("to throw him in the city jail"). The model reads it from the scene when the fight begins, and it shows on the combat card; click it there to change it.
+  - **To seize**: they try to grab hold of you. You get a turn to shake them off; if you don't, they lead you away and the fight ends with you captured.
+  - **To rob**: they go for the thing they want, or half your coins, and run once they have it. Stop the thief and you get it back.
+  - **A brawl** is fists only, and whoever is down to about a quarter of their health gives up. Draw a blade, or land a crushing blow, and it turns deadly. An agreed bout, such as at a festival, allows weapons.
+  - **Bystanders choose for themselves** in a fight between people. Friends may help you, those who can't stand you may join the other side, and strangers stay out of it. Call someone by name to ask for help.
+  - **Characters can start fights**: someone who can't stand you may throw a punch, a guard who saw you strike first may arrest you, and a thief may rob you. The model decides whether they are pushed to it.
+  - A person you beat now counts as a victory, and the combat card always offers an unarmed strike.
+- **Use the surroundings against a foe** by typing it: "I swing my hammer against the pillar, bringing the archway down on it." Nothing on the combat card lists these; they are yours to think of.
+  - The model judges whether it could be done, with which attribute and how hard it hits. You roll, and the damage grows with your level. The harder it hits, the harder it is to pull off.
+  - Some things take strength: bringing down a pillar needs more than most have. Not strong enough, or a failed roll, and the turn is spent.
+  - It has to be there. Things only your own words put in the scene ("the explosive barrels") are refused, and that costs no turn. A plain wall or a handful of dust needs no mention.
+  - Each thing works once in a place, and an object used this way breaks if it would. It can leave a foe burning, blinded or restrained where that follows; anything lit sets them alight.
 - **Objects in places**: chests, torches, doors, shelves and the like. Each can have a durability, a state in a word or two, a lock (with a key that opens it), a light, and room for things inside; small ones can be carried off.
   - **Environment** (a new tab beside Cast and Quests) lists the objects where you are, and under Items what was dropped there or left by the dead. Click an object to open, unlock, pick, break, light, put out, search or take it. Hard tries roll dice, and a badly failed pick jams the lock.
   - **Typing works too** ("I pick the lock of the chest"). You can only use what is really there: things and coins your own words make up are refused.

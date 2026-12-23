@@ -214,7 +214,7 @@ export function deedText(who: string, t: Thing, deed: Deed, weapon?: string): st
 // ---------------------------------------------------------------------------
 
 const PLAIN = new Set("the a an of in on at to with and his her their my your some old small large big".split(" "));
-const wordsOf = (s: string) => (s.toLowerCase().match(/[a-z']+/g) ?? []).filter((w) => w.length > 2 && !PLAIN.has(w)).map((w) => w.replace(/(?<!s)s$/, ""));
+export const wordsOf = (s: string) => (s.toLowerCase().match(/[a-z']+/g) ?? []).filter((w) => w.length > 2 && !PLAIN.has(w)).map((w) => w.replace(/(?<!s)s$/, ""));
 
 /** The one of these a name in the story means: by its whole name, else by its last word ("the chest"), when only one fits. */
 export function named<T>(list: T[], name: string, nameOf: (x: T) => string): T | undefined {

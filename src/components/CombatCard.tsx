@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Flag, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
-import type { Character, GameEvent, ID, ParticipantState } from "../types";
+import { BicepsFlexed, HandCoins, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Flag, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
+import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
 import { fightOf, kinOf, movesOf, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
-import { castOnSomeone, castText, endFight, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
+import { AIMS, AIM_KEYS, isOut } from "../lib/intent";
+import { setIntent, castOnSomeone, castText, endFight, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
 import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
@@ -19,12 +20,35 @@ const TINT: Record<Move["kind"], string> = {
   other: "border-white/10 bg-white/5 text-parchment/80 hover:bg-white/10",
 };
 
+const AIM_ICON = { kill: Skull, seize: Link, steal: HandCoins, brawl: BicepsFlexed } satisfies Record<Aim, unknown>;
+const aimName = (i: FightIntent) => (i.bout ? "A friendly bout" : AIMS[i.aim].name);
+
+/** What the fight is for; click to change it. */
+function IntentRow({ intent, onPick }: { intent?: FightIntent; onPick: (aim: Aim, detail: string) => void }) {
+  const [detail, setDetail] = useState(intent?.detail ?? "");
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 border-b border-white/5 px-3 py-2">
+      {AIM_KEYS.map((k) => {
+        const Icon = AIM_ICON[k];
+        const on = intent?.aim === k;
+        return (
+          <button key={k} aria-pressed={on} title={AIMS[k].about} onClick={() => onPick(k, detail)} className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition ${on ? "border-ember/50 bg-ember/10 text-amber-100" : "border-white/10 bg-white/5 text-parchment/80 hover:bg-white/10"}`}>
+            <Icon size={12} /> {AIMS[k].name}
+          </button>
+        );
+      })}
+      <input className="input min-w-40 flex-1 px-2 py-1 text-xs" aria-label="What it's about" placeholder="What it's about: jail, the amulet, a spilled drink…" value={detail} onChange={(e) => setDetail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onPick(intent?.aim ?? "kill", detail)} />
+    </div>
+  );
+}
+
 /** The fight, pinned above the message box: the round, who has acted, everyone's health, and what you can do. */
 export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void }) {
   const chat = useStore((s) => s.chats[chatId]);
   const characters = useChatCharacters(chatId);
   const generating = useStore((s) => s.generating);
   const [folded, setFolded] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [foeId, setFoe] = useState<ID>();
   const [friendId, setFriend] = useState<ID>();
   // Before a fight: the creatures you ticked or unticked, against what they'd do by themselves.
@@ -40,7 +64,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
 
   if (!chat || !view) return null;
   const { fight, states, party, foes, near, left } = view;
-  const up = foes.filter((f) => states[f.id] && !isDown(f, states[f.id]));
+  const up = foes.filter((f) => states[f.id] && !isOut(f, states[f.id], fight?.intent));
 
   // A foe is here, but nobody has struck yet.
   if (!fight) {
@@ -83,6 +107,8 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const me = characters[chat.playerCharacterId ?? ""];
   const st = me && states[me.id];
   const down = !me || !st || isDown(me, st);
+  const aim = fight.intent;
+  const AimIcon = aim ? AIM_ICON[aim.aim] : undefined;
   const busy = !!generating;
   const now = generating?.messageId ? chat.messages.find((m) => m.id === generating.messageId)?.characterId : undefined;
   // Whoever is still being written hasn't finished their turn.
@@ -90,7 +116,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const mine = !busy && !waiting;
   const foe = [...up, ...near].find((f) => f.id === foeId) ?? up[0];
   const friend = party.find((p) => p.id === friendId) ?? me;
-  const moves = me && st ? movesOf(me, st) : [];
+  const moves = me && st ? movesOf(me, st, aim?.aim === "brawl") : [];
 
   const act = (m: Move) => {
     if (!me || !st) return;
@@ -114,6 +140,19 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
       <header className="flex items-center gap-2 border-b border-white/5 px-3 py-1.5">
         <Swords size={14} className="text-rose-300" />
         <span className="font-display text-sm text-parchment">Round {roundOf(fight, waiting)}</span>
+        {aim && AimIcon && (
+          <button
+            className="inline-flex max-w-72 min-w-0 items-center gap-1.5 rounded-md border border-ember/30 bg-ember/10 px-1.5 py-0.5 text-xs text-amber-100 transition hover:bg-ember/20 disabled:opacity-60"
+            title={`${AIMS[aim.aim].about}${aim.detail ? ` (${aim.detail})` : ""}. Click to change it.`}
+            aria-expanded={choosing}
+            disabled={busy}
+            onClick={() => setChoosing((v) => !v)}
+          >
+            <AimIcon size={11} className="shrink-0" />
+            <span className="shrink-0">{aimName(aim)}</span>
+            {aim.detail && <span className="truncate text-amber-100/60">{aim.detail}</span>}
+          </button>
+        )}
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
           {now && now !== me?.id ? `${characters[now]?.name ?? "Someone"} acts…` : busy ? "The dice are falling…" : left.length ? "The round was stopped partway" : down ? `${me?.name ?? "You"} can't act` : "Your turn"}
         </span>
@@ -125,6 +164,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
         </button>
       </header>
 
+      {choosing && !busy && <IntentRow intent={aim} onPick={(k, detail) => (setIntent(chatId, k, detail), setChoosing(false))} />}
       <div className="flex flex-wrap items-stretch gap-1.5 px-3 py-2">
         {party.map((c) => (
           <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && friend?.id === c.id} hint={`Aim healing and items at ${c.id === me?.id ? "yourself" : c.name}`} onPick={() => setFriend(c.id)} />
@@ -140,7 +180,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
               <button
                 key={c.id}
                 aria-pressed={foe?.id === c.id}
-                title={`Aim attacks at ${c.name}. Striking it brings it into the fight.`}
+                title={`Aim attacks at ${c.name}. A blow brings them into the fight.`}
                 onClick={() => setFoe(foe?.id === c.id ? undefined : c.id)}
                 className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition ${foe?.id === c.id ? "border-rose-400/50 bg-rose-500/10 text-rose-100" : "border-white/8 hover:text-parchment"}`}
               >
@@ -237,6 +277,8 @@ const OUTCOME = {
   victory: { title: "Victory", icon: Trophy, cls: "border-ember/35 text-amber-200" },
   defeat: { title: "Defeat", icon: Skull, cls: "border-rose-400/35 text-rose-200" },
   escaped: { title: "You got away", icon: Footprints, cls: "border-sky-300/30 text-sky-200" },
+  seized: { title: "Captured", icon: Link, cls: "border-rose-400/35 text-rose-200" },
+  robbed: { title: "Robbed", icon: HandCoins, cls: "border-rose-400/35 text-rose-200" },
   over: { title: "The fight is over", icon: DoorOpen, cls: "border-white/15 text-parchment" },
 };
 
@@ -245,7 +287,8 @@ const OUTCOME = {
 export function CombatBanner({ event, fresh, children }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean; children?: ReactNode }) {
   const start = event.change === "start";
   const o = start ? { title: event.unseen ? "Ambush" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : OUTCOME[event.outcome ?? "over"];
-  const line = start ? `Against ${event.foes.join(", ")}` : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
+  const why = event.intent && `${aimName(event.intent)}${event.intent.detail ? `: ${event.intent.detail}` : ""}`;
+  const line = start ? [`Against ${event.foes.join(", ")}`, why].filter(Boolean).join(" · ") : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, !!event.beaten?.length && `Beaten: ${event.beaten.join(", ")}`, event.outcome === "seized" && event.intent?.detail, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
   return (
     <AnimatePresence>
       <motion.div initial={fresh ? { opacity: 0, scale: 0.94, y: 8 } : false} animate={{ opacity: 1, scale: 1, y: 0 }} className={`mx-auto mt-3 w-full max-w-sm rounded-xl border bg-ink-950/70 px-4 py-2.5 text-left not-italic ${o.cls}`}>

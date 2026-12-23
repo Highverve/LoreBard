@@ -4,9 +4,10 @@
  * model then picks one of the best few (dm.ts chooseAction), the rules engine
  * rolls it, and the reply is written knowing how it went.
  */
-import type { Character, Chat, ID, Item, Spell } from "../types";
+import type { Aim, Character, Chat, ID, Item, Spell } from "../types";
 import { BARE_HANDS, HP, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
-import { costsOf, shortOf } from "./rules";
+import { costsOf, roundsOf, shortOf } from "./rules";
+import { GRAB, SNATCH, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
 import { fightOf, SNEAK, sidesOf } from "./combat";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isDiceExpression } from "./dice";
@@ -25,6 +26,8 @@ export interface Option {
   why?: string;
   /** What the engine resolves. None: nothing to roll (talk, a call for help). */
   action?: Action;
+  /** Set on what would start a fight: what it would be for. */
+  aim?: Aim;
 }
 
 /** How far back a blow still counts as a fight going on. */
@@ -57,6 +60,8 @@ export function recentBlows({ chat, characters }: Actors, upto = chat.messages.l
     const hit = new Set<ID>();
     for (const e of m.swipes[m.activeSwipe]?.events ?? []) {
       if (e.type === "roll") for (const c of here) if (e.label.includes(`vs ${c.name} (AC `)) hit.add(c.id);
+      if (e.type === "stunt" && e.actorId === by) for (const id of e.targetIds) hit.add(id);
+      if (e.type === "contest" && e.actorId === by && (e.label === GRAB || e.label === SNATCH)) hit.add(e.targetId);
       if (e.type === "contest" && e.actorId === by && resourceDef(characters[e.targetId] ?? characters[by], HP) && m.swipes[m.activeSwipe]?.events?.some((x) => x.type === "hp" && x.actorId === e.targetId && x.delta < 0)) hit.add(e.targetId);
     }
     hit.delete(by);
@@ -152,7 +157,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   });
   // The same for as long as a charm lasts.
   for (const a of st.effects ?? []) if (a.effect.calm && a.by) swayed.push({ by: a.by, label: a.effect.name });
-  const enemies = others.filter((c) => !isDown(c, states[c.id]) && against(actorId, c.id));
+  const enemies = others.filter((c) => !isOut(c, states[c.id], fight?.intent) && against(actorId, c.id));
   const foes = enemies.filter((c) => !swayed.some((s) => s.by === c.id));
   const caught = swayed.find((s) => enemies.some((c) => c.id === s.by));
   const friends = others.filter((c) => !against(actorId, c.id) && isMonsterCharacter(c) === beast && !states[c.id].conditions.some((x) => /^dead$/i.test(x)));
@@ -167,19 +172,60 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   };
   const out: Option[] = [];
 
+  // --- What the fight is for ------------------------------------------------
+  const aim = fight?.intent?.aim;
+  const you = characters[chat.playerCharacterId ?? ""];
+  const yours = you && you.id !== actorId ? states[you.id] : undefined;
+  const mark = sides && isIn(sides.foes, actorId) && you && yours && isIn(sides.party, you.id) && !swayed.some((s) => s.by === you.id) ? you : undefined;
+  if (mark && yours && aim === "seize") {
+    if (isDown(mark, yours) || isCaught(yours, roundsOf(then))) {
+      const haul: Option = { kind: "hinder", label: `Lead ${mark.name} away`, score: 100, why: `they have ${mark.name} fast`, action: { kind: "haul", actor: me.id, target: mark.id } };
+      if (!all) return [haul];
+      out.push(haul);
+    } else if (!isHeld(yours)) out.push({ kind: "hinder", label: `Grab hold of ${mark.name}`, score: 95, why: "they want them alive", action: { kind: "grab", actor: me.id, target: mark.id } });
+  }
+  if (sides && isIn(sides.foes, actorId) && aim === "steal") {
+    const thefts = theftsIn(then, characters, fight!.from);
+    if (thefts.length && !st.conditions.some((x) => HELD.test(x))) {
+      const away: Option = { kind: "flee", label: "Get away with the loot", score: 100, why: "they have what they came for", action: { kind: "leave", who: me.id } };
+      if (!all) return [away];
+      out.push(away);
+    }
+    const loot = mark && yours && lootOf(yours, fight?.intent?.detail);
+    if (mark && loot && !thefts.length) out.push({ kind: "hinder", label: `Snatch ${mark.name}'s ${lootName(loot)}`, score: 95, why: "it's what they came for", action: { kind: "snatch", actor: me.id, target: mark.id, what: fight?.intent?.detail } });
+  }
+  // Nobody has struck yet, but they might: a grudge, an arrest, a robbery. Never someone who travels with you.
+  if (!inFight && !beast && you && yours && !isDown(you, yours) && !chat.participants.some((p) => p.characterId === actorId && p.status === "group")) {
+    // Cowed or charmed by you just now: they don't dare.
+    const cowed = (st.effects ?? []).some((a) => a.effect.calm && a.by === you.id) || then.messages.slice(mineLast + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "contest" && e.won && e.actorId === you.id && e.targetId === actorId));
+    const calm = !blows.length && !cowed && calmSince(then) > QUIET;
+    const like = scoreOf(states, me.id, you.id);
+    const start = (o: Option) => out.push(o);
+    if (isGuard(me) && isWanted(ctx, you.id, upto)) start({ kind: "hinder", label: `Arrest ${you.name}`, score: 60, why: `${you.name} attacked someone here`, aim: "seize", action: { kind: "grab", actor: me.id, target: you.id } });
+    const loot = calm && isThief(me) && like < 21 ? lootOf(yours) : null;
+    if (loot) start({ kind: "hinder", label: `Rob ${you.name} of their ${lootName(loot)}`, score: 24 + bold * 10, aim: "steal", action: { kind: "snatch", actor: me.id, target: you.id } });
+    if (calm && like > -55 && (like <= -20 || (bold > 0 && like <= -12))) start({ kind: "attack", label: `Throw a punch at ${you.name}`, score: 15 - like / 2 + bold * 15, why: `they can't stand ${you.name}`, aim: "brawl", action: { kind: "use_item", actor: me.id, item: BARE_HANDS, target: you.id } });
+    const blade = calm && like <= -55 && st.inventory.find((i) => i.kind === "weapon" && i.dice && i.quantity > 0);
+    if (blade) start({ kind: "attack", label: `Go for ${you.name} with ${blade.name}, to kill`, score: -like / 2 + bold * 15, why: `they hate ${you.name}`, aim: "kill", action: { kind: "use_item", actor: me.id, item: blade.name, target: you.id } });
+  }
+
   // --- Attacks -------------------------------------------------------------
   if (foes.length) {
     const means: { name: string; dice: number; cost: number; use: (target: ID) => Action }[] = [];
-    for (const s of me.spells) {
+    // In a brawl it's fists, for everyone.
+    const fists = aim === "brawl" && !fight?.intent?.bout;
+    for (const s of fists ? [] : me.spells) {
       const cost = price(s);
       if (s.effect === "damage" && s.dice && cost !== null) means.push({ name: s.name, dice: averageDice(s.dice), cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }) });
     }
-    for (const i of st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
     // Nothing that wounds: fists will have to do.
-    if (!means.length && inFight) means.push({ name: BARE_HANDS, dice: 1.5, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }) });
+    if (!means.length && inFight) means.push({ name: BARE_HANDS, dice: fists ? 2.5 : 1.5, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }) });
     const most = Math.max(1, ...means.map((m) => m.dice));
     const struckMe = blows.filter((b) => b.to === actorId).pop()?.from;
-    const strikes = foes.flatMap((f) =>
+    // Whoever came to seize or rob you goes about that first.
+    const busy = out.some((o) => o.action?.kind === "grab" || o.action?.kind === "snatch");
+    const strikes = foes.filter((f) => all || !busy || f.id !== mark?.id).flatMap((f) =>
       means.map((m) => {
         const h = health(f);
         const finish = !!h && m.dice >= h.now;
@@ -193,6 +239,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
           (finish ? 12 : 0) +
           (f.id === struckMe ? 8 : 0) -
           (part < 0.3 ? 25 * (1 - bold) : 0) -
+          // Whom they want alive, or only robbed, they'd rather not cut down.
+          (f.id === mark?.id && (aim === "seize" || aim === "steal") ? 30 : 0) -
           Math.max(0, like) / 2;
         const why = [h && hurtWord(h), f.id === struckMe && "just struck at them", m.cost > 0.5 && "takes most of what they have left"].filter(Boolean).join(", ");
         return { target: f.id, name: m.name, option: { kind: "attack", label: `Attack ${f.name} with ${m.name}`, score, why: why ? `${f.name} is ${why}` : undefined, action: m.use(f.id) } satisfies Option };
@@ -206,7 +254,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
     // Something that hampers a foe instead: they get to resist it.
     const hampers = me.spells.filter((s) => s.effect !== "damage" && s.effect !== "healing" && resistOf(s) && price(s) !== null);
-    const strongest = [...foes].sort((a, b) => (health(b)?.now ?? 0) - (health(a)?.now ?? 0))[0];
+    const strongest = [...foes].filter((f) => all || !busy || f.id !== mark?.id || foes.length === 1).sort((a, b) => (health(b)?.now ?? 0) - (health(a)?.now ?? 0))[0];
     for (const s of hampers.slice(0, 2)) {
       out.push({
         kind: "hinder",
@@ -288,6 +336,21 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     ? { kind: "talk", label: "Talk or react, nothing more", score: fighting ? 25 : 45 }
     : { kind: "talk", label: "Hold back, watchful", score: fighting ? 16 : 30 };
   return [...pick, talk];
+}
+
+/** How long after a fight nobody starts another, in messages. */
+const QUIET = 8;
+/** How many messages ago the last fight ended. */
+function calmSince(chat: Chat): number {
+  const ended = chat.messages.map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.change === "end"));
+  const at = ended.lastIndexOf(true);
+  return at < 0 ? Infinity : chat.messages.length - 1 - at;
+}
+/** They struck first at a person here lately, for anyone to see, and haven't been taken for it. */
+function isWanted({ chat, characters }: Actors, id: ID, upto: number): boolean {
+  const paid = chat.messages.slice(0, upto).map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.change === "end" && e.intent?.aim === "seize")).lastIndexOf(true);
+  const blows = recentBlows({ chat, characters }, upto, Math.max(paid + 1, upto - 20));
+  return blows.some((b, i) => b.from === id && !isMonsterCharacter(characters[b.to]) && !blows.slice(0, i).some((x) => x.from === b.to && x.to === id));
 }
 
 /** For creatures that act on instinct: one of the options, the stronger the likelier. */

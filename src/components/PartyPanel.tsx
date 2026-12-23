@@ -426,7 +426,7 @@ function MemberCard({
           <Avatar name={c.name} color={c.color} src={c.avatar} size={38} />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className={`flex items-center gap-1.5 ${isPlayer ? "" : "pr-5"}`}>
             <span className="truncate font-display font-semibold" style={{ color: c.color }}>
               {c.name}
             </span>
@@ -442,21 +442,24 @@ function MemberCard({
           </div>
         </div>
         {!isPlayer && (
-          <div className="absolute top-1.5 right-1.5 flex items-center rounded-lg bg-ink-950/60" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="icon-btn p-1 opacity-0 group-hover:opacity-100"
-              title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
-              disabled={busy}
-              onClick={() => setInGroup(chatId, c.id, status !== "group")}
-            >
-              {status === "group" ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
-            </button>
-            <button className="icon-btn p-1 opacity-0 group-hover:opacity-100" title={`Trade with ${c.name}`} disabled={busy} onClick={() => void openShop(chatId, c.id)}>
-              <Store size={14} />
-            </button>
-            <button className="icon-btn p-1 opacity-0 group-hover:opacity-100" title="Leave the scene" disabled={busy} onClick={() => sendAway(chatId, c.id)}>
-              <LogOut size={14} />
-            </button>
+          <div className="absolute top-1.5 right-1.5 flex items-center" onClick={(e) => e.stopPropagation()}>
+            {/* The box behind the buttons comes and goes with them, or it dims the end of a long name. */}
+            <div className="pointer-events-none flex items-center rounded-lg bg-ink-950/90 opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+              <button
+                className="icon-btn p-1"
+                title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
+                disabled={busy}
+                onClick={() => setInGroup(chatId, c.id, status !== "group")}
+              >
+                {status === "group" ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
+              </button>
+              <button className="icon-btn p-1" title={`Trade with ${c.name}`} disabled={busy} onClick={() => void openShop(chatId, c.id)}>
+                <Store size={14} />
+              </button>
+              <button className="icon-btn p-1" title="Leave the scene" disabled={busy} onClick={() => sendAway(chatId, c.id)}>
+                <LogOut size={14} />
+              </button>
+            </div>
             {(playAnyone || status === "group") && (
               <button className="icon-btn p-1" title={`Play as ${c.name}`} disabled={busy} onClick={() => setPlayerRole(chatId, c.id)}>
                 <Crown size={14} />

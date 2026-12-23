@@ -308,6 +308,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The end of a long name in the Cast list is no longer dimmed by the hidden buttons in front of it, and can be clicked.
 - **Characters speak**: someone who is asked something, or who has been silent for two replies, now says something aloud instead of only being described. Anyone whose sheet says they are mute stays silent.
 - **Taking someone's hand takes no dice**: Overpower is rolled only for words of force, such as shoving, grabbing or holding someone down.
 - People who live elsewhere in the world no longer turn up because the story mentions someone in their line of work: they come in when they are named, or when they are about in that place.

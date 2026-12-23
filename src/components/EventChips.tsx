@@ -12,6 +12,7 @@ import { ShopCard } from "./ShopCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
+import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   roll: { icon: Dices, cls: "border-ember/30 bg-ember/10 text-amber-200" },
@@ -32,6 +33,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   quest: { icon: ScrollText, cls: "border-orange-300/30 bg-orange-400/10 text-orange-100" },
   note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
   time: { icon: Hourglass, cls: "border-indigo-300/25 bg-indigo-400/10 text-indigo-100" },
+  combat: { icon: Swords, cls: "border-rose-400/30 bg-rose-500/10 text-rose-200" },
   sky: { icon: CloudSun, cls: "border-sky-300/25 bg-sky-400/10 text-sky-100" },
   holiday: { icon: PartyPopper, cls: "border-ember/30 bg-ember/10 text-amber-200" },
   shop: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
@@ -108,7 +110,7 @@ export function EventChips({
         if (isBig(e) && chatId) return null;
         // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
-        if (e.type === "contest" || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
+        if (e.type === "contest" || (e.type === "combat" && (e.change === "start" || e.change === "end")) || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
         // The shop card shows the visit; a trade's coins and items have their own chips.
         if ((e.type === "shop" && e.change === "open" && chatId && messageId) || e.type === "trade") return null;
         const { icon: Icon, cls } = STYLE[e.type];
@@ -172,6 +174,7 @@ export function EventChips({
         onRemove={onRemove ? () => onRemove(i) : undefined}
       />
     ))}
+    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh} /> : null))}
     {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : e.type === "holiday" ? <HolidayCard key={`holiday-${i}`} event={e} fresh={fresh} /> : null))}
     </>
   );

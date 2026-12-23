@@ -9,7 +9,7 @@ import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
 import { activeText, authorName, playerOf, spellCost } from "./prompt";
 import { PLAYER, scoreOf, tierOf } from "./relations";
-import { ABILITIES, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
+import { ABILITIES, BARE_HANDS, resistOf, type Action, type States, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
@@ -646,6 +646,183 @@ An effect that only makes them say or feel something has no entries.`,
 }
 
 // ---------------------------------------------------------------------------
+// What the player's own words try to do
+// ---------------------------------------------------------------------------
+
+/** Tries against the world, and the ability each is rolled on. */
+const FEATS: [string, string, Ability][] = [
+  ["Climb, jump, swim or force something", "Athletics", "str"],
+  ["Balance, tumble, dodge past or squeeze through", "Acrobatics", "dex"],
+  ["Hide or move unseen", "Stealth", "dex"],
+  ["Pick a lock, disarm a trap or do fine handwork", "Sleight of hand", "dex"],
+  ["Endure pain, poison, cold or strain", "Endurance", "con"],
+  ["Recall lore or work something out", "Lore", "int"],
+  ["Search, listen or look closely for something", "Perception", "wis"],
+  ["Track, forage, tend a wound or calm an animal", "Survival", "wis"],
+  ["Perform for an audience", "Performance", "cha"],
+];
+/** Tries against someone who resists: what each side rolls. The last says whether words alone can do it. */
+const BOUTS: [string, string, Ability, Ability, boolean][] = [
+  ["Grapple, pin, shove or trip someone", "Overpower", "str", "str", false],
+  ["Threaten or frighten someone", "Intimidate", "cha", "wis", true],
+  ["Lie to, trick or bluff someone", "Deceive", "cha", "wis", true],
+  ["Charm, seduce or talk an unwilling person into something", "Persuade", "cha", "wis", true],
+  ["Pick someone's pocket or snatch what they hold", "Steal", "dex", "wis", false],
+];
+/** Answers that roll nothing. They come first on the menu: most messages are one of these. */
+const NO_DICE = {
+  ordinary: "No dice: talk, a question, a gesture, a look, walking, sitting, eating or drinking",
+  waits: "No dice: gets ready, draws a weapon, waits or holds back",
+  asks: "No dice: tells or asks someone else to act",
+  tells: "No dice: speaks of something past, planned or joked about",
+};
+
+/** A message as what is said and what is done: speech in quotes, the rest is doing. */
+export function saidAndDone(text: string): { said: string; done: string } {
+  const said: string[] = [];
+  const done = text.replace(/"([^"]*)"?|“([^”]*)”?/g, (_, a, b) => (said.push((a ?? b ?? "").trim()), " "));
+  return { said: said.filter(Boolean).join(" … "), done: done.replace(/[*_]/g, "").replace(/\s+/g, " ").trim() };
+}
+
+/** Words worth matching on, cut to their stem ("restrained", "restrains"). */
+const stems = (text: string) => new Set((text.toLowerCase().match(/[a-z']{4,}/g) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.slice(0, 5)));
+const COMMON = new Set("with that this from their them they your into over when while then than have what where target someone something against".split(" "));
+const sharesWord = (text: string, about: string) => {
+  const want = stems(about);
+  return [...stems(text)].some((w) => want.has(w));
+};
+/** "a mana elixir" isn't their healing potion; "the vial" may well be. */
+function meansItem(text: string, about: string): boolean {
+  const m = /\b([a-z']+) (?:potion|elixir|vial|flask|bottle|draught|tonic|salve|scroll|philter)s?\b/i.exec(text);
+  const plain = /^(a|an|the|his|her|their|my|one|last|small|little|another|its|this|that|old|glass)$/i;
+  return !m || plain.test(m[1]) || about.toLowerCase().includes(m[1].toLowerCase());
+}
+
+const DIFFICULTY = { easy: 10, moderate: 14, hard: 18 } as const;
+
+/**
+ * What the player's message has their character try, picked from what that
+ * character can really do. One narrow question, asked beside the broad
+ * "what happened" pass, which tends to miss an attack among everything else.
+ */
+export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character, states: States, signal?: AbortSignal): Promise<Action[]> {
+  const msg = ctx.chat.messages[messageIndex];
+  const st = states[me.id];
+  if (!msg || !st) return [];
+  const { said, done } = saidAndDone(activeText(msg));
+  const others = ctx.chat.participants.filter((p) => isPresent(p) && p.characterId !== me.id).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
+  const creatures = others.filter((o) => ctx.chat.participants.some((p) => p.characterId === o.id && p.monster));
+  // Left out by the model: the only one it could be.
+  const sole = creatures.length === 1 ? creatures[0].id : others.length === 1 ? others[0].id : undefined;
+  const menu = new Map<string, (target: string | undefined, difficulty: keyof typeof DIFFICULTY) => Action | null>();
+  // Words alone don't strike, cast or climb.
+  if (done) {
+  for (const i of st.inventory.filter((i) => i.kind === "weapon")) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
+  menu.set(`Attack with ${BARE_HANDS}`, (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }));
+  for (const s of me.spells) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
+  for (const i of st.inventory.filter((i) => i.kind === "consumable")) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
+  for (const [text, label, ability] of FEATS) menu.set(text, (_, d) => ({ kind: "check", actor: me.id, ability, label, dc: DIFFICULTY[d] ?? DIFFICULTY.moderate }));
+  }
+  for (const [text, label, ability, resist, byWord] of BOUTS)
+    if (done || byWord)
+      menu.set(text, (t) => {
+        const target = t && t !== me.id ? t : sole;
+        return target ? { kind: "contest", actor: me.id, target, ability, resist, label } : null;
+      });
+
+  const SELF = "themselves";
+  const NOBODY = "nobody here";
+  const KIND = { damage: "an attack", healing: "heals", utility: "a spell or trick" } as const;
+  const about = (label: string) => {
+    const s = me.spells.find((x) => label === `Use their action "${x.name}"`);
+    const i = st.inventory.find((x) => label === `Drink, eat or use up their ${x.name}`);
+    const text = (s?.description || i?.effect || i?.description || "").split(/(?<=[.!?])\s/)[0].slice(0, 110);
+    return s ? ` (${KIND[s.effect ?? "utility"]}${text ? `: ${text}` : ""})` : i && text ? ` (${text})` : "";
+  };
+  const result = await completeJSON<{ words: string; does: string; target: string; difficulty: keyof typeof DIFFICULTY }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "player_attempt",
+    maxTokens: 140,
+    temperature: 0,
+    schema: {
+      type: "object",
+      properties: {
+        words: { type: "string" },
+        does: { type: "string", enum: [...Object.values(NO_DICE), ...menu.keys()] },
+        target: { type: "string", enum: [...others.map((o) => o.name), SELF, NOBODY] },
+        difficulty: { type: "string", enum: Object.keys(DIFFICULTY) },
+      },
+      required: ["words", "does", "target", "difficulty"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You read a player's message in a D&D-style roleplay and say which ONE thing their character, ${me.name}, does in it. Most messages need no dice. The game rolls the rest afterwards, so the message never says how it turns out.
+
+What it can be:
+${[...Object.values(NO_DICE), ...menu.keys()].map((k) => `- ${k}${about(k)}`).join("\n")}
+
+Here with them: ${others.map((o) => `${o.name}${creatures.includes(o) ? " (creature)" : ""}`).join(", ") || "nobody"}.
+
+- words: the few words of the message that matter most.
+- does: one from the list, exactly.
+- target: who it's aimed at.
+- difficulty: how hard it is.
+
+How to choose:
+- A blow struck now is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
+- Drinking, applying or breaking open something they carry from the list is using it up, not ordinary. If it isn't on the list they don't have it: ordinary.
+- Casting, invoking or speaking a spell's or action's name, or doing plainly what it describes, is using that action. Don't pick an action the message neither names nor describes.
+- Look at what they do before what they say. If they only speak, it is almost always no dice.
+- A threat, lie or charm needs dice only when it's meant to move someone against their will, now. Friendly talk, teasing and requests don't.
+- Looking at someone, or out of a window, is ordinary. Searching for what's hidden needs dice.
+
+Examples:
+- Does: "nods and pours the tea" → ${NO_DICE.ordinary}
+- Does: "readies the bow", says: "Nobody move." → ${NO_DICE.waits}
+- Says: "Mira, heal him, quick!" → ${NO_DICE.asks}
+- Says: "I once fought three wolves with a ladle." → ${NO_DICE.tells}
+- Does: "lashes out at the wolf" → an attack
+- Does: "quaffs the elixir" → that elixir, if it's on the list
+- Does: "calls on the Ward of Thorns" → that action, if it's on the list
+- Does: "grabs the guard by the collar", says: "Talk, or you go out the window." → Threaten or frighten someone`,
+      },
+      {
+        role: "user",
+        content: `Just before:\n${transcript(ctx, messageIndex, 2) || "(nothing)"}\n\n${me.name.toUpperCase()}'S MESSAGE\nDoes: ${done || "(nothing but speak)"}\nSays: ${said || "(nothing)"}\n\nWhich one thing is it?`,
+      },
+    ],
+  });
+  let target = result.target === SELF ? me.id : others.find((o) => o.name === result.target)?.id;
+  // What they do names one creature, and a friend was picked: go by the words.
+  const calls = (o: Character) => (o.name.toLowerCase().match(/[a-z']{3,}/g) ?? []).some((w) => new RegExp(`\\b${w}\\b`, "i").test(done));
+  const named = others.filter(calls);
+  if (named.length === 1 && creatures.includes(named[0]) && target && !creatures.some((c) => c.id === target) && target !== me.id) target = named[0].id;
+  let a = menu.get(result.does)?.(target, result.difficulty) ?? null;
+  const all = `${done} ${said}`;
+  // An action or a drink has to be in their words, by its name or what it does.
+  const spell = a?.kind === "cast" ? me.spells.find((s) => s.name === (a as { spell: string }).spell) : undefined;
+  const drink = a?.kind === "use_item" ? st.inventory.find((i) => i.kind === "consumable" && i.name === (a as { item: string }).item) : undefined;
+  if (spell && !sharesWord(all, `${spell.name} ${spell.description}`)) a = null;
+  if (drink && !meansItem(all, `${drink.name} ${drink.effect ?? ""} ${drink.description}`)) a = null;
+  // Something was done, but not that: an item called by its full name is the likelier reading.
+  if (spell && !a) {
+    const held = st.inventory.find((i) => i.kind === "consumable" && done.toLowerCase().includes(i.name.toLowerCase()));
+    if (held) a = { kind: "use_item", actor: me.id, item: held.name, target: others.find((o) => done.toLowerCase().includes(callName(o.name).toLowerCase()))?.id ?? me.id };
+  }
+  // Nobody strikes or hexes themselves: that's the model leaving out whom they mean.
+  if (a && (a.kind === "cast" || a.kind === "use_item") && a.target === me.id) {
+    const hostile = a.kind === "cast" ? !!spell && spell.effect !== "healing" && (spell.effect === "damage" || !!resistOf(spell)) : !drink && !st.inventory.some((i) => i.kind === "consumable" && i.name === (a as { item: string }).item);
+    if (hostile) a = { ...a, target: sole };
+  }
+  return a && !(a.kind === "contest" && justContested(ctx, messageIndex, a.actor, a.target)) ? [a] : [];
+}
+
+/** What readAttempt answers for: the broad pass leaves these to it. */
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "check", "contest"]);
+
+// ---------------------------------------------------------------------------
 // What a character does on their turn
 // ---------------------------------------------------------------------------
 
@@ -683,7 +860,7 @@ Their options, the strongest instinct first:
 ${options.map((o) => `- ${o.label}${o.why ? ` (${o.why})` : ""}`).join("\n")}
 
 - mind: what ${who.name} wants and feels at this moment, in under 20 words. The aim or feeling behind it, not a description of the action.
-- choice: the option that fits who ${who.name} is and what was just said. If someone asked them for something, weigh it by how they feel about that person. Talking is right when words matter more than blows now: a parley, a plea, a surrender.`,
+- choice: the option that fits who ${who.name} is and what was just said. If someone asked them for something, weigh it by how they feel about that person.${options.some((o) => o.kind === "talk") ? " Talking is right when words matter more than blows now: a parley, a plea, a surrender." : " They are in a fight, and this is their move."}`,
       },
       {
         role: "user",

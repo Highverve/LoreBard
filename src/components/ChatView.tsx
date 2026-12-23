@@ -14,6 +14,7 @@ import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { storyClass, storyVars } from "../lib/appearance";
 import { MessageItem } from "./MessageItem";
 import { Backdrop } from "./Backdrop";
+import { CombatCard } from "./CombatCard";
 import { WeatherLayer } from "./WeatherLayer";
 import { chatSky, isInterior } from "../lib/climate";
 import { useChatCharacters } from "./useChatCharacters";
@@ -364,6 +365,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
           )}
         </AnimatePresence>
 
+        <CombatCard chatId={chatId} onAct={onSend} />
         <div className="rounded-2xl border border-white/8 bg-ink-950/70 p-2 shadow-[0_8px_40px_-12px_rgba(0,0,0,0.8)] transition focus-within:border-ember/40 focus-within:shadow-ember/10">
           <div className="flex items-end gap-2">
             <textarea

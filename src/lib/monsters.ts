@@ -5,6 +5,7 @@
  */
 import type { Character, Chat, ID, Monster, MonsterInstance, Spell, Threat } from "../types";
 import { PALETTE, newId, preset } from "./defaults";
+import { isGone } from "./scene";
 
 export interface ThreatInfo {
   /** Experience each group member gets for defeating one. */
@@ -102,20 +103,38 @@ export function improvisedMonster(name: string, threat: Threat = "standard", des
   };
 }
 
-/** The base name of an instance: "Goblin 2" → "Goblin". */
-export const baseName = (i: MonsterInstance) => i.sheet.name;
+/** Whether it keeps out of fights until someone strikes it: harmless, or peaceful by its own description. */
+export const isPeaceful = (m: Monster) =>
+  m.threat === "harmless" ||
+  /\b(docile|peaceful(ly)?|harmless|gentle|gently|passive(ly)?|timid|tame|placid|playful|serene|grazers?|(without|no|little) (any )?(aggression|interest)|(rarely|never) attack\w*|cautious curiosity|innocent curiosity)\b/i.test(m.behavior);
+
+/** What sets apart several of a kind. Words that suit any creature, and read well in a story. */
+const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restless", "Old", "Ragged", "Squat", "Quick", "Quiet"];
 
 /**
- * New instances of a monster for a chat, numbered when there's more than one
- * of its kind ("Goblin", then "Goblin 2", "Goblin 3").
+ * New instances of a monster for a chat. When there's more than one of its
+ * kind they're told apart by looks, not numbers: "Goblin", "Scarred Goblin",
+ * "Lean Goblin". Every name differs, as the rules and the model go by name.
  */
 export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = []): MonsterInstance[] {
-  const same = [...(chat.monsters ?? []), ...already].filter((i) => baseName(i) === sheet.name).length;
-  const total = same + count;
+  // The slain and those cleared away free their name; one that may come back keeps it.
+  const dead = new Set(chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "scene" && e.change === "die" ? [e.characterId] : [])));
+  const status = new Map(chat.participants.map((p) => [p.characterId, p.status]));
+  const holds = (i: MonsterInstance) => !dead.has(i.id) && status.get(i.id) !== "dead" && !(status.get(i.id) === "away" && isGone(chat, i.name));
+  const taken = new Set([...(chat.monsters ?? []).filter(holds), ...already].map((i) => i.name));
+  const marks = MARKS.filter((m) => !sheet.name.toLowerCase().includes(m.toLowerCase()));
+  const names: string[] = [];
+  for (let n = 0; names.length < count; n++) {
+    // Past the marks (a dozen of a kind at once): two of them together.
+    const mark = n === 0 ? "" : n <= marks.length ? `${marks[n - 1]} ` : `${marks[n % marks.length]}, ${marks[Math.floor(n / marks.length) % marks.length]} `;
+    const name = `${mark}${sheet.name}`;
+    if (!taken.has(name) && !names.includes(name)) names.push(name);
+    if (n > 200) names.push(`${sheet.name} ${n}`);
+  }
   return Array.from({ length: count }, (_, k) => ({
     id: newId(),
     monsterId: sheet.id,
-    name: total > 1 && same + k > 0 ? `${sheet.name} ${same + k + 1}` : sheet.name,
+    name: names[k],
     sheet: structuredClone(sheet),
     createdAt: Date.now(),
   }));

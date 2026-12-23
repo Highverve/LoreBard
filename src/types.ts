@@ -726,6 +726,12 @@ export interface Message {
   instruction?: string;
   /** For a game line from an action (panel or /action): what was done, so it can be rolled again. */
   action?: import("./lib/mechanics").Action;
+  /** The player's character used their turn with this (it counts as one in a fight). */
+  turn?: boolean;
+  /** The narrator telling how the player's own move (this message) went. */
+  told?: ID;
+  /** Words spoken in a fight outside anyone's turn: no action comes with them. */
+  aside?: boolean;
   swipes: Swipe[];
   activeSwipe: number;
   /** In-game minutes the message itself takes (talk, a look around), set when it's written. Time its events pass is added on top. */
@@ -796,6 +802,8 @@ export type GameEvent =
   | QuestEvent
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string }
+  /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
+  | { type: "combat"; change: "start" | "end" | "join" | "leave"; foes: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over"; rounds?: number }
   /** In-game time passes: travel, a rest, waiting, "the next morning". */
   | { type: "time"; minutes: number; reason: string }
   /**

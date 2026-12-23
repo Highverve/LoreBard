@@ -9,6 +9,7 @@ import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } 
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
+import { SNEAK } from "./combat";
 import type { ChatMessage } from "./llm";
 import { HP, barMax, describeEvent, isDown, resourceDefs, spellCostKey, resourceDef, type States } from "./mechanics";
 import { LENGTHS } from "./defaults";
@@ -69,6 +70,8 @@ interface BuildArgs {
   quests?: { log: QuestLog; offers: Quest[]; names: QuestNames };
   /** What the speaker does this turn, already settled and rolled. `states` has its results in. */
   plan?: { plan: TurnPlan; events: GameEvent[] };
+  /** A turn in a fight: told in a sentence or two. */
+  beat?: boolean;
 }
 
 /** The settled turn, told to whoever writes it. */
@@ -79,23 +82,86 @@ function planNote({ plan }: BuildArgs, name: string, characters: Record<string, 
   if (p.kind === "talk") return ` This turn ${name} doesn't attack, cast or use anything: words, looks and small movements only.${mind}`;
   if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
-  const target = p.action && "target" in p.action && p.action.target ? characters[p.action.target] : undefined;
-  const hp = target && resourceDef(target, HP);
-  const struck = target && events.some((e) => e.type === "hp" && e.actorId === target.id && e.delta < 0);
-  const st = target && states[target.id];
-  // What the dice say, in words the prose can't argue with.
-  const lost = events.some((e) => e.type === "contest" && !e.won) || events.some((e) => e.type === "roll" && /: miss$/.test(e.label));
-  const outcome = [
-    events.filter((e) => e.type !== "resource" && e.type !== "mana").map((e) => describeEvent(e, characters)).join("; "),
-    lost && target
-      ? `So it FAILS: ${target.name} is untouched by it.`
-      : struck && st
-        ? isDown(target!, st)
-          ? `So it lands, and ${target!.name} goes down${isMonsterCharacter(target) ? ", slain" : ", unconscious"}.`
-          : `So it lands, and ${target!.name} is wounded but still up${hp ? ` (${st.resources[HP]}/${barMax(hp, st)} HP)` : ""}.`
-        : "",
-  ].filter(Boolean).join(". ");
+  const outcome = outcomeNote(p.action, events, characters, states);
   return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
+}
+
+/** What the dice made of an action, in words the prose can't argue with. No numbers: they'd end up in the story. */
+function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
+  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
+  const wound = events.find((e): e is Extract<GameEvent, { type: "hp" }> => e.type === "hp" && e.delta < 0);
+  const strike = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs .+ \(AC /.test(e.label));
+  const named = strike?.label.match(/ vs (.+) \(AC /)?.[1];
+  const targetId = (action && "target" in action && action.target) || bout?.targetId || wound?.actorId || Object.values(characters).find((c) => c.name === named)?.id;
+  const target = targetId ? (characters[targetId] ?? Object.values(characters).find((c) => c.name === targetId)) : undefined;
+  const st = target && states[target.id];
+  const hp = target && resourceDef(target, HP);
+  const part = hp && st ? (st.resources[HP] ?? 0) / Math.max(1, barMax(hp, st)) : 1;
+  const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
+  const out: string[] = [];
+  // What else changed: conditions, items, someone leaving.
+  out.push(...events.filter((e) => ["condition", "item", "equip", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
+  else if (wound && target && st && wound.actorId === target.id)
+    out.push(
+      isDown(target, st)
+        ? `It lands, and ${target.name} goes down${isMonsterCharacter(target) ? ", slain" : ", unconscious"}`
+        : `It lands${strike && /critical/.test(strike.label) ? " perfectly" : ""}: ${target.name} is wounded, ${shape}, and still up`,
+    );
+  else if (bout) out.push(`${bout.label} WORKS, whatever came of earlier tries: ${target?.name ?? "the target"} gives in to it now, does not resist, and for the moment does nothing back`);
+  else if (events.some((e) => e.type === "hp" && e.delta > 0)) out.push(`It works: ${target?.name ?? "they"} ${target ? "is" : "are"} mended${st ? `, now ${part >= 0.99 ? "whole" : part < 0.3 ? "still badly hurt" : "better"}` : ""}`);
+  const check = events.find((e) => e.type === "roll" && / vs DC /.test(e.label));
+  if (check?.type === "roll") out.push(/success/.test(check.label) ? "The try succeeds" : "The try fails");
+  return out.length ? `${out.join(". ")}.` : "";
+}
+
+/** How long a turn in a fight is told: a beat, not a scene. */
+export const BEAT = { instruction: "This is a fight: ONE short paragraph of one or two short, punchy sentences, at most 35 words in all.", maxTokens: 130 };
+
+/** The first paragraph of a beat, or the first few if it opens with only a word or two; undefined while there's no such end yet. */
+export function beatEnd(text: string): string | undefined {
+  for (const m of text.matchAll(/\n\s*\n/g)) if (text.slice(0, m.index).trim().split(/\s+/).length >= 14) return text.slice(0, m.index).trim();
+  return undefined;
+}
+
+/** Cuts a beat that ran out of room back to its last whole sentence. */
+export function wholeSentences(text: string): string {
+  const t = text.trim();
+  if (/[.!?…*"”)]$/.test(t)) return t;
+  const end = Math.max(...[...t.matchAll(/[.!?…]["”*]?(?=\s|$)/g)].map((m) => m.index + m[0].length), 0);
+  if (!end) return t;
+  const cut = t.slice(0, end);
+  return (cut.match(/\*/g)?.length ?? 0) % 2 ? `${cut}*` : cut;
+}
+
+/** The prompt for one blow of a fight, told by the narrator: only that blow, so it's quick and to the point. */
+export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">, who: Character, did: string, action: TurnPlan["action"], events: GameEvent[], speaks = false): { messages: ChatMessage[]; stop: string[] } {
+  const { chat, characters, settings, history, states, direction } = args;
+  const player = playerOf(chat, characters, settings);
+  const you = who.id === player.character?.id;
+  const place = placeOf(chat, args.world, chat.currentLocationId);
+  const outcome = outcomeNote(action, events, characters, states);
+  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
+  const targetId = (action && "target" in action && action.target) || bout?.targetId;
+  const target = targetId ? characters[targetId] : undefined;
+  const looks = [who, target].filter((c): c is Character => !!c && c.id !== player.character?.id).filter((c, i, l) => l.indexOf(c) === i).map((c) => `${c.name}: ${c.description.slice(0, 260)}`);
+  const system =
+    `You narrate a fight in a fantasy roleplay, one blow at a time. Present tense. ${player.name} is the player: always "you". ` +
+    `Plain, physical, hard-hitting prose: the move, where it lands, what it does. No numbers, no game terms, no lead-up, no summing up, no asterisks.\n` +
+    `Tell only the move you're given and its result. Nobody else acts, answers or speaks, and nothing told already is told again.\n` +
+    (speaks ? `${who.name} may say one short line in "quotes", if it suits them, in their own voice: ${who.personality.slice(0, 300)}${who.exampleDialogue.trim() ? `\nHow they talk: ${who.exampleDialogue.trim().slice(0, 300)}` : ""}\n` : "") +
+    `${contentRules(settings)}` +
+    (place ? `\n\nWhere: ${place.name}.` : "") +
+    (looks.length ? `\n\n${looks.join("\n")}` : "");
+  const before = history.filter((m) => m.role !== "system").slice(-3).map((m) => `${authorName(m, characters, settings)}: ${activeText(m).slice(-300)}`).join("\n");
+  const user =
+    `${before ? `Already told:\n${before}\n\n` : ""}Now: ${you ? `you (${who.name})` : who.name}: ${did}\n` +
+    `${direction?.trim() ? `Direction: ${direction.trim()}\n` : ""}` +
+    (outcome ? `\nWHAT COMES OF IT, final, whatever happened before: ${outcome}\n` : "") +
+    (you
+      ? `\nThe player has written their own words and move above: don't repeat or add to what you say. Tell how the move plays out and what it does${target ? ` to ${target.name}, whose reaction must show the result` : ""}. ${BEAT.instruction}`
+      : `\nTell this move and its result. ${BEAT.instruction}`);
+  return { messages: [{ role: "system", content: system }, { role: "user", content: user }], stop: ["\n\n"] };
 }
 
 /** A favour this speaker could ask: steers them toward offering it, once, when it fits. */
@@ -269,7 +335,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `Stay in character, be vivid and specific, and never speak or act for ${player.name}` +
       (others.length ? ` or for ${others.map((o) => o.name).join(", ")}` : "") +
       (crowdHere(chat).length ? `, and never write lines for the background figures (${crowdHere(chat).map((m) => m.name).join(", ")}): they answer for themselves` : "") +
-      `. ${LENGTHS[settings.characterLength].instruction}`,
+      `. ${args.beat ? BEAT.instruction : LENGTHS[settings.characterLength].instruction}`,
     contentRules(settings),
     `Game mechanics (HP and other bars, dice, inventory) are tracked by the game engine and shown as [Game: ...] notes. ` +
       `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
@@ -413,7 +479,9 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
 
   // Ask for the speaker's turn. Key rules are repeated here, at the very end,
   // because mid-size models follow the most recent instruction most reliably.
-  const length = replyLength(settings, speaker).instruction;
+  const length = args.beat
+    ? `${BEAT.instruction} Show the move AND what it does, start to finish, with at most one short spoken line in the same paragraph. Don't retell or comment on what others just did.`
+    : replyLength(settings, speaker).instruction;
   let ask: string | null;
   let crowdReminder = "";
   const player = playerOf(args.chat, characters, settings);

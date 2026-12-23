@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Combat in rounds.** The first blow between you and a foe starts a fight, marked by a card in the story. A combat card then stays above the message box with the round, everyone's health and who has acted.
+  - Click a foe or a friend to aim, then one of your weapons, actions or items. Typing what you do works as well.
+  - You act first, then your companions, then the foes. Talking doesn't use up your turn.
+  - **You choose who you fight.** Before a fight, click creatures to count them in or out. During one, creatures that aren't part of it are listed as "Not in the fight": nobody strikes them and they take no turns, until you attack one. The × on a foe leaves it out.
+  - Peaceful creatures stay out of fights by themselves, going by their description as well as their threat.
+  - **Others of its kind come to its aid** when you attack a creature. To take on one alone, leave the others out: **Sneak attack** rolls your Dexterity against the most watchful one's Wisdom. Unseen, your target loses its first turn and the others notice only after the round, so finishing it by then is a silent kill. Seen, they all join in. Typing a first blow from hiding ("I creep up behind it and stab") rolls the same.
+  - A contest you win against a foe (a charm, a shove, a threat) keeps it from striking at you on its next turn.
+  - **The narrator tells every move**, yours first, before anyone else acts. Each is told once, in one or two sentences, and companions may add a line of their own.
+  - **End turn** holds back, **Escape** is a Dexterity contest against the quickest foe, and the flag ends the fight (a truce, or it wasn't one). **Start combat** begins one before anyone has struck.
+  - A card sums up the end: victory, defeat or escape, the rounds and the slain. Undoing or going back to another version takes the fight along.
 - **Decide, roll, write.** In a fight, or when someone nearby is badly hurt, characters and creatures now choose what to do and the dice fall *before* their reply is written, so the story matches the result. Off: the dice follow the reply, as before (Settings → Dungeon Master → Decide and roll before writing).
   - **A game AI** scores what each of them could do from their health, items, actions, personality, feelings and foes: attack, hamper a foe, heal themselves or a friend, call for help, flee, or just talk. The model picks one as that character would; creatures that can't speak go by instinct, without asking the model.
   - **What they chose** shows beside their name; point at it to read what was on their mind.
@@ -242,6 +252,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- A creature's reply no longer moves the group to another place, passes the hours or opens a shop.
+- A creature left behind comes back as itself, wounds and all, instead of as a second one with a number in its name.
+- Several creatures of a kind are told apart by looks instead of numbers: Terra Imp, Scarred Terra Imp, Lean Terra Imp.
+- Companions no longer stand and watch in a fight: on their turn they attack, hamper a foe, heal, call for help or flee.
+- **What you type is read far more reliably.** Attacks, actions, items and risky tries in your own message get a question of their own, asked at the same time as the rest, so "slashes at the goblin" always rolls. Requests, threats about tomorrow and war stories don't. Punches and kicks work without a weapon.
+- A typed action that beats its target now takes effect, as it does from the buttons.
+- Saying you drink a potion you don't have no longer heals you, and coins nobody has can't be handed over.
 - Someone felled or driven off earlier in a round no longer takes their turn in it.
 - People with a title are called by their first name: "King George" answers to George, not to King. New characters keep the parts of their name (title, first, last…), so it needn't be guessed.
 - Portraits no longer guess who they show: the words sent to the picture model always say whether it is a man or a woman, and new characters' words say their age too.

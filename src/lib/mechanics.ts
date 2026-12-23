@@ -266,6 +266,9 @@ function otherBars(item: Item, c: Character): { key: string; amount: number }[] 
 export const healsHp = (item: Item, c: Character): boolean =>
   !!item.dice && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
 
+/** The item name of a blow with no weapon. */
+export const BARE_HANDS = "bare hands";
+
 /** Finds a character by id, full name, first name, or partial match. */
 export function findByName(chars: Character[], who?: string): Character | undefined {
   if (!who) return undefined;
@@ -433,6 +436,14 @@ export function resolveActions(
         push({ type: "note", text: `${speaker.name} has only ${have} coin${have === 1 ? "" : "s"} to give, not ${n}` });
       }
     }
+  }
+
+  // Someone paying more than they have pays nothing, so nobody receives it either.
+  for (const pay of actions.filter((a): a is Extract<Action, { kind: "coins" }> => a.kind === "coins")) {
+    const n = Number(String(pay.amount).replace(/[^\d-]/g, "")) || 0;
+    const payer = n < 0 ? findParticipant(ctx, pay.actor) : undefined;
+    if (!payer || (ctx.states[payer.id]?.coins ?? 0) >= -n) continue;
+    actions = actions.filter((a) => a.kind !== "coins" || a === pay || Number(String(a.amount).replace(/[^\d-]/g, "")) !== -n);
   }
 
   // One blow per person per message: the DM sometimes lists the same hit several times.
@@ -668,6 +679,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "use_item": {
       const user = who(a.actor)!;
       const st = ctx.states[user.id];
+      if (a.item === BARE_HANDS) {
+        const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
+        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, "1d2", "Unarmed strike", push, events)) {
+          const r = roll(`1d20${fmtMod(mod + 2)}`);
+          events.push({ type: "roll", actorId: user.id, label: "Unarmed strike", expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+        }
+        return;
+      }
       let item = fuzzyFind(st.inventory, a.item);
       if (!item) {
         // "Uses" one of their actions: that's a cast.
@@ -924,7 +943,16 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const p = ctx.chat.participants.find((x) => x.characterId === i.id);
         return i.sheet.name === sheet.name && p && isPresent(p) && !ctx.states[i.id]?.conditions.includes(DEAD);
       }).length + spawned.filter((i) => i.sheet.name === sheet.name).length;
-      const n = Math.min(8, Math.max(1, Math.round(a.count ?? 1))) - alive;
+      let n = Math.min(8, Math.max(1, Math.round(a.count ?? 1))) - alive;
+      // One that was left behind or slipped away comes back as itself, wounds and all.
+      for (const i of ctx.chat.monsters ?? []) {
+        if (n <= 0) break;
+        const p = ctx.chat.participants.find((x) => x.characterId === i.id);
+        if (i.sheet.name !== sheet.name || p?.status !== "away" || ctx.states[i.id]?.conditions.includes(DEAD)) continue;
+        push({ type: "scene", change: "enter", characterId: i.id });
+        spawned.push(i); // its name is taken again
+        n--;
+      }
       for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned)) push({ type: "monster", change: "spawn", instance });
       return;
     }
@@ -1084,6 +1112,11 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return describeQuestEvent(e);
     case "note":
       return e.text;
+    case "combat":
+      if (e.change === "join") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "join" : "joins"} the fight`;
+      if (e.change === "leave") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "stay" : "stays"} out of the fight`;
+      if (e.change === "start") return `Combat begins${e.foes.length ? ` against ${e.foes.join(", ")}` : ""}`;
+      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : "it is over"}`;
     case "sky":
       return skyText(e);
     case "holiday":

@@ -993,7 +993,8 @@ export type GameEvent =
   /** A monster appears in the scene. Applied to the chat directly. */
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
-  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[] }
+  /** comes: (for "add") a figure from the place just left came along. False: someone new, even if a figure elsewhere is called the same. */
+  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
   | { type: "relation"; actorId: ID; targetId: ID; delta: number; reason: string }
   /** Quest progress in this adventure (see lib/questlog.ts). */

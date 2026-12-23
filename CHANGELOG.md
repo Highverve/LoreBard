@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Set interiors** (Places tab): the model reads every place that is still on Auto and sets it to interior or exterior, for worlds made before that setting. Until then, Auto also goes by the description, so a tavern "in the hull of a ship" has a roof.
 - **Audio** takes the place of Ambiences, with a tab for ambiences and one for **music**. Pick a world on the left: it uses the defaults until you change something, and then has its own.
   - **Music plays when things happen**: during a fight (any, or one kind of fight), when one is won, lost, ends in a truce or otherwise, when a quest is found, taken on, moves a step, fails or is completed, and on a new level.
   - A fight's music loops until the fight is over; the rest plays once. A new track fades in as the last fades out, and the place's ambience is quieter under it.
@@ -307,6 +308,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Places that weren't places**: walking over to a table, or people passing by, no longer takes the group to a new place called after them. New places also know at once whether they have a roof, and what lies behind a door gets a name of its own.
+- **People come along**: a background figure who follows you to another place is there, and can answer.
+- **Deleting a message puts everyone back** where they were without it, along with the places, creatures and figures it brought in. So does showing another version of a reply, regenerating it, or taking off a single event.
+- A contest with a score or a wager stays that contest, and keeps its score, however the talk turns.
+- What helps with one kind of task ("balance, while diving") no longer helps with others.
+- Warmer feelings are no longer paid out in coins, and the time a journey takes isn't counted twice.
+- One creature described in different words no longer becomes several, a figure isn't listed as an object too, and one person's secret is no longer noted under someone else's name.
+- Characters no longer roll checks for you that you never tried.
+- The names of a contest's moves are no longer cut off.
+- Making a background figure a full character no longer writes the whole sheet twice when the name is too like someone else's, and the game no longer loses track of who is around when a crowded scene ran past its limit.
 - Actions with dice of 0 lost their wins: winning the opposed roll showed only "Zero amount", and the roll vanished, so it looked as if every roll failed. They now work as actions that do no harm, and don't turn a contest into a brawl.
 - The picture of an item gained in the story no longer flickers while text is being written.
 - Backing away in a fight no longer invents a new place and moves you there.

@@ -14,7 +14,7 @@ import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from 
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { JOBS, attributeOf, attributesOf, quiet, rulesOf } from "./rules";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
-import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
+import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
 import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed } from "./things";
 import { THING_GUIDE, THING_SCHEMA, thingFrom, type RawThing } from "./thinggen";
@@ -444,6 +444,9 @@ function justContested(ctx: Ctx, idx: number, a: string, b: string): boolean {
  * "Closer to Bram and Lyra", "by the door", "across the room": a spot within
  * the current place, not somewhere to travel to.
  */
+/** A piece of furniture or a corner of a room: "Older Diver's Card Table". Nobody travels there. */
+export const isSpot = (name: string) => /\b(table|booth|stool|bench|chair|armchair|couch|sofa|bedside|desk|fireside|windowsill|seat|rug)s?$/i.test(name.trim());
+
 export function isPosition(name: string): boolean {
   const n = norm(name).replace(/^the\s+/, "");
   return (
@@ -473,29 +476,46 @@ function feelingsSheet(ctx: Ctx, states: States, player: { name: string; charact
     .join("\n");
 }
 
+const WAY_IN = /\b(door|doorway|hatch|entrance|threshold|trapdoor|portal)$/i;
+const WHAT_IT_IS = ["a place of its own", "a spot in the room they were in", "no place: people or a thing"];
+
 /**
  * Which place a new one is inside of: a room is in the tavern, the square
  * outside it is in the town. null = none of the places around the group, so
  * it goes on the world's own map.
  */
-export async function placeInside(ctx: Ctx, messageIndex: number, name: string, detail: string, signal?: AbortSignal): Promise<ID | null> {
+export async function placeInside(ctx: Ctx, messageIndex: number, name: string, detail: string, signal?: AbortSignal): Promise<{ inside: ID | null; interior?: boolean; called?: string; nowhere?: boolean }> {
   const places = chatPlaces(ctx.chat, ctx.world);
   const around = lineage(places, ctx.chat.currentLocationId);
-  if (!around.length) return null;
+  if (!around.length) return { inside: null };
+  // Named for the way in ("The Marble Door"): what lies behind it needs a name of its own.
+  const way = WAY_IN.test(name);
   const NONE = "none of these";
   const msg = ctx.chat.messages[messageIndex];
   try {
-    const res = await completeJSON<{ inside: string }>({
+    const res = await completeJSON<{ is: string; called?: string; inside: string; roofed: boolean }>({
       profile: dmProfile(ctx.settings),
       signal,
       schemaName: "place_inside",
-      maxTokens: 60,
+      maxTokens: 110,
       temperature: 0,
-      schema: { type: "object", properties: { inside: { type: "string", enum: [...new Set([...around.map((l) => l.name), NONE])] } }, required: ["inside"] },
+      schema: {
+        type: "object",
+        properties: {
+          is: { type: "string", enum: way ? [WHAT_IT_IS[0]] : WHAT_IT_IS },
+          ...(way && { called: { type: "string", maxLength: 40 } }),
+          inside: { type: "string", enum: [...new Set([...around.map((l) => l.name), NONE])] },
+          roofed: { type: "boolean" },
+        },
+        required: ["is", ...(way ? ["called"] : []), "inside", "roofed"],
+      },
       messages: [
         {
           role: "system",
-          content: `You keep the map of a roleplay game. Places can hold smaller places. The story has reached a new place; say which place it is inside of: the smallest one below that really contains it.
+          content: `You keep the map of a roleplay game. Places can hold smaller places. The story seems to have reached a new place.
+- is: "${WHAT_IT_IS[0]}" for any room, building, street or stretch of land they have gone to, however near; also what lies behind a door they went through. "${WHAT_IT_IS[1]}" for a table, a seat or a corner of the very room they were in already. "${WHAT_IT_IS[2]}" when it only names people or things.
+${way ? '- called: they went through it, so this is the place BEHIND it. A short proper name for that place, as a map would have it ("Sunken Hall"), never the way in itself.\n' : ""}- roofed: true if it is under a roof or underground, where rain can't reach.
+- inside: which place it is inside of: the smallest one below that really contains it.
 - A room, cellar, back room, stairs or balcony of a building is inside that building.
 - A street, square, market, yard, other building or gate that was reached by going OUT of a building is not inside that building. It is inside whatever holds them both: the town, or the land.
 - Going from one outdoor spot to another, or into a building from a square: the new place is beside the old one, so it is inside whatever holds them both.
@@ -511,17 +531,18 @@ ${msg ? activeText(msg).slice(-1200) : ""}
 
 The new place: ${name}${detail ? ` (${detail})` : ""}
 
-What is it inside of?`,
+What is it, and what is it inside of?`,
         },
       ],
     });
     const picked = around.find((l) => l.name === res.inside);
-    if (picked || res.inside === NONE) return checkInside(places, picked?.id, name) ?? null;
+    const rest = { interior: res.roofed, ...(way && { called: res.called?.trim() && !WAY_IN.test(res.called.trim()) ? placeName(res.called, around[0]) : `Beyond ${name.replace(/^The /, "the ")}` }), ...(res.is !== WHAT_IT_IS[0] && { nowhere: true }) };
+    if (picked || res.inside === NONE) return { inside: checkInside(places, picked?.id, name) ?? null, ...rest };
   } catch (err) {
     if (signal?.aborted) throw err;
     console.warn("Placing a new place failed", err);
   }
-  return guessInside(places, ctx.chat.currentLocationId, name) ?? null;
+  return { inside: guessInside(places, ctx.chat.currentLocationId, name) ?? null };
 }
 
 /** An item name that is really money: "Coins", "20 gold", "a pouch of coins". */
@@ -537,7 +558,8 @@ function toAction(r: RawAction): Action | null {
     case "use_item":
       return actor && name ? { kind: "use_item", actor, item: name, target: r.target || undefined } : null;
     case "check":
-      return { kind: "check", actor: actor || undefined, ability: r.ability, label: name || "Check", dc: r.dc };
+      // A check has to say what's being tried.
+      return name && norm(name) !== "check" ? { kind: "check", actor: actor || undefined, ability: r.ability, label: name, dc: r.dc } : null;
     case "trade":
       return actor ? { kind: "trade", actor } : null;
     case "contest":
@@ -684,28 +706,29 @@ export async function judge(ctx: Ctx, question: string, thing: { name: string; d
 
 /** Which of these bear on a roll about to be made: "deciphering old texts" on reading a stone tablet. In the order given. */
 export async function bearsOn(ctx: Ctx, roll: string, who: Character, about: string[], signal?: AbortSignal): Promise<boolean[]> {
-  const r = await completeJSON<{ trying: string; fits: string[] }>({
+  const FITS = ["it is this very task, right now", "related, but another task", "nothing to do with it"];
+  const r = await completeJSON<{ trying: string } & Record<string, string>>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "bears_on",
-    maxTokens: 220,
+    maxTokens: 80 + about.length * 30,
     temperature: 0,
     schema: {
       type: "object",
-      properties: { trying: { type: "string", maxLength: 120 }, fits: { type: "array", maxItems: 4, items: { type: "string", enum: about } } },
-      required: ["trying", "fits"],
+      properties: { trying: { type: "string", maxLength: 120 }, ...Object.fromEntries(about.map((_, i) => [`knack_${i + 1}`, { type: "string", enum: FITS }])) },
+      required: ["trying", ...about.map((_, i) => `knack_${i + 1}`)],
     },
     messages: [
       {
         role: "system",
         content: `In a roleplay game, someone is about to roll dice. Each knack below gives a bonus or a penalty on tasks it fits.
 - trying: what they are trying to do, under 12 words.
-- fits: the knacks that fit this task, from the list. A knack fits when an ordinary reader would say the task is a case of it, even if the words differ: digging out a wall is excavation, reading runes is deciphering old texts. It doesn't fit when it is only loosely related. Often none fit: then an empty list.`,
+- knack_1 and so on: how each knack stands to this task. "${FITS[0]}" when an ordinary reader would say the task is a case of it, even if the words differ: digging out a wall is excavation, reading runes is deciphering old texts. A knack with a condition ("while swimming", "at night") needs that condition met at this moment too: talking about the sea is not swimming. Playing cards is not balance; arguing is not concentration. Often none fit.`,
       },
-      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\n${who.name} rolls: ${roll}\n\nKnacks:\n${about.map((a) => `- ${a}`).join("\n")}` },
+      { role: "user", content: `Just before:\n${transcript(ctx, ctx.chat.messages.length, 3) || "(nothing)"}\n\n${who.name} rolls: ${roll}\n\nKnacks:\n${about.map((a, i) => `knack_${i + 1}: ${a}`).join("\n")}` },
     ],
   });
-  return about.map((a) => !!r.fits?.includes(a));
+  return about.map((_, i) => r[`knack_${i + 1}`] === FITS[0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,7 +1140,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "people_in_scene",
-    maxTokens: 420,
+    maxTokens: 640,
     temperature: 0.1,
     schema: {
       type: "object",
@@ -1128,9 +1151,9 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           items: {
             type: "object",
             properties: {
-              name: { type: "string" },
+              name: { type: "string", maxLength: 40 },
               present: { type: "boolean" },
-              new_fact: { type: "string" },
+              new_fact: { type: "string", maxLength: 110 },
               gender: { type: "string", enum: [...LOOKS.gender, "unknown"] },
               age: { type: "string", enum: [...LOOKS.age, "unknown"] },
               ancestry: { type: "string", enum: [...LOOKS.ancestry, "unknown"] },
@@ -1145,10 +1168,10 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           items: {
             type: "object",
             properties: {
-              name: { type: "string" },
+              name: { type: "string", maxLength: 40 },
               count: { type: "integer" },
               threat: { type: "string", enum: THREATS.map((t) => t.key) },
-              looks: { type: "string" },
+              looks: { type: "string", maxLength: 110 },
             },
             required: ["name", "count", "threat", "looks"],
           },
@@ -1526,14 +1549,25 @@ ${near.length ? `\nAlso here:\n${near.map(about).join("\n")}\n` : ""}
   });
 }
 
+/** A move's name, short, and never ending on a word that leaves it hanging ("Offer a trade: bell resonance for"). */
+export function shortName(name: string): string {
+  let words = name.trim().split(/\s+/);
+  if (words.length > 8 || name.length >= 58) {
+    const head = name.split(/:|,|;|\s+(?:and|then|while)\s+/)[0].trim().split(/\s+/);
+    words = (head.length > 1 && head.length < words.length ? head : words).slice(0, 8);
+    while (words.length > 2 && /^(an?|the|of|for|to|and|or|with|in|on|at|by|from|into|his|her|their|its|your|my|that|as|but|\p{L}+['’]s)$/iu.test(words[words.length - 1])) words.pop();
+  }
+  return words.join(" ").replace(/[.,:;\s]+$/, "");
+}
+
 const KINDS_OF_CONTEST = ["a match of bodies or blades: someone wins", "a battle of words, wits or skill: someone wins", "closeness or play: nobody wins"] as const;
 
 /** Moves that cost nothing, made for what is going on right now: some for the player, some for whoever is across from them. */
-export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean }> {
+export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal, stays?: { quiet?: boolean; called?: string }): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean }> {
   const spar = intent.aim === "spar";
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   const them = foes.map((f) => f.name).join(" and ");
-  const move = { type: "object", properties: { name: { type: "string", maxLength: 34 }, about: { type: "string", maxLength: 70 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "about", "by", "against"] };
+  const move = { type: "object", properties: { name: { type: "string", maxLength: 60 }, about: { type: "string", maxLength: 70 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "about", "by", "against"] };
   type Raw = { name: string; about?: string; by: string; against: string };
   const about = (c: Character) => `- ${c.name}, ${c.stats.className || "commoner"}: ${(c.personality || c.description).slice(0, 240)}`;
   const r = await completeJSON<{ now: string; called: string; kind: string; moves: Raw[]; theirs: Raw[] }>({
@@ -1547,7 +1581,7 @@ export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Charact
       properties: {
         now: { type: "string", maxLength: 120 },
         called: { type: "string", maxLength: 28 },
-        kind: { type: "string", enum: spar ? [...KINDS_OF_CONTEST] : [KINDS_OF_CONTEST[0]] },
+        kind: { type: "string", enum: stays ? [KINDS_OF_CONTEST[stays.quiet ? 1 : 0]] : spar ? [...KINDS_OF_CONTEST] : [KINDS_OF_CONTEST[0]] },
         moves: { type: "array", minItems: 4, maxItems: 5, items: move },
         theirs: { type: "array", minItems: 3, maxItems: 3, items: { ...move, required: ["name", "by", "against"], properties: { name: move.properties.name, by: move.properties.by, against: move.properties.against } } },
       },
@@ -1560,7 +1594,7 @@ export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Charact
           spar
             ? `${player.name} and ${them} are in a contest or a shared moment that both are in willingly. It can be anything at all: a wrestling match, a debate, a court trial, haggling, a dance, a riddle game, a drinking bout, flirting, a tender or intimate moment. The scene says which; never assume it is combat.`
             : `${player.name} and ${them} are in a brawl: fists, no blades.`
-        } You write the moves each could make next.${intent.detail ? `\nIt began as: ${intent.detail}.` : ""}
+        } You write the moves each could make next.${intent.detail ? `\nIt began as: ${intent.detail}.` : ""}${stays ? " It is still that, and there is a score. Whatever else they talk of, each move is something one does IN that contest to win it (at cards: a bluff, a raise, reading their face), coloured by the talk." : ""}
 
 ${[player, ...foes].map(about).join("\n")}
 
@@ -1570,7 +1604,7 @@ ${[player, ...foes].map(about).join("\n")}
 - moves: 4 or 5 things ${player.name} could do next. theirs: 3 for ${them}, from their place in it (in a trial, the accuser's moves and not the accused's).
   Each picks up something from the scene: what was just said or done, what is at hand, who they are. "Question the missing ledger" is better than "Strong argument". They differ in kind and mood, from careful to bold.
   In a contest of words, a move is a line of argument or a way of saying it. In a contest of bodies, a hold, a throw, a feint. In a shared moment, a gesture, a word or a touch that suits its mood, and that the other may welcome or turn down.
-  name = 1 to 5 words, no names of people. about (only for moves) = what one does, under 10 words, not whether it works.
+  name = 2 to 5 words, whole and without a colon, no names of people. about (only for moves) = what one does, under 10 words, not whether it works.
   by = what it rests on. against = what the other needs to see through it, hold out or get away. Vary these with the move.
 ${spar ? "- Nothing that wounds anyone.\n" : "- Rough and dirty, but nothing that kills, and no blades.\n"}${old.length ? `- Offered before; now find others, for how things stand now: ${old.join(", ")}.\n` : ""}
 ${contentRules(ctx.settings)}`,
@@ -1581,7 +1615,7 @@ ${contentRules(ctx.settings)}`,
   const tidy = (list: Raw[] | undefined): FreeMove[] => {
     const names = new Set<string>();
     return (list ?? []).flatMap((m): FreeMove[] => {
-      const name = m.name?.trim().replace(/[.:]+$/, "");
+      const name = shortName(m.name ?? "");
       if (!name || !RESTS_ON[m.by] || !RESTS_ON[m.against] || names.has(name.toLowerCase())) return [];
       names.add(name.toLowerCase());
       return [{ name, ...(m.about?.trim() && { about: m.about.trim().replace(/\.$/, "") }), ability: RESTS_ON[m.by], resist: RESTS_ON[m.against] }];
@@ -1589,7 +1623,7 @@ ${contentRules(ctx.settings)}`,
   };
   const of = { unscored: spar && r.kind === KINDS_OF_CONTEST[2], quiet: spar && r.kind === KINDS_OF_CONTEST[1] };
   const fit = (list: FreeMove[]) => list.map((f) => fitRolls(f, of));
-  return { moves: fit(tidy(r.moves)).slice(0, 5), theirs: fit(tidy(r.theirs)), called: r.called?.trim().replace(/\.$/, "") || undefined, ...of };
+  return { moves: fit(tidy(r.moves)).slice(0, 5), theirs: fit(tidy(r.theirs)), called: stays?.called || r.called?.trim().replace(/\.$/, "") || undefined, ...of };
 }
 
 /** Words that may be about ending a fight. Only then is the model asked. */

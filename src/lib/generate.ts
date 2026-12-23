@@ -348,7 +348,37 @@ export async function generateCharacter(args: GenerateArgs): Promise<Character> 
   // A name asked for, or one the story uses, stands. One made up that sounds like someone else's gets a second try.
   const clash = nameClash(c.name, (args.cast ?? []).map((x) => x.name));
   if (!clash || args.direction.toLowerCase().includes(callName(c.name).toLowerCase())) return c;
-  return writeCharacter({ ...args, direction: `${args.direction}\n\nNot named ${c.name}, nor anything like it: ${clash} lives here already.` });
+  return renamed(c, args, clash).catch((err) => {
+    if (args.signal?.aborted) throw err;
+    console.warn("Finding another name failed", err);
+    return c;
+  });
+}
+
+/** Only the name again: the rest of the sheet took long to write, and stays. */
+async function renamed(c: Character, { settings, world, existingNames, signal }: GenerateArgs, clash: string): Promise<Character> {
+  const res = await completeJSON<{ firstName: string; lastName: string }>({
+    profile: settings.chatModel,
+    signal,
+    schemaName: "another_name",
+    maxTokens: 60,
+    temperature: 1,
+    schema: { type: "object", properties: { firstName: { type: "string", maxLength: 24 }, lastName: { type: "string", maxLength: 30 } }, required: ["firstName", "lastName"] },
+    messages: [
+      {
+        role: "system",
+        content: `You name characters for a roleplay world. Give this person another name of the same kind and culture as the one they have. It must not sound like ${clash}, who lives here already, and must start with another letter. lastName = their family name, "" if they have none.\nNames in use: ${existingNames.slice(-80).join(", ")}.`,
+      },
+      { role: "user", content: `${world.name}. ${c.name}, ${c.stats.className}: ${c.description.slice(0, 400)}` },
+    ],
+  });
+  const [first, last] = [res.firstName?.trim(), res.lastName?.trim() ?? ""];
+  const name = [first, last].filter(Boolean).join(" ");
+  if (!first || existingNames.some((n) => n.toLowerCase() === name.toLowerCase()) || nameClash(name, existingNames)) return c;
+  const old = callName(c.name);
+  const swap = (s: string) => s.split(c.name).join(name).replace(new RegExp(`(?<!\\p{L})${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "gu"), first);
+  const deep = <T,>(v: T): T => (typeof v === "string" ? swap(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /id$/i.test(k) ? x : deep(x)])) : v) as T;
+  return { ...deep(c), id: c.id, name, named: partsOf(name, first, last) };
 }
 
 async function writeCharacter({ world, locationId, idea, direction, settings, existingNames, cast = [], catalog = [], signal }: GenerateArgs): Promise<Character> {
@@ -942,6 +972,40 @@ export interface LocationDraft {
   description: string;
   /** Under a roof or underground. */
   interior: boolean;
+}
+
+/** Which of these places are under a roof or the ground, going by what is written of them. */
+export async function judgeInteriors(args: { settings: Settings; places: Location[]; signal?: AbortSignal }): Promise<Map<ID, boolean>> {
+  const { settings, places, signal } = args;
+  const out = new Map<ID, boolean>();
+  // One by one: in a list, the model mixes them up.
+  const judge = async (l: Location) => {
+    const res = await completeJSON<{ what: string; visitors_are: string }>({
+      profile: settings.chatModel,
+      signal,
+      schemaName: "interior",
+      maxTokens: 50,
+      temperature: 0,
+      schema: { type: "object", properties: { what: { type: "string", maxLength: 50 }, visitors_are: { type: "string", enum: ["under a roof", "under the sky"] } }, required: ["what", "visitors_are"] },
+      messages: [
+        {
+          role: "system",
+          content: `Say of a place in a fantasy world:
+- what: what kind of place it is, in 1 to 5 words ("tavern in a ship's hull", "walled city", "market square").
+- visitors_are: whether rain could fall on people who are there. "under a roof" in any building (a tavern, a library, a school, a temple, a workshop, a tower), a ship's hull, a cave, or anywhere underground. "under the sky" in a land, a forest, an island, a city or a district as a whole, a street, a market, a garden, a bridge, a gorge, or a ruin open to the weather.`,
+        },
+        { role: "user", content: `${l.name}. ${l.description.slice(0, 300)}` },
+      ],
+    });
+    out.set(l.id, res.visitors_are === "under a roof" || /\b(caverna?s?|caves?|grotto|crypt|catacombs?|cellar|tunnels?)\b/i.test(l.name));
+  };
+  const queue = [...places];
+  const worker = async () => {
+    for (let l = queue.shift(); l; l = queue.shift()) await judge(l);
+  };
+  // Three at a time: enough to keep the model busy, and room for whoever else asks it something.
+  await Promise.all([worker(), worker(), worker()]);
+  return out;
 }
 
 export interface GenerateLocationsArgs {

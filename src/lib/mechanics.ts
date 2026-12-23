@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
+import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, realDice, roll } from "./dice";
@@ -11,7 +11,7 @@ import { newId } from "./defaults";
 import { skyText } from "./climate";
 import { holidayText } from "./culture";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
-import { chatPlaces, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
+import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
@@ -232,6 +232,8 @@ export type Action =
       detail?: string;
       /** For a new place: the one it's inside of (null = the world's own map). Unset = worked out from its name. */
       inside?: ID | null;
+      /** For a new place: under a roof or the ground. */
+      interior?: boolean;
       /** The group only gets as far as this stop on the way there. */
       stop?: { place: Location; isNew: boolean };
     }
@@ -246,7 +248,7 @@ export type Action =
   // Who is in the scene
   | { kind: "enter"; who: string }
   /** inside: as for move, when the destination is new. */
-  | { kind: "leave"; who: string; destination?: string; inside?: ID | null }
+  | { kind: "leave"; who: string; destination?: string; inside?: ID | null; interior?: boolean }
   | { kind: "join_group"; who: string }
   | { kind: "leave_group"; who: string }
   | { kind: "dies"; who: string; reason?: string }
@@ -645,6 +647,24 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Thrown when an action names someone outside the party (e.g. an NPC or monster), or a bar they don't have. */
 class NotInPartyError extends Error {}
 
+/** Where the group was before it came here, counting moves just now. */
+function lastLeft(chat: Chat, events: GameEvent[]): ID | undefined {
+  const moves = [...chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []), ...events].flatMap((e) => (e.type === "move" ? [e.locationId] : []));
+  const trail = [chat.start?.locationId, ...moves];
+  const here = trail[trail.length - 1];
+  return trail.reverse().find((id) => id && id !== here);
+}
+
+/** Told of in other words, the same creature: "a dark shape" where "something dark" was moving under the water. */
+export function sameBeast(name: string, looks: string, i: MonsterInstance): boolean {
+  if (sameName(name, i.name) || sameName(name, i.sheet.name)) return true;
+  const own = `${i.sheet.name} ${i.sheet.description}`;
+  if (i.name.includes(" ") && looks.toLowerCase().includes(i.name.toLowerCase())) return true;
+  const enough = (looks.match(/\p{L}{4,}/gu) ?? []).length >= 5;
+  const shared = Math.max(toldBy(looks, own), toldBy(own, looks));
+  return enough && (shared >= 0.6 || (toldBy(name, i.sheet.name) >= 0.5 && shared >= 0.25));
+}
+
 /**
  * Resolves actions into events, validating against current state. Never throws.
  * `ignoreOutsiders`: silently skip actions aimed at non-party characters (the DM
@@ -668,6 +688,9 @@ export function resolveActions(
   // and drop a "lose" that just mirrors a "gain" of the same thing (the DM
   // often attributes the giver's loss to the receiver).
   const gained = actions.filter((a): a is Extract<Action, { kind: "gain_item" }> => a.kind === "gain_item");
+  // Someone who steps into the scene isn't an object as well.
+  const figures = actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []));
+  actions = actions.filter((a) => a.kind !== "thing_add" || !figures.some((n) => sameName(n, a.thing.name)));
   const opens = (a: Action) => a.kind === "thing" || a.kind === "thing_add" || a.kind === "thing_now";
   actions = [
     // The lid comes off before anything is taken out.
@@ -1189,6 +1212,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const place = ctx.chat.currentLocationId;
       const scene = sceneNow(ctx, events);
       if (!place || named(thingsAt(scene, place), a.thing.name, (t) => t.thing.name)) return;
+      // Someone, or something alive, isn't an object too.
+      const alive = [...(ctx.chat.monsters ?? []), ...events.flatMap((e) => (e.type === "monster" ? [e.instance] : []))];
+      if ([...crowdHere(ctx.chat).map((m) => m.name), ...events.flatMap((e) => (e.type === "crowd" ? [e.name] : []))].some((n) => sameName(n, a.thing.name)) || alive.some((i) => sameBeast(a.thing.name, a.thing.text, i))) return;
+      // "The scarred bar top" is the bar.
+      const part = /^(.*\S)\s+(?:top|surface|edge|rim|side)$/i.exec(a.thing.name)?.[1].split(/\s+/).pop()?.toLowerCase();
+      if (part && thingsAt(scene, place).some((t) => t.thing.name.toLowerCase().split(/\s+/).pop() === part)) return;
       // What lies in a chest or in someone's pack is an item, and counted there.
       if (findHere(scene, place, a.thing.name) || Object.values(ctx.states).some((s) => named(s.inventory, a.thing.name, (i) => i.name))) return;
       return push({ type: "thing", change: "add", placeId: place, things: [a.thing] });
@@ -1367,7 +1396,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A place the map doesn't have yet: discovered, inside the current one or beside it.
       const name = placeName(a.location, here);
       if (here && norm(name) === norm(here.name)) throw new NotInPartyError("Already here");
-      const discovered = foundPlace(places, here?.id, { id: newId(), name, description: a.detail?.trim() ?? "" }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
+      const discovered = foundPlace(places, here?.id, { id: newId(), name, description: a.detail?.trim() ?? "", ...(a.interior !== undefined && { interior: a.interior }) }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
       push({ type: "move", locationId: discovered.id, locationName: name, discovered });
       push(travelTime(ctx.world, [...places, discovered], ctx.chat.currentLocationId, discovered.id, name));
       // Later actions in this batch see the new place.
@@ -1403,7 +1432,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         if (vague || !ctx.world) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
         const name = placeName(a.destination!, here);
         if (here && norm(name) === norm(here.name)) return push({ type: "scene", change: "leave", characterId: c.id, reason: a.destination });
-        const discovered = foundPlace(places, here?.id, { id: newId(), name, description: "" }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
+        const discovered = foundPlace(places, here?.id, { id: newId(), name, description: "", ...(a.interior !== undefined && { interior: a.interior }) }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
         push({ type: "scene", change: "leave", characterId: c.id, locationId: discovered.id, reason: `for ${name}`, discovered });
         ctx.chat = { ...ctx.chat, places: [...(ctx.chat.places ?? []), discovered] };
         return;
@@ -1421,16 +1450,24 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (isGone(ctx.chat, a.name)) return;
       // A named cast member is not a crowd extra.
       if (findByName(worldCast(ctx.characters, ctx.chat.worldId), a.name)) throw new NotInPartyError(`${a.name} is a known character`);
-      return push({ type: "crowd", change: "add", name: a.name.trim(), detail: a.detail?.trim() || undefined, tags: a.tags?.length ? a.tags : undefined });
-    case "crowd_note":
-      return push({ type: "crowd", change: "note", name: a.name.trim(), detail: a.detail.trim() });
+      {
+        // Whoever stood at the place just left and is in the scene now has come along.
+        const left = lastLeft(ctx.chat, events);
+        const comes = !findCrowd(crowdHere(ctx.chat), a.name) && !!left && !!findCrowd((ctx.chat.crowd ?? []).filter((m) => m.locationId === left), a.name);
+        const detail = newFacts(ctx.chat.crowd?.filter((m) => m.locationId === (comes ? left : ctx.chat.currentLocationId)) ?? [], a.name, a.detail?.trim() ?? "");
+        return push({ type: "crowd", change: "add", name: a.name.trim(), detail: detail || undefined, tags: a.tags?.length ? a.tags : undefined, comes });
+      }
+    case "crowd_note": {
+      const detail = newFacts(crowdHere(ctx.chat), a.name, a.detail.trim());
+      return detail ? push({ type: "crowd", change: "note", name: a.name.trim(), detail }) : undefined;
+    }
     case "crowd_leave":
       return push({ type: "crowd", change: "leave", name: a.name.trim() });
 
     case "monster_add": {
       // Sent away by the player: it doesn't come back on the DM's say.
       if (isGone(ctx.chat, a.name)) return;
-      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? improvisedMonster(a.name, a.threat, a.detail);
+      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? (ctx.chat.monsters ?? []).find((i) => sameBeast(a.name, a.detail ?? "", i))?.sheet ?? improvisedMonster(a.name, a.threat, a.detail);
       // Only the ones not already here: "three goblins" with two in the scene brings one more.
       const spawned = events.flatMap((e) => (e.type === "monster" ? [e.instance] : []));
       const alive = (ctx.chat.monsters ?? []).filter((i) => {

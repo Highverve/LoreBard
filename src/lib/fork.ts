@@ -100,6 +100,50 @@ function sceneAt(chat: Chat, kept: Message[], characters: Record<ID, Character>,
   return c;
 }
 
+const scenesIn = (c: Chat) => JSON.stringify(c.messages.flatMap((m) => eventsOf(m).filter(changesScene)));
+
+/**
+ * The adventure after its messages changed (one deleted, another version of it
+ * shown): what the old ones did to where everyone is gets undone. The scene is
+ * played through both ways, and only what differs is touched, so changes made
+ * by hand stay.
+ */
+export function resettle(was: Chat, now: Chat, characters: Record<ID, Character>, world?: World): Chat {
+  if (scenesIn(was) === scenesIn(now)) return now;
+  const start = startOf(was, characters, world);
+  const a = sceneAt({ ...was, start }, was.messages, characters, world);
+  const b = sceneAt({ ...now, start }, now.messages, characters, world);
+  const c: Chat = { ...now, whereabouts: { ...now.whereabouts } };
+  if (a.currentLocationId === c.currentLocationId) c.currentLocationId = b.currentLocationId;
+
+  const added = <T extends { id: ID }>(from: T[] | undefined, other: T[] | undefined) => (from ?? []).filter((x) => !(other ?? []).some((y) => y.id === x.id));
+  const places = new Set(added(a.places, b.places).map((l) => l.id));
+  c.places = [...(c.places ?? []).filter((l) => !places.has(l.id) || l.id === c.currentLocationId), ...added(added(b.places, a.places), c.places)];
+  const beasts = new Set(added(a.monsters, b.monsters).map((i) => i.id));
+  c.monsters = [...(c.monsters ?? []).filter((i) => !beasts.has(i.id)), ...added(added(b.monsters, a.monsters), c.monsters)];
+
+  const one = (x: Chat, id: ID) => x.participants.find((p) => p.characterId === id);
+  c.participants = c.participants.flatMap((p) => {
+    const [before, after] = [one(a, p.characterId), one(b, p.characterId)];
+    if (before && !after && p.characterId !== c.playerCharacterId) return [];
+    return before && after && before.status === p.status && after.status !== p.status ? [{ ...p, status: after.status }] : [p];
+  });
+  c.participants.push(...b.participants.filter((p) => !one(a, p.characterId) && !one(c, p.characterId)));
+  for (const id of new Set([...Object.keys(a.whereabouts ?? {}), ...Object.keys(b.whereabouts ?? {})]))
+    if (a.whereabouts?.[id] === c.whereabouts![id]) c.whereabouts![id] = b.whereabouts?.[id];
+
+  const figure = (x: Chat, m: { name: string; locationId?: ID }) => x.crowd!.find((y) => y.name === m.name && y.locationId === m.locationId) ?? x.crowd!.find((y) => y.name === m.name);
+  c.crowd = (c.crowd ?? []).flatMap((m) => {
+    const [before, after] = [figure(a, m), figure(b, m)];
+    if (before && !after) return [];
+    if (!before || !after) return [m];
+    return [{ ...m, ...(before.locationId === m.locationId && { locationId: after.locationId }), ...(before.details.join("|") === m.details.join("|") && { details: after.details }) }];
+  });
+  // Someone since made into a character isn't a figure again.
+  for (const m of b.crowd!) if (!figure(a, m) && !figure(c, m)) c.crowd.push(m);
+  return c;
+}
+
 /** "Fork 2: Ilarya…", or "Fork 2.1: Ilarya…" for a fork of that one: the next free number under its adventure. */
 function forkTitle(chat: Chat, siblings: { title: string }[]): string {
   const [, own, rest] = chat.title.match(/^Fork ([\d.]+): (.*)$/s) ?? [];

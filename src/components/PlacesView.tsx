@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Flag, GripVertical, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
+import { ChevronRight, Flag, GripVertical, House, Loader2, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
@@ -10,7 +10,7 @@ import { GenerateButton, TextArea } from "./form";
 import { writeLocationDescription } from "../lib/fieldgen";
 import { Empty, SavedBadge } from "./CharacterEditor";
 import { GenerateLocationsDialog } from "./GenerateLocationsDialog";
-import type { LocationDraft } from "../lib/generate";
+import { judgeInteriors, type LocationDraft } from "../lib/generate";
 import { PictureBox } from "./PictureBox";
 import { LandmarksPage } from "./LandmarksPage";
 import { MapEditor } from "./MapEditor";
@@ -98,6 +98,19 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
     setW((x) => ({ ...x, locations: [...x.locations, ...locs], startingLocationId: x.startingLocationId ?? locs[0].id }));
     if (parentId) setOpen((s) => new Set(s).add(parentId));
   };
+  const unset = w.locations.filter((l) => l.interior === undefined).length;
+  const [judging, setJudging] = useState(false);
+  const setInteriors = async () => {
+    setJudging(true);
+    try {
+      const found = await judgeInteriors({ settings: useStore.getState().settings, places: w.locations.filter((l) => l.interior === undefined) });
+      setW((x) => ({ ...x, locations: x.locations.map((l) => (l.interior === undefined && found.has(l.id) ? { ...l, interior: found.get(l.id) } : l)) }));
+    } catch (err) {
+      useStore.getState().setError(err instanceof Error ? err.message : "Setting the interiors failed.");
+    } finally {
+      setJudging(false);
+    }
+  };
   const addLoc = (parentId?: ID) => {
     const loc: Location = { id: newId(), name: "New place", description: "", parentId };
     setW((x) => ({ ...x, locations: [...x.locations, loc], startingLocationId: x.startingLocationId ?? loc.id }));
@@ -160,6 +173,16 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
             <button className="btn-ghost" disabled={!w.locations.length} title="Arrange the world's top-level places" onClick={() => setMapLevel(undefined)}>
               <MapIcon size={14} /> Edit map
             </button>
+            {unset > 0 && (
+              <button
+                className="btn-ghost"
+                disabled={judging}
+                title={`${unset} place${unset === 1 ? " is" : "s are"} on Auto, guessed from the name and description. Have the model read them and set each to interior or exterior, so it doesn't rain indoors. Ones you set yourself stay.`}
+                onClick={setInteriors}
+              >
+                {judging ? <Loader2 size={14} className="animate-spin" /> : <House size={14} />} Set interiors
+              </button>
+            )}
             <button className="btn-ghost border border-ember/25 text-ember" title="Have the model invent places for this world" onClick={() => setGenIn(undefined)}>
               <Wand2 size={14} /> Generate places
             </button>

@@ -183,11 +183,31 @@ const norm = (s: string) =>
     .replace(/\b(\w{3,}?)(es|s)\b(?!')/g, (w, stem: string, end: string) => (/(ss|us|is)$/.test(w) ? w : end === "es" && /(ch|sh|x|ss)$/.test(stem) ? stem : stem + (end === "es" ? "e" : "")))
     .replace(/\s+/g, " ")
     .trim();
+/** The same name for a figure, whatever its article, case or number. */
+export const sameName = (a: string, b: string) => !!norm(a) && norm(a) === norm(b);
 export const findCrowd = (crowd: CrowdMember[], name: string) => {
   const q = norm(name);
   if (!q) return undefined;
   return crowd.find((m) => norm(m.name) === q) ?? crowd.find((m) => norm(m.name).includes(q) || q.includes(norm(m.name)));
 };
+
+const factWords = (s: string) => new Set((s.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.slice(0, 5)));
+/** How much of a fact is already told by another: 0 to 1. */
+export function toldBy(fact: string, by: string): number {
+  const words = [...factWords(fact)];
+  const known = factWords(by);
+  return words.length ? words.filter((w) => known.has(w)).length / words.length : 0;
+}
+/** What a new note about a figure adds: not what is noted about them already, nor what is known of someone else here. */
+export function newFacts(crowd: CrowdMember[], name: string, detail: string): string {
+  const me = findCrowd(crowd, name);
+  const mine = me?.details.join(" ") ?? "";
+  const others = crowd.filter((m) => m !== me).flatMap((m) => m.details);
+  return detail
+    .split(/\s*;\s*/)
+    .filter((f) => f && (/^(named|name is|called|goes by)\b/i.test(f) || (toldBy(f, mine) < 0.75 && !(factWords(f).size >= 4 && others.some((d) => toldBy(f, d) >= 0.75)))))
+    .join("; ");
+}
 
 /** Crowd members at the player's location (crowd from places the player left stays there). */
 export const crowdHere = (chat: Chat) => (chat.crowd ?? []).filter((m) => !m.locationId || m.locationId === chat.currentLocationId);
@@ -250,7 +270,13 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       c.monsters = [...(c.monsters ?? []), e.instance];
       c.participants.push({ ...participantFrom(monsterCharacter(e.instance), "always", "scene"), monster: true });
     } else if (e.type === "crowd") {
-      const member = findCrowd(c.crowd!, e.name);
+      const near = c.crowd!.filter((m) => !m.locationId || m.locationId === c.currentLocationId);
+      let member = e.comes === undefined ? findCrowd(c.crowd!, e.name) : (findCrowd(near, e.name) ?? (e.comes ? findCrowd(c.crowd!, e.name) : undefined));
+      if (member && e.comes && member.locationId !== c.currentLocationId) {
+        const moved = { ...member, locationId: c.currentLocationId };
+        c.crowd = c.crowd!.map((m) => (m === member ? moved : m));
+        member = moved;
+      }
       if (e.change === "leave") {
         if (member) c.crowd = c.crowd!.filter((m) => m !== member);
       } else if (member) {

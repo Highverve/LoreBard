@@ -23,7 +23,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
+import { isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -41,14 +41,14 @@ import {
 import { tierInfo } from "./quests";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
-import { buildFork } from "./fork";
-import { applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
+import { buildFork, resettle } from "./fork";
+import { sameName, applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
 import { generateCharacter } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { itemsForWorld } from "./items";
-import { isMonsterCharacter, monstersForWorld, newInstances } from "./monsters";
+import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -291,6 +291,10 @@ async function weighFight(chatId: ID, asked?: ID[]) {
   addEvents(chatId, [...join(allies, "party"), ...join(joins)]);
 }
 
+/** A contest with a score, or something riding on it, stays what it is however the talk turns. */
+const keepsKind = (f: NonNullable<ReturnType<typeof fightOf>>) =>
+  !!f.moves && !f.unscored && f.intent?.aim === "spar" && (Object.values(f.points).some((n) => n > 0) || /\b(for (a|an|the|his|her|their|my|your|\d+|who|whoever)|bets?|wagers?|stakes?|winner|loser|prize)\b/i.test(f.intent.detail ?? ""));
+
 /** Gives a match or a brawl moves of its own, for as long as it's that kind of fight. `again`: other ones, on request. */
 async function readyMoves(chatId: ID, again: boolean | "stale" = false) {
   const { chat, characters, world, settings } = context(chatId);
@@ -303,7 +307,7 @@ async function readyMoves(chatId: ID, again: boolean | "stale" = false) {
   const abort = new AbortController();
   state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
   try {
-    const { moves, theirs, called, unscored, quiet } = await inventMoves({ chat, characters, world, settings }, fight.intent!, player, foes, [...(fight.moves ?? []), ...(fight.theirs ?? [])].map((m) => m.name), abort.signal);
+    const { moves, theirs, called, unscored, quiet } = await inventMoves({ chat, characters, world, settings }, fight.intent!, player, foes, [...(fight.moves ?? []), ...(fight.theirs ?? [])].map((m) => m.name), abort.signal, keepsKind(fight) ? { quiet: fight.quiet, called: fight.called } : undefined);
     if (abort.signal.aborted || moves.length < 3) return;
     // Kept where the fight became what it is, so another version of a later message doesn't lose them.
     const at = chat.messages[fight.settled];
@@ -395,6 +399,17 @@ function reopenFight(chatId: ID, messageId: ID): boolean {
  * Location, scene and crowd changes are stored on the chat directly (not
  * replayed like HP), so apply them when they happen.
  */
+/** Does something to the messages, and undoes what goes with it: a group that was moved by a message is back where it was without it. */
+function withScene(chatId: ID, change: () => void) {
+  const was = state().chats[chatId];
+  change();
+  const { chat, characters, world } = context(chatId);
+  if (!was || !chat) return;
+  // Creatures that are taken out here are still known to the replay.
+  const next = resettle(was, chat, { ...withMonsters(was, state().characters), ...characters }, world);
+  if (next !== chat) update(chatId, () => next);
+}
+
 function applyMoves(chatId: ID, events: GameEvent[]) {
   if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster")) return;
   update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
@@ -506,10 +521,12 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     state().setGenerating(null);
     if (m.swipes.length <= 1) deleteMessage(chatId, messageId);
     else
-      patchMessage(chatId, messageId, (msg) => {
-        const swipes = msg.swipes.filter((_, i) => i !== swipeIndex);
-        return { ...msg, swipes, activeSwipe: Math.min(msg.activeSwipe, swipes.length - 1) };
-      });
+      withScene(chatId, () =>
+        patchMessage(chatId, messageId, (msg) => {
+          const swipes = msg.swipes.filter((_, i) => i !== swipeIndex);
+          return { ...msg, swipes, activeSwipe: Math.min(msg.activeSwipe, swipes.length - 1) };
+        }),
+      );
     refleeShown(chatId, messageId);
     return;
   }
@@ -630,6 +647,10 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
   const instead = await rollTurn(chatId, idx, who, next, "", abort.signal);
   return { plan: { ...instead.plan, rolled: turn.events.length + instead.events.length }, events: [...turn.events, ...instead.events] };
 }
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const FEELINGS = /\b(warm(er|ed|s|ly)?|cool(er|ed)|feel\w*|trust\w*|fond\w*|affection\w*|grateful|gratitude|friendl\w*|relationship)\b/i;
+const MONEY = /\b(coins?|gold|silver|coppers?|money|pay\w*|paid|price|tips?|fee|wages?|reward|purse|cost\w*|bribe\w*|b(uys?|ought)|s(ells?|old)|loan\w*|debts?)\b/i;
 
 /** The words name the place, or show someone on their way. */
 export function goesTo(said: string, place: string): boolean {
@@ -785,7 +806,23 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const travelled = msg.role === "narrator" && !!before?.swipes[before.activeSwipe]?.events?.some((e) => e.type === "move");
     const creature = isMonsterCharacter(actor);
     const inFight = !!fightOf(chat);
+    const movedLately = chat.messages.slice(Math.max(0, idx - 2), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "move"));
+    const figures = [...(chat.crowd ?? []).map((m) => m.name), ...chat.participants.map((p) => characters[p.characterId]?.name ?? ""), ...actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []))].filter(Boolean);
+    // A table across the room, or the people at it, are no place of their own.
+    const noPlace = (to: string) => !knownPlace(chat, world, to) && (isSpot(to) || figures.some((n) => sameName(n, to)));
+    const player = characters[chat.playerCharacterId ?? ""];
+    const withYou = new RegExp(`\\b(you\\w*|we|us|our|together${player ? `|${escapeRe(callName(player.name))}` : ""})\\b`, "i");
     const fresh = actions.filter((a) => {
+      if (a.kind === "move" && noPlace(a.location)) return false;
+      if (a.kind === "leave" && a.destination && noPlace(a.destination)) return false;
+      // Someone else on their way ("the fishers hurry past") takes nobody along.
+      if (a.kind === "move" && msg.role === "character" && !withYou.test(said)) return false;
+      // The way here was counted when you set out.
+      if (a.kind === "wait" && movedLately && /\bway (to|there|back|here)\b/i.test(a.reason ?? "")) return false;
+      // Warmer feelings aren't paid out in coins.
+      if (a.kind === "coins" && FEELINGS.test(a.reason) && !MONEY.test(said)) return false;
+      // What you try is yours to say: nobody else's words roll it for you.
+      if (a.kind === "check" && msg.role === "character" && findParticipant({ chat, characters }, a.actor ?? "")?.id === chat.playerCharacterId && msg.characterId !== chat.playerCharacterId) return false;
       // Joining the group takes words to that effect (a merchant pitching wares isn't joining anyone).
       if (travelled && (a.kind === "wait" || a.kind === "move")) return false;
       // Stepping back in a fight finds no new place (getting away is Escape).
@@ -832,7 +869,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const c = findParticipant({ chat, characters }, a.actor);
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
-    await layOut(dmCtx, idx, fresh, signal);
+    for (const a of await layOut(dmCtx, idx, fresh, signal)) fresh.splice(fresh.indexOf(a), 1);
     if (signal.aborted) return;
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
@@ -895,21 +932,30 @@ async function furnishHere(chatId: ID): Promise<boolean> {
  * Before moves are resolved: where a new place goes on the map, and, when the
  * player sets out for somewhere far, the stop they get to first. (Only on the
  * player's own message: a reply that already shows them there is let be.)
+ * Returns the ones that turn out to go nowhere.
  */
-async function layOut(ctx: Parameters<typeof placeInside>[0], idx: number, actions: Action[], signal: AbortSignal) {
+async function layOut(ctx: Parameters<typeof placeInside>[0], idx: number, actions: Action[], signal: AbortSignal): Promise<Action[]> {
   const { chat, world, settings } = ctx;
-  if (!world) return;
+  const nowhere: Action[] = [];
+  if (!world) return nowhere;
   for (const a of actions) {
     if (a.kind !== "move" && !(a.kind === "leave" && !isVague(a.destination))) continue;
     const to = a.kind === "move" ? a.location : a.destination!;
     const known = knownPlace(chat, world, to);
-    if (!known) a.inside = await placeInside(ctx, idx, placeName(to, placeOf(chat, world, chat.currentLocationId)), (a.kind === "move" && a.detail) || "", signal);
+    if (!known) {
+      const found = await placeInside(ctx, idx, placeName(to, placeOf(chat, world, chat.currentLocationId)), (a.kind === "move" && a.detail) || "", signal);
+      a.inside = found.inside;
+      a.interior = found.interior;
+      if (found.nowhere) nowhere.push(a);
+      else if (found.called) a.kind === "move" ? (a.location = found.called) : (a.destination = found.called);
+    }
     else if (a.kind === "move" && chat.messages[idx].role === "user") {
       const stop = nextStop(chat, world, known.id);
       const place = stop && (await makeStop({ settings, world, places: chatPlaces(chat, world), stop, signal }));
       if (place) a.stop = { place, isNew: !stop.place };
     }
   }
+  return nowhere;
 }
 
 // ---------------------------------------------------------------------------
@@ -2079,11 +2125,13 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string, 
   if (msg.characterId) unflee(chatId, msg.characterId, shown?.plan);
 
   const swipeIndex = msg.swipes.length;
-  patchMessage(chatId, messageId, (m) => ({
-    ...m,
-    swipes: [...m.swipes, { content: "", createdAt: Date.now(), direction: direction?.trim() || undefined }],
-    activeSwipe: swipeIndex,
-  }));
+  withScene(chatId, () =>
+    patchMessage(chatId, messageId, (m) => ({
+      ...m,
+      swipes: [...m.swipes, { content: "", createdAt: Date.now(), direction: direction?.trim() || undefined }],
+      activeSwipe: swipeIndex,
+    })),
+  );
   await streamInto(chatId, messageId, swipeIndex, ref, steer, { turn: turnOf(shown), steered, reroll });
 }
 
@@ -2116,7 +2164,7 @@ export function swipe(chatId: ID, messageId: ID, delta: 1 | -1) {
   if (next < 0) return;
   if (isLast) reopenFight(chatId, messageId);
   if (msg.characterId) unflee(chatId, msg.characterId, msg.swipes[msg.activeSwipe]?.plan);
-  patchMessage(chatId, messageId, (m) => ({ ...m, activeSwipe: next }));
+  withScene(chatId, () => patchMessage(chatId, messageId, (m) => ({ ...m, activeSwipe: next })));
   refleeShown(chatId, messageId);
   // This version may end the fight too (or no longer).
   if (isLast) syncFight(chatId);
@@ -2131,7 +2179,7 @@ export function editMessage(chatId: ID, messageId: ID, content: string) {
 
 /** Removes one game event from a message's active swipe (to undo a wrong DM call). */
 export function removeEvent(chatId: ID, messageId: ID, eventIndex: number) {
-  patchMessage(chatId, messageId, (m) => ({
+  withScene(chatId, () => patchMessage(chatId, messageId, (m) => ({
     ...m,
     swipes: m.swipes.map((s, i) =>
       i === m.activeSwipe
@@ -2142,22 +2190,24 @@ export function removeEvent(chatId: ID, messageId: ID, eventIndex: number) {
           }
         : s,
     ),
-  }));
+  })));
 }
 
 export function deleteMessage(chatId: ID, messageId: ID) {
   const reopened = reopenFight(chatId, messageId);
-  update(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== messageId) }));
+  withScene(chatId, () => update(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== messageId) })));
   // Over all the same (only its telling went): the card comes back.
   if (reopened) syncFight(chatId, { now: true });
 }
 
 /** Deletes this message and everything after it. */
 export function deleteFrom(chatId: ID, messageId: ID) {
-  update(chatId, (c) => {
-    const idx = c.messages.findIndex((m) => m.id === messageId);
-    return idx < 0 ? c : { ...c, messages: c.messages.slice(0, idx) };
-  });
+  withScene(chatId, () =>
+    update(chatId, (c) => {
+      const idx = c.messages.findIndex((m) => m.id === messageId);
+      return idx < 0 ? c : { ...c, messages: c.messages.slice(0, idx) };
+    }),
+  );
 }
 
 /** Starts a new adventure from this one as it was at a message (included), and opens it. */

@@ -317,14 +317,29 @@ const OPEN = /\b(outside|street|square|plaza|market|courtyard|yard|garden|roof|r
 export function isInterior(places: Location[], id: ID | undefined): boolean {
   for (const l of lineage(places, id)) {
     if (l.interior !== undefined) return l.interior;
-    // The last word that says is the one that counts: "Tavern Courtyard" is a courtyard, "Garden House" a house.
-    const words = l.name.split(/\s+(?:of|in|at|near|above|below|under|by)\s+/i)[0].split(/[^A-Za-z']+/).reverse();
-    for (const w of words) {
-      if (OPEN.test(w)) return false;
-      if (ROOFED.test(w)) return true;
-    }
+    // "Tavern Courtyard" is a courtyard, "Garden House" a house. A name that doesn't say leaves it to the description.
+    const told = roofIn(l.name.split(/\s+(?:of|in|at|near|above|below|under|by)\s+/i)[0]) ?? roofTold(l.description ?? "");
+    if (told !== undefined) return told;
   }
   return false;
+}
+
+/** Whether these words name something under a roof: the last one that says is the one that counts. */
+function roofIn(words: string): boolean | undefined {
+  for (const w of words.split(/[^A-Za-z']+/).reverse()) {
+    if (OPEN.test(w)) return false;
+    if (ROOFED.test(w)) return true;
+  }
+  return undefined;
+}
+
+/** What a description says a place is, in its opening words: "A modest tavern built into the hull of a ship" is a tavern. */
+function roofTold(description: string): boolean | undefined {
+  const head = description.split(/[,.;:—–]|\s+(?:that|which|where|whose|with|built|carved|beside|above|below|near|on|in|at|of|for|dominated|overlooking|between)\s+/i)[0].split(/\s+/).slice(0, 9).join(" ");
+  if (/\bopen[- ]air\b/i.test(head)) return false;
+  if (/\b(underground|subterranean|indoor)\b/i.test(head)) return true;
+  // Only what it is called as such: "A small, private room", "This old library".
+  return /^\s*(an?|the|this|one)\b/i.test(head) ? roofIn(head) : undefined;
 }
 
 const seedOf = (chat: Chat) => chat.weatherSeed ?? chat.id;

@@ -6,7 +6,7 @@ import { callName } from "./callname";
 import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
-import { isDiceExpression, roll } from "./dice";
+import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
 import { skyText } from "./climate";
 import { holidayText } from "./culture";
@@ -207,7 +207,7 @@ export type Action =
   | { kind: "snatch"; actor: string; target: string; what?: string }
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
   /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
-  | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string }
+  | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string; /** A move of a match or a brawl (see lib/intent.ts). */ free?: boolean }
   /** A present character shows their wares: opens a trade card. actor = the seller. */
   | { kind: "trade"; actor: string }
   | { kind: "roll"; actor?: string; expression: string; label: string }
@@ -310,7 +310,7 @@ function otherBars(item: Item, c: Character): { key: string; amount: number }[] 
 
 /** Whether using this item gives someone HP back. */
 export const healsHp = (item: Item, c: Character): boolean =>
-  itemRules(item).bars ? !!resourceDef(c, HP) && itemRules(item).bars!.some((b) => b.key === HP && !b.amount.startsWith("-")) : !!item.dice && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
+  itemRules(item).bars ? !!resourceDef(c, HP) && itemRules(item).bars!.some((b) => b.key === HP && !b.amount.startsWith("-")) : !!realDice(item.dice) && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
 
 /** The item name of a blow with no weapon. */
 export const BARE_HANDS = "bare hands";
@@ -696,7 +696,9 @@ export function resolveActions(
   ctx = { ...ctx, characters: Object.fromEntries(Object.entries(ctx.characters).map(([id, c]) => [id, asTheyAre(c, ctx.states[id])])) };
   // Time skips last: a journey or a rest in the same message already passes the time.
   actions = [...actions.filter((a) => a.kind !== "wait"), ...actions.filter((a) => a.kind === "wait")];
-  const push = (e: GameEvent) => {
+  const push = (told: GameEvent) => {
+    const e = pulled(ctx, told);
+    if (!e) return;
     events.push(e);
     applyEvent(ctx.states, e, ctx.characters);
   };
@@ -800,7 +802,9 @@ function fallen(ctx: ResolveContext, events: GameEvent[], push: (e: GameEvent) =
 /** Carries the rules forward to the end of the story: what time and rounds did to everyone since they last were. */
 export function catchUp(ctx: ResolveContext): GameEvent[] {
   const events: GameEvent[] = [];
-  const push = (e: GameEvent) => {
+  const push = (told: GameEvent) => {
+    const e = pulled(ctx, told);
+    if (!e) return;
     events.push(e);
     applyEvent(ctx.states, e, ctx.characters);
   };
@@ -936,11 +940,25 @@ function foeOf(ctx: ResolveContext, attacker: Character): Character | undefined 
   return p && ctx.characters[p.characterId];
 }
 
+/** In a friendly match blows are pulled: nothing takes the last of anyone's health. Null when that leaves nothing of it. */
+function pulled(ctx: Pick<ResolveContext, "chat" | "states">, e: GameEvent): GameEvent | null {
+  if (e.type !== "hp" || e.delta >= 0 || fightOf(ctx.chat)?.intent?.aim !== "spar") return e;
+  const most = (ctx.states[e.actorId]?.resources[HP] ?? Infinity) - 1;
+  return most <= 0 ? null : -e.delta > most ? { ...e, delta: -most } : e;
+}
+
+/** An action as it works: with dice of "0" it has none, and a "damage" action without any hurts nobody. */
+export function asMeant(spell: Spell): Spell {
+  if (!spell.dice || realDice(spell.dice)) return spell;
+  return { ...spell, dice: undefined, effect: spell.effect === "damage" ? "utility" : spell.effect };
+}
+
 /** "1d8+3" → "2d8+3", for a critical hit. */
 const doubleDice = (dice: string) => dice.replace(/(\d*)d(\d+)/g, (_, n, d) => `${(Number(n) || 1) * 2}d${d}`);
 
 /** What a spell is resisted with: set on the spell, or guessed from what it does. Damage is aimed at armor instead. */
-export function resistOf(spell: Spell): Ability | undefined {
+export function resistOf(given: Spell): Ability | undefined {
+  const spell = asMeant(given);
   if (spell.resist === "none") return undefined;
   if (spell.resist) return spell.resist;
   if (spell.effect === "damage" || spell.effect === "healing" || (!spell.effect && !spell.effects?.length)) return undefined;
@@ -1024,8 +1042,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
   switch (a.kind) {
     case "cast": {
       const caster = who(a.actor)!;
-      const spell = fuzzyFind(caster.spells, a.spell);
-      if (!spell) return push({ type: "note", text: `${caster.name} doesn't know "${a.spell}"` });
+      const known = fuzzyFind(caster.spells, a.spell);
+      if (!known) return push({ type: "note", text: `${caster.name} doesn't know "${a.spell}"` });
+      const spell = asMeant(known);
       const st = ctx.states[caster.id];
       for (const { key, cost } of costsOf(spell)) {
         const def = resourceDef(caster, key);
@@ -1068,7 +1087,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const st = ctx.states[user.id];
       if (a.item === BARE_HANDS) {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
-        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, fightOf(ctx.chat)?.intent?.aim === "brawl" ? `1d4${mod > 0 ? fmtMod(mod) : ""}` : "1d2", "Unarmed strike", push, events)) {
+        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, ["brawl", "spar"].includes(fightOf(ctx.chat)?.intent?.aim ?? "") ? `1d4${mod > 0 ? fmtMod(mod) : ""}` : "1d2", "Unarmed strike", push, events)) {
           const r = roll(`1d20${fmtMod(mod + 2)}`);
           events.push({ type: "roll", actorId: user.id, label: "Unarmed strike", expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
         }
@@ -1087,10 +1106,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       if (item.kind === "weapon") {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
-        if (item.dice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${item.dice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(item).effects, "hit", user, hit, ctx, push, events))) return;
+        const itemDice = realDice(item.dice);
+        if (itemDice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${itemDice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(item).effects, "hit", user, hit, ctx, push, events))) return;
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
-        if (item.dice) amountOf(`${item.dice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
+        if (itemDice) amountOf(`${itemDice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
         return;
       }
 
@@ -1116,7 +1136,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "contest": {
       const actor = who(a.actor)!;
       const target = who(a.target)!;
-      if (actor.id !== target.id) contest(actor, a.ability, target, a.resist, a.label, events, ctx);
+      if (actor.id === target.id) return;
+      const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx);
+      const rolled = events[events.length - 1];
+      if (a.free && rolled.type === "contest") rolled.free = true;
+      // In a brawl it lands like a fist does. In a match it only scores.
+      if (a.free && won && fightOf(ctx.chat)?.intent?.aim === "brawl" && resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: -Math.max(1, amountOf("1d4", a.label, actor.id, events)), reason: a.label });
       return;
     }
 
@@ -1590,6 +1615,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return e.text;
     case "combat":
       if (e.change === "intent") return AIMS[e.intent?.aim ?? "kill"].now;
+      if (e.change === "moves") return "";
       if (e.change === "offer") return `${e.foes.join(", ")} offers a truce`;
       if (e.change === "agree") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "agree" : "agrees"} to the truce`;
       if (e.change === "refuse") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "refuse" : "refuses"} the truce`;

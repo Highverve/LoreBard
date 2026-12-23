@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Audio** takes the place of Ambiences, with a tab for ambiences and one for **music**. Pick a world on the left: it uses the defaults until you change something, and then has its own.
+  - **Music plays when things happen**: during a fight (any, or one kind of fight), when one is won, lost, ends in a truce or otherwise, when a quest is found, taken on, moves a step, fails or is completed, and on a new level.
+  - A fight's music loops until the fight is over; the rest plays once. A new track fades in as the last fades out, and the place's ambience is quieter under it.
+  - Music for fights, brawls, matches, victories, truces and quest steps comes with LoreBard, and you can add your own files. It has a volume of its own in Settings, and the speaker button in an adventure mutes both.
+- **Contests**: a fight can be a friendly match, and a match can be anything two people measure themselves in: sparring, a debate, a trial, a dance. Moves score instead of hurting. Nobody else steps in, stopping is always accepted, and no grudge is left.
+  - The new **Contest** button under the message box starts one: pick who, and say what it is about.
+  - Each lasts 3, 5 or 7 rounds, at random, and whoever won more of them wins, sooner if the lead can't be caught. Level at the end, one more round decides, or it is a draw. Settings > Dungeon Master picks which lengths can come up.
+  - What you type counts as a move, spoken arguments included, and is rolled on what fits it.
+  - Closeness and play, such as flirting or a pillow fight, keep no score and go on until you stop.
+- **Free moves in contests and brawls**: moves that cost nothing, made for what is going on (holds for wrestling, lines of argument for a debate, stools and spilled ale in a tavern). Your opponent has their own. In a contest they change as the scene does, and a button gets you other ones. In a brawl they do a little damage.
+- **Details in the combat card**: a text box under the moves for what exactly you do or say ("Convince the target": that the guard was bribed). It goes with the next move you pick.
+- **A warning before real harm**: weapons and other attacks stay available in a match or a brawl. The first click says what they make of it (a real brawl, or a fight to the death), and the second goes ahead.
 - **Truces take both sides.** Offer truce, on the combat card, replaces ending a fight at once; saying it in words works too ("Enough, Garrett. Peace?"). It takes no turn, and can be asked once a round.
   - Foes are likelier to agree the worse their side fares (its average health), and less likely if they are bold, can't stand you or came to kill. In between, the model weighs what you said.
   - Each foe first rolls Intelligence to consider it: people usually pass, creatures often don't. Creatures can agree too, without words, but less readily the greater their threat.
@@ -233,6 +245,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Typed physical actions rarely wound anyone now. Shoving, grabbing, tripping or tackling is a contest of strength, a slap or a playful punch takes no dice, and only a blow meant to hurt is an attack. In a match, everything you type is one of its moves unless you plainly mean harm.
+- Drawing the missing starter pictures (Gallery) and creature portraits (Creatures) by hand is off while "Draw missing pictures while idle" is on.
 - Clicking an equipped weapon puts it away, and clicking one in your pack readies it, as with armor. Attack from the combat card, or by typing it.
 - **Background figures become characters only through you.** Someone in the crowd is saved as a character once you have spoken to or of them in 3 of your messages (Settings → Dungeon Master → Promote crowd members). What the narrator and others say of them no longer counts, and it happens after everyone has replied.
 - **New characters are kept unlike those a world has.** Generated and promoted ones are told who lives there and which looks are worn out, and names that sound like someone else's there are turned down (Lucia beside Luciana, Corvus beside Corvinus).
@@ -293,6 +307,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Actions with dice of 0 lost their wins: winning the opposed roll showed only "Zero amount", and the roll vanished, so it looked as if every roll failed. They now work as actions that do no harm, and don't turn a contest into a brawl.
 - The picture of an item gained in the story no longer flickers while text is being written.
 - Backing away in a fight no longer invents a new place and moves you there.
 - What someone wears, plays or carries (a bard's lute, a traveler's hat) stays theirs, and isn't added to the objects of the place.

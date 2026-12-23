@@ -536,6 +536,8 @@ export interface World {
   climate?: WorldClimate;
   /** The scale its people measure temperature on. Unset = °F or °C, from Settings. */
   temperature?: TempScale;
+  /** Its own ambiences and music (see lib/audio.ts). Either unset = the defaults. */
+  audio?: { ambiences?: AmbienceDef[]; music?: MusicDef[] };
   /** Stops on journeys, and the landmarks they're drawn from (see lib/travel.ts). */
   travel?: Travel;
   createdAt: number;
@@ -856,14 +858,23 @@ export interface Participant {
 export type MessageRole = "user" | "character" | "narrator" | "system";
 
 /** What a fight is for (see lib/intent.ts). */
-export type Aim = "kill" | "seize" | "steal" | "brawl";
+export type Aim = "kill" | "seize" | "steal" | "brawl" | "spar";
+/** A move that costs nothing, made for a match or a brawl as it stands: an opposed roll. */
+export interface FreeMove {
+  name: string;
+  about?: string;
+  ability: Ability;
+  resist: Ability;
+}
 export interface FightIntent {
   aim: Aim;
   /** "to throw them in the city jail", "after the silver amulet". */
   detail?: string;
-  /** Agreed on beforehand: weapons are allowed, and nobody means harm. */
+  /** Older adventures: sparring, from before it was an aim of its own. */
   bout?: boolean;
-  /** In a brawl: the HP at which each gives up. */
+  /** A contest: how many rounds it lasts. */
+  rounds?: number;
+  /** In a brawl or a sparring match: the HP at which each gives up. */
   low?: Record<ID, number>;
 }
 
@@ -954,7 +965,7 @@ export interface ContestSide {
 export type GameEvent =
   | { type: "roll"; actorId?: ID; label: string; expression: string; rolls: number[]; modifier: number; total: number }
   /** An opposed roll: actor against target, each d20 + an ability modifier. Ties go to the target. */
-  | { type: "contest"; actorId: ID; targetId: ID; label: string; actor: ContestSide; target: ContestSide; won: boolean }
+  | { type: "contest"; actorId: ID; targetId: ID; label: string; actor: ContestSide; target: ContestSide; won: boolean; /** A free move of a match or a brawl: in a match, winning it scores. */ free?: boolean }
   | { type: "hp"; actorId: ID; delta: number; reason: string }
   /** Any non-HP resource (mana, stamina...). Older chats also contain { type: "mana" }. */
   | { type: "resource"; actorId: ID; key: string; delta: number; reason: string }
@@ -990,7 +1001,7 @@ export type GameEvent =
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
-  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse"; foes: string[]; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
+  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
   /** An effect takes hold of someone, or ends (see lib/rules.ts). */
   | { type: "effect"; change: "start" | "end"; actorId: ID; effect: Effect; by?: ID; at: number; round: number; reason?: string }
   /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */
@@ -1094,6 +1105,21 @@ export interface AmbienceDef {
   /** Words in a place's name or description that pick this sound, e.g. "tavern", "inn". */
   keywords: string[];
   /** A bundled file ("/ambience/tavern.ogg") or an uploaded sound ref ("snd:..."). */
+  src: string;
+  /** Loudness relative to the others, 0-1.5. */
+  level: number;
+  createdAt: number;
+}
+
+/** Something in the story that music can play for (see lib/audio.ts). */
+export type MusicCue = "fight" | `fight:${Aim}` | "victory" | "defeat" | "captured" | "robbed" | "truce" | "escaped" | "quest:offer" | "quest:accept" | "quest:step" | "quest:fail" | "quest:complete" | "level";
+
+/** A piece of music, and when it plays. */
+export interface MusicDef {
+  id: ID;
+  name: string;
+  when: MusicCue[];
+  /** A bundled file ("/music/battle.ogg") or an uploaded sound ref ("snd:..."). */
   src: string;
   /** Loudness relative to the others, 0-1.5. */
   level: number;
@@ -1293,6 +1319,8 @@ export interface Settings {
   dmResolveActions: boolean;
   /** In a fight, characters and creatures choose what they do and the dice fall before their reply is written. */
   decideFirst: boolean;
+  /** How many rounds a contest may last: one of these, at random. */
+  contestRounds: number[];
   /** The DM decides which "contextual" characters reply (otherwise: a name-mention heuristic). */
   dmDecideTurns: boolean;
   /** A place with no objects of its own is given some when a story first arrives there. */
@@ -1306,6 +1334,10 @@ export interface Settings {
   images: ImageSettings;
   /** Ambience volume 0-1; 0 = off. */
   ambienceVolume: number;
+  /** Music volume 0-1; 0 = off. */
+  musicVolume: number;
+  /** The default music, once changed. Unset = what ships with LoreBard. */
+  music?: MusicDef[];
   /** The bundled ambiences were added once; deleting them shouldn't bring them back. */
   ambiencesSeeded?: boolean;
 }

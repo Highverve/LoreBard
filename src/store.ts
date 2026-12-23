@@ -2,6 +2,7 @@ import { learnNames, learnTitles } from "./lib/callname";
 import { create } from "zustand";
 import type { AmbienceDef, CatalogItem, Character, Chat, ID, LibraryEntry, Monster, Quest, Settings, World } from "./types";
 import { BUILT_IN } from "./lib/ambience";
+import { dropSounds } from "./lib/audio";
 import * as storage from "./lib/storage";
 import { deleteImage } from "./lib/images";
 import { headOf, infoOf, type ChatHead, type ChatInfo } from "./lib/chatinfo";
@@ -54,7 +55,8 @@ export type View =
   | { kind: "items"; editingId?: ID | null; world?: string }
   | { kind: "monsters"; editingId?: ID | null; world?: string }
   | { kind: "quests"; editingId?: ID | null; world?: string }
-  | { kind: "ambiences" }
+  /** worldId: whose sounds, or "default" for the defaults. */
+  | { kind: "audio"; worldId?: ID }
   | { kind: "places"; worldId?: ID }
   | { kind: "culture"; worldId?: ID }
   | { kind: "climate"; worldId?: ID }
@@ -416,11 +418,13 @@ export const useStore = create<AppState>((set, get) => ({
     storage.saveOne("worlds", updated);
   },
   deleteWorld: (id) => {
+    const sounds = get().worlds[id]?.audio;
     set((s) => {
       const { [id]: _, ...rest } = s.worlds;
       return { worlds: rest };
     });
     storage.deleteOne("worlds", id);
+    dropSounds([...(sounds?.ambiences ?? []), ...(sounds?.music ?? [])].map((d) => d.src));
   },
 
   updateChat: (id, fn) => {

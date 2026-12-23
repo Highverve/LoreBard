@@ -6,6 +6,7 @@ import { allHeads, useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
 import { inWorld } from "./CharactersView";
 import { useImage } from "../lib/images";
+import { DEFAULTS } from "../lib/audio";
 import { blankWorld } from "../lib/defaults";
 import { WorldWizard } from "./WorldWizard";
 import { GenerateStartDialog } from "./GenerateStartDialog";
@@ -17,7 +18,7 @@ import { useGalleryCounts } from "./GalleryPictures";
 
 type Tab = View["kind"];
 
-type NavTab = { kind: Exclude<Tab, "library" | "ambiences">; label: string; icon: typeof Users; soon?: boolean };
+type NavTab = { kind: Exclude<Tab, "library" | "audio">; label: string; icon: typeof Users; soon?: boolean };
 
 /** Rows of three. */
 const TAB_ROWS: NavTab[][] = [
@@ -93,10 +94,10 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           exit={{ opacity: 0, x: 10 }}
           transition={{ duration: 0.15 }}
         >
-          {(view.kind === "chat" || view.kind === "ambiences") && <ChatList />}
+          {view.kind === "chat" && <ChatList />}
           {view.kind === "library" && <GalleryWorlds world={view.world ?? ""} />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
-          {(view.kind === "culture" || view.kind === "climate" || view.kind === "places" || view.kind === "rules") && <OneWorld kind={view.kind} worldId={view.worldId} />}
+          {(view.kind === "culture" || view.kind === "climate" || view.kind === "places" || view.kind === "rules" || view.kind === "audio") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds world={view.world} />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
@@ -118,10 +119,10 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           <Images size={17} />
         </button>
         <button
-          title="Ambiences"
-          onClick={() => setView({ kind: "ambiences" })}
+          title="Audio"
+          onClick={() => setView({ kind: "audio" })}
           className={`flex flex-1 items-center justify-center rounded-xl py-2 transition ${
-            view.kind === "ambiences" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"
+            view.kind === "audio" ? "bg-white/8 text-ember" : "bg-ink-950/60 text-muted hover:bg-white/5 hover:text-parchment"
           }`}
         >
           <AudioLines size={17} />
@@ -368,15 +369,23 @@ function GalleryWorlds({ world }: { world: string }) {
   );
 }
 
-/** The Places, Culture and Climate tabs' worlds: they show one at a time. */
-function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate" | "rules"; worldId?: string }) {
+/** The Places, Culture, Climate, Rules and Audio pages' worlds: they show one at a time. */
+function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate" | "rules" | "audio"; worldId?: string }) {
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
-  const current = worldId && worlds[worldId] ? worldId : list[0]?.id;
+  const defaults = kind === "audio" && (worldId === DEFAULTS || !list.length);
+  const current = defaults ? DEFAULTS : worldId && worlds[worldId] ? worldId : list[0]?.id;
   return (
     <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
       <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
+      {kind === "audio" && (
+        <button onClick={() => setView({ kind, worldId: DEFAULTS })} title="What every world without its own sounds uses" className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${defaults ? "bg-white/7" : "hover:bg-white/4"}`}>
+          {defaults && <motion.div layoutId="one-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+          <Globe2 size={15} className="mx-1 text-muted" />
+          <span className="min-w-0 flex-1 truncate">Defaults</span>
+        </button>
+      )}
       {list.length === 0 && <p className="px-2.5 text-xs text-muted">No worlds yet.</p>}
       {list.map((w) => (
         <button
@@ -389,6 +398,7 @@ function OneWorld({ kind, worldId }: { kind: "places" | "culture" | "climate" | 
           <span className="min-w-0 flex-1 truncate">{w.name}</span>
           {kind === "places" && <span className="text-xs text-muted tabular-nums">{w.locations.length}</span>}
           {kind === "culture" && !w.calendar && <span className="text-[10px] text-muted" title="Uses the default calendar">default</span>}
+          {kind === "audio" && !w.audio && <span className="text-[10px] text-muted" title="Uses the default sounds and music">default</span>}
           {kind === "rules" && !w.rules && <span className="text-[10px] text-muted" title="Uses the built-in rules: the classic six attributes and common effects">built-in</span>}
           {kind === "climate" && !w.climate && <span className="text-[10px] text-muted" title="Uses built-in climates, picked from its regions' names">built-in</span>}
         </button>

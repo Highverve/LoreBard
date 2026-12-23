@@ -1,21 +1,23 @@
 import { ChatClock } from "./ChatClock";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowDown, Dices, Eye, Loader2, MapPin, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, Dices, Eye, Loader2, MapPin, Medal, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
 import { narrate, sendMessage, stopGeneration } from "../lib/engine";
 import { suggest } from "../lib/commands";
 import { deriveStates } from "../lib/mechanics";
-import { isLatest } from "../lib/combat";
+import { fightOf, isLatest } from "../lib/combat";
 import { chatPlaces, placeOf } from "../lib/scene";
 import { useImage } from "../lib/images";
 import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
-import { sortedAmbiences } from "./AmbiencesView";
+import { ambiencesOf } from "../lib/audio";
+import { useMusic } from "../lib/music";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { storyClass, storyVars } from "../lib/appearance";
 import { MessageItem } from "./MessageItem";
 import { Backdrop } from "./Backdrop";
 import { CombatCard } from "./CombatCard";
+import { ContestForm, useRivals } from "./ContestForm";
 import { WeatherLayer } from "./WeatherLayer";
 import { chatSky, isInterior } from "../lib/climate";
 import { useChatCharacters } from "./useChatCharacters";
@@ -90,10 +92,14 @@ export function ChatView({ chatId }: { chatId: string }) {
   const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
   const backdrop = useImage(chat && look.showBackdrop ? backdropOf(chatPlaces(chat, world), location, world) : undefined);
   const ambiences = useStore((s) => s.ambiences);
-  const sound = useMemo(() => ambienceFor(location, sortedAmbiences(ambiences)), [location, ambiences]);
+  const sound = useMemo(() => ambienceFor(location, ambiencesOf(world, ambiences)), [location, world, ambiences]);
   const volume = useStore((s) => s.settings.ambienceVolume);
-  const lastVolume = useRef(volume || 0.4);
-  if (volume > 0) lastVolume.current = volume;
+  const musicVolume = useStore((s) => s.settings.musicVolume);
+  const audible = volume > 0 || musicVolume > 0;
+  // What the speaker button brings back.
+  const lastVolume = useRef({ ambienceVolume: 0.4, musicVolume: 0.4 });
+  if (audible) lastVolume.current = { ambienceVolume: volume, musicVolume };
+  useMusic(chat, world);
   const setSettings = useStore((s) => s.setSettings);
   const imagesOn = useStore((s) => s.settings.images.enabled);
   const blur = look.backdropBlur;
@@ -169,10 +175,10 @@ export function ChatView({ chatId }: { chatId: string }) {
         )}
         <button
           className="icon-btn"
-          title={volume > 0 ? `Sound: ${sound ? sound.name : "none for this place"}. Click to mute.` : "Sound off. Click to turn on."}
-          onClick={() => setSettings({ ambienceVolume: volume > 0 ? 0 : lastVolume.current })}
+          title={audible ? `Sound: ${sound ? sound.name : "none for this place"}. Click to mute it and the music.` : "Sound and music off. Click to turn on."}
+          onClick={() => setSettings(audible ? { ambienceVolume: 0, musicVolume: 0 } : lastVolume.current)}
         >
-          {volume > 0 ? <Volume2 size={16} className={sound ? "" : "opacity-40"} /> : <VolumeX size={16} />}
+          {audible ? <Volume2 size={16} className={sound ? "" : "opacity-40"} /> : <VolumeX size={16} />}
         </button>
       </header>
 
@@ -276,6 +282,8 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
   // Highlighted suggestion, and whether Escape closed the menu (until the text changes).
   const [pick, setPick] = useState(0);
   const [closed, setClosed] = useState(false);
+  const [contest, setContest] = useState(false);
+  const canContest = useRivals(chatId).length > 0 && !!chat && !fightOf(chat) && settings.dmResolveActions;
   const suggestions = useMemo(
     () => (chat && text.startsWith("/") && !closed ? (suggest(text, { chat, characters, settings, states: deriveStates(chat, characters) }) ?? []) : []),
     [text, chat, characters, settings, closed],
@@ -367,6 +375,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
         </AnimatePresence>
 
         <CombatCard chatId={chatId} onAct={onSend} />
+        {contest && canContest && !generating && <ContestForm chatId={chatId} onClose={() => setContest(false)} onAct={onSend} />}
         <div className="rounded-2xl border border-white/8 bg-ink-950/70 p-2 shadow-[0_8px_40px_-12px_rgba(0,0,0,0.8)] transition focus-within:border-ember/40 focus-within:shadow-ember/10">
           <div className="flex items-end gap-2">
             <textarea
@@ -424,6 +433,11 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
             <button className="btn-ghost px-2 py-1 text-xs" disabled={generating} title="Ask the narrator to describe something" onClick={() => fill("/describe ")}>
               <Eye size={13} /> Describe
             </button>
+            {canContest && (
+              <button className="btn-ghost px-2 py-1 text-xs" disabled={generating} aria-expanded={contest} title="A contest with someone here: a match, a debate, a trial, a dance. Moves are made for it, and nobody gets hurt." onClick={() => setContest((v) => !v)}>
+                <Medal size={13} /> Contest
+              </button>
+            )}
             <div className="mx-1 h-4 w-px bg-white/8" />
             {["1d20", "1d6", "2d6", "1d100"].map((d) => (
               <button

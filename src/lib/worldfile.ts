@@ -50,7 +50,8 @@ export async function collectWorld(worldId: ID, withChats: boolean): Promise<Wor
   const inChats = new Set(chats.flatMap((c) => [c.playerCharacterId, ...c.participants.map((p) => p.characterId)]).filter(Boolean) as ID[]);
   const characters = Object.values(s.characters).filter((c) => livesIn(c, worldId) || inChats.has(c.id));
   // Sounds of its own that its places use (the built-in ones come with the app).
-  const used = new Set(world.locations.map((l) => l.ambience).filter(Boolean));
+  // Its own list, if it has one, is in the world itself.
+  const used = new Set(world.audio?.ambiences ? [] : world.locations.map((l) => l.ambience).filter(Boolean));
   const ambiences = Object.values(s.ambiences).filter((a) => used.has(a.id) && isImageRef(a.src));
   return {
     world,

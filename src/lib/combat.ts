@@ -4,13 +4,13 @@
  * whose turn it is follows from the messages since, so undoing, swiping or
  * forking the story takes the fight along.
  */
-import type { Character, Chat, FightIntent, GameEvent, ID, Message, ParticipantState } from "../types";
-import { BARE_HANDS, HP, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Message, ParticipantState } from "../types";
+import { BARE_HANDS, HP, asMeant, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costText, heldBy, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
-import { isOut, theftsIn, turnsDeadly } from "./intent";
+import { OVERPOWER, lengthOf, canYield, isOut, raisedBy, raisedTo, theftsIn } from "./intent";
 
 /** The contest of an ambush: your Dexterity against the most watchful one's Wisdom. */
 export const SNEAK = "Sneak attack";
@@ -35,6 +35,22 @@ export interface Fight {
   /** The round you last asked for one in, and the round a foe last did: once each per round, and foes less often. */
   asked?: number;
   begged?: number;
+  /** The free moves made for it as it stands, and the message its aim was settled on. */
+  moves?: FreeMove[];
+  theirs?: FreeMove[];
+  /** What it really is, in a word or two. */
+  called?: string;
+  /** Your turns taken when they were made. */
+  madeAt?: number;
+  /** Of words or wits: nothing for a fight's music. */
+  quiet?: boolean;
+  settled: number;
+  /** Your turns taken before that. */
+  before: number;
+  /** A match nobody keeps score of. */
+  unscored?: boolean;
+  /** In a match: the moves each has won. */
+  points: Record<ID, number>;
   /** Your turns taken so far. */
   turns: number;
   /** Who has acted since you last did (you included). */
@@ -49,8 +65,12 @@ export function fightOf(chat: Chat): Fight | null {
   chat.messages.forEach((m, i) => {
     const marks = eventsOf(chat, i).filter((e): e is FightEvent => e.type === "combat");
     for (const e of marks) {
-      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, intent: e.intent, weighed: e.weighed, allies: new Set(), turns: 0, acted: new Set() };
-      else if (e.change === "intent" && fight) fight.intent = e.intent ?? fight.intent;
+      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, intent: e.intent, weighed: e.weighed, allies: new Set(), settled: i, before: 0, points: {}, turns: 0, acted: new Set() };
+      else if (e.change === "intent" && fight) {
+        // Another kind of fight, or about something else: other moves, and a new count.
+        fight.intent = e.intent ?? fight.intent;
+        [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.points, fight.settled, fight.before] = [undefined, undefined, undefined, undefined, undefined, {}, i, fight.turns];
+      } else if (e.change === "moves" && fight) [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.madeAt] = [e.moves, e.theirs, e.called, e.quiet, e.unscored, e.rounds ?? 0];
       else if (e.change === "offer" && fight) {
         if (e.ids?.[0] === chat.playerCharacterId) fight.asked = fight.turns;
         else [fight.offer, fight.begged] = [e.ids?.[0], fight.turns];
@@ -60,6 +80,8 @@ export function fightOf(chat: Chat): Fight | null {
       else if (e.change === "leave") for (const id of e.ids ?? []) fight?.foes?.delete(id);
     }
     if (fight) {
+      // The throw that began it counts too.
+      for (const e of eventsOf(chat, i)) if (e.type === "contest" && e.won && (e.free || e.label === OVERPOWER)) fight.points[e.actorId] = (fight.points[e.actorId] ?? 0) + 1;
       if (m.turn) {
         fight.turns++;
         // Going on with the fight is an answer too.
@@ -70,6 +92,13 @@ export function fightOf(chat: Chat): Fight | null {
     if (marks.some((e) => e.change === "end")) fight = null;
   });
   return fight;
+}
+
+/** The score of a match, your side first; nothing where none is kept. */
+export function scoreIn(fight: Fight, { party, foes }: Pick<Sides, "party" | "foes">): [number, number] | undefined {
+  if (fight.intent?.aim !== "spar" || fight.unscored) return undefined;
+  const sum = (side: Character[]) => side.reduce((n, c) => n + (fight.points[c.id] ?? 0), 0);
+  return [sum(party), sum(foes)];
 }
 
 export interface Sides {
@@ -166,19 +195,31 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
     const with_ = [...new Set(recentBlows({ chat, characters }, chat.messages.length, last).flatMap((b) => (theirs.has(b.from) ? [b.to] : theirs.has(b.to) ? [b.from] : [])))].filter((id) => !ours.has(id) && !theirs.has(id) && characters[id] && !isMonsterCharacter(characters[id]));
     if (with_.length) return { type: "combat", change: "join", side: "party", foes: with_.map((id) => characters[id].name), ids: with_ };
   }
-  if (fight.intent?.aim === "brawl" && !fight.intent.bout && fight.weighed && up.length && turnsDeadly(eventsOf(chat, last), characters)) return { type: "combat", change: "intent", foes: [], intent: { aim: "kill", detail: fight.intent.detail } };
+  // A real attack makes more of it. How a match opened is what they agreed to, though, and what was settled since stands.
+  const raised = fight.weighed && up.length && fight.intent && !eventsOf(chat, last).some((e) => e.type === "combat" && (e.change === "intent" || e.change === "start")) ? raisedTo(chat.messages[last], fight.intent, characters) : undefined;
+  if (raised) return { type: "combat", change: "intent", foes: [], intent: { aim: raised, ...(fight.intent!.detail && { detail: fight.intent!.detail }), ...(raised === "brawl" && fight.intent!.low && { low: fight.intent!.low }) } };
   const you = characters[chat.playerCharacterId ?? ""];
   const taken = eventsOf(chat, last).some((e) => e.type === "combat" && e.change === "taken");
-  // A brawl is over once you've had enough.
-  const spent = fight.intent?.aim === "brawl" && !!you && !!states[you.id] && isOut(you, states[you.id], fight.intent);
-  if (up.length && standing(party, states, fight.intent).length && !taken && !spent) return null;
-  if (!now && chat.messages[last].turn) return null;
+  // A brawl or a match is over once you've had enough.
+  const spent = canYield(fight.intent) && !!you && !!states[you.id] && isOut(you, states[you.id], fight.intent);
+  const score = scoreIn(fight, { party, foes });
+  // Decided when its rounds are up, or when the lead can't be caught any more. Level at the end, one more round decides; still level, it's a draw.
+  const lead = score ? score[0] - score[1] : 0;
+  const rest = lengthOf(fight.intent) - (fight.turns - fight.before);
+  const drawn = over && !!score && lead === 0 && rest <= -1;
+  const settled = over && (drawn || (lead !== 0 && Math.abs(lead) > rest));
+  const [won, beaten] = [settled && lead > 0, settled && lead < 0];
+  if (up.length && standing(party, states, fight.intent).length && !taken && !spent && !won && !beaten && !drawn) return null;
+  if (!now && !settled && chat.messages[last].turn) return null;
   const away = !up.length && eventsOf(chat, last).concat(last ? eventsOf(chat, last - 1) : []).some((e) => e.type === "scene" && e.change === "leave" && e.reason === LEFT_BEHIND);
   // What was taken left with whoever took it.
   const robbed = theftsIn(chat, characters, fight.from).some((t) => !foes.some((f) => f.id === t.by));
   const lost = fight.intent?.aim === "seize" ? "seized" : fight.intent?.aim === "steal" ? "robbed" : "defeat";
-  return endEvent(chat, characters, fight, taken ? "seized" : up.length ? lost : away ? "escaped" : robbed ? "robbed" : undefined, states);
+  return endEvent(chat, characters, fight, taken ? "seized" : won ? "victory" : drawn ? "over" : up.length ? lost : away ? "escaped" : robbed ? "robbed" : undefined, states);
 }
+
+/** What a fight ended with, in the story. */
+export const endLine = (e: FightEvent) => (e.intent?.aim === "spar" && e.outcome === "victory" ? "The contest is won." : e.intent?.aim === "spar" && e.outcome === "defeat" ? "The contest is lost." : e.intent?.aim === "spar" && e.outcome === "over" ? "The contest ends level." : e.intent?.aim === "spar" && e.outcome === "truce" ? "They leave it at that, on good terms." : END_LINES[e.outcome ?? "over"]);
 
 /** Why a foe is gone when your side got away from it. */
 export const LEFT_BEHIND = "left behind";
@@ -218,7 +259,9 @@ export function endEvent(chat: Chat, characters: Record<ID, Character>, fight: F
 export interface Move {
   key: string;
   name: string;
-  kind: "attack" | "hinder" | "heal" | "other";
+  kind: "free" | "attack" | "hinder" | "heal" | "other";
+  /** The higher kind of fight it makes of a match or a brawl. */
+  raises?: Aim;
   /** "1d6+2", "5 Aether". */
   dice?: string;
   cost?: string;
@@ -230,15 +273,19 @@ export interface Move {
   action: (target: ID) => Action;
 }
 
+/** A free move as the engine rolls it. */
+export const freeAction = (actor: ID, target: ID, f: FreeMove): Action => ({ kind: "contest", actor, target, ability: f.ability, resist: f.resist, label: f.name, free: true });
+
 /** Everything a character can do with a turn: weapons, actions, then what they carry. */
-export function movesOf(me: Character, st: ParticipantState, brawl = false): Move[] {
-  const moves: Move[] = [];
+export function movesOf(me: Character, st: ParticipantState, intent?: FightIntent, free: FreeMove[] = []): Move[] {
+  const brawl = intent?.aim === "brawl";
+  const moves: Move[] = free.map((f) => ({ key: `f:${f.name}`, name: f.name, kind: "free", at: "foe", dice: `${f.ability.toUpperCase()} vs ${f.resist.toUpperCase()}`, about: f.about, action: (target) => freeAction(me.id, target, f) }));
   const strike = (name: string, dice: string | undefined, about?: string) =>
-    moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", dice, at: "foe", about, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
+    moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", raises: raisedBy(intent, name), dice, at: "foe", about, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
   const mod = Math.floor((Math.max(me.stats.abilities.str, me.stats.abilities.dex) - 10) / 2);
-  if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Fists, as befits a brawl");
+  if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Bare hands: no weapons here");
   for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description);
-  for (const s of me.spells) {
+  for (const s of me.spells.map(asMeant)) {
     const cost = costText(s, me);
     const short = shortOf(s, me, st);
     const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }) ? "hinder" : "other";
@@ -246,6 +293,7 @@ export function movesOf(me: Character, st: ParticipantState, brawl = false): Mov
       key: `s:${s.id}`,
       name: s.name,
       kind,
+      raises: kind === "attack" && intent?.aim === "spar" ? "brawl" : undefined,
       dice: s.dice,
       cost: cost === "free" ? undefined : cost,
       blocked: short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,

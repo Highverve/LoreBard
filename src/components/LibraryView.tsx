@@ -181,7 +181,7 @@ export function LibraryView() {
               <Square size={14} /> Stop
             </button>
           ) : starters && (
-            <button className="btn-primary" disabled={!missing.length || comfy !== "ok"} onClick={() => runBatch(missing)}>
+            <button className="btn-primary" disabled={!missing.length || comfy !== "ok" || settings.images.idleDraw} title={settings.images.idleDraw ? "Not while missing pictures are drawn by themselves (Settings → Pictures → Draw missing pictures while idle). That draws your worlds' pictures, not this starter set." : undefined} onClick={() => runBatch(missing)}>
               <Sparkles size={14} /> {have.size ? `Make the ${missing.length} missing` : `Make the starter set (${missing.length})`}
             </button>
           )}

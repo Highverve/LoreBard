@@ -46,6 +46,7 @@ export const defaultSettings = (): Settings => ({
   allowNsfw: false,
   dmResolveActions: true,
   decideFirst: true,
+  contestRounds: [3, 5, 7],
   dmDecideTurns: true,
   furnish: true,
   promoteCrowd: true,
@@ -72,6 +73,7 @@ export const defaultSettings = (): Settings => ({
     },
   },
   ambienceVolume: 0.4,
+  musicVolume: 0.4,
 });
 
 /** Ready-made bars offered in the character editor. Any name works; these just come with sensible colors. */

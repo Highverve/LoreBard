@@ -10,7 +10,7 @@ import { CharactersView } from "./components/CharactersView";
 import { WorldEditor } from "./components/WorldEditor";
 import { LibraryView } from "./components/LibraryView";
 import { QuestsView } from "./components/QuestsView";
-import { AmbiencesView } from "./components/AmbiencesView";
+import { AudioView } from "./components/AudioView";
 import { ItemsView } from "./components/ItemsView";
 import { MonstersView } from "./components/MonstersView";
 import { NewChatDialog } from "./components/NewChatDialog";
@@ -60,7 +60,7 @@ export default function App() {
   const key =
     view.kind === "chat"
       ? `chat-${activeChatId}`
-      : view.kind === "library" || view.kind === "ambiences" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate" || view.kind === "rules"
+      : view.kind === "library" || view.kind === "audio" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate" || view.kind === "rules"
         ? view.kind
         : `${view.kind}-${view.editingId ?? "none"}`;
 
@@ -81,8 +81,8 @@ export default function App() {
     content = <ItemsView />;
   } else if (view.kind === "library") {
     content = <LibraryView />;
-  } else if (view.kind === "ambiences") {
-    content = <AmbiencesView />;
+  } else if (view.kind === "audio") {
+    content = <AudioView />;
   } else if (view.kind === "places") {
     content = <PlacesView />;
   } else if (view.kind === "culture") {

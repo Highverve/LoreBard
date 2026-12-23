@@ -5,10 +5,10 @@
  * rolls it, and the reply is written knowing how it went.
  */
 import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
-import { BARE_HANDS, HP, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import { BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costsOf, roundsOf, shortOf } from "./rules";
-import { GRAB, SNATCH, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
-import { fightOf, SNEAK, sidesOf } from "./combat";
+import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
+import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { isDiceExpression } from "./dice";
 import { isPresent } from "./scene";
@@ -50,12 +50,19 @@ export function averageDice(dice?: string): number {
   return Math.max(0, sum);
 }
 
+/** Talk of a friendly match. */
+const SPORT = /\b(wrestl\w*|spar|spars|sparring|bouts?|match|contest|tussl\w*|roughhous\w*|play[- ]?fight\w*|pillow fight|tourneys?|tournaments?|duel\w*|box(ing)?)\b/i;
+
 /** Who struck at whom in the last few messages, or since `from` (hit or miss), newest last. */
 export function recentBlows({ chat, characters }: Actors, upto = chat.messages.length, from = upto - FIGHT_MESSAGES): { from: ID; to: ID }[] {
   const here = chat.participants.filter(isPresent).map((p) => characters[p.characterId]).filter(Boolean);
   const out: { from: ID; to: ID }[] = [];
-  // What came before a truce is settled.
-  const peace = chat.messages.slice(0, upto).map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && e.outcome === "truce")).lastIndexOf(true);
+  const sport = (m: Chat["messages"][number]) => {
+    const at = chat.messages.indexOf(m);
+    return chat.messages.slice(Math.max(0, at - 2), at + 1).some((x) => SPORT.test(x.swipes[x.activeSwipe]?.content ?? ""));
+  };
+  // What came before a truce is settled, and a friendly match leaves no grudge.
+  const peace = chat.messages.slice(0, upto).map((m) => !!m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "combat" && (e.outcome === "truce" || (e.change === "end" && e.intent?.aim === "spar")))).lastIndexOf(true);
   for (const m of chat.messages.slice(Math.max(0, from, peace + 1), upto)) {
     const by = m.characterId ?? (m.action && "actor" in m.action ? findParticipant({ chat, characters }, m.action.actor)?.id : undefined);
     if (!by) continue;
@@ -63,6 +70,9 @@ export function recentBlows({ chat, characters }: Actors, upto = chat.messages.l
     for (const e of m.swipes[m.activeSwipe]?.events ?? []) {
       if (e.type === "roll") for (const c of here) if (e.label.includes(`vs ${c.name} (AC `)) hit.add(c.id);
       if (e.type === "stunt" && e.actorId === by) for (const id of e.targetIds) hit.add(id);
+      if (e.type === "contest" && e.actorId === by && e.free) hit.add(e.targetId);
+      // A throw or a pin is a move like any other once there's a match on.
+      if (e.type === "contest" && e.actorId === by && e.label === OVERPOWER && sport(m)) hit.add(e.targetId);
       if (e.type === "contest" && e.actorId === by && (e.label === GRAB || e.label === SNATCH)) hit.add(e.targetId);
       if (e.type === "contest" && e.actorId === by && resourceDef(characters[e.targetId] ?? characters[by], HP) && m.swipes[m.activeSwipe]?.events?.some((x) => x.type === "hp" && x.actorId === e.targetId && x.delta < 0)) hit.add(e.targetId);
     }
@@ -158,7 +168,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   // Someone won a contest over them since they last acted (charmed, shoved, scared): no blow at that one this turn.
   const mineLast = then.messages.map((m) => m.characterId === actorId).lastIndexOf(true);
-  const swayed = !inFight ? [] : then.messages.slice(mineLast + 1).flatMap((m) => {
+  // In a match, losing a move costs nobody their turn.
+  const swayed = !inFight || fight?.intent?.aim === "spar" ? [] : then.messages.slice(mineLast + 1).flatMap((m) => {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     if (events.some((e) => e.type === "hp" && e.actorId === actorId && e.delta < 0)) return [];
     return events.flatMap((e) => (e.type === "contest" && e.won && e.targetId === actorId && e.label !== SNEAK ? [{ by: e.actorId, label: e.label }] : []));
@@ -221,14 +232,23 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   if (foes.length) {
     const means: { name: string; dice: number; cost: number; use: (target: ID) => Action }[] = [];
     // In a brawl it's fists, for everyone.
-    const fists = aim === "brawl" && !fight?.intent?.bout;
-    for (const s of fists ? [] : me.spells) {
+    const fists = canYield(fight?.intent);
+    // A match or a brawl has moves of its own; in a match there's nothing else.
+    const free = beast ? [] : freeMoves(fight?.intent, (isIn(sides?.foes, actorId) && fight?.theirs) || fight?.moves);
+    // Not the same one every turn.
+    const did = then.messages.filter((m) => m.characterId === actorId).pop();
+    const last = did?.swipes[did.activeSwipe]?.plan?.label;
+    for (const f of foes.slice(0, 2)) for (const m of free) {
+      const label = `${m.name}: ${f.name}`;
+      out.push({ kind: "attack", label, score: 52 + abilityMod(me.stats.abilities[m.ability] ?? 10) * 3 - (label === last ? 20 : 0), why: m.about, action: freeAction(me.id, f.id, m) });
+    }
+    for (const s of fists ? [] : me.spells.map(asMeant)) {
       const cost = price(s);
       if (s.effect === "damage" && s.dice && cost !== null) means.push({ name: s.name, dice: averageDice(s.dice), cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }) });
     }
     for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
     // Nothing that wounds: fists will have to do.
-    if (!means.length && inFight) means.push({ name: BARE_HANDS, dice: fists ? 2.5 : 1.5, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }) });
+    if (!means.length && inFight && !(free.length && aim === "spar")) means.push({ name: BARE_HANDS, dice: fists ? 2.5 : 1.5, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }) });
     const most = Math.max(1, ...means.map((m) => m.dice));
     const struckMe = blows.filter((b) => b.to === actorId).pop()?.from;
     // Whoever came to seize or rob you goes about that first.
@@ -261,7 +281,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     out.push(...(all ? strikes : [...best, ...(second ? [second] : [])]).map((x) => x.option));
 
     // Something that hampers a foe instead: they get to resist it.
-    const hampers = me.spells.filter((s) => s.effect !== "damage" && s.effect !== "healing" && resistOf(s) && price(s) !== null);
+    const hampers = me.spells.map(asMeant).filter((s) => s.effect !== "damage" && s.effect !== "healing" && resistOf(s) && price(s) !== null);
     const strongest = [...foes].filter((f) => all || !busy || f.id !== mark?.id || foes.length === 1).sort((a, b) => (health(b)?.now ?? 0) - (health(a)?.now ?? 0))[0];
     for (const s of hampers.slice(0, 2)) {
       out.push({
@@ -278,7 +298,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   const cures: { name: string; potion: boolean; cost: number; use: (target: ID) => Action; on: (c: Character) => boolean }[] = [];
   for (const i of st.inventory as Item[])
     if (i.kind === "consumable" && i.quantity > 0) cures.push({ name: i.name, potion: true, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }), on: (c) => healsHp(i, c) });
-  for (const s of me.spells) {
+  for (const s of me.spells.map(asMeant)) {
     const cost = price(s);
     if (s.effect === "healing" && s.dice && cost !== null) cures.push({ name: s.name, potion: false, cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }), on: (c) => !!resourceDef(c, HP) });
   }
@@ -328,7 +348,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   }
 
   // --- Asking for an end to it ----------------------------------------------
-  if (sides && isIn(sides.foes, actorId) && you && fight!.offer === undefined && (fight!.begged === undefined || fight!.turns - fight!.begged > 2)) {
+  if (sides && aim !== "spar" && isIn(sides.foes, actorId) && you && fight!.offer === undefined && (fight!.begged === undefined || fight!.turns - fight!.begged > 2)) {
     const lean = truceLean({ part: sideHealth(sides.foes, states), threat: chat.monsters?.find((m) => m.id === actorId)?.sheet.threat, like: scoreOf(states, me.id, you.id), aim, bold, foes: foes.length, friends: friends.filter((c) => isIn(sides.foes, c.id) && !isOut(c, states[c.id], fight?.intent)).length + 1 });
     if (lean >= 45) out.push({ kind: "truce", label: "Offer a truce", score: lean, why: part < 0.5 && mine ? `they are ${hurtWord(mine)}` : "it has gone far enough for them" });
   }
@@ -339,13 +359,15 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   const pick = out
     .map((o) => ({ ...o, score: Math.round(Math.max(0, Math.min(100, o.score))) }))
     .filter((o) => all || o.score >= WEAK)
+    // Nobody runs from a friendly match, or calls for help in one.
+    .filter((o) => !(aim === "spar" && isIn(sides?.foes, actorId) && (o.kind === "flee" || o.kind === "call")))
     .sort((a, b) => b.score - a.score)
     .slice(0, all ? 12 : MOST);
   if (!pick.length) return null;
   // In a fight a turn is for doing something: your companions and your foes don't stand and watch.
   // (Bystanders may, and so may anyone you steer that way.)
   const committed = isIn(sides?.foes, actorId) || chat.participants.some((p) => p.characterId === actorId && p.status === "group");
-  if (inFight && !all && committed && !timid && pick.some((o) => o.kind === "attack" || o.kind === "hinder" || o.kind === "heal")) return pick;
+  if (inFight && !all && committed && !timid && !fight?.unscored && pick.some((o) => o.kind === "attack" || o.kind === "hinder" || o.kind === "heal")) return pick;
   const talk: Option = speaks
     ? { kind: "talk", label: "Talk or react, nothing more", score: fighting ? 25 : 45 }
     : { kind: "talk", label: "Hold back, watchful", score: fighting ? 16 : 30 };
@@ -358,6 +380,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
  * in between, what was said decides.
  */
 export function truceLean(a: { /** Health of their side, 0 to 1. */ part: number; /** Creatures only: the greater the threat, the less it gives way. */ threat?: Threat; like: number; aim?: Aim; bold: number; foes: number; friends: number }): number {
+  // Nobody is held to a game.
+  if (a.aim === "spar") return 100;
   const why = { kill: -20, seize: -25, steal: -15, brawl: 20 };
   // A beaten side wants out: below half its health, more and more.
   const n = 40 + (0.65 - a.part) * 70 + Math.max(0, 0.5 - a.part) * 60 - (a.threat ? THREATS.findIndex((t) => t.key === a.threat) * 7 : 0) - a.bold * 15 + a.like / 4 + why[a.aim ?? "kill"] + Math.max(-10, Math.min(15, (a.foes - a.friends) * 6));

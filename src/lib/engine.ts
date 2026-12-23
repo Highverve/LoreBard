@@ -8,12 +8,12 @@ import { allHeads, useStore } from "../store";
 import type { Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat } from "./llm";
-import { BEAT, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { END_LINES, LEFT_BEHIND, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
+import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
+import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
-import { isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
+import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { asTheyAre, attributeName, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { BARE_HANDS, applyEvent, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
 import { generateThings } from "./thinggen";
@@ -23,7 +23,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { decideResponders, detectActions, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
+import { decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -280,7 +280,8 @@ async function weighFight(chatId: ID, asked?: ID[]) {
   }
   if (abort.signal.aborted) return;
   const opening = chat.messages.slice(fight.from).flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []);
-  const { intent, allies, joins } = settleIntent(read, { characters, states, player, foes, near, opening, given: fight.intent });
+  const { intent: settled, allies, joins } = settleIntent(read, { characters, states, player, foes, near, opening, given: fight.intent });
+  const intent: FightIntent = settled.aim === "spar" ? { ...settled, rounds: fight.intent?.rounds ?? drawLength(settings.contestRounds) } : settled;
   if (!asked) {
     const from = chat.messages[fight.from];
     const known = (e: GameEvent): GameEvent => (e.type === "combat" && e.change === "start" ? { ...e, intent, weighed: true } : e);
@@ -288,6 +289,53 @@ async function weighFight(chatId: ID, asked?: ID[]) {
   }
   const join = (list: Character[], side?: "party"): GameEvent[] => (list.length ? [{ type: "combat", change: "join", ...(side && { side }), foes: list.map((c) => c.name), ids: list.map((c) => c.id) }] : []);
   addEvents(chatId, [...join(allies, "party"), ...join(joins)]);
+}
+
+/** Gives a match or a brawl moves of its own, for as long as it's that kind of fight. `again`: other ones, on request. */
+async function readyMoves(chatId: ID, again: boolean | "stale" = false) {
+  const { chat, characters, world, settings } = context(chatId);
+  const fight = chat && fightOf(chat);
+  const player = chat && characters[chat.playerCharacterId ?? ""];
+  if (!chat || !fight?.foes || !player || stopRequested || !canYield(fight.intent) || (fight.moves && !again)) return;
+  // A contest moves on: every other round, what can be done in it is thought of anew.
+  if (again === "stale" && fight.moves && (fight.intent?.aim !== "spar" || fight.turns - (fight.madeAt ?? 0) < 2)) return;
+  const foes = sidesOf(chat, characters, fight).foes;
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
+  try {
+    const { moves, theirs, called, unscored, quiet } = await inventMoves({ chat, characters, world, settings }, fight.intent!, player, foes, [...(fight.moves ?? []), ...(fight.theirs ?? [])].map((m) => m.name), abort.signal);
+    if (abort.signal.aborted || moves.length < 3) return;
+    // Kept where the fight became what it is, so another version of a later message doesn't lose them.
+    const at = chat.messages[fight.settled];
+    const kept = (at.swipes[at.activeSwipe]?.events ?? []).filter((e) => !(e.type === "combat" && e.change === "moves"));
+    patchSwipe(chatId, at.id, at.activeSwipe, { events: [...kept, { type: "combat", change: "moves", foes: [], moves, ...(theirs.length && { theirs }), ...(called && { called }), rounds: fight.turns, ...((fight.unscored || unscored) && { unscored: true }), ...(quiet && { quiet: true }) }] });
+  } catch (err) {
+    if (!abort.signal.aborted) console.warn("Finding moves for the fight failed; the plain ones will do", err);
+  } finally {
+    state().setGenerating(null);
+  }
+}
+
+/** Begins a contest by hand: a debate, a trial, a match, whatever they agree on. */
+export async function startContest(chatId: ID, ids: ID[], about: string) {
+  const { chat, characters } = context(chatId);
+  if (!chat || isBusy() || fightOf(chat)) return;
+  const states = deriveStates(chat, characters);
+  const foes = ids.map((id) => characters[id]).filter((c) => c && states[c.id] && !isDown(c, states[c.id]));
+  const you = characters[chat.playerCharacterId ?? ""];
+  if (!foes.length || !you) return state().setError("Pick someone here to be across from.");
+  const detail = about.trim().replace(/[.\s]+$/, "");
+  const low = Object.fromEntries([you, ...foes].filter((c) => states[c.id]).map((c) => [c.id, yieldsAt(c, states[c.id])]));
+  stopRequested = false;
+  appendMessage(chatId, "system", `${you.name} and ${foes.map((f) => f.name).join(", ")}: ${detail || "a friendly contest"}.`, {}, [{ ...startEvent(foes, false, { aim: "spar", ...(detail && { detail }), rounds: drawLength(state().settings.contestRounds), low }), weighed: true }]);
+  await readyMoves(chatId);
+}
+
+/** The combat card's Other moves. */
+export async function otherMoves(chatId: ID) {
+  if (isBusy()) return;
+  stopRequested = false;
+  await readyMoves(chatId, true);
 }
 
 /** Changes by hand what the fight is for. */
@@ -298,8 +346,10 @@ export function setIntent(chatId: ID, aim: Aim, detail?: string) {
   const states = deriveStates(chat, characters);
   const { party, foes } = sidesOf(chat, characters, fight);
   const low = Object.fromEntries([...party, ...foes].filter((c) => states[c.id]).map((c) => [c.id, yieldsAt(c, states[c.id])]));
-  const intent: FightIntent = { aim, ...(detail?.trim() && { detail: detail.trim() }), ...(aim === "brawl" && { low }), ...(aim === "brawl" && fight.intent?.bout && { bout: true }) };
+  const intent: FightIntent = { aim, ...(detail?.trim() && { detail: detail.trim() }), ...(aim === "spar" && { rounds: (fight.intent?.aim === "spar" && fight.intent.rounds) || drawLength(state().settings.contestRounds) }), ...(canYield({ aim }) && { low }) };
   addEvents(chatId, [{ type: "combat", change: "intent", foes: [], intent }]);
+  stopRequested = false;
+  void readyMoves(chatId);
 }
 
 /** Someone's turn just started a fight: what it's for is read, and the next move is yours. */
@@ -307,6 +357,7 @@ async function brokeOut(chatId: ID): Promise<boolean> {
   const { chat } = context(chatId);
   if (!chat || !fightOf(chat)) return false;
   await weighFight(chatId);
+  await readyMoves(chatId);
   return true;
 }
 
@@ -328,7 +379,7 @@ function settleLoot(chat: Chat, characters: Record<ID, Character>, from: number,
 function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
   const { chat, characters, world } = context(chatId);
   const fight = chat && fightOf(chat);
-  if (chat && fight) appendMessage(chatId, "system", END_LINES[end.outcome ?? "over"], {}, [end, ...settleLoot(chat, characters, fight.from, end), ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id))]);
+  if (chat && fight) appendMessage(chatId, "system", endLine(end), {}, [end, ...settleLoot(chat, characters, fight.from, end), ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id))]);
 }
 
 /** Takes away the card a fight ended with, when the message that ended it is about to change. */
@@ -422,7 +473,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   try {
     if (!abort.signal.aborted)
       await streamChat({
-      profile: { ...settings.chatModel, maxTokens: beat ? BEAT.maxTokens : replyLength(settings, speaker).maxTokens },
+      profile: { ...settings.chatModel, maxTokens: beat ? beatOf({ ...chat, messages: history }).maxTokens : replyLength(settings, speaker).maxTokens },
       messages,
       stop,
       signal: enough.signal,
@@ -507,7 +558,8 @@ interface Before {
 /** What a cast that won its contest does to its target, read from the spell. */
 async function spellTakesHold(caster: Character, action: Action, events: GameEvent[], rules: ResolveContext, settings: Settings, signal: AbortSignal, detail?: string): Promise<GameEvent[]> {
   const won = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.won);
-  const spell = action.kind === "cast" ? caster.spells.find((s) => s.name === action.spell) : undefined;
+  const known = action.kind === "cast" ? caster.spells.find((s) => s.name === action.spell) : undefined;
+  const spell = known && asMeant(known);
   const target = won && rules.characters[won.targetId];
   // Its own effects say what it does, unless this use was described.
   if (!spell || !target || spell.effect === "damage" || (spell.effects?.length && !detail)) return [];
@@ -666,12 +718,16 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     // Mechanics first, then who is here (LM Studio runs one request at a time anyway).
     // The player's own try is asked for on its own, at the same time: the broad pass tends to miss it.
     const mine = chat.messages[idx].role === "user" && actor && !isDown(actor, states[actor.id]) ? actor : undefined;
-    const [found, attempt] = await Promise.all([
+    const [all, attempt] = await Promise.all([
       settled ? [] : detectActions(dmCtx, idx, states, signal),
       mine ? readAttempt(dmCtx, idx, mine, states, signal).catch((err) => (signal.aborted || console.warn("Reading the player's try failed", err), null)) : null,
     ]);
     // Healing comes from an item or an action someone has, never from saying so (the narrator may).
     const heals = (a: Action) => a.kind === "heal" || (a.kind === "resource" && /^(hp|health|hit points?)$/i.test(a.resource.trim()) && !String(a.amount).trim().startsWith("-"));
+    // What the player writes they do to someone wounds nobody by itself: that takes an attack, and its dice. In a match no words do, and its moves are its only dice.
+    const sport = fightOf(chat)?.intent?.aim === "spar";
+    const byWord = (a: Action) => (sport && (a.kind === "check" || a.kind === "contest")) || (a.kind === "damage" || a.kind === "enemy_attack") && (sport || (chat.messages[idx].role === "user" && (a.kind === "enemy_attack" || findParticipant({ chat, characters }, a.target)?.id !== chat.playerCharacterId)));
+    const found = all.filter((a) => !byWord(a));
     const cured = !!attempt && !attempt.length && found.some(heals);
     const told = chat.messages[idx].role === "narrator" ? found : found.filter((a) => !heals(a));
     const mechanics = attempt ? [...attempt, ...told.filter((a) => !echoes(a, attempt, (n) => findParticipant({ chat, characters }, n)?.id))] : told;
@@ -1382,6 +1438,7 @@ async function fightRound(chatId: ID) {
     syncRules(chatId);
     syncFight(chatId, { now: true });
     await weighFight(chatId);
+    await readyMoves(chatId);
   }
   for (;;) {
     const { chat, characters } = context(chatId);
@@ -1389,7 +1446,11 @@ async function fightRound(chatId: ID) {
     // An offer of a truce waits for your answer.
     if (!chat || !fight || stopRequested || fight.offer) return;
     const next = stillToAct(chat, characters, deriveStates(chat, characters), fight)[0];
-    if (!next) return syncFight(chatId, { over: true });
+    if (!next) {
+      syncFight(chatId, { over: true });
+      // Someone made a brawl of the match: that has other moves.
+      return readyMoves(chatId, "stale");
+    }
     const before = chat.messages.length;
     await newTurn(chatId, charRef(next));
     // Their turn came to nothing (stopped, or the model failed): don't ask again and again.
@@ -1515,7 +1576,7 @@ async function settleTruce(chatId: ID, offer: string) {
   // First it has to cross their mind at all. Nobody rolls who wouldn't hear of it, nor whoever offered it.
   const rules = { chat, characters, world, states, catalog: catalogFor(world?.id) };
   const considers = foes.filter((c) => {
-    if (c.id === fight.offer) return true;
+    if (c.id === fight.offer || fight.intent?.aim === "spar") return true;
     if (leans.get(c.id)! <= SURE_NO) return false;
     const rolled = seesPeace(c, rules);
     addEvents(chatId, rolled);
@@ -1673,7 +1734,8 @@ function playerRoll(chatId: ID, args: string) {
  * dice, what it does (the story has to carry it out, so the target and the
  * DM need to know).
  */
-export function castText(caster: Character, spell: Character["spells"][number], target?: Character, detail?: string): string {
+export function castText(caster: Character, given: Character["spells"][number], target?: Character, detail?: string): string {
+  const spell = asMeant(given);
   const on = target && target.id !== caster.id ? ` on ${target.name}` : "";
   // The player's own words for this use win over the generic description.
   const said = detail?.trim() || (spell.effect !== "damage" ? spell.description.trim() : "");

@@ -23,6 +23,7 @@ export function MonstersView() {
   const monsters = useStore((s) => s.monsters);
   const worlds = useStore((s) => s.worlds);
   const imagesOn = useStore((s) => s.settings.images.enabled);
+  const idleDraw = useStore((s) => s.settings.images.idleDraw);
   const job = usePaintQueue();
   const [editing, setEditing] = useState<Monster | null>(null);
   // Opened from elsewhere (the Gallery): show that creature's editor.
@@ -65,7 +66,7 @@ export function MonstersView() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {imagesOn && noImage.length > 0 && (
-            <button className="btn-ghost" title="Draw a portrait for every creature shown that has none" onClick={() => drawPortraits(noImage)}>
+            <button className="btn-ghost" disabled={idleDraw} title={idleDraw ? "They are drawn by themselves while nothing else is going on (Settings → Pictures → Draw missing pictures while idle)" : "Draw a portrait for every creature shown that has none"} onClick={() => drawPortraits(noImage)}>
               <Paintbrush size={14} /> Draw {noImage.length} missing portrait{noImage.length === 1 ? "" : "s"}
             </button>
           )}

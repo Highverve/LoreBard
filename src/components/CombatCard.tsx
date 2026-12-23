@@ -1,27 +1,30 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { BicepsFlexed, HandCoins, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
+import { TriangleAlert, RefreshCw, BicepsFlexed, HandCoins, Medal, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
 import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
-import { fightOf, kinOf, movesOf, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
-import { AIMS, AIM_KEYS, isOut } from "../lib/intent";
-import { setIntent, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
+import { fightOf, kinOf, movesOf, scoreIn, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
+import { AIMS, AIM_KEYS, lengthOf, freeMoves, isOut } from "../lib/intent";
+import { setIntent, otherMoves, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
 import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
 import { MonsterPortrait } from "./MonsterDialog";
 import { useChatCharacters } from "./useChatCharacters";
 
-const ICON = { attack: Swords, hinder: Sparkles, heal: Heart, other: Hourglass };
+const ICON = { free: Medal, attack: Swords, hinder: Sparkles, heal: Heart, other: Hourglass };
 const TINT: Record<Move["kind"], string> = {
+  free: "border-ember/30 bg-ember/10 text-amber-100 hover:bg-ember/20",
   attack: "border-rose-400/25 bg-rose-500/10 text-rose-100 hover:bg-rose-500/20",
   hinder: "border-violet-400/25 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20",
   heal: "border-emerald-400/25 bg-emerald-500/10 text-emerald-100 hover:bg-emerald-500/20",
   other: "border-white/10 bg-white/5 text-parchment/80 hover:bg-white/10",
 };
 
-const AIM_ICON = { kill: Skull, seize: Link, steal: HandCoins, brawl: BicepsFlexed } satisfies Record<Aim, unknown>;
-const aimName = (i: FightIntent) => (i.bout ? "A friendly bout" : AIMS[i.aim].name);
+const AIM_ICON = { kill: Skull, seize: Link, steal: HandCoins, brawl: BicepsFlexed, spar: Medal } satisfies Record<Aim, unknown>;
+/** What an attack makes of a match or a brawl. */
+const RAISED: Partial<Record<Aim, string>> = { brawl: "a real brawl", kill: "a fight to the death" };
+const aimName = (i: FightIntent) => AIMS[i.bout ? "spar" : i.aim].name;
 
 /** What the fight is for; click to change it. */
 function IntentRow({ intent, onPick }: { intent?: FightIntent; onPick: (aim: Aim, detail: string) => void }) {
@@ -37,7 +40,7 @@ function IntentRow({ intent, onPick }: { intent?: FightIntent; onPick: (aim: Aim
           </button>
         );
       })}
-      <input className="input min-w-40 flex-1 px-2 py-1 text-xs" aria-label="What it's about" placeholder="What it's about: jail, the amulet, a spilled drink…" value={detail} onChange={(e) => setDetail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onPick(intent?.aim ?? "kill", detail)} />
+      <input className="field min-w-40 flex-1 px-2 py-1 text-xs" aria-label="What it's about" placeholder="What it's about: jail, the amulet, a spilled drink…" value={detail} onChange={(e) => setDetail(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onPick(intent?.aim ?? "kill", detail)} />
     </div>
   );
 }
@@ -49,6 +52,10 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const generating = useStore((s) => s.generating);
   const [folded, setFolded] = useState(false);
   const [choosing, setChoosing] = useState(false);
+  // An attack that would make more of a match or a brawl: the first click only warns.
+  const [armed, setArmed] = useState<string>();
+  /** What exactly they do, in your words: goes with the next move you pick. */
+  const [detail, setDetail] = useState("");
   const [foeId, setFoe] = useState<ID>();
   const [friendId, setFriend] = useState<ID>();
   // Before a fight: the creatures you ticked or unticked, against what they'd do by themselves.
@@ -117,18 +124,26 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const mine = !busy && !waiting;
   const foe = [...up, ...near].find((f) => f.id === foeId) ?? up[0];
   const friend = party.find((p) => p.id === friendId) ?? me;
-  const moves = me && st ? movesOf(me, st, aim?.aim === "brawl") : [];
+  const moves = me && st ? movesOf(me, st, aim, freeMoves(aim, fight.moves)) : [];
+  const score = scoreIn(fight, { party, foes });
+  const warned = moves.find((m) => m.key === armed && m.raises);
 
   const act = (m: Move) => {
     if (!me || !st) return;
+    if (m.raises && armed !== m.key) return setArmed(m.key);
+    setArmed(undefined);
     const target = m.at === "foe" ? foe : m.at === "friend" ? friend : me;
     if (!target) return;
-    const action = m.action(target.id);
+    const how = detail.trim();
+    const plain = m.action(target.id);
+    const action = how && plain.kind === "cast" ? { ...plain, detail: how } : plain;
     const on = target.id === me.id ? "" : ` on ${target.name}`;
     const spell = action.kind === "cast" ? me.spells.find((s) => s.name === action.spell) : undefined;
-    const text = spell ? castText(me, spell, target) : m.kind === "attack" ? `${me.name} attacks ${target.name} with ${m.key === "w:bare hands" ? "bare hands" : `the ${m.name}`}.` : `${me.name} uses ${action.kind === "use_item" ? action.item : m.name}${on}.`;
+    const text = m.kind === "free" ? `${me.name} tries this on ${target.name}: ${m.name}${how ? "" : m.about ? ` (${m.about.charAt(0).toLowerCase()}${m.about.slice(1)})` : ""}.` : spell ? castText(me, spell, target, how) : m.kind === "attack" ? `${me.name} attacks ${target.name} with ${m.key === "w:bare hands" ? "bare hands" : `the ${m.name}`}.` : `${me.name} uses ${action.kind === "use_item" ? action.item : m.name}${on}.`;
     onAct();
-    void castOnSomeone(chatId, action, text);
+    setDetail("");
+    // An action's line already holds your words.
+    void castOnSomeone(chatId, action, how && !spell ? `${text.replace(/\.$/, "")}: ${how.replace(/[.\s]+$/, "")}.` : text);
   };
 
   return (
@@ -140,7 +155,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
     >
       <header className="flex items-center gap-2 border-b border-white/5 px-3 py-1.5">
         <Swords size={14} className="text-rose-300" />
-        <span className="font-display text-sm text-parchment">Round {roundOf(fight, waiting)}</span>
+        <span className="font-display text-sm text-parchment">Round {roundOf(fight, waiting) - fight.before}{score && (roundOf(fight, waiting) - fight.before > lengthOf(aim) ? ", the tie-break" : ` of ${lengthOf(aim)}`)}</span>
         {aim && AimIcon && (
           <button
             className="inline-flex max-w-72 min-w-0 items-center gap-1.5 rounded-md border border-ember/30 bg-ember/10 px-1.5 py-0.5 text-xs text-amber-100 transition hover:bg-ember/20 disabled:opacity-60"
@@ -150,20 +165,25 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
             onClick={() => setChoosing((v) => !v)}
           >
             <AimIcon size={11} className="shrink-0" />
-            <span className="shrink-0">{aimName(aim)}</span>
+            <span className="shrink-0">{fight.called && aim.aim === "spar" ? fight.called : aimName(aim)}</span>
             {aim.detail && <span className="truncate text-amber-100/60">{aim.detail}</span>}
           </button>
+        )}
+        {score && (
+          <span className="shrink-0 rounded-md border border-white/10 px-1.5 py-0.5 text-xs text-parchment tabular-nums" title={`Moves won, yours first. Whoever has won more after ${lengthOf(aim)} rounds wins, sooner if the lead can't be caught. Level, one more round decides.`}>
+            {score[0]} : {score[1]}
+          </span>
         )}
         <span className="min-w-0 flex-1 truncate text-xs text-muted">
           {now && now !== me?.id ? `${characters[now]?.name ?? "Someone"} acts…` : busy ? "The dice are falling…" : offering ? "Waiting for your answer" : left.length ? "The round was stopped partway" : down ? `${me?.name ?? "You"} can't act` : "Your turn"}
         </span>
         <button
           className="btn-ghost shrink-0 px-2 py-0.5 text-xs"
-          title={fight.asked === fight.turns ? "You asked this round already" : "The fight ends only if they agree: likelier the worse they fare, and harder with dangerous creatures. It takes no turn, and you can ask once a round. If this isn't a fight, leave them out with the × on their card."}
+          title={aim?.aim === "spar" ? "Leave it at that. In a contest they always agree." : fight.asked === fight.turns ? "You asked this round already" : "The fight ends only if they agree: likelier the worse they fare, and harder with dangerous creatures. It takes no turn, and you can ask once a round. If this isn't a fight, leave them out with the × on their card."}
           disabled={busy || down || !!offering || fight.asked === fight.turns}
           onClick={() => (onAct(), void offerTruce(chatId))}
         >
-          <Handshake size={12} /> Offer truce
+          <Handshake size={12} /> {aim?.aim === "spar" ? "Stop here" : "Offer truce"}
         </button>
         <button className="icon-btn" title={folded ? "Unfold" : "Fold"} aria-expanded={!folded} onClick={() => setFolded((f) => !f)}>
           <ChevronDown size={14} className={`transition ${folded ? "rotate-180" : ""}`} />
@@ -210,7 +230,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
       </div>
 
       {!folded && (
-        <div className="flex max-h-32 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-white/5 px-3 py-2">
+        <div className="flex max-h-40 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-white/5 px-3 py-2">
           {!down &&
             !waiting &&
             moves.map((m) => {
@@ -220,15 +240,36 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
                 <button
                   key={m.key}
                   disabled={busy || !!m.blocked}
-                  title={[m.blocked, `On ${target?.id === me?.id ? "yourself" : target?.name}`, m.about].filter(Boolean).join(" · ")}
+                  title={[m.blocked, m.raises && `Real harm: it makes this ${RAISED[m.raises]}`, `On ${target?.id === me?.id ? "yourself" : target?.name}`, m.about].filter(Boolean).join(" · ")}
                   onClick={() => act(m)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition disabled:pointer-events-none disabled:opacity-40 ${TINT[m.kind]}`}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition disabled:pointer-events-none disabled:opacity-40 ${TINT[m.kind]} ${m.raises ? "border-dashed" : ""} ${warned?.key === m.key ? "ring-1 ring-rose-300/70" : ""}`}
                 >
-                  <Icon size={12} /> {m.name}
+                  {m.raises ? <TriangleAlert size={12} /> : <Icon size={12} />} {m.name}
                   {(m.dice || m.cost) && <span className="font-mono text-[10px] opacity-60">{[m.dice, m.cost].filter(Boolean).join(" · ")}</span>}
                 </button>
               );
             })}
+          {!down && !waiting && moves.some((m) => m.kind === "free") && (
+            <button className="icon-btn" title="Other moves" aria-label="Other moves" disabled={busy} onClick={() => void otherMoves(chatId)}>
+              <RefreshCw size={12} />
+            </button>
+          )}
+          {warned && mine && (
+            <span role="alert" className="flex basis-full items-center gap-1.5 text-xs text-rose-200">
+              <TriangleAlert size={12} className="shrink-0" /> {warned.name} does real harm, and makes this {RAISED[warned.raises!]}. Click it again to go ahead.
+            </span>
+          )}
+          {!down && !waiting && moves.length > 0 && (
+            <input
+              className="field order-last basis-full px-2 py-1 text-xs"
+              aria-label="Details for your next move"
+              placeholder="Details (optional): what exactly you do or say, then pick a move"
+              title="Goes with the next move you pick, and then clears. For an action that is resisted, it decides what happens when it takes hold."
+              value={detail}
+              disabled={busy}
+              onChange={(e) => setDetail(e.target.value)}
+            />
+          )}
           <span className="ml-auto flex gap-1">
             {!down && !waiting && (
               <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} title="Dexterity against the quickest foe. If it fails, your turn is spent." onClick={() => (onAct(), void escapeFight(chatId))}>
@@ -301,11 +342,19 @@ const OUTCOME = {
   over: { title: "The fight is over", icon: DoorOpen, cls: "border-white/15 text-parchment" },
 };
 
+/** How a friendly match ends. */
+const SPORT: Partial<Record<keyof typeof OUTCOME, (typeof OUTCOME)["victory"]>> = {
+  victory: { title: "You won", icon: Medal, cls: "border-ember/35 text-amber-200" },
+  defeat: { title: "You lost", icon: Medal, cls: "border-white/15 text-parchment" },
+  over: { title: "A draw", icon: Medal, cls: "border-white/15 text-parchment" },
+  truce: { title: "On good terms", icon: Handshake, cls: "border-emerald-300/30 text-emerald-200" },
+};
+
 /** The card in the story where a fight begins, and where it ends. */
 /** `children`: what a fight earned, under its end. */
 export function CombatBanner({ event, fresh, children }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean; children?: ReactNode }) {
   const start = event.change === "start";
-  const o = start ? { title: event.unseen ? "Ambush" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : OUTCOME[event.outcome ?? "over"];
+  const o = start ? { title: event.unseen ? "Ambush" : event.intent?.aim === "spar" ? "A contest" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : (event.intent?.aim === "spar" && SPORT[event.outcome ?? "over"]) || OUTCOME[event.outcome ?? "over"];
   const why = event.intent && `${aimName(event.intent)}${event.intent.detail ? `: ${event.intent.detail}` : ""}`;
   const line = start ? [`Against ${event.foes.join(", ")}`, why].filter(Boolean).join(" · ") : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, !!event.beaten?.length && `Beaten: ${event.beaten.join(", ")}`, event.outcome === "seized" && event.intent?.detail, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
   return (

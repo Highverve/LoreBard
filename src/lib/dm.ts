@@ -6,15 +6,16 @@
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
 import { genderIn, livesAt, sameLabel, worksAs } from "./alike";
-import type { Aim, Ability, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
+import type { Aim, Ability, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
-import { activeText, authorName, playerOf, purpose, spellCost } from "./prompt";
-import { AIM_KEYS, STANCES, type Weighed } from "./intent";
+import { activeText, authorName, contentRules, playerOf, purpose, spellCost } from "./prompt";
+import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { JOBS, attributeOf, attributesOf, quiet, rulesOf } from "./rules";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeOf, worldCast } from "./scene";
+import { fightOf, freeAction } from "./combat";
 import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed } from "./things";
 import { THING_GUIDE, THING_SCHEMA, thingFrom, type RawThing } from "./thinggen";
 import { LOOKS } from "./library";
@@ -725,12 +726,26 @@ const FEATS: [string, string, Ability][] = [
 ];
 /** Tries against someone who resists: what each side rolls. The last says whether words alone can do it. */
 const BOUTS: [string, string, Ability, Ability, boolean][] = [
-  ["Grapple, pin, shove or trip someone", "Overpower", "str", "str", false],
+  ["Grapple, pin, shove or trip someone", OVERPOWER, "str", "str", false],
   ["Threaten or frighten someone", "Intimidate", "cha", "wis", true],
   ["Lie to, trick or bluff someone", "Deceive", "cha", "wis", true],
   ["Charm, seduce or talk an unwilling person into something", "Persuade", "cha", "wis", true],
   ["Pick someone's pocket or snatch what they hold", "Steal", "dex", "wis", false],
 ];
+/** What a move rests on, in plain words. */
+const RESTS_ON: Record<string, Ability> = { strength: "str", "quickness or a deft hand": "dex", stamina: "con", "reason or knowledge": "int", "insight or will": "wis", "charm or nerve": "cha" };
+/** A move of the match or brawl that's on, by name; and one of the player's own making. */
+const FREE = "Move: ";
+const OWN_MOVE = "Move: another one of their own, in the spirit of the match";
+interface Own { name?: string; by?: string; against?: string }
+const ownMove = (me: Character, target: ID, own?: Own, plain?: { label: string; ability: Ability; resist: Ability }): Action => {
+  const name = own?.name?.trim().replace(/[.:]+$/, "").slice(0, 40);
+  if (name && RESTS_ON[own!.by ?? ""] && RESTS_ON[own!.against ?? ""]) return freeAction(me.id, target, { name, ability: RESTS_ON[own!.by!], resist: RESTS_ON[own!.against!] });
+  if (plain) return freeAction(me.id, target, { name: plain.label, ability: plain.ability, resist: plain.resist });
+  const { str, dex } = me.stats.abilities;
+  const by = dex > str ? "dex" : "str";
+  return freeAction(me.id, target, { name: "A move of their own", ability: by, resist: by });
+};
 const STUNT = "Use something of the surroundings against someone";
 /** Answers that roll nothing. They come first on the menu: most messages are one of these. */
 const NO_DICE = {
@@ -780,6 +795,12 @@ function namedIn(words: string, hold: { items: { name: string; quantity: number;
   return { kind: "swap", actor, hold: id, take: named.map((i) => ({ name: i.name, quantity: lots ? i.quantity : 1 })), coins: money ? hold.coins : 0 };
 }
 
+/** Words of real harm: in a match, only these make a typed move more than a move. */
+const IN_EARNEST = /\b(kill\w*|murder\w*|maim\w*|cripple\w*|wound\w*|injure\w*|for real|in earnest|draw(s|ing)? blood|break(s|ing)? (his|her|their|its) (nose|jaw|arm|leg|neck|ribs?|bones?|fingers?|skull|face|wrist|knee)|(stab|slash|gut|slit)(s|bing|ting|ing)? (him|her|them|it|his|her|their|\p{Lu}\w*)|as hard as|with all (my|his|her|their) (might|strength)|no longer (playing|a game)|enough (games|playing))\b/iu;
+/** Blows meant to hurt, whoever strikes them. Any other rough handling is a shove or a hold, and wounds nobody. */
+const BLOWS = /\b(attack\w*|punch\w*|hit(s|ting)?|str(ike|ikes|iking|uck)|kick\w*|head-?butt\w*|elbow(s|ed|ing)|knee(s|d|ing)?|fists?|smash\w*|bash\w*|beat(s|ing)?|slug(s|ged|ging)?|sock(s|ed)|jab\w*|uppercut\w*|haymaker|swing(s|ing)? (at|for|my|his|her|their|a)|chok\w*|strangl\w*|throttl\w*|claw(s|ed|ing)?|goug\w*|bit(e|es|ing)|lash\w* out|pummel\w*|batter\w*|clobber\w*|thrash\w*|maul\w*|lung(e|es|ing) (at|for)|squeez\w* (his|her|their|its) (throat|neck)|stomp\w*|deck(s|ed)|hurt\w*|brain(s|ed)|crack(s|ing)? (him|her|them|his|her|their))\b/i;
+const PLAYFUL = /\b(playful\w*|gent(ly|le)|light(ly)?|soft(ly)?|teasing\w*|jok(ing|ingly)|friendly|affectionate\w*|tender(ly)?|fond(ly)?|mock(ing)?ly|pretend\w*|in jest|barely)\b/i;
+
 const DIFFICULTY = { easy: 10, moderate: 14, hard: 18 } as const;
 
 /**
@@ -796,6 +817,15 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
   const creatures = others.filter((o) => ctx.chat.participants.some((p) => p.characterId === o.id && p.monster));
   // Left out by the model: the only one it could be.
   const sole = creatures.length === 1 ? creatures[0].id : others.length === 1 ? others[0].id : undefined;
+  // In a match or a brawl, what they do is one of its moves, unless they plainly mean harm.
+  const fight = fightOf({ ...ctx.chat, messages: ctx.chat.messages.slice(0, messageIndex) });
+  const match = fight?.intent?.aim === "spar" && !IN_EARNEST.test(done);
+  // In a contest, words are moves too.
+  const free = (done || match) && (match || fight?.intent?.aim === "brawl") ? freeMoves(fight?.intent, fight?.moves) : [];
+  const foes = fight?.foes ? others.filter((o) => fight.foes!.has(o.id)) : [];
+  const rival = (t: string | undefined) => (t && t !== me.id ? t : (foes[0]?.id ?? sole));
+  if (match) noStunt = true;
+  let own: Own | undefined;
   const menu = new Map<string, (target: string | undefined, difficulty: keyof typeof DIFFICULTY) => Action | null>();
   // Objects here, and what can be done with each as it stands.
   const scene = deriveThings(ctx.chat, ctx.world, messageIndex);
@@ -820,7 +850,12 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
   }
   let things = false;
   // Words alone don't strike, cast or climb.
+  if (match) {
+    for (const f of free) menu.set(`${FREE}${f.name}`, (t) => { const target = rival(t); return target ? freeAction(me.id, target, f) : null; });
+    menu.set(OWN_MOVE, (t) => { const target = rival(t); return target ? ownMove(me, target, own) : null; });
+  }
   if (done) {
+  if (!match) for (const f of free) menu.set(`${FREE}${f.name}`, (t) => { const target = rival(t); return target ? freeAction(me.id, target, f) : null; });
   for (const i of st.inventory.filter((i) => i.kind === "weapon")) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
   if (others.length && !noStunt) menu.set(STUNT, () => ({ kind: "stunt", actor: me.id, what: "", targets: [], ability: "str", dc: 0, need: 0, result: "" }));
   menu.set(`Attack with ${BARE_HANDS}`, (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }));
@@ -850,11 +885,11 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
     const text = (s?.description || i?.effect || i?.description || "").split(/(?<=[.!?])\s/)[0].slice(0, 110);
     return s ? ` (${KIND[s.effect ?? "utility"]}${text ? `: ${text}` : ""})` : i && text ? ` (${text})` : "";
   };
-  const result = await completeJSON<{ words: string; does: string; target: string; difficulty: keyof typeof DIFFICULTY }>({
+  const result = await completeJSON<{ words: string; does: string; target: string; difficulty: keyof typeof DIFFICULTY; own?: Own }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "player_attempt",
-    maxTokens: 140,
+    maxTokens: match ? 200 : 140,
     temperature: 0,
     schema: {
       type: "object",
@@ -863,8 +898,9 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
         does: { type: "string", enum: [...Object.values(NO_DICE), ...menu.keys()] },
         target: { type: "string", enum: [...others.map((o) => o.name), SELF, NOBODY] },
         difficulty: { type: "string", enum: Object.keys(DIFFICULTY) },
+        ...(match && { own: { type: "object", properties: { name: { type: "string", maxLength: 34 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "by", "against"] } }),
       },
-      required: ["words", "does", "target", "difficulty"],
+      required: ["words", "does", "target", "difficulty", ...(match ? ["own"] : [])],
     },
     messages: [
       {
@@ -883,11 +919,15 @@ Here with them: ${others.map((o) => `${o.name}${creatures.includes(o) ? " (creat
 
 How to choose:
 ${menu.has(STUNT) ? `- "${STUNT}" is for hurting or hindering someone with something that belongs to the place, not with what they carry: making it fall, tip, spill or burn on them, driving them into it or off it, throwing what stands there. Smashing something SO THAT it hits someone is this too, whatever they smash it with.
-` : ""}- A blow struck now is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
+` : ""}${match ? `- They are in a contest or a shared moment with ${foes.map((f) => f.name).join(" and ") || "someone"}: ${fight?.called ?? fight?.intent?.detail ?? "a friendly match"}. Whatever they do or say to win it, sway them or draw them in is a "Move": an argument, an appeal, a trick, a touch, a hold, a strike. Pick the listed one only if it says the same thing; else "${OWN_MOVE}". Never an attack. Small talk, a plain question or getting ready is no move.
+- own: that move in 1 to 4 words, taken from what they do ("Appeal to mercy", "Hook the ankle"), what it rests on, and what the other needs to withstand it.
+` : free.length ? `- They are in a brawl. A blow that fits one of the "Move" entries is that one.
+` : ""}- Shoving, pushing, grabbing, wrestling, tripping or tackling someone is not an attack: that is "${BOUTS[0][0]}". A pat, a poke, a nudge, a playful slap or a hug is ordinary.
+- A blow struck now${match ? " outside the match" : ", meant to hurt,"} is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
 - Drinking, applying or breaking open something they carry from the list is using it up, not ordinary. If it isn't on the list they don't have it: ordinary.
 - Casting, invoking or speaking a spell's or action's name, or doing plainly what it describes, is using that action. Don't pick an action the message neither names nor describes.
 ${things ? `- Opening, searching, lighting, putting out, breaking or carrying off an object from the list is that entry, not ordinary, and not an attack. An object that isn't on the list isn't here: ordinary. Picking up one thing among others, or putting something down, is ordinary too.
-` : ""}- Look at what they do before what they say. If they only speak, it is almost always no dice.
+` : ""}${match ? "- Speaking counts as much as doing here: a claim, an answer, an argument, a taunt or a confession aimed at the contest is a Move." : "- Look at what they do before what they say. If they only speak, it is almost always no dice."}
 - A threat, lie or charm needs dice only when it's meant to move someone against their will, now. Friendly talk, teasing and requests don't.
 - Looking at someone, or out of a window, is ordinary. Searching for what's hidden needs dice.
 
@@ -895,7 +935,8 @@ Examples:
 - Does: "nods and pours the tea" → ${NO_DICE.ordinary}
 - Does: "readies the bow", says: "Nobody move." → ${NO_DICE.waits}
 - Says: "Mira, heal him, quick!" → ${NO_DICE.asks}
-- Says: "I once fought three wolves with a ladle." → ${NO_DICE.tells}
+${match ? `- Says: "The gate was locked all night. Ask the guard." in a trial → a Move
+- Says: "What time is it?" → ${NO_DICE.ordinary}` : `- Says: "I once fought three wolves with a ladle." → ${NO_DICE.tells}`}
 - Does: "lashes out at the wolf" → an attack
 ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre" → ${STUNT}
 - Does: "hurls a chair at the thug", "flings sand in his eyes" or "slams him into the wall" → ${STUNT}
@@ -910,16 +951,36 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
       },
     ],
   });
+  own = result.own;
+  // In an argument or a tender moment, what it rolls on fits that too.
+  const fitted = (x: Action | null) => (x?.kind === "contest" && x.free && fight ? fitRolls(x, fight) : x);
   let target = result.target === SELF ? me.id : others.find((o) => o.name === result.target)?.id;
   // What they do names one creature, and a friend was picked: go by the words.
   const calls = (o: Character) => (o.name.toLowerCase().match(/[a-z']{3,}/g) ?? []).some((w) => new RegExp(`\\b${w}\\b`, "i").test(done));
   const named = others.filter(calls);
   if (named.length === 1 && creatures.includes(named[0]) && target && !creatures.some((c) => c.id === target) && target !== me.id) target = named[0].id;
   let a = menu.get(result.does)?.(target, result.difficulty) ?? null;
+  const strikes = a?.kind === "use_item" && (a.item === BARE_HANDS || st.inventory.some((i) => i.kind === "weapon" && i.name === (a as { item: string }).item));
+  // In a battle of words, having a real say is a move, even when it was read as mere talk.
+  const speech = match && !a && fight?.quiet && !fight.unscored && result.does !== NO_DICE.asks && said.split(/\s+/).length >= 8;
+  if (speech && rival(undefined)) a = ownMove(me, foes[0]?.id ?? rival(target)!, own);
+  // Swaying or outdoing them in a match is a move of it, not a check of its own.
+  if (match && a?.kind === "check" && !locked.length && rival(target)) a = ownMove(me, foes.some((f) => f.id === target) ? target! : rival(undefined) ?? target!, own, { label: a.label, ability: a.ability as Ability, resist: "wis" });
+  // In a match a blow or a hold is a move of it, whatever the model made of it.
+  if (match && a && (strikes || (a.kind === "contest" && !a.free && a.label !== "Steal"))) {
+    const at = rival("target" in a ? a.target : undefined);
+    if (at) a = ownMove(me, at, own, a.kind === "contest" ? a : undefined);
+  } else if (strikes && a?.kind === "use_item" && !(fight && !free.length) && !creatures.some((c) => c.id === (a as { target?: string }).target)) {
+    // Rough isn't the same as meant to hurt: nobody is wounded by a shove, or in play.
+    if (PLAYFUL.test(done) && !free.length) a = null;
+    else if (a.item === BARE_HANDS && !BLOWS.test(done)) a = /\b(slap|smack|pat|poke|nudge|pinch|tickl|hug|kiss|tap|spank|strok|caress)\w*/i.test(done) ? null : (menu.get(BOUTS[0][0])?.(a.target, "moderate") ?? null);
+  }
+  // Horseplay between friends takes no dice.
+  if (!fight && a?.kind === "contest" && a.label === OVERPOWER && PLAYFUL.test(done) && !creatures.some((c) => c.id === (a as { target?: string }).target)) a = null;
   // "I smash the pillar so it comes down on the wolf": breaking it is only how.
   const onto = !noStunt && (a?.kind === "check" || (a?.kind === "thing" && a.deed === "break")) && others.some((o) => (creatures.includes(o) || calls(o)) && calls(o)) && /\b(on|onto|into|at|over|against|toward|towards|upon|under|beneath|down)\b/i.test(done);
   // "I slam it into the altar" is more than getting hold of it.
-  const against = !noStunt && a?.kind === "contest" && a.label === "Overpower" && !!/\b(?:into|onto|off|over|through|against|down)\s+(?:the|a|an|that|those|some)\s+(?!ground\b|floor\b|dirt\b|side\b|way\b|back\b)\p{L}/iu.test(done);
+  const against = !noStunt && a?.kind === "contest" && a.label === OVERPOWER && !!/\b(?:into|onto|off|over|through|against|down)\s+(?:the|a|an|that|those|some)\s+(?!ground\b|floor\b|dirt\b|side\b|way\b|back\b)\p{L}/iu.test(done);
   if (a?.kind === "stunt" || onto || against) {
     const found = await judgeStunt({ chat: ctx.chat, world: ctx.world, me, states, others, upto: messageIndex, done, before: transcript(ctx, messageIndex, 6), profile: dmProfile(ctx.settings), signal });
     if (found) return [found];
@@ -958,7 +1019,8 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
     const hostile = a.kind === "cast" ? !!spell && spell.effect !== "healing" && (spell.effect === "damage" || !!resistOf(spell)) : !drink && !st.inventory.some((i) => i.kind === "consumable" && i.name === (a as { item: string }).item);
     if (hostile) a = { ...a, target: sole };
   }
-  return a && !(a.kind === "contest" && justContested(ctx, messageIndex, a.actor, a.target)) ? [a] : [];
+  a = fitted(a);
+  return a && !(a.kind === "contest" && !a.free && justContested(ctx, messageIndex, a.actor, a.target)) ? [a] : [];
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
@@ -1454,13 +1516,80 @@ ${near.length ? `\nAlso here:\n${near.map(about).join("\n")}\n` : ""}
   kill = deadly hatred, or fighting for their own life against blades or deadly magic.
   seize = guards and the like, or anyone who wants the player caught alive.
   steal = robbers, after coins or a certain thing.
-  brawl = a quarrel settled with fists, a tavern fight, a contest. The usual thing between people when nobody has drawn a weapon.
-- agreed: true only for a match both sides consented to beforehand (sparring, a festival bout).
+  brawl = a quarrel settled with fists, a tavern fight. The usual thing between angry people when nobody has drawn a weapon.
+  spar = no quarrel at all: practice, a wrestling or boxing match, a festival contest, a duel for sport, a debate, a trial, horseplay or an intimate moment both want.
+- agreed: true only for a match both sides consented to beforehand (sparring, wrestling, a festival contest). Someone attacked out of nowhere, or in anger, agreed to nothing.
 - sides: for each person also here, what they do. Most people keep out of a stranger's fight. They help only someone they care for, or against someone they can't stand.`,
       },
       { role: "user", content: `${transcript(a, a.chat.messages.length, 6)}\n\nWhat is this fight for?` },
     ],
   });
+}
+
+const KINDS_OF_CONTEST = ["a match of bodies or blades: someone wins", "a battle of words, wits or skill: someone wins", "closeness or play: nobody wins"] as const;
+
+/** Moves that cost nothing, made for what is going on right now: some for the player, some for whoever is across from them. */
+export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean }> {
+  const spar = intent.aim === "spar";
+  const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
+  const them = foes.map((f) => f.name).join(" and ");
+  const move = { type: "object", properties: { name: { type: "string", maxLength: 34 }, about: { type: "string", maxLength: 70 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "about", "by", "against"] };
+  type Raw = { name: string; about?: string; by: string; against: string };
+  const about = (c: Character) => `- ${c.name}, ${c.stats.className || "commoner"}: ${(c.personality || c.description).slice(0, 240)}`;
+  const r = await completeJSON<{ now: string; called: string; kind: string; moves: Raw[]; theirs: Raw[] }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "free_moves",
+    maxTokens: 700,
+    temperature: 0.7,
+    schema: {
+      type: "object",
+      properties: {
+        now: { type: "string", maxLength: 120 },
+        called: { type: "string", maxLength: 28 },
+        kind: { type: "string", enum: spar ? [...KINDS_OF_CONTEST] : [KINDS_OF_CONTEST[0]] },
+        moves: { type: "array", minItems: 4, maxItems: 5, items: move },
+        theirs: { type: "array", minItems: 3, maxItems: 3, items: { ...move, required: ["name", "by", "against"], properties: { name: move.properties.name, by: move.properties.by, against: move.properties.against } } },
+      },
+      required: ["now", "called", "kind", "moves", "theirs"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You are the game master of a roleplay. ${
+          spar
+            ? `${player.name} and ${them} are in a contest or a shared moment that both are in willingly. It can be anything at all: a wrestling match, a debate, a court trial, haggling, a dance, a riddle game, a drinking bout, flirting, a tender or intimate moment. The scene says which; never assume it is combat.`
+            : `${player.name} and ${them} are in a brawl: fists, no blades.`
+        } You write the moves each could make next.${intent.detail ? `\nIt began as: ${intent.detail}.` : ""}
+
+${[player, ...foes].map(about).join("\n")}
+
+- now: what is really going on between them at this moment, and what ${player.name} wants from it. The latest messages count most: a match may have turned into something else.
+- called: what it is, in 1 to 3 words ("Court trial", "Arm wrestling", "Stolen moment").
+- kind: what it is by its nature, going by "now". Wrestling, fencing, boxing, a race or a practice bout, however friendly, is a match of bodies or blades. A debate, a trial, haggling, riddles or cards is a battle of words, wits or skill. Flirting, seduction, tenderness, a secret shared by candlelight, a dance together or a pillow fight is closeness or play, even when it began as a match.
+- moves: 4 or 5 things ${player.name} could do next. theirs: 3 for ${them}, from their place in it (in a trial, the accuser's moves and not the accused's).
+  Each picks up something from the scene: what was just said or done, what is at hand, who they are. "Question the missing ledger" is better than "Strong argument". They differ in kind and mood, from careful to bold.
+  In a contest of words, a move is a line of argument or a way of saying it. In a contest of bodies, a hold, a throw, a feint. In a shared moment, a gesture, a word or a touch that suits its mood, and that the other may welcome or turn down.
+  name = 1 to 5 words, no names of people. about (only for moves) = what one does, under 10 words, not whether it works.
+  by = what it rests on. against = what the other needs to see through it, hold out or get away. Vary these with the move.
+${spar ? "- Nothing that wounds anyone.\n" : "- Rough and dirty, but nothing that kills, and no blades.\n"}${old.length ? `- Offered before; now find others, for how things stand now: ${old.join(", ")}.\n` : ""}
+${contentRules(ctx.settings)}`,
+      },
+      { role: "user", content: `${place ? `Where: ${place.name}.\n\n` : ""}${transcript(ctx, ctx.chat.messages.length, 6)}\n\nWhat is going on, and which moves fit it?` },
+    ],
+  });
+  const tidy = (list: Raw[] | undefined): FreeMove[] => {
+    const names = new Set<string>();
+    return (list ?? []).flatMap((m): FreeMove[] => {
+      const name = m.name?.trim().replace(/[.:]+$/, "");
+      if (!name || !RESTS_ON[m.by] || !RESTS_ON[m.against] || names.has(name.toLowerCase())) return [];
+      names.add(name.toLowerCase());
+      return [{ name, ...(m.about?.trim() && { about: m.about.trim().replace(/\.$/, "") }), ability: RESTS_ON[m.by], resist: RESTS_ON[m.against] }];
+    });
+  };
+  const of = { unscored: spar && r.kind === KINDS_OF_CONTEST[2], quiet: spar && r.kind === KINDS_OF_CONTEST[1] };
+  const fit = (list: FreeMove[]) => list.map((f) => fitRolls(f, of));
+  return { moves: fit(tidy(r.moves)).slice(0, 5), theirs: fit(tidy(r.theirs)), called: r.called?.trim().replace(/\.$/, "") || undefined, ...of };
 }
 
 /** Words that may be about ending a fight. Only then is the model asked. */

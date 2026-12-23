@@ -1,6 +1,6 @@
 /**
  * Looping background sound for the current place. Ambiences are saved
- * entries (managed on the Ambiences page): a name, keywords that pick it for
+ * entries (managed on the Audio page, for each world or as the defaults): a name, keywords that pick it for
  * a place by its name or description, a sound file and a loudness level. A
  * place can also name one directly. Web Audio loops the decoded sound with no
  * gap (an <audio loop> stutters on MP3s) and crossfades when the place changes.
@@ -53,14 +53,16 @@ type Playing = { key: string; src: AudioBufferSourceNode; gain: GainNode };
 let playing: Playing | null = null;
 let wanted: AmbienceDef | null = null;
 let volume = 0;
+/** Turned down while music plays. */
+let under = 1;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const keyOf = (d: AmbienceDef) => `${d.id}|${d.src}`;
 
-function audio(): AudioContext {
+export function audio(): AudioContext {
   if (!ctx) {
     ctx = new AudioContext();
     master = ctx.createGain();
-    master.gain.value = volume;
+    master.gain.value = volume * under;
     master.connect(ctx.destination);
     // Browsers start audio suspended until the page is clicked.
     const wake = () => ctx?.state === "suspended" && ctx.resume();
@@ -133,10 +135,16 @@ export async function setAmbience(def: AmbienceDef | null) {
   playing = { key: keyOf(def), src, gain };
 }
 
+/** Lowers the ambience under music (1 = as usual again). */
+export function duck(to: number) {
+  under = to;
+  if (master && ctx) master.gain.setTargetAtTime(volume * under, ctx.currentTime, 0.6);
+}
+
 export function setAmbienceVolume(v: number) {
   const was = volume;
   volume = Math.max(0, Math.min(1, v));
-  if (master && ctx) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.2);
+  if (master && ctx) master.gain.setTargetAtTime(volume * under, ctx.currentTime, 0.2);
   if (was <= 0 && volume > 0 && wanted) setAmbience(wanted);
   if (volume <= 0 && playing) {
     const w = wanted;
@@ -146,12 +154,15 @@ export function setAmbienceVolume(v: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Preview (Ambiences page): one sound at a time, apart from the place's.
+// Preview (Audio page): one sound at a time, apart from the place's.
 // ---------------------------------------------------------------------------
 
+let asked = 0;
 let preview: { id: string; src: AudioBufferSourceNode; gain: GainNode } | null = null;
 
-export async function previewSound(def: AmbienceDef | null, onEnd?: () => void): Promise<void> {
+/** Up to `most` seconds of a sound. */
+export async function previewSound(def: Pick<AmbienceDef, "id" | "src" | "level"> | null, onEnd?: () => void, most = 20): Promise<void> {
+  const mine = ++asked;
   if (preview) {
     preview.src.stop();
     preview = null;
@@ -160,6 +171,8 @@ export async function previewSound(def: AmbienceDef | null, onEnd?: () => void):
   const c = audio();
   if (c.state === "suspended") await c.resume();
   const buffer = await loadSound(def.src);
+  // Another one was clicked, or the page left, while this loaded.
+  if (mine !== asked) return;
   const src = c.createBufferSource();
   src.buffer = buffer;
   const gain = c.createGain();
@@ -170,7 +183,7 @@ export async function previewSound(def: AmbienceDef | null, onEnd?: () => void):
     if (preview?.src === src) preview = null;
     onEnd?.();
   };
-  src.start(0, 0, Math.min(buffer.duration, 20));
+  src.start(0, 0, Math.min(buffer.duration, most));
   preview = { id: def.id, src, gain };
 }
 

@@ -80,7 +80,7 @@ interface BuildArgs {
 }
 
 /** The settled turn, told to whoever writes it. */
-function planNote({ plan }: BuildArgs, name: string, characters: Record<string, Character>, states: States): string {
+function planNote({ plan, chat }: BuildArgs, name: string, characters: Record<string, Character>, states: States): string {
   if (!plan) return "";
   const { plan: p, events } = plan;
   const mind = p.intent ? ` On ${name}'s mind: ${p.intent}` : "";
@@ -88,7 +88,7 @@ function planNote({ plan }: BuildArgs, name: string, characters: Record<string, 
   if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
   if (p.kind === "truce") return ` This turn ${name} ${events.some((e) => e.type === "combat") ? "holds back and offers a truce, in words. No attack, spell or item, and nobody has answered yet" : "falters, torn between fighting on and giving way. No attack, spell or item"}.${mind}`;
-  const outcome = outcomeNote(p.action, events, characters, states);
+  const outcome = outcomeNote(chat, p.action, events, characters, states);
   return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
 }
 
@@ -99,7 +99,7 @@ export function purpose(chat: Chat, characters: Record<string, Character>, setti
 }
 
 /** What the dice made of an action, in words the prose can't argue with. No numbers: they'd end up in the story. */
-function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
+function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
   const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
   const wound = events.find((e): e is Extract<GameEvent, { type: "hp" }> => e.type === "hp" && e.delta < 0);
   if (events.some((e) => e.type === "combat" && e.change === "offer")) return "They hold back and show that they want the fight to end, in words only if they can speak. No blow is struck, and nobody has answered yet.";
@@ -143,7 +143,9 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
     });
     return `It WORKS: ${stunt.result}. ${[...after, ...out].join(". ")}.`;
   }
-  if (strike && !bout && /: miss$/.test(strike.label)) out.push(`It MISSES: ${target?.name ?? "the target"} dodges it, or it goes wide. ${target?.name ?? "The target"} is unhurt`);
+  const them = target?.name ?? "the target";
+  if (bout?.free && !wound) out.push(fightOf(chat)?.unscored ? (bout.won ? `It WORKS: ${them} is taken with it, and goes along as far as suits who they are` : `It DOESN'T LAND: ${them} turns it around, teases back or lets it pass. Nothing is forced on anyone`) : bout.won ? `It WORKS: they get the better of ${them} with it. ${them} is not hurt` : `It FAILS: ${them} sees it coming, and turns it aside or answers in kind. Nobody is hurt`);
+  else if (strike && !bout && /: miss$/.test(strike.label)) out.push(`It MISSES: ${target?.name ?? "the target"} dodges it, or it goes wide. ${target?.name ?? "The target"} is unhurt`);
   else if ((bout && !bout.won) || (strike && /: miss$/.test(strike.label))) out.push(`It FAILS: ${target?.name ?? "the target"} is untouched by it`);
   else if (wound && target && st && wound.actorId === target.id)
     out.push(
@@ -160,6 +162,10 @@ function outcomeNote(action: TurnPlan["action"], events: GameEvent[], characters
 
 /** How long a turn in a fight is told: a beat, not a scene. */
 export const BEAT = { instruction: "This is a fight: ONE short paragraph of one or two short, punchy sentences, at most 35 words in all.", maxTokens: 130 };
+
+/** A move in a contest gets more room: an argument or a tender moment takes more words than a punch. */
+const LIGHT_BEAT = { instruction: "This is one move of a contest or a shared moment: ONE paragraph of two to four sentences, at most 75 words in all.", maxTokens: 220 };
+export const beatOf = (chat: Chat) => (fightOf(chat)?.intent?.aim === "spar" ? LIGHT_BEAT : BEAT);
 
 /** The first paragraph of a beat, or the first few if it opens with only a word or two; undefined while there's no such end yet. */
 export function beatEnd(text: string): string | undefined {
@@ -183,16 +189,17 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
   const player = playerOf(chat, characters, settings);
   const you = who.id === player.character?.id;
   const place = placeOf(chat, args.world, chat.currentLocationId);
-  const outcome = outcomeNote(action, events, characters, states);
+  const outcome = outcomeNote(chat, action, events, characters, states);
   const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
   const targetId = (action && "target" in action && action.target) || bout?.targetId || events.find((e): e is Extract<GameEvent, { type: "stunt" }> => e.type === "stunt")?.targetIds[0];
   const target = targetId ? characters[targetId] : undefined;
   const looks = [who, target].filter((c): c is Character => !!c && c.id !== player.character?.id).filter((c, i, l) => l.indexOf(c) === i).map((c) => `${c.name}: ${c.description.slice(0, 260)}`);
+  const light = fightOf(chat)?.intent?.aim === "spar";
   const system =
-    `You narrate a fight in a fantasy roleplay, one blow at a time. Present tense. ${player.name} is the player: always "you". ` +
-    `Plain, physical, hard-hitting prose: the move, where it lands, what it does. No numbers, no game terms, no lead-up, no summing up, no asterisks.\n` +
+    `You narrate ${light ? "a contest or a shared moment" : "a fight"} in a fantasy roleplay, one ${light ? "move" : "blow"} at a time. Present tense. ${player.name} is the player: always "you". ` +
+    `${light ? "Plain, lively prose in the mood of the scene, whatever kind of contest or moment it is: the move, and what comes of it. In an argument, a move is what is said and how it lands. Nobody is wounded or forced." : "Plain, physical, hard-hitting prose: the move, where it lands, what it does."} No numbers, no game terms, no lead-up, no summing up, no asterisks.\n` +
     `Tell only the move you're given and its result. Nobody else acts, answers or speaks, and nothing told already is told again.\n` +
-    (speaks ? `${who.name} may say one short line in "quotes", if it suits them, in their own voice: ${who.personality.slice(0, 300)}${who.exampleDialogue.trim() ? `\nHow they talk: ${who.exampleDialogue.trim().slice(0, 300)}` : ""}\n` : "") +
+    (speaks ? `${who.name} ${light ? 'speaks in "quotes" as much as the move calls for (an argument is spoken),' : 'may say one short line in "quotes", if it suits them,'} in their own voice: ${who.personality.slice(0, 300)}${who.exampleDialogue.trim() ? `\nHow they talk: ${who.exampleDialogue.trim().slice(0, 300)}` : ""}\n` : "") +
     `${contentRules(settings)}` +
     (purpose(chat, characters, settings) ? `\n\n${purpose(chat, characters, settings)}` : "") +
     (place ? `\n\nWhere: ${place.name}.` : "") +
@@ -203,8 +210,8 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
     `${direction?.trim() ? `Direction: ${direction.trim()}\n` : ""}` +
     (outcome ? `\nWHAT COMES OF IT, final, whatever happened before: ${outcome}\n` : "") +
     (you
-      ? `\nThe player has written their own words and move above: don't repeat or add to what you say. Tell how the move plays out and what it does${target ? ` to ${target.name}, whose reaction must show the result` : ""}. ${BEAT.instruction}`
-      : `\nTell this move and its result. ${BEAT.instruction}`);
+      ? `\nThe player has written their own words and move above: don't repeat or add to what you say. Tell how the move plays out and what it does${target ? ` to ${target.name}, whose reaction must show the result` : ""}. ${beatOf(chat).instruction}`
+      : `\nTell this move and its result. ${beatOf(chat).instruction}`);
   return { messages: [{ role: "system", content: system }, { role: "user", content: user }], stop: ["\n\n"] };
 }
 
@@ -320,7 +327,7 @@ export function spellCost(c: Character, sp: Character["spells"][number]): string
   return costText(sp, c);
 }
 
-function contentRules(settings: Settings): string {
+export function contentRules(settings: Settings): string {
   return settings.allowNsfw
     ? "This is a private fiction between consenting adults. Mature, explicit and NSFW content is permitted when the story leads there; portray it naturally and in character. All characters are adults."
     : "Keep content non-explicit; fade to black for sexual content.";
@@ -399,7 +406,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `Stay in character, be vivid and specific, and never speak or act for ${player.name}` +
       (others.length ? ` or for ${others.map((o) => o.name).join(", ")}` : "") +
       (crowdHere(chat).length ? `, and never write lines for the background figures (${crowdHere(chat).map((m) => m.name).join(", ")}): they answer for themselves` : "") +
-      `. ${args.beat ? BEAT.instruction : LENGTHS[settings.characterLength].instruction}`,
+      `. ${args.beat ? beatOf(chat).instruction : LENGTHS[settings.characterLength].instruction}`,
     contentRules(settings),
     `Game mechanics (HP and other bars, dice, inventory) are tracked by the game engine and shown as [Game: ...] notes. ` +
       `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
@@ -549,7 +556,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   // Ask for the speaker's turn. Key rules are repeated here, at the very end,
   // because mid-size models follow the most recent instruction most reliably.
   const length = args.beat
-    ? `${BEAT.instruction} Show the move AND what it does, start to finish, with at most one short spoken line in the same paragraph. Don't retell or comment on what others just did.`
+    ? `${beatOf(args.chat).instruction} Show the move AND what it does, start to finish, with at most one short spoken line in the same paragraph. Don't retell or comment on what others just did.`
     : replyLength(settings, speaker).instruction;
   let ask: string | null;
   let crowdReminder = "";

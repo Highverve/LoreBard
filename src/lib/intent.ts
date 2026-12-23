@@ -1,11 +1,11 @@
 /**
- * What a fight is for: to kill, to seize, to steal or just to brawl, with a
+ * What a fight is for: to kill, to seize, to steal, to brawl or just to spar, with a
  * detail that goes with it ("to throw you in the city jail"). The model reads
  * it from the scene once, when the fight begins, along with who among the
  * bystanders picks a side; feelings and the rules here keep it honest.
  */
-import type { Aim, Character, Chat, FightIntent, GameEvent, ID, Item, ParticipantState } from "../types";
-import { HP, barMax, isDown, resourceDef, type States } from "./mechanics";
+import type { Ability, Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, Message, ParticipantState } from "../types";
+import { BARE_HANDS, HP, barMax, isDown, resourceDef, type States } from "./mechanics";
 import { scoreOf } from "./relations";
 import { natureOf } from "./gameai";
 import { isMonsterCharacter } from "./monsters";
@@ -15,8 +15,70 @@ export const AIMS: Record<Aim, { name: string; about: string; now: string }> = {
   seize: { name: "To seize", about: "They mean to take you alive: they grab hold of you, then lead you off", now: "Now they mean to take you alive" },
   steal: { name: "To rob", about: "They are after what you carry, and run once they have it", now: "Now they are after what you carry" },
   brawl: { name: "A brawl", about: "Fists only, and whoever is badly battered is out. Draw a blade and it turns deadly", now: "Now it is only a brawl" },
+  spar: { name: "Sparring", about: "Any contest both sides agreed to: a match, a debate, a trial, a dance, a private moment. Its moves hurt nobody. A real attack turns it into more than that", now: "Now it is only a friendly contest" },
 };
 export const AIM_KEYS = Object.keys(AIMS) as Aim[];
+
+/** The plain contest of grappling, shoving and tripping. */
+export const OVERPOWER = "Overpower";
+/** How long a contest can be, in rounds, and how long this one is. */
+export const LENGTHS = [3, 5, 7];
+export const drawLength = (from: number[] | undefined, random = Math.random) => {
+  const list = from?.length ? from : LENGTHS;
+  return list[Math.floor(random() * list.length)];
+};
+export const lengthOf = (intent?: FightIntent) => intent?.rounds ?? 5;
+
+/** What both sides can always do, until moves that fit the scene are found. */
+const PLAIN: Record<"brawl" | "spar", FreeMove[]> = {
+  spar: [
+    { name: "Press the advantage", about: "Go at it with nerve", ability: "cha", resist: "wis" },
+    { name: "Catch them out", about: "Find the gap in what they do", ability: "int", resist: "wis" },
+    { name: "Be quicker", about: "Get there before they do", ability: "dex", resist: "dex" },
+    { name: "Outlast them", about: "Hold on until they falter", ability: "con", resist: "con" },
+  ],
+  brawl: [
+    { name: "Haymaker", about: "A wild swing with everything behind it", ability: "str", resist: "dex" },
+    { name: "Shoulder charge", about: "Run them down", ability: "str", resist: "str" },
+    { name: "Elbow to the ribs", about: "Short and nasty, up close", ability: "dex", resist: "con" },
+    { name: "Dirty trick", about: "Whatever works", ability: "int", resist: "wis" },
+  ],
+};
+/** The free moves of a fight; none in one that is fought in earnest. */
+export const freeMoves = (intent?: FightIntent, moves?: FreeMove[]): FreeMove[] => (intent?.aim === "spar" || intent?.aim === "brawl" ? (moves?.length ? moves : PLAIN[intent.aim]) : []);
+
+/** What a move is rolled on, kept sensible for the kind of contest: nobody parries an argument with their stamina. */
+export function fitRolls<T extends Pick<FreeMove, "ability" | "resist">>(f: T, of: { quiet?: boolean; unscored?: boolean }): T {
+  const mind = (a: Ability) => a === "int" || a === "wis" || a === "cha";
+  // A tender moment may be led by a deft hand; it's taken or left by will.
+  if (of.unscored) return { ...f, ability: mind(f.ability) || f.ability === "dex" ? f.ability : "cha", resist: f.resist === "cha" ? "cha" : "wis" };
+  if (!of.quiet) return f;
+  const ability = mind(f.ability) ? f.ability : f.ability === "con" ? "wis" : "cha";
+  return { ...f, ability, resist: mind(f.resist) ? f.resist : ability === "int" ? "int" : "wis" };
+}
+
+/** The higher kind of fight an attack makes of this one, if any. `item`: the weapon, or bare hands. */
+export function raisedBy(intent: FightIntent | undefined, item: string | undefined): Aim | undefined {
+  const armed = !!item && item !== BARE_HANDS;
+  if (intent?.aim === "spar") return armed ? "kill" : "brawl";
+  return intent?.aim === "brawl" && armed ? "kill" : undefined;
+}
+
+/** What the latest message makes of a match or a brawl: a real attack, hit or miss, is no part of either. */
+export function raisedTo(m: Message, intent: FightIntent | undefined, characters: Record<ID, Character>): Aim | undefined {
+  const s = m.swipes[m.activeSwipe];
+  const events = s?.events ?? [];
+  if (!canYield(intent)) return undefined;
+  if (turnsDeadly(events, characters)) return "kill";
+  if (intent?.aim !== "spar") return undefined;
+  const cast = m.action?.kind === "cast" || s?.plan?.action?.kind === "cast";
+  return events.some((e) => (e.type === "roll" && / vs .+ \(AC /.test(e.label)) || (e.type === "hp" && e.delta < 0 && (cast || events.some((x) => x.type === "stunt")))) ? "brawl" : undefined;
+}
+
+/** Someone who has had enough gives up, rather than fight until they fall. */
+export const canYield = (intent?: FightIntent) => intent?.aim === "brawl" || intent?.aim === "spar";
+/** No weapons or magic: a brawl, or a match that is wrestling or the like by its own words. */
+export const fistsOnly = (intent?: FightIntent) => intent?.aim === "brawl" || (intent?.aim === "spar" && /\b(wrestl\w*|grappl\w*|box(ing|es)?|fist\w*|bare[- ]?(hand|knuckle)\w*|unarmed|pugil\w*)\b/i.test(intent.detail ?? ""));
 
 /** The contests of taking hold of someone, and of taking what's theirs. */
 export const GRAB = "Grab hold";
@@ -30,25 +92,27 @@ const FAST = /\b(restrained|grappled|bound|pinned|chained|entangled)\b/i;
 export const isCaught = (st: ParticipantState, round: number) => (st.effects ?? []).some((a) => FAST.test(a.effect.name) && a.round < round);
 export const isHeld = (st: ParticipantState) => st.conditions.some((x) => FAST.test(x));
 
-/** The health at which someone gives up in a brawl: a quarter, or half of what they came with if that's less. */
+/** The health at which someone gives up in a brawl or a match: a quarter, or half of what they came with if that's less. */
 export function yieldsAt(c: Character, st: ParticipantState): number {
   const def = resourceDef(c, HP);
   if (!def) return 0;
   const max = barMax(def, st);
-  return Math.floor(Math.min(max / 4, (st.resources[HP] ?? max) / 2));
+  return Math.max(1, Math.floor(Math.min(max / 4, (st.resources[HP] ?? max) / 2)));
 }
 
-/** Out of the fight: down, or in a brawl, battered enough to give up. */
+/** Out of the fight: down, or in a brawl or a match, battered enough to give up. */
 export function isOut(c: Character, st: ParticipantState, intent?: FightIntent): boolean {
   if (isDown(c, st)) return true;
   const def = resourceDef(c, HP);
-  if (intent?.aim !== "brawl" || !def) return false;
+  if (!canYield(intent) || !def) return false;
   const max = barMax(def, st);
-  return (st.resources[HP] ?? max) <= (intent.low?.[c.id] ?? Math.floor(max / 4));
+  return (st.resources[HP] ?? max) <= (intent?.low?.[c.id] ?? Math.max(1, Math.floor(max / 4)));
 }
 
 /** A blade was drawn, or a blow struck that no brawl calls for. */
 export function turnsDeadly(events: GameEvent[], characters: Record<ID, Character>): boolean {
+  // A free move of a brawl is never that.
+  if (events.some((e) => e.type === "contest" && e.free)) return false;
   return events.some((e) => {
     const with_ = e.type === "roll" ? e.label.match(/^(.+) vs .+ \(AC /)?.[1] : undefined;
     if (e.type === "roll" && with_ && with_ !== "Unarmed strike" && !characters[e.actorId ?? ""]?.spells.some((s) => s.name === with_)) return true;
@@ -119,7 +183,9 @@ export function fightLine(intent: FightIntent | undefined, foes: string[], playe
     case "steal":
       return `What this fight is for: ${who} ${means} to rob ${player}${why} and get away with it, not to kill.`;
     case "brawl":
-      return intent.bout ? `What this fight is for: an agreed bout${why}. It is sport: nobody means to kill or maim.` : `What this fight is for: a brawl${why}. Fists, shoves and curses, no blades, and nobody means to kill.`;
+      return `What this fight is for: a brawl${why}. Fists, shoves and curses, no blades, and nobody means to kill.`;
+    case "spar":
+      return `This is no fight but a contest or a shared moment${why}, and everyone is in it of their own free will. Nobody is hurt by it. Whoever is less taken with it may turn a move aside, answer in kind, or stop. Let the scene decide its mood: sport, argument, wit, warmth.`;
   }
 }
 
@@ -147,10 +213,12 @@ export interface Weighed {
 export function settleIntent(r: Partial<Weighed> | undefined, a: { characters: Record<ID, Character>; states: States; player: Character; foes: Character[]; near: Character[]; opening: GameEvent[]; given?: FightIntent }): { intent: FightIntent; allies: Character[]; joins: Character[] } {
   const deadly = turnsDeadly(a.opening, a.characters);
   let aim: Aim = a.given?.aim ?? (r?.aim && AIMS[r.aim] ? r.aim : deadly || a.foes.every(isMonsterCharacter) ? "kill" : "brawl");
-  const bout = aim === "brawl" && !!r?.agreed;
-  if (aim === "brawl" && deadly && !bout) aim = "kill";
+  // Sport takes both sides agreeing to it. Weapons are part of many a match, so they prove nothing.
+  if (!a.given && (aim === "brawl" || aim === "spar")) aim = r?.agreed ? "spar" : "brawl";
+  if (aim === "brawl" && deadly) aim = "kill";
   const detail = a.given?.detail || r?.detail?.trim().replace(/[.\s]+$/, "") || undefined;
   const low = Object.fromEntries([a.player, ...a.foes, ...a.near].filter((c) => a.states[c.id]).map((c) => [c.id, yieldsAt(c, a.states[c.id])]));
-  const takes = (stance: Stance) => a.near.filter((c) => r?.sides?.find((s) => s.name === c.name)?.stance === stance && wouldTake(stance, c, a.states, a.player.id, a.foes));
-  return { intent: { aim, ...(detail && { detail }), ...(bout && { bout }), ...(aim === "brawl" && { low }) }, allies: takes("helps the player"), joins: takes("helps the other side") };
+  // Nobody steps into a friendly match.
+  const takes = (stance: Stance) => (aim === "spar" ? [] : a.near).filter((c) => r?.sides?.find((s) => s.name === c.name)?.stance === stance && wouldTake(stance, c, a.states, a.player.id, a.foes));
+  return { intent: { aim, ...(detail && { detail }), ...(canYield({ aim }) && { low }) }, allies: takes("helps the player"), joins: takes("helps the other side") };
 }

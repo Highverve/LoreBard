@@ -31,7 +31,7 @@ import { iconFor } from "../lib/library";
 import { iconKey } from "../lib/items";
 import { useImage } from "../lib/images";
 import { ambienceFor, SILENT } from "../lib/ambience";
-import { sortedAmbiences } from "./AmbiencesView";
+import { ambiencesOf } from "../lib/audio";
 import { setPlaceAmbience } from "../lib/pictures";
 
 const TURN_MODES: { value: TurnMode; label: string; hint: string }[] = [
@@ -57,12 +57,12 @@ export function PartyPanel({ chatId }: { chatId: string }) {
     localStorage.setItem(TAB_KEY, t);
   };
   const ambienceMap = useStore((s) => s.ambiences);
-  const ambiences = useMemo(() => sortedAmbiences(ambienceMap), [ambienceMap]);
 
   const states = useMemo(() => (chat ? deriveStates(chat, characters) : {}), [chat, characters]);
 
   if (!chat) return null;
   const world = chat.worldId ? worlds[chat.worldId] : undefined;
+  const ambiences = ambiencesOf(world, ambienceMap);
   const locName = (id?: string) => placeOf(chat, world, id)?.name;
   const discovered = chat.places ?? [];
   const here = placeOf(chat, world, chat.currentLocationId);

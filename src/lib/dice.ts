@@ -20,6 +20,9 @@ const rollDie = (sides: number) => {
   return (buf[0] % sides) + 1;
 };
 
+/** Dice as written in an action or an item: undefined when they come to nothing ("0", "none"). */
+export const realDice = (dice: string | undefined) => (!dice || !/\d/.test(dice) || /^\s*[-+]?\s*0+(d\d*)?(\s*[-+]\s*0+)?\s*$/i.test(dice) ? undefined : dice);
+
 export function isDiceExpression(expr: string): boolean {
   const cleaned = expr.replace(/\s+/g, "");
   if (!cleaned || !/d\d/i.test(cleaned)) return false;

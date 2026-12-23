@@ -227,6 +227,30 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "contest-rounds",
+      section: "dm",
+      words: "contest rounds sparring match debate trial length random",
+      render: () => (
+        <div className="flex items-center gap-4 py-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm text-parchment">Rounds in a contest</div>
+            <div className="text-xs text-muted">Sparring, debates, trials: each lasts one of the lengths picked here, at random. Pick one to always have that.</div>
+          </div>
+          <div className="flex gap-1">
+            {[3, 5, 7].map((n) => {
+              const list = draft.contestRounds ?? [3, 5, 7];
+              const on = list.includes(n);
+              return (
+                <button key={n} type="button" aria-pressed={on} disabled={on && list.length === 1} title={on && list.length === 1 ? "At least one" : undefined} onClick={() => setDraft((d) => ({ ...d, contestRounds: on ? list.filter((x) => x !== n) : [...list, n].sort((a, b) => a - b) }))} className={`rounded-lg border px-2.5 py-1 text-xs transition ${on ? "border-ember/50 bg-ember/10 text-amber-100" : "border-white/10 text-muted hover:text-parchment"}`}>
+                  {n}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ),
+    },
+    {
       id: "dm-turns",
       section: "dm",
       words: "dm decides who speaks turns context characters",
@@ -652,7 +676,7 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     {
       id: "ambience",
       section: "sound",
-      words: "ambience background sound volume audio music loop",
+      words: "ambience background sound volume audio loop",
       render: () => (
         <SliderRow
           title="Background sound volume"
@@ -663,6 +687,23 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
           value={draft.ambienceVolume}
           shown={`${Math.round(draft.ambienceVolume * 100)}%`}
           onChange={(v) => setDraft((d) => ({ ...d, ambienceVolume: v }))}
+        />
+      ),
+    },
+    {
+      id: "music",
+      section: "sound",
+      words: "music volume audio track jingle combat quest",
+      render: () => (
+        <SliderRow
+          title="Music volume"
+          hint="Music plays during fights, and when a fight or a quest takes a turn. Choose the tracks on the Audio page. 0 turns it off."
+          min={0}
+          max={1}
+          step={0.05}
+          value={draft.musicVolume}
+          shown={`${Math.round(draft.musicVolume * 100)}%`}
+          onChange={(v) => setDraft((d) => ({ ...d, musicVolume: v }))}
         />
       ),
     },

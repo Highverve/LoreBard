@@ -18,8 +18,13 @@ export const BUILT_IN_MUSIC: MusicDef[] = (
     ["brawl", "Tavern brawl", ["fight:brawl"]],
     ["spar", "Festival contest", ["fight:spar"]],
     ["victory", "Victory", ["victory"]],
+    ["defeat", "Defeat", ["defeat"]],
     ["truce", "Truce", ["truce"]],
+    ["quest-found", "A quest found", ["quest:offer"]],
     ["quest-step", "A step done", ["quest:step"]],
+    ["quest-done", "Quest completed", ["quest:complete"]],
+    ["quest-failed", "Quest failed", ["quest:fail"]],
+    ["level", "A new level", ["level"]],
   ] as [string, string, MusicCue[]][]
 ).map(([id, name, when], i) => ({ id: `music:${id}`, name, when, src: `/music/${id}.ogg`, level: 1, createdAt: i }));
 

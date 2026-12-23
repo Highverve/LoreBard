@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Audio** takes the place of Ambiences, with a tab for ambiences and one for **music**. Pick a world on the left: it uses the defaults until you change something, and then has its own.
   - **Music plays when things happen**: during a fight (any, or one kind of fight), when one is won, lost, ends in a truce or otherwise, when a quest is found, taken on, moves a step, fails or is completed, and on a new level.
   - A fight's music loops until the fight is over; the rest plays once. A new track fades in as the last fades out, and the place's ambience is quieter under it.
-  - Music for fights, brawls, matches, victories, truces and quest steps comes with LoreBard, and you can add your own files. It has a volume of its own in Settings, and the speaker button in an adventure mutes both.
+  - Twelve tracks come with LoreBard, for fights, brawls, matches, victories, defeats, truces, quests and new levels, and you can add your own files. It has a volume of its own in Settings, and the speaker button in an adventure mutes both.
 - **Contests**: a fight can be a friendly match, and a match can be anything two people measure themselves in: sparring, a debate, a trial, a dance. Moves score instead of hurting. Nobody else steps in, stopping is always accepted, and no grudge is left.
   - The new **Contest** button under the message box starts one: pick who, and say what it is about.
   - Each lasts 3, 5 or 7 rounds, at random, and whoever won more of them wins, sooner if the lead can't be caught. Level at the end, one more round decides, or it is a draw. Settings > Dungeon Master picks which lengths can come up.

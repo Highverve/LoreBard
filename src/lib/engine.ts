@@ -752,6 +752,13 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const cured = !!attempt && !attempt.length && found.some(heals);
     const told = chat.messages[idx].role === "narrator" ? found : found.filter((a) => !heals(a));
     const mechanics = attempt ? [...attempt, ...told.filter((a) => !echoes(a, attempt, (n) => findParticipant({ chat, characters }, n)?.id))] : told;
+    // Handing over what they already have isn't getting another: it leaves their pack.
+    if (mine && GIVES.test(chat.messages[idx].swipes[swipeIndex].content))
+      for (const [i, a] of mechanics.entries()) {
+        if (a.kind !== "gain_item" || findParticipant({ chat, characters }, a.actor)?.id !== mine.id) continue;
+        const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
+        if (own) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
+      }
     const [people, things] = signal.aborted || settled || acted ? [[], []] : await Promise.all([
       detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), [])),
       detectThings(dmCtx, idx, signal).catch((err) => (signal.aborted || console.warn("Objects pass failed", err), [])),
@@ -916,6 +923,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   }
 }
 
+/** Putting something into someone else's hands. */
+const GIVES = /\b(giv(e|es|ing)|gave|hand(s|ed|ing)? (it|them|him|her|the|this|that|over|back|\p{Lu}\p{L}*)|pass(es|ed|ing)? (it|them|him|her|the)|deliver\w*|(put|place|lay|laid|press|drop|set)(s|es|ed|ting)?\b[^.!?]{0,80}\b(hands?|palms?|arms|lap|fingers))\b/iu;
 /** Words of rest, and of time going by. */
 const RESTS = /\b(sleep\w*|slept|asleep|doz(e|es|ed|ing)|nap(s|ped|ping)?|slumber\w*|bed(s|ded|ding|rolls?)?|camp(s|ed|ing|fire)?|rest(s|ed|ing)?|breather|break|bandag\w*|meal|eat(s|ing)?|ate|hours?|nights?|dream\w*)\b/i;
 const HOURS = /\b(minutes?|hours?|days?|nights?|weeks?|months?|later|until|till|dawn|daybreak|sunrise|morning|noon|midday|afternoon|dusk|sunset|sundown|evening|midnight|tomorrow|wait(s|ed|ing)?)\b/i;
@@ -1074,7 +1083,9 @@ async function questStage(
   const npc = !!speaker && speaker.id !== chat.playerCharacterId && !isMonsterCharacter(speaker);
   const offerable = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (msg.role === "narrator" ? !q.giverId : npc && q.giverId === speaker!.id));
   const names = questNames(chat, characters, world);
-  const active = activeQuests(log).filter((q) => currentStep(q));
+  // What was asked of them lately counts too: saying yes, or just doing it, takes it on.
+  const open = Object.values(log).filter((q) => q.status === "offered" && idx - q.at <= 12 && msg.role === "user");
+  const active = [...activeQuests(log), ...open].filter((q) => currentStep(q));
   const canInvent = npc || msg.role === "narrator" || !!msg.crowdId;
   const extra: Action[] = [];
   try {
@@ -1084,7 +1095,7 @@ async function questStage(
       {
         active: active.map((q) => {
           const s = currentStep(q)!;
-          return { title: q.quest.title, now: stepLine(s, names), later: q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).map((x) => x.goal), notes: q.quest.notes };
+          return { title: q.quest.title, now: stepLine(s, names), later: q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).map((x) => x.goal), notes: q.quest.notes, open: q.status === "offered" };
         }),
         offerable: offerable.map((q) => ({ title: q.title, hook: q.hook })),
         canInvent,
@@ -1096,6 +1107,8 @@ async function questStage(
       if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t) }]);
     }
     for (const p of found.progress) {
+      const asked = open.find((x) => x.quest.title === p.quest);
+      if (asked && (p.accepts === "yes" || p.step === "done" || p.ended === "completed")) add([{ type: "quest", change: "accept", questId: asked.quest.id, title: asked.quest.title }]);
       const q = activeQuests(log).find((x) => x.quest.title === p.quest);
       if (!q) continue;
       const s = currentStep(q);

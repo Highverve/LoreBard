@@ -784,7 +784,7 @@ const ownMove = (me: Character, target: ID, own?: Own, plain?: { label: string; 
 const STUNT = "Use something of the surroundings against someone";
 /** Answers that roll nothing. They come first on the menu: most messages are one of these. */
 const NO_DICE = {
-  ordinary: "No dice: talk, a question, a gesture, a look, walking, sitting, eating or drinking",
+  ordinary: "No dice: talk, a question, a gesture, a look, walking, taking the stairs or a ladder, sitting, eating or drinking",
   waits: "No dice: gets ready, draws a weapon, waits or holds back",
   asks: "No dice: tells or asks someone else to act",
   tells: "No dice: speaks of something past, planned or joked about",
@@ -840,6 +840,10 @@ function namedIn(words: string, hold: { items: { name: string; quantity: number;
 const IN_EARNEST = /\b(kill\w*|murder\w*|maim\w*|cripple\w*|wound\w*|injure\w*|for real|in earnest|draw(s|ing)? blood|break(s|ing)? (his|her|their|its) (nose|jaw|arm|leg|neck|ribs?|bones?|fingers?|skull|face|wrist|knee)|(stab|slash|gut|slit)(s|bing|ting|ing)? (him|her|them|it|his|her|their|\p{Lu}\w*)|as hard as|with all (my|his|her|their) (might|strength)|no longer (playing|a game)|enough (games|playing))\b/iu;
 /** Blows meant to hurt, whoever strikes them. Any other rough handling is a shove or a hold, and wounds nobody. */
 const BLOWS = /\b(attack\w*|punch\w*|hit(s|ting)?|str(ike|ikes|iking|uck)|kick\w*|head-?butt\w*|elbow(s|ed|ing)|knee(s|d|ing)?|fists?|smash\w*|bash\w*|beat(s|ing)?|slug(s|ged|ging)?|sock(s|ed)|jab\w*|uppercut\w*|haymaker|swing(s|ing)? (at|for|my|his|her|their|a)|chok\w*|strangl\w*|throttl\w*|claw(s|ed|ing)?|goug\w*|bit(e|es|ing)|lash\w* out|pummel\w*|batter\w*|clobber\w*|thrash\w*|maul\w*|lung(e|es|ing) (at|for)|squeez\w* (his|her|their|its) (throat|neck)|stomp\w*|deck(s|ed)|hurt\w*|brain(s|ed)|crack(s|ing)? (him|her|them|his|her|their))\b/i;
+/** Ladders and stairs are made for climbing: only haste, danger or a bad ladder makes a feat of it. */
+const EASY_WAY = /\b(ladders?|stairs?|stairway|staircase|ramp|gangplank)\b/i;
+const HARD_WAY = /\b(?:(?:no|without|instead of|rather than|before (?:anybody|anyone|somebody|someone)\b.*?)\s+(?:an?y?\s+|the\s+)?(?:[\p{L}-]+\s+)?(?:ladders?|stair\p{L}*|ramp|gangplank)|run\w*|rac(e|es|ing)|sprint\w*|jump\w*|leap\w*|swing\w*|dash\w*|hurr\w*|chas\w*|broken|rotten|rickety|crumbl\w*|collaps\w*|slick|slippery|icy|burning|storm\w*|missing rungs?|carry\w*|dodg\w*|sway\w*)\b/iu;
+export const easyClimb = (words: string) => EASY_WAY.test(words) && !HARD_WAY.test(words);
 const FORCE = /\b(shov\w*|push\w*|grab\w*|grappl\w*|wrestl\w*|tackl\w*|trip(s|ped|ping)?|pin(s|ned|ning)?|restrain\w*|drag\w*|yank\w*|haul\w*|seiz\w*|throw\w*|threw|hurl\w*|slam\w*|forc\w*|wrench\w*|tear\w*|rip(s|ped|ping)?|overpower\w*|twist\w*|knock\w*|block\w*|chok\w*|strangl\w*|jerk\w*|pull\w*|catch\w*|tie(s|d)?|bind\w*|bound|kick\w*|shoulder(s|ed|ing)|ram(s|med|ming)?|charg\w*|bowl(s|ed|ing)? over|sweep\w*|lung\w*|hold(s|ing)? \S+( \S+)? (down|back|still|fast)|struggl\w*|against (his|her|their) will)\b/i;
 /** Taking someone's hand, or drawing them close, is no wrestling hold. */
 const HANDS = /\b(grab|catch|seiz|pull|tak|hold|clasp|squeez)\w*\s+(?:gently |softly |quickly )?(?:(?:his|her|their|your|both|the|\p{Lu}[\p{L}'’]*['’]s?)\s+)+(?:\p{L}+\s+)?hands?\b/giu;
@@ -1021,6 +1025,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
     if (PLAYFUL.test(done) && !free.length) a = null;
     else if (a.item === BARE_HANDS && !BLOWS.test(done)) a = /\b(slap|smack|pat|poke|nudge|pinch|tickl|hug|kiss|tap|spank|strok|caress)\w*/i.test(done) ? null : (menu.get(BOUTS[0][0])?.(a.target, "moderate") ?? null);
   }
+  if (a?.kind === "check" && /^(Athletics|Acrobatics)$/.test(a.label) && easyClimb(done)) a = null;
   // Neither does a hand held out and taken: a hold takes force.
   if (!fight && a?.kind === "contest" && a.label === OVERPOWER && !byForce(done)) a = null;
   // Horseplay between friends takes no dice.
@@ -1246,7 +1251,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   for (const p of result.people ?? []) {
     const name = p.name?.replace(/\s*\([^)]*\)\s*$/, "").trim();
     if (!name || presentNames.some((n) => n === name.toLowerCase() || callName(n) === name.toLowerCase())) continue;
-    if (isGone(ctx.chat, name) || isBeast(name)) continue;
+    if (isGone(ctx.chat, name) || isBeast(name) || ON_THEM.test(name)) continue;
     const fact = p.new_fact?.trim();
     // The same figure under another label is no one new.
     const member = findCrowd(crowd, name) ?? crowd.find((m) => sameLabel(m.name, name, [genderIn(m.tags), genderIn([p.gender])]));
@@ -1352,6 +1357,8 @@ ${THING_GUIDE}`,
     ],
   });
   const actions: Action[] = [];
+  // How the people here look, by their own sheets: a seaweed hood that shifts has someone under it.
+  const looks = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.description ?? "").join(" ").toLowerCase();
   // Just arrived: what the way here led through (the marble door) stayed behind.
   const came = ctx.chat.messages.slice(Math.max(0, messageIndex - 3), messageIndex).reverse().find((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "move"));
   const left = came ? activeText(came).toLowerCase() : "";
@@ -1370,6 +1377,7 @@ ${THING_GUIDE}`,
     const last = thing?.name.toLowerCase().split(/\s+/).pop() ?? "";
     if (!thing || !text.toLowerCase().includes(last) || named(here, thing.name, (t) => t.thing.name) || named(carried, thing.name, (i) => i.name)) continue;
     if (left && last.length > 2 && new RegExp(`\\b${last.replace(/[^\p{L}]/gu, ".")}\\b`, "u").test(left) && !place.description.toLowerCase().includes(last)) continue;
+    if (last.length > 2 && ON_THEM.test(thing.name) && looks.includes(last)) continue;
     // "The bard strums his lute": it's the bard's, not the room's.
     if ((thing.takes || ON_THEM.test(thing.name)) && (/\p{L}['’]s\s/u.test(r.name) || belongs(text, last) || crowdHere(ctx.chat).some((m) => m.details.some((d) => d.toLowerCase().includes(last))))) continue;
     actions.push({ kind: "thing_add", thing });
@@ -1442,7 +1450,7 @@ export async function extractMemories(
 export interface QuestFindings {
   /** Titles of quests the speaker offered. */
   offered: string[];
-  progress: { quest: string; step: "done" | "failed" | "none"; how: string; change: string; instead: string; ended: "no" | "completed" | "failed"; why: string }[];
+  progress: { quest: string; accepts?: string; step: "done" | "failed" | "none"; how: string; change: string; instead: string; ended: "no" | "completed" | "failed"; why: string }[];
   /** A small task someone asked of the player that isn't a known quest. */
   errand?: { title: string; hook: string; goal: string; coins: number };
 }
@@ -1456,7 +1464,7 @@ export interface QuestFindings {
 export async function detectQuests(
   ctx: Ctx,
   messageIndex: number,
-  args: { active: { title: string; now: string; later: string[]; notes: string }[]; offerable: { title: string; hook: string }[]; canInvent: boolean },
+  args: { active: { title: string; now: string; later: string[]; notes: string; /** Asked of them, but not taken on yet. */ open?: boolean }[]; offerable: { title: string; hook: string }[]; canInvent: boolean },
   signal?: AbortSignal,
 ): Promise<QuestFindings> {
   const msg = ctx.chat.messages[messageIndex];
@@ -1471,6 +1479,7 @@ export async function detectQuests(
     props.offered = { type: "array", maxItems: args.offerable.length, items: { type: "string", enum: args.offerable.map((q) => q.title) } };
     required.push("offered");
   }
+  const open = args.active.some((q) => q.open);
   if (args.active.length) {
     props.progress = {
       type: "array",
@@ -1479,6 +1488,7 @@ export async function detectQuests(
         type: "object",
         properties: {
           quest: { type: "string", enum: args.active.map((q) => q.title) },
+          ...(open && { accepts: { type: "string", enum: ["yes", "no"] } }),
           step: { type: "string", enum: ["done", "failed", "none"] },
           how: str,
           change: str,
@@ -1486,7 +1496,7 @@ export async function detectQuests(
           ended: { type: "string", enum: ["no", "completed", "failed"] },
           why: str,
         },
-        required: ["quest", "step", "how", "change", "instead", "ended", "why"],
+        required: ["quest", ...(open ? ["accepts"] : []), "step", "how", "change", "instead", "ended", "why"],
       },
     };
     required.push("progress");
@@ -1521,14 +1531,15 @@ ${args.offerable.map((q) => `- ${q.title}: ${q.hook}`).join("\n")}
 }${
   args.active.length
     ? `
-progress: one entry per quest below.
+progress: one entry per quest below.${open ? `
+- accepts: for a quest marked (NOT ACCEPTED YET), "yes" when ${player.name} agrees to do it in the latest message ("I'll fetch them", "leave it to me") or sets about doing it; "no" when they only ask about it, put it off or refuse. For the others: "no".` : ""}
 - step: "done" when the latest message shows the CURRENT step's goal achieved, by ANY means (the known ways are only examples; any way the story finds counts); "failed" when it became impossible (the person died, the thing was destroyed, the chance is gone for good); else "none". Most messages: "none".
 - how: a few words on how it was done or why it failed ("bribed the guard", "the ledger burned"), else "".
 - change: when the story changed what the current step needs (not done or failed, just different now), the new goal in a few words ("Find the copyist instead"), else "".
 - instead: when the step failed but the quest can go on another way, that new goal in a few words, else "".
 - ended: "completed" when the quest's whole aim is achieved in the latest message (even skipping steps), "failed" when it can never be achieved now (failure is rare: prefer a failed step with "instead"), else "no". why: a few words when it ended, else "".
 Quests under way:
-${args.active.map((q) => `- ${q.title}. CURRENT step: ${q.now}${q.later.length ? `. Later: ${q.later.join("; ")}` : ""}${q.notes ? `. DM notes: ${q.notes}` : ""}`).join("\n")}
+${args.active.map((q) => `- ${q.title}${q.open ? " (NOT ACCEPTED YET)" : ""}. CURRENT step: ${q.now}${q.later.length ? `. Later: ${q.later.join("; ")}` : ""}${q.notes ? `. DM notes: ${q.notes}` : ""}`).join("\n")}
 `
     : ""
 }${

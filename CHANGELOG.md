@@ -308,6 +308,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Doing what was asked takes on the quest**: agreeing in words ("I'll fetch them for you"), or simply doing it, now accepts a quest offered to you lately. Done in one go, it is accepted, completed and paid together. The Accept button works as before.
+- Climbing a ladder or stairs no longer takes a roll, unless there is haste or danger in it. When a roll does fail, the reply opens with whoever speaks seeing it fail.
+- Handing over something you have takes it out of your pack, instead of giving you a second one.
+- Background figures answer aloud when you call them by what they are ("the old woman"), not only by their exact name.
+- What someone wears by their own description (a hood, a cloak) is no longer listed as an object of the place, or as a person.
 - The end of a long name in the Cast list is no longer dimmed by the hidden buttons in front of it, and can be clicked.
 - **Characters speak**: someone who is asked something, or who has been silent for two replies, now says something aloud instead of only being described. Anyone whose sheet says they are mute stays silent.
 - **Taking someone's hand takes no dice**: Overpower is rolled only for words of force, such as shoving, grabbing or holding someone down.

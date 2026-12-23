@@ -589,7 +589,11 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     const latestSaid = latest?.role === "user" && speaksIn(activeText(latest));
     const mineLately = history.filter(isMine).slice(-2);
     const still = mineLately.length > 1 && !mineLately.some((m) => speaksIn(activeText(m)));
-    const asked = latestSaid && !to.length && (calls(speakerLabel) || quiet.length === 0);
+    // "The old woman" is the weathered woman, when she's the only woman among the figures here.
+    const headOf = (name: string) => name.toLowerCase().split(/\s+(?:with|in|at|of|by|from|on|near)\s+/)[0].split(/\s+/).pop()!.replace(/[^\p{L}'-]/gu, "").replace(/s$/, "");
+    const label = speaker.kind === "crowd" ? headOf(speaker.member.name) : "";
+    const meant = label.length > 2 && new RegExp(`(^|[^\\p{L}])${label}s?([^\\p{L}]|$)`, "u").test(words) && crowdHere(args.chat).filter((m) => headOf(m.name) === label).length === 1;
+    const asked = latestSaid && !to.length && (calls(speakerLabel) || meant || quiet.length === 0);
     const able = speaker.kind === "crowd" || (!args.chat.monsters?.some((m) => m.id === speaker.character.id && !m.sheet.speaks) && !isDown(speaker.character, args.states[speaker.character.id]) && !MUTE.test(`${speaker.character.description} ${speaker.character.personality}`));
     if (able && (asked || still) && !args.beat && (!args.plan || args.plan.plan.kind === "talk") && !direction?.trim())
       crowdReminder += ` ${speakerLabel} SPEAKS ALOUD in this reply: open with or come quickly to at least one full line of ${speakerLabel}'s own words in "double quotes"${asked ? ", answering what was just said to them" : ""}. Even someone of few words says a few. Don't write that they are about to speak, or that something is understood without words: write the words.`;
@@ -630,7 +634,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     const what = missed.label.split(/ \(|, [+-]| vs /)[0];
     const seeks = /^(Perception|Lore|Survival)/.test(what);
     const at = placeOf(args.chat, args.world, args.chat.currentLocationId)?.name;
-    ask = ask.replace(/\]$/, ` The dice decided: ${characters[mine.characterId!]?.name ?? "the player"}'s try (${what}) FAILS, whatever their message says came of it. ${seeks ? "They don't find or make out what they were after: give no answer to it by that try" : `It holds, slips or goes wrong, and nothing that hung on it has happened${at ? `; they are still at ${at}` : ""}`}. Let that show plainly in this reply; another way may still be found later.]`);
+    ask = ask.replace(/\]$/, ` The dice decided: ${characters[mine.characterId!]?.name ?? "the player"}'s try (${what}) FAILS, whatever their message says came of it: open the reply with ${speaker.kind === "narrator" ? "that" : `one sentence in which ${speakerLabel} sees ${player.name} fail at it (what ${speakerLabel} sees, not what ${player.name} says or feels)`}. ${seeks ? "They don't find or make out what they were after: give no answer to it by that try" : `It holds, slips or goes wrong, and nothing that hung on it has happened${at ? `; they are still at ${at}` : ""}`}. Let that show plainly in this reply; another way may still be found later.]`);
   }
   if (args.plan && speaker.kind === "character") ask = ask.replace(/\]$/, `${planNote(args, speakerLabel, characters, args.states)}]`);
   const about = speaker.kind === "character" && purpose(args.chat, characters, settings);

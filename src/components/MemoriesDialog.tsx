@@ -3,18 +3,10 @@ import { Brain, Check, PenLine, Plus, Search, X } from "lucide-react";
 import { DeleteIcon } from "./form";
 import type { Character } from "../types";
 import { useStore } from "../store";
-import { memoriesOf, newMemory } from "../lib/memory";
+import { calendarOf, chatTime, clockLabel, dateLabel, dateOf, dayLabel } from "../lib/calendar";
+import { daysAgo, memoriesOf, memoryTime, newMemory } from "../lib/memory";
 import { Avatar } from "./Avatar";
 import { Modal } from "./PortraitGrid";
-
-/** "3m ago", "2h ago", "1d ago". */
-function ago(t: number) {
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  return `${Math.floor(s / 86400)}d ago`;
-}
 
 /**
  * What one character remembers of this chat: newest first, searchable, and
@@ -22,12 +14,16 @@ function ago(t: number) {
  */
 export function MemoriesDialog({ chatId, character, open, onClose }: { chatId: string; character: Character; open: boolean; onClose: () => void }) {
   const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const updateChat = useStore((s) => s.updateChat);
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
 
   const all = useMemo(() => (chat ? memoriesOf(chat, character.id) : []), [chat, character.id]);
+  const cal = calendarOf(world);
+  const now = chat ? chatTime(chat, world) : 0;
+  const times = useMemo(() => new Map(chat ? all.map((m) => [m.id, memoryTime(chat, world, m)]) : []), [all, chat, world]);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = [...all].reverse().filter((m) => words.every((w) => m.text.toLowerCase().includes(w)));
 
@@ -83,13 +79,17 @@ export function MemoriesDialog({ chatId, character, open, onClose }: { chatId: s
             {all.length ? "No memories match." : `${character.name} has no memories of this adventure yet. They're written every few messages, or add one yourself.`}
           </div>
         )}
-        {shown.map((m) =>
-          editing === m.id ? (
+        {shown.map((m) => {
+          const at = times.get(m.id) ?? now;
+          const date = dateOf(cal, at);
+          return editing === m.id ? (
             <Editor key={m.id} text={draft} onChange={setDraft} onSave={() => save(m.id, draft)} onCancel={() => setEditing(null)} />
           ) : (
             <div key={m.id} className="group rounded-xl border border-white/6 bg-ink-950/50 p-3">
               <div className="mb-1 flex items-center gap-2 text-[11px] text-muted">
-                {ago(m.createdAt)}
+                <span title={`${dateLabel(cal, at)}, ${clockLabel(date.minute)}`}>
+                  {dayLabel(cal, date.day)}, {clockLabel(date.minute)} · {daysAgo(cal, at, now)}
+                </span>
                 {m.manual && <span className="rounded bg-white/5 px-1">edited by you</span>}
                 <span className="ml-auto flex gap-1 opacity-0 transition group-hover:opacity-100">
                   <button
@@ -107,8 +107,8 @@ export function MemoriesDialog({ chatId, character, open, onClose }: { chatId: s
               </div>
               <p className="font-serif text-[15px] leading-relaxed text-parchment">{m.text}</p>
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
     </Modal>
   );

@@ -308,6 +308,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **Memories carry the adventure's own date** ("9th of Autumn, 11:52 · yesterday") instead of how long ago you played it, older ones included. Characters are told how many days ago each one was, too.
+- **Picture this moment draws what is happening.** It reads the last few messages as well as the one you picked, and uses the place, people, hour and weather of that moment. Before, an earlier moment was drawn wherever you are now. The action comes first in the picture's words, and names stay out of them.
+- Nobody new is named after the world or one of its places, or a letter or two off it ("Terra Memoria", "Terra Memoriae").
+- A background figure who became a character is still known by their old label, so "the weathered woman" isn't met, and saved, a second time.
 - **Doing what was asked takes on the quest**: agreeing in words ("I'll fetch them for you"), or simply doing it, now accepts a quest offered to you lately. Done in one go, it is accepted, completed and paid together. The Accept button works as before.
 - Climbing a ladder or stairs no longer takes a roll, unless there is haste or danger in it. When a roll does fail, the reply opens with whoever speaks seeing it fail.
 - Handing over something you have takes it out of your pack, instead of giving you a second one.

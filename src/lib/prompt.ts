@@ -19,7 +19,7 @@ import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from ".
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
-import { memoriesForPrompt } from "./memory";
+import { daysAgo, memoriesForPrompt, memoryTime } from "./memory";
 import { skyBriefing } from "./climate";
 import { journeyOf, travelOf } from "./travel";
 import { deriveThings, thingBriefing } from "./things";
@@ -424,8 +424,9 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
   if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
   const recent = args.history.slice(-6).map(activeText).join("\n");
   const memories = memoriesForPrompt(chat, speaker.id, recent);
+  const { cal, time } = clockOf(args);
   if (memories.length)
-    parts.push(`## What ${speaker.name} remembers from earlier\n${memories.map((m) => `- ${m.text}`).join("\n")}`);
+    parts.push(`## What ${speaker.name} remembers from earlier\n${memories.map((m) => `- (${daysAgo(cal, memoryTime(chat, args.world, m), time)}) ${m.text}`).join("\n")}`);
   // Monsters have no feelings worth tracking, and nobody keeps scores about them.
   const feelings = isMonsterCharacter(speaker) ? [] : feelingsLines(states, speaker, [{ id: player.character?.id ?? PLAYER, name: player.name }, ...others.filter((o) => !isMonsterCharacter(o))]);
   if (feelings.length)

@@ -93,10 +93,8 @@ export function pictureMessage(chatId: ID, messageId: ID) {
     const message = chat?.messages.find((m) => m.id === messageId);
     if (!chat || !message) return;
     const world = chat.worldId ? s.worlds[chat.worldId] : undefined;
-    const place = placeOf(chat, world, chat.currentLocationId);
-    const placeText = place ? `${place.name}. ${place.description}` : "unknown";
     const swipe = message.activeSwipe;
-    const image = await pictureMoment(s.settings, chat, message, withMonsters(chat, s.characters), placeText);
+    const image = await pictureMoment(s.settings, chat, message, withMonsters(chat, s.characters), world);
     const old = useStore.getState().chats[chatId]?.messages.find((m) => m.id === messageId)?.swipes[swipe]?.image;
     useStore.getState().updateChat(chatId, (c) => ({
       ...c,

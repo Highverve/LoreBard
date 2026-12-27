@@ -3,7 +3,7 @@
  * a character sheet, a place, a moment in a chat) into prompts, run them
  * through the ComfyUI queue and store the result.
  */
-import type { Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Location, LoreEntry, Message, Settings } from "../types";
+import type { Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Location, LoreEntry, Message, Settings, World } from "../types";
 import { generateImage } from "./comfy";
 import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
@@ -13,7 +13,11 @@ import { newId } from "./defaults";
 import { loreOf } from "./lore";
 import { drawForGallery, sizeKind } from "./gallery";
 import { portraitPrompt } from "./library";
-import { isPresent } from "./scene";
+import { calendarOf, chatTime, timeOfDayLabel } from "./calendar";
+import { callName } from "./callname";
+import { chatSky, isInterior } from "./climate";
+import { sceneAtMessage } from "./fork";
+import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { useStore } from "../store";
 
 /** Makes a library entry from a portrait or icon spec. */
@@ -142,27 +146,84 @@ export async function drawLocation(settings: Settings, looks: string, signal?: A
   return { image: img, backdrop: bd };
 }
 
-/** A picture of one moment in a chat: the message and who is there. */
-export async function pictureMoment(
-  settings: Settings,
-  chat: Chat,
-  message: Message,
-  characters: Record<ID, Character>,
-  placeText: string,
-  signal?: AbortSignal,
-): Promise<string> {
-  const people = chat.participants
+/** How many messages before a moment are read to understand it. */
+const LEAD_UP = 3;
+
+/**
+ * What a moment in a chat shows, written by the language model from the message
+ * and the few before it: "I nod and take it" says little on its own. What
+ * happens is written first, since the picture model minds the first words most.
+ */
+export async function momentLooks(settings: Settings, chat: Chat, message: Message, characters: Record<ID, Character>, world?: World, signal?: AbortSignal): Promise<string> {
+  const at = chat.messages.findIndex((m) => m.id === message.id);
+  const then = sceneAtMessage(chat, at, characters, world);
+  const told = (m: Message, most: number) => `${authorName(m, characters, settings)}: ${activeText(m).slice(-most)}`;
+  const before = then.messages.slice(0, -1).filter((m) => m.role !== "system" && activeText(m).trim()).slice(-LEAD_UP);
+  const place = placeOf(then, world, then.currentLocationId);
+  const outside = !place || !isInterior(chatPlaces(then, world), place.id);
+  const sky = outside ? chatSky(then, world) : undefined;
+  const story = [...before, message].map((m) => told(m, 1500)).join("\n").toLowerCase();
+  const people = then.participants
     .filter(isPresent)
     .map((p) => characters[p.characterId])
     .filter(Boolean)
-    .map((c) => `${c.name}: ${c.description.slice(0, 300)}`)
-    .join("\n");
-  const looks = await visualize(
-    settings,
-    "this moment as a single illustration",
-    `Place: ${placeText}\nPeople here:\n${people}\n\nThe moment (${authorName(message, characters, settings)}):\n${activeText(message).slice(0, 1500)}`,
+    // Those the story has been about come first; someone merely around needn't be in it.
+    .map((c) => ({ c, named: story.includes(callName(c.name).toLowerCase()) }))
+    .sort((a, b) => Number(b.named) - Number(a.named))
+    .map(({ c, named }) => `- ${c.name}${named ? "" : " (in the background)"}: ${(c.picture?.trim() || c.description).slice(0, 260)}`);
+  const figures = crowdHere(then).slice(0, 6).map((m) => `- ${m.name}: ${m.details.slice(-2).join("; ").slice(0, 160)}`);
+  const field = (maxLength: number) => ({ type: "string", maxLength });
+  // Names mean nothing to a picture model. Any that slip through become what the person is.
+  const unnamed = (text: string) =>
+    then.participants.filter(isPresent).reduce((s, p) => {
+      const c = characters[p.characterId];
+      if (!c) return s;
+      const gender = genderOf(`${c.description} ${c.personality}`);
+      const who = p.monster ? "the creature" : gender === "female" ? "the woman" : gender === "male" ? "the man" : "the person";
+      return [c.name, callName(c.name)].reduce((t, n) => t.replace(new RegExp(`(?<!\\p{L})${n.replace(/[^\p{L}\p{N} ]/gu, ".")}(?!\\p{L})`, "giu"), who), s);
+    }, text);
+  const res = await completeJSON<{ happening: string; people: string; setting: string; light: string }>({
+    profile: settings.dmModel ?? settings.chatModel,
     signal,
-  );
+    schemaName: "moment_picture",
+    maxTokens: 400,
+    temperature: 0.2,
+    schema: {
+      type: "object",
+      properties: { happening: field(260), people: field(420), setting: field(240), light: field(120) },
+      required: ["happening", "people", "setting", "light"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You describe one moment of a story for an illustrator who has not read it. Draw THE MOMENT; use WHAT LED UP TO IT to know who is there, where they are, what they hold and what "it" or "there" means.
+- happening: what THE MOMENT itself shows, never something from what led up to it, however striking that was: the one visible action or exchange it turns on, who does what to whom. If it shows a thing, a creature or a view, that comes first and people second. Write it in one plain sentence of at most 20 words. If the moment is mostly talk, show the speaker, their pose and expression, and what they talk over, never what is said.
+- people: only the 1 to 3 people who take part in it, each with sex, age, hair, clothing and pose as short visual details, at most 15 words each, separated by ";". Leave out anyone else.
+- setting: where they are at this moment and the objects that matter to it, in at most 15 words.
+- light: the light and mood, in at most 6 words.
+Things only remembered, told about, planned or feared are not there: never draw them. Never use names of people or places: say what they look like ("a young woman in a diving tunic"). Use everyday words for invented things. No sounds, smells, art style or quality words, and no text in the image.`,
+      },
+      {
+        role: "user",
+        content: `Place: ${place ? `${place.name}. ${place.description.slice(0, 400)}` : "unknown"}
+${world ? `Time: ${timeOfDayLabel(calendarOf(world), chatTime(then, world))}${sky ? `. Weather: ${sky.weather.name}` : ""}\n` : ""}
+People here:
+${[...people, ...figures].join("\n") || "nobody"}
+
+WHAT LED UP TO IT:
+${before.map((m) => told(m, 350)).join("\n\n") || "(the story starts here)"}
+
+THE MOMENT:
+${told(message, 1500)}`,
+      },
+    ],
+  });
+  return [res.happening, res.people, res.setting, res.light].map((x) => unnamed(x?.trim() ?? "").replace(/[.,;]+$/, "")).filter(Boolean).join(", ");
+}
+
+/** A picture of one moment in a chat (see `momentLooks`). */
+export async function pictureMoment(settings: Settings, chat: Chat, message: Message, characters: Record<ID, Character>, world?: World, signal?: AbortSignal): Promise<string> {
+  const looks = await momentLooks(settings, chat, message, characters, world, signal);
   const { image } = await generateImage(settings, { kind: "scene", prompt: `illustration of a scene, ${looks}`, signal });
   return saveImage(image);
 }

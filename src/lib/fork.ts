@@ -100,6 +100,14 @@ function sceneAt(chat: Chat, kept: Message[], characters: Record<ID, Character>,
   return c;
 }
 
+/** The chat with its scene as it stood at one of its messages, for looking back at that moment. */
+export function sceneAtMessage(chat: Chat, at: number, characters: Record<ID, Character>, world?: World): Chat {
+  const messages = chat.messages.slice(0, at + 1);
+  // Nobody came or went since: the scene is as it is now, changes made by hand included.
+  const scene = chat.messages.slice(at + 1).some((m) => eventsOf(m).some(changesScene)) ? sceneAt(chat, messages, characters, world) : chat;
+  return { ...scene, messages };
+}
+
 const scenesIn = (c: Chat) => JSON.stringify(c.messages.flatMap((m) => eventsOf(m).filter(changesScene)));
 
 /**

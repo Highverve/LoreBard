@@ -5,7 +5,7 @@
  */
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
-import { genderIn, livesAt, sameLabel, worksAs } from "./alike";
+import { genderIn, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
 import type { Aim, Ability, GameEvent, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
 import { completeJSON } from "./llm";
@@ -1166,6 +1166,8 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const dead = new Set(ctx.chat.participants.filter((p) => p.status === "dead").map((p) => p.characterId));
   const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id) && !dead.has(c.id));
   const crowd = crowdHere(ctx.chat);
+  const former = formerLabels(ctx.chat);
+  const wasCalled = (c: Character) => former.filter((f) => f.name === c.name).map((f) => f.label);
   // Only those the story names, or who are about here, can be the one it means: from a list of the whole
   // world, "the archivist" turns into an archivist who lives a day's journey away.
   const lately = ctx.chat.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1).map(activeText).join("\n").toLowerCase();
@@ -1232,7 +1234,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "creatures: monsters, hostile beasts or enemies who arrive ready to fight or threaten in the LATEST message (attacking, charging, emerging, surrounding), and are NOT already under IGNORE. Not people who are merely rude or armed. " +
           "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
-          `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${c.stats.className})`).join(", ") || "nobody"}\n` +
+          `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...near.map((c) => `${c.name} (${c.stats.className})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
           `BESTIARY: ${bestiary.slice(0, 60).map(monsterLine).join("; ") || "empty"}`,
       },
@@ -1252,6 +1254,8 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     const name = p.name?.replace(/\s*\([^)]*\)\s*$/, "").trim();
     if (!name || presentNames.some((n) => n === name.toLowerCase() || callName(n) === name.toLowerCase())) continue;
     if (isGone(ctx.chat, name) || isBeast(name) || ON_THEM.test(name)) continue;
+    // "The weathered woman" who is Marina by now is no one new.
+    if (!findCrowd(crowd, name) && present.some((c) => wasCalled(c).some((l) => sameLabel(l, name)))) continue;
     const fact = p.new_fact?.trim();
     // The same figure under another label is no one new.
     const member = findCrowd(crowd, name) ?? crowd.find((m) => sameLabel(m.name, name, [genderIn(m.tags), genderIn([p.gender])]));

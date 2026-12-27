@@ -4,7 +4,8 @@
  * context. The DM writes them every few messages; you can add, edit and
  * delete them. They belong to one character in one chat.
  */
-import type { Character, Chat, ID, Memory } from "../types";
+import type { Calendar, Character, Chat, ID, Memory, World } from "../types";
+import { chatTime, dayNumber } from "./calendar";
 import { newId } from "./defaults";
 
 /** New messages before the DM writes memories again. */
@@ -17,6 +18,23 @@ const RECENT = 8;
 export const memoriesOf = (chat: Chat, characterId: ID): Memory[] => (chat.memories ?? []).filter((m) => m.characterId === characterId);
 
 export const newMemory = (characterId: ID, text: string, manual = false): Memory => ({ id: newId(), characterId, text, createdAt: Date.now(), manual: manual || undefined });
+
+/**
+ * When in the adventure a memory was made: the clock at the last message it was
+ * written from. One you added, or from before that was kept, goes by whichever
+ * messages had been written by then.
+ */
+export function memoryTime(chat: Chat, world: World | undefined, m: Memory): number {
+  let i = m.upto ? chat.messages.findIndex((x) => x.id === m.upto) : -1;
+  if (i < 0) i = chat.messages.reduce((last, x, at) => (x.createdAt <= m.createdAt ? at : last), -1);
+  return chatTime(chat, world, i + 1);
+}
+
+/** "today", "yesterday", "12 days ago", by the world's own days. */
+export function daysAgo(cal: Calendar, then: number, now: number): string {
+  const days = dayNumber(cal, now) - dayNumber(cal, then);
+  return days <= 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`;
+}
 
 const STOP = new Set("the and that with from this have they them their there were what when where which while would could should about into your just like been than then also only very some more over after before because".split(" "));
 const keywords = (s: string) => new Set((s.toLowerCase().match(/[a-z']{4,}/g) ?? []).filter((w) => !STOP.has(w)));

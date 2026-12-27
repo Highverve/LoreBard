@@ -10,7 +10,7 @@ import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
 import { completeJSON } from "./llm";
 import { genderOf, withPerson, type Gender } from "./looks";
 import { callName } from "./callname";
-import { castNotes, nameClash } from "./alike";
+import { castNotes, nameClash, placeNamed } from "./alike";
 import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf, structureLine, typeBrief, typeLine } from "./names";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
@@ -268,7 +268,7 @@ ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` 
       const named = kind && buildName(kind, r as unknown as Record<string, unknown>);
       const name = kind ? named?.full : r.name?.trim();
       if (!name) return;
-      if (taken.has(name.toLowerCase())) return void refused.add(name);
+      if (taken.has(name.toLowerCase()) || placeNamed(name, world)) return void refused.add(name);
       // Two Rodions in one cast are hard to tell apart.
       const first = callName(name).toLowerCase();
       if ([...out, ...fresh].some((x) => callName(x.name).toLowerCase() === first)) return;
@@ -345,6 +345,18 @@ function withoutGear(c: Character): Character {
 export async function generateCharacter(args: GenerateArgs): Promise<Character> {
   const c = await writeCharacter(args);
   if (args.idea || args.signal?.aborted) return c;
+  // The world's own name, or a place's, is no name for a person, however often the story says it.
+  const place = placeNamed(c.name, args.world);
+  if (place && !new RegExp(`\\b(named|called|name is|name:)\\s+"?${place.replace(/[^\p{L}\p{N} ]/gu, ".")}`, "iu").test(args.direction)) {
+    let made = c;
+    for (let i = 0; i < 3 && made === c; i++)
+      made = await renamed(c, args, place, true).catch((err) => {
+        if (args.signal?.aborted) throw err;
+        console.warn("Finding another name failed", err);
+        return c;
+      });
+    return made;
+  }
   // A name asked for, or one the story uses, stands. One made up that sounds like someone else's gets a second try.
   const clash = nameClash(c.name, (args.cast ?? []).map((x) => x.name));
   if (!clash || args.direction.toLowerCase().includes(callName(c.name).toLowerCase())) return c;
@@ -356,7 +368,7 @@ export async function generateCharacter(args: GenerateArgs): Promise<Character> 
 }
 
 /** Only the name again: the rest of the sheet took long to write, and stays. */
-async function renamed(c: Character, { settings, world, existingNames, signal }: GenerateArgs, clash: string): Promise<Character> {
+async function renamed(c: Character, { settings, world, existingNames, signal }: GenerateArgs, clash: string, isPlace = false): Promise<Character> {
   const res = await completeJSON<{ firstName: string; lastName: string }>({
     profile: settings.chatModel,
     signal,
@@ -367,14 +379,14 @@ async function renamed(c: Character, { settings, world, existingNames, signal }:
     messages: [
       {
         role: "system",
-        content: `You name characters for a roleplay world. Give this person another name of the same kind and culture as the one they have. It must not sound like ${clash}, who lives here already, and must start with another letter. lastName = their family name, "" if they have none.\nNames in use: ${existingNames.slice(-80).join(", ")}.`,
+        content: `You name characters for a roleplay world. Give this person another name of the same kind and culture as the one they have. ${isPlace ? `${clash} is the name of ${clash === world.name ? "the world" : "a place"}, so use neither word of it.` : `It must not sound like ${clash}, who lives here already, and must start with another letter.`} lastName = their family name, "" if they have none.\nNames in use: ${existingNames.slice(-80).join(", ")}.`,
       },
       { role: "user", content: `${world.name}. ${c.name}, ${c.stats.className}: ${c.description.slice(0, 400)}` },
     ],
   });
   const [first, last] = [res.firstName?.trim(), res.lastName?.trim() ?? ""];
   const name = [first, last].filter(Boolean).join(" ");
-  if (!first || existingNames.some((n) => n.toLowerCase() === name.toLowerCase()) || nameClash(name, existingNames)) return c;
+  if (!first || placeNamed(name, world) || existingNames.some((n) => n.toLowerCase() === name.toLowerCase()) || nameClash(name, existingNames)) return c;
   const old = callName(c.name);
   const swap = (s: string) => s.split(c.name).join(name).replace(new RegExp(`(?<!\\p{L})${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "gu"), first);
   const deep = <T,>(v: T): T => (typeof v === "string" ? swap(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /id$/i.test(k) ? x : deep(x)])) : v) as T;
@@ -446,6 +458,7 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
         content: `You create characters for a tabletop-style roleplay game. ${idea ? `Write the full sheet of ONE person who is already decided: ${idea.name}, ${idea.title} (${idea.age} ${idea.gender}). Everything on it is about them and fits their role, age and gender; never someone else.` : "Invent ONE original, vivid character who belongs in the world below."} Their background, look, speech and gear should come from its lore, places and tone.
 
 Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name and their family name as they stand in name, without titles ("" if they have none).'}
+- name is a person's: never the name of the world or of a place in it.
 - description: 2-4 sentences: appearance (including what they wear), background, rooted in the world.
 - ${PORTRAIT_PICTURE_RULE}
 - personality: 2-3 sentences on how they think, talk and behave.

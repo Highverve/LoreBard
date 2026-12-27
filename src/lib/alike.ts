@@ -3,7 +3,7 @@
  * those a world has already: the same name or nearly so, the same work in the
  * same place, the same looks as everyone else.
  */
-import type { Character, Chat, CrowdMember, ID, Location } from "../types";
+import type { Character, Chat, CrowdMember, ID, Location, World } from "../types";
 import { callName } from "./callname";
 
 const plain = (s: string) => s.toLowerCase().normalize("NFD").replace(/[^\p{L}\s-]/gu, "").trim();
@@ -33,6 +33,14 @@ export function nameClash(name: string, others: string[]): string | undefined {
   const mine = callName(name);
   const words = plain(name).split(/\s+/);
   return others.find((o) => soundsLike(mine, callName(o)) || (callName(o).length > 3 && words.includes(plain(callName(o)))));
+}
+
+/** The world or place whose name this is, or all but: in Terra Memoria, neither "Terra Memoria" nor "Terra Memoriae" is a person. */
+export function placeNamed(name: string, world: Pick<World, "name" | "locations">): string | undefined {
+  const bare = (s: string) => plain(s).replace(/^(the|a|an)\s+/, "").replace(/\s+/g, " ");
+  const mine = bare(name);
+  if (!mine) return undefined;
+  return [world.name, ...world.locations.map((l) => l.name)].find((n) => bare(n) === mine || (mine.length > 7 && distance(bare(n), mine) <= 2));
 }
 
 // ---------------------------------------------------------------------------
@@ -84,6 +92,14 @@ export function sameLabel(a: string, b: string, genders: [string | undefined, st
   if (x.other || y.other || !x.head || x.head !== y.head) return false;
   if (genders[0] && genders[1] && genders[0] !== genders[1]) return false;
   return !x.marks.length || !y.marks.length || x.marks.some((m) => y.marks.includes(m));
+}
+
+/** The labels people of this adventure went by as background figures, before they were made characters. */
+export function formerLabels(chat: Chat): { label: string; name: string }[] {
+  return chat.messages.flatMap((m) => {
+    const [, label, name] = (m.role === "system" && m.swipes[m.activeSwipe]?.content.match(/^(.+?) is (.+?)(?:, and is now a saved character of .*|\.)$/)) || [];
+    return label && name ? [{ label, name }] : [];
+  });
 }
 
 /** The gender among the looks kept with a background figure. */

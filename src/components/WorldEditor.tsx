@@ -9,6 +9,7 @@ import { Empty, SavedBadge } from "./CharacterEditor";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { ExportWorldButton } from "./WorldTransfer";
 import { PictureBox } from "./PictureBox";
+import { WorldStyles } from "./StylePicker";
 import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
 import { useWorldDraft } from "./useWorldDraft";
 
@@ -76,6 +77,10 @@ function Editor({ original }: { original: World }) {
                 placeholder="A frontier of ash-forests and old dragon bones…"
               />
             </Field>
+          </Section>
+          <Section title="Pictures">
+            <p className="-mt-3 text-xs text-muted/80">How everything in this world is drawn. Characters, creatures, items, places and scenes can each look their own way. Pictures already drawn stay as they are.</p>
+            <WorldStyles world={w} onChange={(art) => patch({ art })} />
           </Section>
           <Lore world={w} onChange={(fn) => setW((x) => ({ ...x, lore: fn(x.lore) }))} />
         </div>

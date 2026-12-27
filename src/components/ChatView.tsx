@@ -1,7 +1,7 @@
 import { ChatClock } from "./ChatClock";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, ArrowDown, Dices, Eye, Loader2, MapPin, Medal, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, Dices, Eye, Loader2, MapPin, Medal, MoonStar, Paintbrush, ScrollText, SendHorizontal, Square, Volume2, VolumeX, X } from "lucide-react";
 import { useStore } from "../store";
 import { narrate, sendMessage, stopGeneration } from "../lib/engine";
 import { suggest } from "../lib/commands";
@@ -9,12 +9,18 @@ import { deriveStates } from "../lib/mechanics";
 import { fightOf, isLatest } from "../lib/combat";
 import { chatPlaces, placeOf } from "../lib/scene";
 import { useImage } from "../lib/images";
+import { useDoing } from "../lib/status";
 import { ambienceFor, setAmbience, setAmbienceVolume } from "../lib/ambience";
 import { ambiencesOf } from "../lib/audio";
 import { useMusic } from "../lib/music";
 import { backdropOf, paintPlace, usePictureBusy } from "../lib/pictures";
 import { storyClass, storyVars } from "../lib/appearance";
 import { MessageItem } from "./MessageItem";
+import { MarksContext } from "./RichText";
+import { marksFor, NO_MARKS } from "../lib/highlight";
+import { itemsForWorld } from "../lib/items";
+import { Chronicle } from "./Chronicle";
+import { openChronicle } from "../lib/chronicle";
 import { Backdrop } from "./Backdrop";
 import { CombatCard } from "./CombatCard";
 import { ContestForm, useRivals } from "./ContestForm";
@@ -87,6 +93,14 @@ export function ChatView({ chatId }: { chatId: string }) {
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
   }, [chat?.messages.length, lastText, first]);
 
+  // Names to pick out in the text. Worked out again when someone or something new turns up, not for every word written.
+  const catalog = useStore((s) => s.items);
+  const events = chat?.messages.reduce((n, m) => n + (m.swipes[m.activeSwipe]?.events?.length ?? 0), 0);
+  const marks = useMemo(
+    () => (chat && look.highlightNames ? marksFor(chat, characters, world, itemsForWorld(Object.values(catalog), world?.id)) : NO_MARKS),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [chatId, look.highlightNames, events, chat?.participants, chat?.crowd, chat?.places, characters, world, catalog],
+  );
   // Weather shows only where there is sky.
   const weather = useMemo(() => (chat && world && !isInterior(chatPlaces(chat, world), chat.currentLocationId) ? chatSky(chat, world)?.weather.look : undefined), [chat, world]);
   const location = chat ? placeOf(chat, world, chat.currentLocationId) : undefined;
@@ -163,6 +177,9 @@ export function ChatView({ chatId }: { chatId: string }) {
           )}
         </div>
         <ChatClock chat={chat} world={world} />
+        <button className="icon-btn" title="Chronicle: the days of this adventure" onClick={() => openChronicle(chatId)}>
+          <MoonStar size={16} />
+        </button>
         {location && imagesOn && (
           <button
             className="icon-btn"
@@ -216,6 +233,7 @@ export function ChatView({ chatId }: { chatId: string }) {
                 </button>
               </div>
             )}
+            <MarksContext value={marks}>
             <AnimatePresence initial={false} custom={trimming}>
               {chat.messages.slice(first).map((m, i) => (
                 <MessageItem
@@ -228,6 +246,7 @@ export function ChatView({ chatId }: { chatId: string }) {
                 />
               ))}
             </AnimatePresence>
+            </MarksContext>
           </div>
         </div>
         <AnimatePresence>
@@ -263,6 +282,7 @@ export function ChatView({ chatId }: { chatId: string }) {
       </AnimatePresence>
 
       <Composer chatId={chatId} onSend={toLatest} />
+      <Chronicle chatId={chatId} />
     </div>
   );
 }
@@ -271,6 +291,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
   const [text, setText] = useState("");
   const generating = useStore((s) => s.generating !== null);
   const decidingTurns = useStore((s) => s.generating?.phase === "dm" && s.generating.messageId === "");
+  const doing = useDoing();
   const playingAs = useStore((s) => {
     const id = s.chats[chatId]?.playerCharacterId;
     return id && s.chats[chatId]?.participants.some((p) => p.characterId === id) ? s.characters[id]?.name : undefined;
@@ -369,7 +390,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
               <motion.span animate={{ rotate: 360 }} transition={{ duration: 1.4, repeat: Infinity, ease: "linear" }} className="inline-flex">
                 <Dices size={13} className="text-ember" />
               </motion.span>
-              The DM is deciding who speaks…
+              {doing ?? "The DM is thinking…"}
             </motion.div>
           )}
         </AnimatePresence>

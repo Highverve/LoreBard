@@ -16,7 +16,7 @@ import { pictureInUse } from "../store";
 
 /** Queues an icon for a catalog item (the Gallery's Items tab shows it too). */
 export function drawIcons(items: CatalogItem[]) {
-  runBatch(items.map((i) => ({ kind: "icon" as const, itemId: i.id, tags: [i.name.toLowerCase()], label: i.name, prompt: iconPrompt(i) })));
+  runBatch(items.map((i) => ({ kind: "icon" as const, itemId: i.id, worldId: i.worldIds[0], tags: [i.name.toLowerCase()], label: i.name, prompt: iconPrompt(i) })));
 }
 
 /** Where an item's icon is in the picture queue. */

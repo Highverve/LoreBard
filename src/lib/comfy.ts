@@ -740,7 +740,7 @@ export function generateImage(settings: Settings, job: ImageJob): Promise<{ imag
       const noBooks = icon && !PAPER_ITEM.test(job.prompt) ? "book, open book, pages, paper, text, writing" : "";
       // Icons are the object alone: clothing was drawn on a posing model.
       const noPeople = icon ? "(person, woman, man, model, body, skin, mannequin:1.3)" : "";
-      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks, noPeople, job.creature?.avoid].filter(Boolean).join(", ") + (settings.allowNsfw ? "" : ", nsfw, nude, nudity");
+      const negative = [img.avoid, NEGATIVE, faceFixes, noBooks, noPeople, job.creature?.avoid].filter(Boolean).join(", ") + ", nsfw, nude, nudity";
       const style = icon && !PAPER_ITEM.test(job.prompt) ? iconStyle(img.style) : img.style;
       // The text encoder reads 77 tokens at a time and weighs the first window most, so a long
       // description (written by the DM) goes after the style, or the style is drawn weakly.

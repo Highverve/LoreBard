@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **The Chronicle**: when a day of an adventure is over, it is told in a short paragraph over the story, as in a dream. The moon button above the story opens it at any time, with the day so far as its last entry. All days are one long scroll that drifts after your hand; the one in the middle is clear and the rest are faded. Click a faded day to go to it, and click elsewhere or press Escape to go on. Settings > Appearance can keep it from opening by itself. Adventures already under way get pages for their past days when you open it, or at the next exchange.
+- **Art styles for each world** (Worlds tab > Pictures, and in Generate a world): one style for everything, and one of its own for characters, creatures, items, places or scenes. Worlds without one use the style in Settings, as before.
+- Four new styles: **Retro sci-fi, Cyberpunk, Film noir and Comic book**.
+- **Styles of your own**: the + tile beside the styles keeps the words below it under a name, for every world. Point at one to change or delete it.
+- **Test a style** before using it: draw a sample character, creature, item, place or scene in it. A test can be the picture on your style's tile.
+- **How far things are**: point at a place on an adventure's map to see how long it takes to get there. Culture > Time sets how long one square takes on each level of a world's maps, and the narrator and characters now know the travel times to the nearest places.
+- **Your own birthday**: pick one for whoever you play when an adventure begins, in New adventure and Generate start. You have to be at least 12.
+- **Children are kept safe**: when anyone under 18 is in a scene, nothing romantic or sexual is written, rolled for, offered as a move or drawn. A message or reply that is sexual there, or about a child, is stopped: yours isn't sent, and the model's is thrown away.
+- **Creatures differ**: each has a little more or less health than its kind, and now and then one is already hurt, with a reason the narrator knows ("one eye swollen shut"). A creature the story calls wounded starts out wounded.
+- **Parts of town**: a shop or temple you cross a town to reach is put in the part it belongs to ("Forge & Anvil" in the "Crafters' District"), and that part goes on the map too if it wasn't there.
+- **Names stand out**: people, items and places the game knows are colored in the story and the Chronicle. Settings > Appearance turns it off.
 - **Set interiors** (Places tab): the model reads every place that is still on Auto and sets it to interior or exterior, for worlds made before that setting. Until then, Auto also goes by the description, so a tavern "in the hull of a ship" has a roof.
 - **Audio** takes the place of Ambiences, with a tab for ambiences and one for **music**. Pick a world on the left: it uses the defaults until you change something, and then has its own.
   - **Music plays when things happen**: during a fight (any, or one kind of fight), when one is won, lost, ends in a truce or otherwise, when a quest is found, taken on, moves a step, fails or is completed, and on a new level.
@@ -246,6 +257,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- What happened in a message is shown as plain lines with a colored icon instead of badges, and characters in the side panel have no box of their own around them.
+- While you wait, the DM says what it is doing: "Judging what you try…", "Creating objects…", "Drawing a new place on the map…", "Waiting for the model to load…".
 - Typed physical actions rarely wound anyone now. Shoving, grabbing, tripping or tackling is a contest of strength, a slap or a playful punch takes no dice, and only a blow meant to hurt is an attack. In a match, everything you type is one of its moves unless you plainly mean harm.
 - Drawing the missing starter pictures (Gallery) and creature portraits (Creatures) by hand is off while "Draw missing pictures while idle" is on.
 - Clicking an equipped weapon puts it away, and clicking one in your pack readies it, as with armor. Attack from the combat card, or by typing it.
@@ -308,6 +321,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- **A merchant's wares open only when you ask**, in your own words or with the Trade button. Someone showing or studying things in a scene could open their shop by itself.
+- The trading card is laid out under the story's event lines, at its full width, and its items no longer spill over their tiles.
 - **Memories carry the adventure's own date** ("9th of Autumn, 11:52 · yesterday") instead of how long ago you played it, older ones included. Characters are told how many days ago each one was, too.
 - **Picture this moment draws what is happening.** It reads the last few messages as well as the one you picked, and uses the place, people, hour and weather of that moment. Before, an earlier moment was drawn wherever you are now. The action comes first in the picture's words, and names stay out of them.
 - Nobody new is named after the world or one of its places, or a letter or two off it ("Terra Memoria", "Terra Memoriae").
@@ -418,6 +433,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "[OOC: …]" asides the model writes are hidden from replies (your own messages keep theirs) and no longer read back to the model.
 - If LM Studio has no model loaded when the DM or a character speaks (for example, another window unloaded it to make a picture, or a window was closed mid-picture), the chat model is loaded back with its previous settings and the request tried again, instead of failing with "No models loaded".
 
+
+### Removed
+- **The "Allow mature / NSFW content" setting**, which changed little. Between adults the story goes where you take it, pictures are never nude, and generated characters and worlds stay non-explicit. New characters no longer come with undergarments. Children stay protected whatever happens.
 
 ## [0.1.0] - 2026-12-20
 

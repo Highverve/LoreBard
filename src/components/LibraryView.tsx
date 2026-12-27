@@ -7,6 +7,8 @@ import type { LibraryEntry, LibraryKind } from "../types";
 import { listCheckpoints } from "../lib/comfy";
 import { runBatch, usePaintQueue as useJob, type Spec } from "../lib/paintQueue";
 import { framePortrait } from "../lib/imagegen";
+import { STYLE_OF } from "../lib/gallery";
+import { styleFor } from "../lib/styles";
 import { duration, usePictureEstimate } from "../lib/pace";
 import { isStarter, starterIcons, starterPortraits, starterPrompt } from "../lib/library";
 import { PictureGrid, useGallery, type PaintedPicture } from "./GalleryPictures";
@@ -126,7 +128,7 @@ export function LibraryView() {
   // Starter portraits from before faces had their own hair, skin and expression ("adult human man, guard").
   const oldStarters = tab !== "portrait" ? [] : kept.filter((e) => OLD_STARTER.test(e.label));
   // Not those a character wears: they would keep the old one, and it would drop out of the Gallery.
-  const older = pictures.flatMap((p) => (p.entry && !p.links.length ? [p.entry] : [])).filter((e) => e.style !== settings.images.style && (e.style !== undefined || isStarter(e)));
+  const older = pictures.flatMap((p) => (p.entry && !p.links.length ? [p.entry] : [])).filter((e) => e.style !== styleFor(settings, e.worldId ? worlds[e.worldId] : undefined, STYLE_OF[e.kind]).style && (e.style !== undefined || isStarter(e)));
   const waiting = new Set([job.current?.replaces, ...job.queue.map((s) => s.replaces)].filter(Boolean) as string[]);
   const stateOf = ({ entry }: PaintedPicture) => (!entry ? null : job.current?.replaces === entry.id ? "painting" : waiting.has(entry.id) ? "queued" : null);
   // A portrait a character wears stays in the Gallery, in case they looked better before.

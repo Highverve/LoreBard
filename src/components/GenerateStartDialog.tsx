@@ -7,6 +7,9 @@ import { worldCast } from "../lib/scene";
 import { HYPOTHETICALS, WEALTH, generatePlayer, suggestWhoYouAre, writeOpening, type StartAnswers } from "../lib/startgen";
 import { Avatar } from "./Avatar";
 import { StartWhen } from "./StartWhen";
+import { Birthday } from "./Birthday";
+import { bornYearsBefore, calendarOf } from "../lib/calendar";
+import { YOUNGEST_PLAYED } from "../lib/minors";
 
 const GENDERS = ["", "Male", "Female"];
 const AGES = ["", "Young", "Adult", "Middle-aged", "Old"];
@@ -97,7 +100,8 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
     setRunning("Imagining who you are…");
     try {
       const w = await suggestWhoYouAre(settings, world, a, AGES.filter(Boolean), ctrl.signal);
-      if (!ctrl.signal.aborted) set(w);
+      // A birthday chosen stays; the age made up is only for who has none.
+      if (!ctrl.signal.aborted) set(a.born !== undefined ? { ...w, age: "" } : w);
     } catch (err) {
       if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -193,15 +197,17 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
                   </div>
                   <div>
                     <label className="label">Age</label>
-                    <select className="field" value={a.age} onChange={(e) => set({ age: e.target.value })}>
+                    <select className="field" value={a.born !== undefined ? "__born" : a.age} onChange={(e) => (e.target.value === "__born" ? set({ age: "", born: bornYearsBefore(calendarOf(world), startTime ?? calendarOf(world).present, 25) }) : set({ age: e.target.value, born: undefined }))}>
                       {AGES.map((g) => (
                         <option key={g} value={g}>
                           {g || "Any"}
                         </option>
                       ))}
+                      <option value="__born">Choose a birthday…</option>
                     </select>
                   </div>
                 </div>
+                {a.born !== undefined && world && <Birthday born={a.born} world={world} at={startTime ?? calendarOf(world).present} youngest={YOUNGEST_PLAYED} label="Your birthday" onChange={(born) => set({ born })} />}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="label">Occupation</label>

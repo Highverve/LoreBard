@@ -109,8 +109,8 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
       </div>
 
       {/* Tabs and haggling */}
-      <div className="mt-3 flex items-center gap-2">
-        <div className="flex rounded-lg bg-ink-900/80 p-0.5 text-xs">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 rounded-lg bg-ink-900/80 p-0.5 text-xs whitespace-nowrap">
           {(["buy", "sell"] as const).map((k) => (
             <button
               key={k}
@@ -144,9 +144,9 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
       </div>
 
       {/* The grid */}
-      <div className="mt-2.5 grid h-72 auto-rows-min grid-cols-5 gap-2 overflow-y-auto pr-1">
+      <div className="mt-2.5 grid max-h-72 auto-rows-min grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2 overflow-y-auto pr-1">
         {list.length === 0 && (
-          <div className="col-span-5 py-6 text-center text-xs text-muted">{tab === "buy" ? `${merchant.name} has nothing left to sell.` : "Your pack is empty."}</div>
+          <div className="col-span-full py-6 text-center text-xs text-muted">{tab === "buy" ? `${merchant.name} has nothing left to sell.` : "Your pack is empty."}</div>
         )}
         {list.map((t) => {
           const blocked = tab === "sell" && !!t.note;

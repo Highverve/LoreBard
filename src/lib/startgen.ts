@@ -15,6 +15,7 @@ import { itemsForWorld } from "./items";
 import { withFeel } from "./worldgen";
 import { useStore } from "../store";
 import { ageAt, bornYearsBefore, calendarOf } from "./calendar";
+import { YOUNGEST_PLAYED } from "./minors";
 
 export const WEALTH = [
   { key: "destitute", label: "Destitute", about: "has next to nothing: rags, maybe a few coppers", coins: [0, 5] },
@@ -98,6 +99,8 @@ export interface StartAnswers {
   name: string;
   gender: string;
   age: string;
+  /** The birthday picked, in place of a rough age. */
+  born?: number;
   looks: string;
   personality: string;
   occupation: string;
@@ -120,7 +123,7 @@ export async function generatePlayer(settings: Settings, world: World, a: StartA
       ? `Their name is ${a.name.trim()}.`
       : `Don't give them any of these first names, which others already have: ${[...new Set(Object.values(st.characters).map((x) => callName(x.name)))].join(", ")}.`,
     a.gender.trim() && `Gender: ${a.gender.trim()}.`,
-    a.age.trim() && `Age: ${a.age.trim()}.`,
+    a.born !== undefined ? `Age: exactly ${ageAt(calendarOf(world), a.born, startTime ?? calendarOf(world).present)} years old.` : a.age.trim() && `Age: ${a.age.trim()}.`,
     a.occupation.trim() ? `Occupation: ${a.occupation.trim()}.` : "Give them an occupation that fits the world.",
     `Wealth: ${wealth.label.toLowerCase()}; ${wealth.about}. Their clothes, gear and coins match it.`,
     a.looks.trim() && `Looks: ${a.looks.trim()}.`,
@@ -143,7 +146,9 @@ export async function generatePlayer(settings: Settings, world: World, a: StartA
   const [lo, hi] = wealth.coins;
   // Their age holds on the day the adventure starts, not the world's present.
   const cal = calendarOf(world);
-  const born = c.born !== undefined && startTime !== undefined ? bornYearsBefore(cal, startTime, ageAt(cal, c.born, cal.present)) : c.born;
+  // A start moved earlier since can't leave them too young to be played.
+  const picked = a.born !== undefined && ageAt(cal, a.born, startTime ?? cal.present) < YOUNGEST_PLAYED ? bornYearsBefore(cal, startTime ?? cal.present, YOUNGEST_PLAYED) : a.born;
+  const born = picked ?? (c.born !== undefined && startTime !== undefined ? bornYearsBefore(cal, startTime, Math.max(YOUNGEST_PLAYED, ageAt(cal, c.born, cal.present))) : c.born);
   return {
     ...c,
     born,

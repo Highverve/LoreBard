@@ -2,11 +2,12 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
+import { childHere } from "./minors";
 import { callName } from "./callname";
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
-import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Message, Quest, Settings, TurnPlan, World } from "../types";
-import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, timeOfDayLabel } from "./calendar";
+import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World } from "../types";
+import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
 import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
@@ -19,6 +20,7 @@ import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from ".
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
+import { lineage, placesOn } from "./map";
 import { daysAgo, memoriesForPrompt, memoryTime } from "./memory";
 import { skyBriefing } from "./climate";
 import { journeyOf, travelOf } from "./travel";
@@ -203,7 +205,7 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
     `${light ? "Plain, lively prose in the mood of the scene, whatever kind of contest or moment it is: the move, and what comes of it. In an argument, a move is what is said and how it lands. Nobody is wounded or forced." : "Plain, physical, hard-hitting prose: the move, where it lands, what it does."} No numbers, no game terms, no lead-up, no summing up, no asterisks.\n` +
     `Tell only the move you're given and its result. Nobody else acts, answers or speaks, and nothing told already is told again.\n` +
     (speaks ? `${who.name} ${light ? 'speaks in "quotes" as much as the move calls for (an argument is spoken),' : 'may say one short line in "quotes", if it suits them,'} in their own voice: ${who.personality.slice(0, 300)}${who.exampleDialogue.trim() ? `\nHow they talk: ${who.exampleDialogue.trim().slice(0, 300)}` : ""}\n` : "") +
-    `${contentRules(settings)}` +
+    `${contentRules(childHere(chat, characters, args.world))}` +
     (purpose(chat, characters, settings) ? `\n\n${purpose(chat, characters, settings)}` : "") +
     (place ? `\n\nWhere: ${place.name}.` : "") +
     (looks.length ? `\n\n${looks.join("\n")}` : "");
@@ -330,10 +332,11 @@ export function spellCost(c: Character, sp: Character["spells"][number]): string
   return costText(sp, c);
 }
 
-export function contentRules(settings: Settings): string {
-  return settings.allowNsfw
-    ? "This is a private fiction between consenting adults. Mature, explicit and NSFW content is permitted when the story leads there; portray it naturally and in character. All characters are adults."
-    : "Keep content non-explicit; fade to black for sexual content.";
+/** What may be told. Between adults the story goes where it leads; with a child here, see lib/minors.ts. */
+export function contentRules(child = false): string {
+  return child
+    ? "A child is part of this scene. Keep all of it innocent: no romance, flirting, desire, nudity or anything sexual, with them or around them, whoever asks for it. If the story pushes that way, someone puts a stop to it or it turns to something else."
+    : "This is private fiction. Between adults, mature content is permitted when the story leads there; don't steer toward it. Nothing romantic or sexual ever involves anyone under 18.";
 }
 
 /** Where they are on a journey, and that far places take one. */
@@ -350,6 +353,23 @@ function roadLines({ chat, world, settings }: BuildArgs): string {
   );
 }
 
+/** The nearest places on the map the group is on, and on the one around it, with how long each takes to reach. */
+function aroundHere({ chat, world }: BuildArgs): string {
+  if (!world || !chat.currentLocationId) return "";
+  const places = chatPlaces(chat, world);
+  const cal = calendarOf(world);
+  const chain = lineage(places, chat.currentLocationId);
+  const ways = (level: Location[], most: number) =>
+    level
+      .filter((l) => !chain.includes(l) && !l.between)
+      .map((l) => ({ l, minutes: travelMinutes(places, chat.currentLocationId, l.id, cal) }))
+      .sort((a, b) => a.minutes - b.minutes)
+      .slice(0, most);
+  const beside = ways(placesOn(places, chain[0]?.parentId), 4);
+  const beyond = chain[1] ? ways(placesOn(places, chain[1].parentId), 3) : [];
+  return [...beside, ...beyond].map(({ l, minutes }) => `- ${l.name}: ${spanLabel(cal, minutes)}`).join("\n");
+}
+
 function sceneSections(args: BuildArgs): string[] {
   const { chat, world, items, history } = args;
   const out: string[] = [];
@@ -359,6 +379,8 @@ function sceneSections(args: BuildArgs): string[] {
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}${roadLines(args)}`);
   }
+  const near = aroundHere(args);
+  if (near) out.push(`## Getting around (how long it takes from here)\n${near}\nKeep to these distances when anyone speaks of the way or how far off something is.`);
   const things = location && thingBriefing(deriveThings(chat, world, history.length), location.id);
   if (things) out.push(`## Things here (the game keeps how they stand)\n${things}\nBring them up where they fit, exactly as they stand: don't open, unlock, light or break them on your own say, and never add to what they hold.`);
   const names = nameGuide(world?.names, chatPlaces(chat, world), chat.currentLocationId);
@@ -413,7 +435,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       (others.length ? ` or for ${others.map((o) => o.name).join(", ")}` : "") +
       (crowdHere(chat).length ? `, and never write lines for the background figures (${crowdHere(chat).map((m) => m.name).join(", ")}): they answer for themselves` : "") +
       `. ${args.beat ? beatOf(chat).instruction : LENGTHS[settings.characterLength].instruction}`,
-    contentRules(settings),
+    contentRules(childHere(chat, characters, args.world)),
     `Game mechanics (HP and other bars, dice, inventory) are tracked by the game engine and shown as [Game: ...] notes. ` +
       `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
       `only use items ${speaker.name} is actually carrying.`,
@@ -465,7 +487,7 @@ function crowdSystemPrompt(args: BuildArgs, member: CrowdMember): string {
       `Write only ${name}'s next reply: dialogue in quotes, actions in *asterisks*. Stay grounded and true to their place in the world; ` +
       `they are not the hero of this story. Never speak or act for ${[player.name, ...all.map((c) => c.name), ...others.map((m) => m.name)].join(", ")}. ` +
       `If the story never named ${name}, they may introduce themselves when it fits. ${LENGTHS.brief.instruction}`,
-    contentRules(settings),
+    contentRules(childHere(chat, characters, args.world)),
     ...sceneSections(args),
     `## ${name}\n${member.details.length ? member.details.map((d) => `- ${d}`).join("\n") : "Nothing is known about them yet; invent sparingly and stay consistent."}`,
   ];
@@ -487,7 +509,7 @@ function narratorSystemPrompt(args: BuildArgs): string {
     `HARD RULE: ${party.length ? `${party.map((c) => c.name).join(", ")} and ` : ""}the player are not yours to control. ` +
       `Never write what they do, say, think or feel, not even small reactions like dodging, parrying, shouting or reaching for an item. ` +
       `They act on their own turns. Describe only the world and its NPCs, then stop at a moment where the party must react.`,
-    contentRules(settings),
+    contentRules(childHere(chat, characters, args.world)),
     `Dice results and resource changes appear as [Game: ...] notes and are final: narrate outcomes that match them.`,
     ...sceneSections(args),
   ];

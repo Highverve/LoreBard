@@ -3,7 +3,7 @@
  * a character sheet, a place, a moment in a chat) into prompts, run them
  * through the ComfyUI queue and store the result.
  */
-import type { Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Location, LoreEntry, Message, Settings, World } from "../types";
+import type { ArtStyle, Character, Chat, CrowdMember, ID, LibraryEntry, LibraryKind, Location, LoreEntry, Message, Settings, StyleKind, World } from "../types";
 import { generateImage } from "./comfy";
 import { makeBackdrop, resizeImage, saveImage } from "./images";
 import { completeJSON } from "./llm";
@@ -11,21 +11,29 @@ import { genderOf, withPerson } from "./looks";
 import { activeText, authorName } from "./prompt";
 import { newId } from "./defaults";
 import { loreOf } from "./lore";
-import { drawForGallery, sizeKind } from "./gallery";
+import { drawForGallery, sizeKind, STYLE_OF } from "./gallery";
+import { STYLE_TESTS, styled } from "./styles";
 import { portraitPrompt } from "./library";
 import { calendarOf, chatTime, timeOfDayLabel } from "./calendar";
 import { callName } from "./callname";
 import { chatSky, isInterior } from "./climate";
 import { sceneAtMessage } from "./fork";
+import { childHere, isMinor, soundsYoung } from "./minors";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { useStore } from "../store";
 
+/** No picture shows anyone bare (see comfy.ts); one with a child keeps off anything suggestive too. */
+const clean = (settings: Settings, child: boolean): Settings => (child ? { ...settings, images: { ...settings.images, avoid: `${settings.images.avoid}, revealing clothes, cleavage, bare skin, romance, kissing` } } : settings);
+
+const worldOf = (id?: ID): World | undefined => (id ? useStore.getState().worlds[id] : undefined);
+
 /** Makes a library entry from a portrait or icon spec. */
 export async function makeLibraryEntry(
-  settings: Settings,
+  base: Settings,
   spec: { kind: LibraryKind; tags: string[]; label: string; prompt: string; words?: string; worldId?: ID },
   signal?: AbortSignal,
 ): Promise<LibraryEntry> {
+  const settings = styled(base, worldOf(spec.worldId), STYLE_OF[spec.kind]);
   const { image, full } = spec.words
     ? await drawForGallery(settings, spec.kind, spec.words, signal)
     : await generateImage(settings, { kind: sizeKind(spec.kind), prompt: spec.prompt, signal });
@@ -90,7 +98,9 @@ export async function characterPortrait(settings: Settings, c: Character, signal
 export const framePortrait = (looks: string) => `head and shoulders portrait, ${looks}, looking at the viewer, plain dark background, centered face`;
 
 /** Draws a character's portrait from `looks` (see `characterLooks`), keeping it in the Gallery too. */
-export async function drawCharacterPortrait(settings: Settings, c: Character, looks: string, signal?: AbortSignal): Promise<string> {
+export async function drawCharacterPortrait(base: Settings, c: Character, looks: string, signal?: AbortSignal): Promise<string> {
+  const world = worldOf(c.homes?.[0]?.worldId);
+  const settings = clean(styled(base, world, "characters"), isMinor(c, world));
   const { image } = await generateImage(settings, {
     kind: "portrait",
     prompt: framePortrait(looks),
@@ -107,12 +117,12 @@ export function addToGallery(image: string, label: string, tags: string[], style
 }
 
 /** A new portrait for a crowd figure, from what the story has said about them. */
-export async function crowdPortrait(settings: Settings, m: CrowdMember, signal?: AbortSignal): Promise<string> {
+export async function crowdPortrait(settings: Settings, m: CrowdMember, world?: World, signal?: AbortSignal): Promise<string> {
   const known = [m.name, ...m.details].join(". ");
   const looks = m.details.length
     ? await visualize(settings, "the head and shoulders of this person", known, signal)
     : portraitPrompt(m.tags ?? ["man", "adult", "human", "commoner"]);
-  const { image } = await generateImage(settings, {
+  const { image } = await generateImage(clean(styled(settings, world, "characters"), soundsYoung(known)), {
     kind: "portrait",
     prompt: framePortrait(looks),
     signal,
@@ -134,14 +144,15 @@ export async function paintLocation(
   settings: Settings,
   place: Location,
   worldText: string,
+  world?: World,
   signal?: AbortSignal,
 ): Promise<{ image: string; backdrop: string }> {
-  return drawLocation(settings, await locationLooks(settings, place, worldText, signal), signal);
+  return drawLocation(settings, await locationLooks(settings, place, worldText, signal), world, signal);
 }
 
 /** Draws a place from `looks` (see `locationLooks`), plus its backdrop. */
-export async function drawLocation(settings: Settings, looks: string, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
-  const { image, full } = await generateImage(settings, { kind: "location", prompt: `wide establishing shot, ${looks}, no people`, signal });
+export async function drawLocation(settings: Settings, looks: string, world?: World, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
+  const { image, full } = await generateImage(styled(settings, world, "places"), { kind: "location", prompt: `wide establishing shot, ${looks}, no people`, signal });
   const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
   return { image: img, backdrop: bd };
 }
@@ -224,13 +235,13 @@ ${told(message, 1500)}`,
 /** A picture of one moment in a chat (see `momentLooks`). */
 export async function pictureMoment(settings: Settings, chat: Chat, message: Message, characters: Record<ID, Character>, world?: World, signal?: AbortSignal): Promise<string> {
   const looks = await momentLooks(settings, chat, message, characters, world, signal);
-  const { image } = await generateImage(settings, { kind: "scene", prompt: `illustration of a scene, ${looks}`, signal });
+  const { image } = await generateImage(clean(styled(settings, world, "scenes"), childHere(sceneAtMessage(chat, chat.messages.findIndex((m) => m.id === message.id), characters, world), characters, world)), { kind: "scene", prompt: `illustration of a scene, ${looks}`, signal });
   return saveImage(image);
 }
 
 /** A picture of a whole world (a wide vista), plus its backdrop. Places without a picture of their own fall back to it. */
-export async function paintWorld(settings: Settings, world: { name: string; description: string; lore: LoreEntry[] }, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
-  return drawWorld(settings, await worldLooks(settings, world, signal), signal);
+export async function paintWorld(settings: Settings, world: Pick<World, "name" | "description" | "lore" | "art">, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
+  return drawWorld(settings, await worldLooks(settings, world, signal), world, signal);
 }
 
 /** What a world's picture shows, written by the language model. */
@@ -238,8 +249,8 @@ export const worldLooks = (settings: Settings, world: { name: string; descriptio
   visualize(settings, "a sweeping landscape that captures this world, no people in focus", `${world.name}: ${world.description}\n${loreOf(world).slice(0, 600)}`, signal);
 
 /** Draws a world's vista from `looks` (see `worldLooks`), plus its backdrop. */
-export async function drawWorld(settings: Settings, looks: string, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
-  const { image, full } = await generateImage(settings, { kind: "location", prompt: `epic wide landscape vista, ${looks}, no people`, signal });
+export async function drawWorld(settings: Settings, looks: string, world?: Pick<World, "art">, signal?: AbortSignal): Promise<{ image: string; backdrop: string }> {
+  const { image, full } = await generateImage(styled(settings, world, "places"), { kind: "location", prompt: `epic wide landscape vista, ${looks}, no people`, signal });
   const [img, bd] = await Promise.all([saveImage(image), makeBackdrop(full).then(saveImage)]);
   return { image: img, backdrop: bd };
 }
@@ -249,4 +260,19 @@ export async function placePictureFromFile(settings: Settings, file: Blob): Prom
   const size = settings.images.sizes.location;
   const [img, bd] = await Promise.all([resizeImage(file, size.width, size.height).then(saveImage), makeBackdrop(file).then(saveImage)]);
   return { image: img, backdrop: bd };
+}
+
+/** Draws a test picture in a style, square and small. */
+export async function testStyle(settings: Settings, { style, avoid }: ArtStyle, kind: StyleKind, signal?: AbortSignal): Promise<Blob> {
+  const { image } = await generateImage(
+    { ...settings, images: { ...settings.images, style, avoid } },
+    {
+      kind: kind === "items" ? "icon" : kind === "places" ? "location" : kind === "scenes" ? "scene" : "portrait",
+      prompt: STYLE_TESTS[kind],
+      size: { width: 384, height: 384 },
+      signal,
+      ...(kind === "creatures" && { creature: { avoid: "human, person, clothes" } }),
+    },
+  );
+  return image;
 }

@@ -54,8 +54,8 @@ export interface WorldDraft {
   lore: Record<LorePart, string>;
 }
 
-function feelPrompt(f: WorldFeel, nsfw: boolean, avoid: string[] = []) {
-  return `${feelLine(f)}${f.premise.trim() ? `\nThe idea: ${f.premise.trim()}` : ""}${nsfw ? "\nMature themes are allowed where they fit." : ""}${
+function feelPrompt(f: WorldFeel, avoid: string[] = []) {
+  return `${feelLine(f)}${f.premise.trim() ? `\nThe idea: ${f.premise.trim()}` : ""}${
     avoid.length ? `\nThese names belong to other worlds: don't use them or any part of them: ${avoid.join(", ")}.` : ""
   }`;
 }
@@ -96,7 +96,7 @@ export async function generateWorld(settings: Settings, feel: WorldFeel, signal?
 ${LORE_PARTS.map((p) => `  - ${p.key}: ${p.ask}`).join("\n")}
 Every part must fit the feel: how light or heavy, how much magic, how dangerous, how hopeful. Avoid well-known settings and their names.`,
       },
-      { role: "user", content: feelPrompt(feel, settings.allowNsfw, avoid) },
+      { role: "user", content: feelPrompt(feel, avoid) },
     ],
   });
   const lore = Object.fromEntries(LORE_PARTS.map((p) => [p.key, res.lore?.[p.key]?.trim() ?? ""])) as Record<LorePart, string>;
@@ -140,7 +140,7 @@ export async function rewriteWorldPart(settings: Settings, feel: WorldFeel, draf
         role: "system",
         content: `You write for an original roleplay world called ${name || "this world"}. Write ${what}, new and different from before, consistent with the rest of the world and its feel. Concrete, with proper names.`,
       },
-      { role: "user", content: `${feelPrompt(feel, settings.allowNsfw, avoid)}\n\n## The rest of the world\n${others}\n\n## Before (write something different)\n${lp ? draft.lore[lp.key] : draft.description}` },
+      { role: "user", content: `${feelPrompt(feel, avoid)}\n\n## The rest of the world\n${others}\n\n## Before (write something different)\n${lp ? draft.lore[lp.key] : draft.description}` },
     ],
   });
   return res.text?.trim() ?? "";

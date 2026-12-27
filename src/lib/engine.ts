@@ -39,6 +39,8 @@ import {
   type QuestNames,
 } from "./questlog";
 import { tierInfo } from "./quests";
+import { childHere, crossesLine, LINE_CROSSED } from "./minors";
+import { chronicleSoon } from "./chronicle";
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork, resettle } from "./fork";
@@ -459,6 +461,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   const states = deriveStates(chat, characters, idx);
   const abort = new AbortController();
   state().setError(null);
+  const child = childHere({ ...chat, messages: history }, characters, world);
 
   // Decide and roll first, so the words are written knowing how it went.
   const turn = speaker.kind === "character" ? await decideTurn(chatId, messageId, idx, speaker.character, states, abort, direction, before) : undefined;
@@ -482,6 +485,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
 
   let text = "";
   let ok = false;
+  let crossed = false;
   // Stops the writing: you did, or a beat has said its piece.
   const enough = new AbortController();
   abort.signal.addEventListener("abort", () => enough.abort());
@@ -495,6 +499,11 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
       onToken: (t) => {
         if (enough.signal.aborted) return;
         text += t;
+        if (crossesLine(text, child)) {
+          crossed = true;
+          text = "";
+          enough.abort();
+        }
         const end = beat ? beatEnd(text) : undefined;
         if (end) {
           text = end;
@@ -505,7 +514,8 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     });
     const said = cleanReply(text, name).trim();
     const final = beat && !abort.signal.aborted ? wholeSentences(said) : !abort.signal.aborted && /[\p{L}\p{N},;][*_]*$/u.test(said) ? wholeSentences(said) : said;
-    if (final) {
+    if (crossed) state().setError(`${LINE_CROSSED} The reply was stopped and thrown away.`);
+    else if (final) {
       patchSwipe(chatId, messageId, swipeIndex, { content: final });
       ok = !abort.signal.aborted;
     } else if (!abort.signal.aborted) {
@@ -721,6 +731,9 @@ function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters:
 }
 
 /** Asks the DM what mechanically happened in a message and attaches the resolved events. */
+/** You asking to buy or sell, in your own words. */
+export const ASKS_TO_TRADE = /\b(trad(e|ing)|barter|haggl\w*|buy(ing)?|purchas\w*|sell(ing)?|wares|for sale|shop(ping)?|brows(e|ing)|merchandise|goods|in stock|prices?|how much (is|are|for|do)|costs?)\b|\bwhat (do|have) you (have|got|offer|carry)\b|\bshow me what\b/i;
+
 async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, signal: AbortSignal) {
   const { chat, characters, world, settings } = context(chatId);
   if (!chat || chat.participants.length === 0) return;
@@ -862,6 +875,12 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (inFight && a.kind === "move" && !knownPlace(chat, world, a.location)) return false;
       // A creature's doings never take the group along, pass the hours or open a shop.
       if (creature && (a.kind === "wait" || a.kind === "move" || a.kind === "rest" || a.kind === "trade" || a.kind === "enter")) return false;
+      // A shop opens when you ask for one, in your message or the one being answered: nobody's wares come up by themselves.
+      if (a.kind === "trade") {
+        const from = msg.role === "user" ? idx : [1, 2, 3, 4].map((n) => idx - n).find((i) => chat.messages[i]?.role === "user") ?? -1;
+        const asked = from >= 0 && ASKS_TO_TRADE.test(activeText(chat.messages[from]));
+        if (!asked || chat.messages.slice(from, idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "shop"))) return false;
+      }
       // You don't go shopping with yourself.
       if (a.kind === "trade" && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId) return false;
       // Someone who only talks of a place hasn't taken the group there.
@@ -985,6 +1004,7 @@ async function layOut(ctx: Parameters<typeof placeInside>[0], idx: number, actio
       const found = await placeInside(ctx, idx, placeName(to, placeOf(chat, world, chat.currentLocationId)), (a.kind === "move" && a.detail) || "", signal);
       a.inside = found.inside;
       a.interior = found.interior;
+      if (a.kind === "move") a.part = found.part;
       if (found.nowhere) nowhere.push(a);
       else if (found.called) a.kind === "move" ? (a.location = found.called) : (a.destination = found.called);
     }
@@ -1350,6 +1370,10 @@ export async function sendMessage(chatId: ID, text: string) {
 async function exchange(chatId: ID, text: string) {
   const trimmed = text.trim();
   stopRequested = false;
+  {
+    const { chat, characters, world } = context(chatId);
+    if (chat && crossesLine(trimmed, childHere(chat, characters, world))) return state().setError(`${LINE_CROSSED} Your message wasn't sent.`);
+  }
 
   // Slash commands
   const cmd = trimmed.match(/^\/(\w+)\s*([\s\S]*)$/);
@@ -1912,7 +1936,8 @@ export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
   update(chatId, (c) => withoutGone(c, sheet.name));
   const names = instances.map((i) => i.name);
   const text = names.length === 1 ? `${names[0]} appears.` : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]} appear.`;
-  appendMessage(chatId, "system", text, {}, instances.map((instance) => ({ type: "monster", change: "spawn", instance })));
+  const hurt = instances.filter((i) => i.wound).map((i) => ` ${i.name} is already hurt: ${i.wound}.`).join("");
+  appendMessage(chatId, "system", text + hurt, {}, instances.map((instance) => ({ type: "monster", change: "spawn", instance })));
   syncFight(chatId);
 }
 
@@ -2092,7 +2117,9 @@ const remembering = new Set<ID>();
  */
 async function rememberSoon(chatId: ID) {
   const { chat, characters, world, settings } = context(chatId);
-  if (!chat || remembering.has(chatId) || stopRequested) return;
+  if (!chat || stopRequested) return;
+  void chronicleSoon(chatId);
+  if (remembering.has(chatId)) return;
   const mark = chat.memoriesUpto ? chat.messages.findIndex((m) => m.id === chat.memoriesUpto) + 1 : 0;
   const upto = chat.messages.length;
   if (upto - mark < MEMORY_EVERY) return;
@@ -2127,7 +2154,7 @@ function tellStop(chatId: ID, fromId: ID | undefined, to: string): string {
   const kind = here?.between && landmarkKind(here.between.kind);
   const cal = calendarOf(world);
   const goal = journeyOf(chat)?.id;
-  const left = goal && spanLabel(cal, travelMinutes(chatPlaces(chat, world), chat?.currentLocationId, goal) * cal.timeScale);
+  const left = goal && spanLabel(cal, travelMinutes(chatPlaces(chat, world), chat?.currentLocationId, goal, cal));
   return (
     `The group is on the way ${from ? `from ${from.name} ` : ""}to ${to}, and has come as far as ${here?.name ?? "a stop on the road"}. They are NOT at ${to} yet${left ? `: it is still ${left} away` : ""}. In a few sentences, describe the stretch of road behind them and this place${kind ? `: ${kind.tell}` : ""}. ` +
     `Most stops on a journey are uneventful, and that's fine. Then stop, so the player can look around, rest or go on.`

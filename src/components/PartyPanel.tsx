@@ -418,7 +418,7 @@ function MemberCard({
 
   return (
     <div
-      className={`group relative rounded-xl border bg-ink-950/40 p-3 transition ${down ? "border-blood/40" : "border-white/5"}`}
+      className={`group relative rounded-xl border p-3 transition ${down ? "border-blood/40 bg-ink-950/40" : isPlayer ? "bg-ink-950/40" : "border-transparent hover:bg-ink-950/40"}`}
       style={isPlayer && !down ? { borderColor: `${c.color}55`, boxShadow: `inset 0 0 0 1px ${c.color}22` } : undefined}
     >
       <div className="flex cursor-pointer items-center gap-2.5" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)}>

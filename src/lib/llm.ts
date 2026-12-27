@@ -10,7 +10,7 @@ import type { ModelProfile } from "../types";
 import { isDesktop } from "./storage";
 import { recoverSpeed, tooSlow, withChatModel } from "./comfy";
 import { recordRun } from "./speeds";
-import { reportSpeed, useModelStatus } from "./status";
+import { reportDoing, reportSpeed, useModelStatus } from "./status";
 import { countTokens, tokensSoFar } from "./pace";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
@@ -42,7 +42,14 @@ export async function listModels(baseUrl: string): Promise<string[]> {
  * grammar, so the output always parses). Used by the DM for decisions.
  */
 export function completeJSON<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
-  return withChatModel(() => rawCompleteJSON<T>(opts), opts.profile, opts.signal);
+  return withChatModel(
+    () => {
+      const done = reportDoing(opts.schemaName);
+      return rawCompleteJSON<T>(opts).finally(done);
+    },
+    opts.profile,
+    opts.signal,
+  );
 }
 
 async function rawCompleteJSON<T>(opts: {

@@ -4,6 +4,9 @@ import { BookOpen, Check, Crown, Dices, Loader2, Plus, Sparkles, Wand2, X } from
 import { useStore } from "../store";
 import { startStory } from "../lib/engine";
 import { StartWhen } from "./StartWhen";
+import { Birthday } from "./Birthday";
+import { calendarOf, ageAt } from "../lib/calendar";
+import { YOUNGEST_PLAYED } from "../lib/minors";
 import { worldCast } from "../lib/scene";
 import { blankCharacter } from "../lib/defaults";
 import { Avatar } from "./Avatar";
@@ -31,6 +34,8 @@ export function NewChatDialog() {
   const [scenario, setScenario] = useState("");
   /** When it starts; null = the world's present. */
   const [startTime, setStartTime] = useState<number | null>(null);
+  /** A birthday picked here for who you play; saved to them once it begins. */
+  const [born, setBorn] = useState<number | undefined>();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [generateOpen, setGenerateOpen] = useState(false);
@@ -56,10 +61,17 @@ export function NewChatDialog() {
   }, [characters, worldId]);
   const castIsWorld = worldCast(characters, worldId).length > 0;
 
+  useEffect(() => setBorn(undefined), [playerId]);
+  const player = characters[playerId];
+  const begins = startTime ?? calendarOf(world).present;
+  const birthday = born ?? player?.born;
+  const tooYoung = !!player && birthday !== undefined && ageAt(calendarOf(world), birthday, begins) < YOUNGEST_PLAYED;
+
   const close = () => openNewChat(null);
 
   const start = async () => {
-    if (!world || starting) return;
+    if (!world || starting || tooYoung) return;
+    if (player && born !== undefined && born !== player.born) saveCharacter({ ...player, born, updatedAt: Date.now() });
     setStarting(true);
     setError(null);
     try {
@@ -222,6 +234,12 @@ export function NewChatDialog() {
                       <Dices size={13} className="text-ember" /> No one crowned: you'll play someone picked at random.
                     </p>
                   )}
+                  {player && (
+                    <div className="mt-3">
+                      <Birthday born={birthday} world={world} at={begins} youngest={YOUNGEST_PLAYED} label={`${player.name}'s birthday`} usual={25} onChange={setBorn} />
+                      {tooYoung && <p className="mt-1 text-xs text-amber-200/80">Whoever you play has to be at least {YOUNGEST_PLAYED} when it begins.</p>}
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -241,7 +259,7 @@ export function NewChatDialog() {
                 <button className="btn-ghost" onClick={close}>
                   Cancel
                 </button>
-                <button className="btn-primary" disabled={!world || cast.length === 0 || starting || generating} onClick={start}>
+                <button className="btn-primary" disabled={!world || tooYoung || cast.length === 0 || starting || generating} onClick={start}>
                   {starting ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
                   Begin
                 </button>

@@ -321,15 +321,20 @@ export const timeEvent = (minutes: number, reason: string): GameEvent => ({ type
 // ---------------------------------------------------------------------------
 
 /** Minutes to cross one square of a map, by how deep the map is: the world map, a region's, a town's, a building's. */
-const CELL_MINUTES = [240, 20, 3, 0.5];
-const cellMinutes = (depth: number) => CELL_MINUTES[Math.min(depth, CELL_MINUTES.length - 1)];
+export const CELL_MINUTES = [240, 20, 3, 0.5];
+/** The same for a world, which can have its own. */
+export const squareMinutes = (cal: Calendar | undefined, depth: number) => {
+  const d = Math.min(Math.max(0, depth), CELL_MINUTES.length - 1);
+  return cal?.squares?.[d] ?? CELL_MINUTES[d];
+};
 
 /**
- * How long it takes to get from one place to another, before the time scale:
+ * How long it takes to get from one place to another, by the world's own pace:
  * across the map they share (square by square, as the crow flies), plus a
  * little for going in and out of places on the way.
  */
-export function travelMinutes(places: Location[], fromId: ID | undefined, toId: ID): number {
+export function travelMinutes(places: Location[], fromId: ID | undefined, toId: ID, cal: Calendar): number {
+  const cellMinutes = (depth: number) => squareMinutes(cal, depth);
   const up = lineage(places, fromId).reverse(); // outermost first
   const down = lineage(places, toId).reverse();
   let i = 0;
@@ -352,7 +357,7 @@ export function travelMinutes(places: Location[], fromId: ID | undefined, toId: 
   // Going out of the places you're in, and into the ones on the other side.
   for (let d = i + 1; d < up.length; d++) minutes += cellMinutes(d);
   for (let d = i + 1; d < down.length; d++) minutes += cellMinutes(d);
-  return Math.max(1, Math.round(minutes));
+  return Math.max(1, Math.round(minutes * cal.timeScale));
 }
 
 // ---------------------------------------------------------------------------

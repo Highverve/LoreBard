@@ -32,8 +32,8 @@ export function AppearancePreview({ look, onReset }: { look: Appearance; onReset
             <RichText text={text} />
           </div>
           {chip && (
-            <span className="event-chip mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-2.5 py-1 text-xs text-rose-200">
-              <Heart size={12} /> {chip}
+            <span className="event-chip mt-1.5 inline-flex items-center gap-1.5 text-xs text-parchment/70">
+              <Heart size={12} className="text-rose-400" /> {chip}
             </span>
           )}
         </div>

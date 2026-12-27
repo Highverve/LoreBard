@@ -100,7 +100,11 @@ export interface MonsterInstance {
   /** The bestiary entry it came from (unset: improvised by the DM). */
   monsterId?: ID;
   name: string;
+  /** Its own copy; its HP can differ a little from its kind's. */
   sheet: Monster;
+  /** How it was hurt before the story met it, and the HP that left it. */
+  wound?: string;
+  hp?: number;
   createdAt: number;
 }
 
@@ -501,6 +505,15 @@ export interface LoreEntry {
   text: string;
 }
 
+/** What a picture shows, for a world that draws each in its own style. */
+export type StyleKind = "characters" | "creatures" | "items" | "places" | "scenes";
+
+/** How pictures look: words added to every prompt, and what they should never show. */
+export interface ArtStyle {
+  style: string;
+  avoid: string;
+}
+
 export interface World {
   id: ID;
   name: string;
@@ -517,6 +530,8 @@ export interface World {
   backdrop?: string;
   /** How the world feels, from the world generator: steers everything generated for it. */
   feel?: WorldFeel;
+  /** How its pictures are drawn, and any kind drawn otherwise. Unset = the style in Settings. */
+  art?: { base?: ArtStyle } & Partial<Record<StyleKind, ArtStyle>>;
   /** The world generator's last finished step, while it's still being made (unset once done or made by hand). */
   wizardStep?: number;
   /** Time spent generating on each world generator page, in ms, by page ("world", "places"…). Kept when done. */
@@ -636,6 +651,8 @@ export interface Calendar {
   present: number;
   /** Multiplies the time the game estimates (talk, exploring, travel). Fixed spans like rests don't change. */
   timeScale: number;
+  /** Minutes to cross one square of a map, from the world map inwards (region, town, building). Unset = the usual (see CELL_MINUTES). */
+  squares?: number[];
   /** Length of a short rest and a long rest, in minutes. */
   shortRest: number;
   longRest: number;
@@ -983,6 +1000,8 @@ export type GameEvent =
       locationId: ID;
       locationName: string;
       discovered?: Location;
+      /** The part of town it's in, found along with it. */
+      around?: Location;
       /** Only a stop on the way: where they are going. */
       toward?: { id: ID; name: string };
     }
@@ -1152,6 +1171,14 @@ export interface LibraryEntry {
 }
 
 /** Image generation through a local ComfyUI server. */
+/** A picture style of your own, kept for every world. */
+export interface OwnStyle extends ArtStyle {
+  id: ID;
+  title: string;
+  /** A test picture drawn in it, shown on its tile. */
+  image?: string;
+}
+
 export interface ImageSettings {
   enabled: boolean;
   /** ComfyUI server, e.g. http://127.0.0.1:8188 */
@@ -1227,8 +1254,25 @@ export interface Chat {
   memories?: Memory[];
   /** The last message the DM has written memories from. */
   memoriesUpto?: ID;
+  /** Its days in short, oldest first (see lib/chronicle.ts). */
+  chronicle?: ChronicleDay[];
+  /** The day still going on, as told when the Chronicle was last opened. */
+  chronicleToday?: ChronicleDay;
   createdAt: number;
   updatedAt: number;
+}
+
+/** A day of an adventure (or a few that passed at once), told in a paragraph. */
+export interface ChronicleDay {
+  id: ID;
+  /** The days it covers, as the calendar counts them; a day lasts until the next dawn. */
+  from: number;
+  to: number;
+  /** The first and last messages it was written from. */
+  first: ID;
+  last: ID;
+  text: string;
+  createdAt: number;
 }
 
 /** Something one character remembers from a chat: one sentence, written by the DM or by you. */
@@ -1284,6 +1328,10 @@ export interface Appearance {
   narrationBackground: boolean;
   /** Bubbles, *actions* and effect tags in grays of the same brightness. */
   neutralColors: boolean;
+  /** People, items and places named in the story stand out in color. */
+  highlightNames: boolean;
+  /** The day's Chronicle opens by itself when a day has passed. */
+  showChronicle: boolean;
   /** Portraits beside messages. */
   showPortraits: boolean;
   /** Story text size in pixels. */
@@ -1314,8 +1362,6 @@ export interface Settings {
   dmModel: ModelProfile | null;
   /** @deprecated The player now always plays a character. Kept only so old settings files still load. */
   persona?: Persona;
-  /** Allows explicit content in the system prompt. */
-  allowNsfw: boolean;
   /** After each reply, the DM detects spells cast, items used, damage etc. and applies them. */
   dmResolveActions: boolean;
   /** In a fight, characters and creatures choose what they do and the dice fall before their reply is written. */
@@ -1332,6 +1378,8 @@ export interface Settings {
   promoteAfter: number;
   /** Allow "Play as" on characters outside your group. */
   playAnyone: boolean;
+  /** Picture styles you made, beside the ones LoreBard comes with. */
+  styles?: OwnStyle[];
   images: ImageSettings;
   /** Ambience volume 0-1; 0 = off. */
   ambienceVolume: number;

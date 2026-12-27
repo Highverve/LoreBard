@@ -83,3 +83,77 @@
 .neutral-story .event-chip {
   filter: grayscale(1);
 }
+
+.neutral-story .name-mark {
+  filter: grayscale(1) brightness(1.15);
+}
+
+/* The Chronicle: a day told as in a dream (components/Chronicle.tsx). */
+.chronicle {
+  background: radial-gradient(120% 90% at 50% 50%, rgb(38 14 58 / 0.94), rgb(22 8 40 / 0.97) 55%, rgb(12 5 24 / 0.99)), #12071f;
+}
+.chronicle-haze {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  filter: blur(70px);
+  animation: chronicle-drift 26s ease-in-out infinite alternate;
+}
+.chronicle-haze-a {
+  inset: -35% 30% 55% -25%;
+  background: rgb(190 60 140 / 0.42);
+}
+.chronicle-haze-b {
+  inset: 55% -25% -35% 25%;
+  background: rgb(120 50 190 / 0.5);
+  animation-duration: 34s;
+  animation-direction: alternate-reverse;
+}
+.chronicle-haze-c {
+  inset: 20% -30% 25% 72%;
+  background: rgb(225 90 150 / 0.24);
+  animation-duration: 41s;
+}
+.chronicle-star {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: #fff5fb;
+  box-shadow: 0 0 5px 1px rgb(255 214 240 / 0.5);
+  animation: chronicle-twinkle 6s ease-in-out infinite;
+}
+.chronicle-veil {
+  mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
+}
+.chronicle-writing {
+  animation: chronicle-twinkle 4s ease-in-out infinite;
+}
+.chronicle-text {
+  color: #f6e9f4;
+  text-shadow:
+    0 0 18px rgb(244 160 220 / 0.55),
+    0 0 46px rgb(170 90 230 / 0.4);
+}
+.chronicle-still * {
+  animation: none !important;
+}
+.chronicle-still .chronicle-star {
+  opacity: 0.45;
+}
+@keyframes chronicle-drift {
+  from {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+  }
+  to {
+    transform: translate3d(7%, 6%, 0) scale(1.18);
+  }
+}
+@keyframes chronicle-twinkle {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeftRight, AudioLines, BookOpen, Brain, CheckCircle2, Cpu, Image as ImageIcon, Loader2, Palette, PlugZap, Search, X, XCircle } from "lucide-react";
 import type { Appearance, ImageKind, ImageSettings, ModelProfile, ResponseLength, Settings } from "../types";
 import { generationSize, listCheckpoints } from "../lib/comfy";
-import { STYLE_PRESETS } from "../lib/styles";
+import { StylePicker } from "./StylePicker";
 import { defaultAppearance, LENGTHS } from "../lib/defaults";
 import { AppearancePreview } from "./AppearancePreview";
 import { useStore } from "../store";
@@ -55,7 +55,12 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
   const [checkpoints, setCheckpoints] = useState<string[] | null>(null);
   const [comfyErr, setComfyErr] = useState<string | null>(null);
 
+  const wasOpen = useRef(false);
   useEffect(() => {
+    const already = wasOpen.current;
+    wasOpen.current = open;
+    // Styles of your own are kept as you make them; the rest of the draft stays as it is.
+    if (open && already) return setDraft((d) => ({ ...d, styles: settings.styles }));
     if (open) {
       setDraft(settings);
       setStatus({ kind: "idle" });
@@ -181,14 +186,6 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       section: "story",
       words: "response length narrator brief moderate long tokens",
       render: () => <LengthPicker label="Narrator" value={draft.narratorLength} onChange={(v) => setDraft((d) => ({ ...d, narratorLength: v }))} />,
-    },
-    {
-      id: "nsfw",
-      section: "story",
-      words: "mature nsfw explicit content adult",
-      render: () => (
-        <ToggleRow title="Allow mature / NSFW content" hint="Tells the model explicit content is allowed when the story leads there." checked={draft.allowNsfw} onChange={(v) => setDraft((d) => ({ ...d, allowNsfw: v }))} />
-      ),
     },
     {
       id: "play-anyone",
@@ -368,6 +365,18 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       render: () => <ToggleRow title="Neutral bubble colors" hint="Bubbles, *actions* and effect tags turn gray, as bright as before. Names keep their color." checked={look.neutralColors} onChange={(v) => setLook({ neutralColors: v })} />,
     },
     {
+      id: "highlight-names",
+      section: "appearance",
+      words: "highlight names colored text people items places",
+      render: () => <ToggleRow title="Highlight names" hint="People, items and places the game knows stand out in color in the story." checked={look.highlightNames} onChange={(v) => setLook({ highlightNames: v })} />,
+    },
+    {
+      id: "chronicle",
+      section: "appearance",
+      words: "chronicle day summary recap dream",
+      render: () => <ToggleRow title="Open the Chronicle at a day's end" hint="Each day of an adventure is told in a paragraph once it's over. Off: it's still written, and the moon button above the story opens it." checked={look.showChronicle} onChange={(v) => setLook({ showChronicle: v })} />,
+    },
+    {
       id: "show-backdrop",
       section: "appearance",
       words: "show backdrop background picture place",
@@ -544,40 +553,13 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
     {
       id: "style",
       section: "pictures",
-      words: "style art preset look prompt",
+      words: "style art preset look prompt avoid negative never own test",
       render: () =>
         needsPictures(
           <div>
             <label className="label">Style</label>
-            <div className="mb-2 grid grid-cols-6 gap-2">
-              {STYLE_PRESETS.map((p) => {
-                const active = img.style.trim() === p.style;
-                return (
-                  <button
-                    key={p.id}
-                    title={p.style}
-                    onClick={() => setImg({ style: p.style, avoid: p.avoid })}
-                    className={`overflow-hidden rounded-xl bg-ink-950/60 text-left ring-2 transition ${active ? "ring-ember" : "ring-transparent hover:ring-white/15"}`}
-                  >
-                    <img src={`/styles/${p.id}.webp`} alt="" className="aspect-square w-full object-cover" />
-                    <div className={`truncate px-1.5 py-1 text-center text-[11px] ${active ? "text-ember" : "text-muted"}`}>{p.title}</div>
-                  </button>
-                );
-              })}
-            </div>
-            <textarea className="field min-h-16" value={img.style} onChange={(e) => setImg({ style: e.target.value })} />
-          </div>,
-        ),
-    },
-    {
-      id: "avoid",
-      section: "pictures",
-      words: "avoid negative prompt",
-      render: () =>
-        needsPictures(
-          <div>
-            <label className="label">Avoid</label>
-            <textarea className="field min-h-12" value={img.avoid} onChange={(e) => setImg({ avoid: e.target.value })} />
+            <p className="mb-2 text-xs text-muted">For worlds without a style of their own (set in the Worlds tab).</p>
+            <StylePicker value={img} onChange={({ style, avoid }) => setImg({ style, avoid })} />
           </div>,
         ),
     },

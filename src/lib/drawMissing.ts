@@ -11,6 +11,7 @@ import { generateImage, holdGpu } from "./comfy";
 import { deleteImage, saveImage } from "./images";
 import { batchEstimate, left, pictureEstimate, runSpeed, tally, timedPicture, type PictureTimeKind } from "./pace";
 import { AT_ONCE, inParallel } from "./pool";
+import { styled } from "./styles";
 
 const placeNameIn = (world: World, id?: ID) => world.locations.find((l) => l.id === id)?.name;
 
@@ -123,7 +124,7 @@ export async function drawPictures(args: {
           const c = chat();
           const w = c?.worldId ? st().worlds[c.worldId] : undefined;
           if (!c || !chatPlaces(c, w).some((l) => l.id === id)) return undefined;
-          const pic = await drawLocation(st().settings, looks, signal);
+          const pic = await drawLocation(st().settings, looks, w, signal);
           // It may have been added to the world meanwhile.
           const now = w && st().worlds[w.id];
           if (now?.locations.some((l) => l.id === id)) st().saveWorld({ ...now, locations: now.locations.map((l) => (l.id === id ? { ...l, ...pic } : l)), updatedAt: Date.now() });
@@ -139,7 +140,8 @@ export async function drawPictures(args: {
         label: item.name,
         timed: "pictureItem",
         run: async () => {
-          const { image } = await generateImage(st().settings, { kind: "icon", prompt: iconPrompt({ ...item, rarity: item.rarity ?? "common" }), signal });
+          const home = chat()?.worldId;
+          const { image } = await generateImage(styled(st().settings, home ? st().worlds[home] : undefined, "items"), { kind: "icon", prompt: iconPrompt({ ...item, rarity: item.rarity ?? "common" }), signal });
           const ref = await saveImage(image);
           const c = chat();
           if (!c) return void releaseImages(ref);
@@ -163,7 +165,7 @@ export async function drawPictures(args: {
         timed: "pictureWorld",
         describe: () => worldLooks(st().settings, world(), signal),
         run: async (looks) => {
-          const pic = await drawWorld(st().settings, looks, signal);
+          const pic = await drawWorld(st().settings, looks, world(), signal);
           st().saveWorld({ ...world(), ...pic, updatedAt: Date.now() });
           return pic.image;
         },
@@ -184,7 +186,7 @@ export async function drawPictures(args: {
         },
         run: async (looks) => {
           if (!place()) return undefined;
-          const pic = await drawLocation(st().settings, looks, signal);
+          const pic = await drawLocation(st().settings, looks, world(), signal);
           const now = world();
           st().saveWorld({ ...now, locations: now.locations.map((l) => (l.id === id ? { ...l, ...pic } : l)), updatedAt: Date.now() });
           return pic.image;
@@ -219,7 +221,7 @@ export async function drawPictures(args: {
         run: async () => {
           const m = st().monsters[id];
           if (!m) return undefined;
-          const { image } = await generateImage(st().settings, { kind: "portrait", prompt: monsterPrompt(m), signal, creature: { avoid: monsterAvoid(m) } });
+          const { image } = await generateImage(styled(st().settings, world(), "creatures"), { kind: "portrait", prompt: monsterPrompt(m), signal, creature: { avoid: monsterAvoid(m) } });
           const ref = await saveImage(image);
           const now = st().monsters[id];
           if (now) st().saveMonster({ ...now, image: ref });
@@ -235,7 +237,7 @@ export async function drawPictures(args: {
         run: async () => {
           const it = st().items[id];
           if (!it) return undefined;
-          const { image } = await generateImage(st().settings, { kind: "icon", prompt: iconPrompt(it), signal });
+          const { image } = await generateImage(styled(st().settings, world(), "items"), { kind: "icon", prompt: iconPrompt(it), signal });
           const ref = await saveImage(image);
           const now = st().items[id];
           if (now) {

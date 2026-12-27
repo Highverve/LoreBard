@@ -17,7 +17,7 @@ import { resizeImage, saveImage, useImage } from "../lib/images";
 
 /** Queues portraits for bestiary monsters. */
 export function drawPortraits(list: Monster[]) {
-  runBatch(list.map((m) => ({ kind: "portrait" as const, monsterId: m.id, tags: [], label: m.name, prompt: monsterPrompt(m), avoid: monsterAvoid(m) })));
+  runBatch(list.map((m) => ({ kind: "portrait" as const, monsterId: m.id, worldId: m.worldIds[0], tags: [], label: m.name, prompt: monsterPrompt(m), avoid: monsterAvoid(m) })));
 }
 
 export function usePortraitState(id: string): "painting" | "queued" | null {

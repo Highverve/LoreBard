@@ -8,6 +8,7 @@ import { useStore } from "../store";
 import { MONSTER_TYPES, THREATS, threatOf } from "../lib/monsters";
 import { QUEST_LENGTHS, QUEST_REACHES, QUEST_TIERS, tierInfo, type QuestLength, type QuestReach } from "../lib/quests";
 import { useImage } from "../lib/images";
+import { WorldStyles } from "./StylePicker";
 import type { MonsterIdea } from "../lib/generate";
 import type { QuestIdea } from "../lib/questgen";
 import { Field, TextArea } from "./form";
@@ -310,6 +311,7 @@ export function PicturesPage(p: {
   last?: { image: string; label: string };
   onDraw: () => void;
 }) {
+  const saveWorld = useStore((s) => s.saveWorld);
   const lastUrl = useImage(p.last?.image);
   const busy = !!p.running;
   // Re-read on every render, so counts drop as pictures arrive.
@@ -350,6 +352,11 @@ export function PicturesPage(p: {
           <p className="text-xs text-muted">
             {count} picture{count === 1 ? "" : "s"}: {count ? duration(seconds) : "none to draw"}. Stop keeps the ones already drawn.
           </p>
+          <Field label="Style">
+            <fieldset disabled={busy}>
+              <WorldStyles world={p.world} onChange={(art) => saveWorld({ ...useStore.getState().worlds[p.world.id], art, updatedAt: Date.now() })} />
+            </fieldset>
+          </Field>
           <RunDetail running={p.running} />
           <button className="btn-primary w-full justify-center" disabled={busy || !count || comfy === false} onClick={p.onDraw}>
             <Image size={14} /> Draw {count} picture{count === 1 ? "" : "s"}

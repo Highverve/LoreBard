@@ -12,6 +12,7 @@ import { bubbleStyle } from "../lib/appearance";
 import { isEndCard } from "../lib/combat";
 import { stripOOC } from "../lib/prompt";
 import { useImage } from "../lib/images";
+import { useDoing } from "../lib/status";
 import { pictureMessage, removeMessagePicture, usePictureBusy } from "../lib/pictures";
 
 const FORK_TITLE = "Fork: start a new adventure from here, with everything up to and including this message";
@@ -41,6 +42,9 @@ interface Props {
   /** Appears without sliding in (older messages scrolled back to). */
   still?: boolean;
 }
+
+/** What the DM is doing right now. Its own component, so only the line at work follows it. */
+const Doing = ({ fallback }: { fallback: string }) => <>{useDoing() ?? fallback}</>;
 
 export const MessageItem = memo(function MessageItem({ chatId, message, isLast, character, still }: Props) {
   const isStreaming = useStore((s) => s.generating?.messageId === message.id && s.generating.phase === "writing");
@@ -116,7 +120,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         exit="gone"
         className="story-body group relative flex justify-center px-6 py-2"
       >
-        <div className={`flex max-w-2xl flex-col items-center text-center ${bare ? "" : "rounded-2xl border border-white/5 bg-ink-950/40 px-4 py-2"}`}>
+        <div className="flex max-w-2xl flex-col items-center text-center">
           {!bare && (
             <div className="flex items-center gap-2 text-sm italic text-muted">
               <Dices size={14} className="text-ember" /> {text}
@@ -292,7 +296,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
 
         {/* Mechanics resolved by the DM / engine */}
         {!editing && (
-          <div className={isNarrator ? "flex justify-center" : ""}>
+          <div className={isNarrator ? "flex flex-col items-center" : ""}>
             <EventChips key={message.activeSwipe} events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
           </div>
         )}
@@ -307,7 +311,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               <motion.span animate={{ rotate: 360 }} transition={{ duration: 1.4, repeat: Infinity, ease: "linear" }} className="inline-flex">
                 <Dices size={13} className="text-ember" />
               </motion.span>
-              {text ? "The DM weighs the outcome…" : `${name} decides what to do…`}
+              <Doing fallback={text ? "The DM weighs the outcome…" : `${name} decides what to do…`} />
             </motion.div>
           )}
         </AnimatePresence>

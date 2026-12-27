@@ -18,6 +18,7 @@ import {
   yearLabel,
   dateOf,
   MOON_PHASES,
+  CELL_MINUTES, spanLabel, squareMinutes,
 } from "../lib/calendar";
 import { generateCalendar, guessBirthdays } from "../lib/timegen";
 import { carryCulture, rebaseCulture } from "../lib/culture";
@@ -146,7 +147,7 @@ function TimePage({ world }: { world: World }) {
       if (signal.aborted) return;
       // Keep the time settings already chosen.
       const w = useStore.getState().worlds[world.id];
-      saveWorld({ ...w, ...rebaseCulture(cal, made, w), calendar: { ...made, timeScale: cal.timeScale, shortRest: cal.shortRest, longRest: cal.longRest } });
+      saveWorld({ ...w, ...rebaseCulture(cal, made, w), calendar: { ...made, timeScale: cal.timeScale, ...(cal.squares && { squares: cal.squares }), shortRest: cal.shortRest, longRest: cal.longRest } });
     });
   const birthdays = () =>
     run(`Working out ${unborn.length} ages…`, async (signal) => {
@@ -417,6 +418,28 @@ function TimePage({ world }: { world: World }) {
               hours
             </div>
           </label>
+        </div>
+        <div className="mt-4 border-t border-white/5 pt-3">
+          <div className="mb-1.5 flex items-center justify-between text-sm text-muted">
+            Crossing one square of a map, in minutes
+            {cal.squares && (
+              <button className="text-xs text-ember hover:underline" onClick={() => save({ squares: undefined })}>
+                Back to the usual
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {["The world map", "Inside a land", "Inside a town", "Inside a building"].map((label, d) => {
+              const minutes = squareMinutes(cal, d);
+              return (
+                <label key={label} className="text-xs text-muted">
+                  {label}
+                  <NumberField className="field mt-0.5 tabular-nums" min={0.1} step={d > 2 ? 0.5 : d ? 1 : 30} value={minutes} onChange={(n) => save({ squares: CELL_MINUTES.map((_, i) => (i === d ? n : squareMinutes(cal, i))) })} />
+                  <span className="text-[11px] text-muted/70">{minutes * cal.timeScale < 1 ? `${Math.round(minutes * cal.timeScale * 60)} seconds` : spanLabel(cal, minutes * cal.timeScale)}{cal.timeScale !== 1 ? " with the time scale" : ""}</span>
+                </label>
+              );
+            })}
+          </div>
         </div>
       </Card>
 

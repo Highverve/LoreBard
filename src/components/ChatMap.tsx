@@ -42,7 +42,10 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   const target = places.find((l) => l.id === (asking ?? journey?.id));
   const stop = target && nextStop(chat, world, target.id);
   const cal = calendarOf(world);
-  const trip = target && `${spanLabel(cal, travelMinutes(places, current, target.id) * cal.timeScale)}${stop ? `, ${stop.left > 1 ? `${stop.left} stops` : "a stop"} on the way` : ""}`;
+  const trip = target && `${spanLabel(cal, travelMinutes(places, current, target.id, cal))}${stop ? `, ${stop.left > 1 ? `${stop.left} stops` : "a stop"} on the way` : ""}`;
+
+  /** The way to a place from where the group is, for the map's hover. */
+  const wayTo = (id: ID) => (id === current ? "you are here" : `${spanLabel(cal, travelMinutes(places, current, id, cal))} away`);
 
   const pane = (large: boolean) => (
     <div className="flex h-full flex-col">
@@ -79,6 +82,7 @@ export function ChatMap({ chatId }: { chatId: ID }) {
           marker={marker?.id}
           markerInside={!!marker && marker.id !== current}
           inside={inside}
+          note={wayTo}
           scale={large ? 1 : 0.62}
           empty="Nothing on this map yet."
           onPick={(id) => setAsking(id === current ? undefined : id)}

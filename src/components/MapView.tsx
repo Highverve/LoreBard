@@ -25,6 +25,7 @@ export function MapView({
   markerInside,
   selected,
   inside,
+  note,
   onPick,
   onOpen,
   onMove,
@@ -40,6 +41,8 @@ export function MapView({
   selected?: ID;
   /** How many places are inside each place, for the badge that says it has a map of its own. */
   inside?: (id: ID) => number;
+  /** Something to say about a place while the pointer is on it (how far it is). */
+  note?: (id: ID) => string;
   onPick?: (id: ID) => void;
   onOpen?: (id: ID) => void;
   onMove?: (id: ID, to: MapCell) => void;
@@ -48,6 +51,8 @@ export function MapView({
   empty?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState<ID | undefined>();
+  const hovered = note ? places.find((l) => l.id === over) : undefined;
   const cells = useMemo(() => layout(places), [places]);
   const [view, setView] = useState<View>({ x: 0, y: 0, s: scale });
   const [drag, setDrag] = useState<{ id: ID; x: number; y: number } | null>(null);
@@ -182,6 +187,8 @@ export function MapView({
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
+      onPointerOver={(e) => note && setOver((e.target as HTMLElement).closest<HTMLElement>("[data-place]")?.dataset.place)}
+      onPointerLeave={() => setOver(undefined)}
       onPointerCancel={() => ((press.current = null), setDrag(null))}
     >
       <div className="absolute top-0 left-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}>
@@ -219,6 +226,12 @@ export function MapView({
 
       {/* Soft edges, so the paper doesn't end abruptly against the dark app. */}
       <div className="pointer-events-none absolute inset-0 shadow-[inset_0_0_40px_rgba(40,25,10,0.55)]" />
+
+      {hovered && (
+        <div className="pointer-events-none absolute bottom-2 left-2 max-w-[75%] truncate rounded-lg bg-ink-950/85 px-2.5 py-1 text-xs text-parchment shadow ring-1 ring-black/30">
+          {hovered.name} <span className="text-muted">· {note!(hovered.id)}</span>
+        </div>
+      )}
 
       <div data-map-control className="absolute right-2 bottom-2 flex flex-col gap-1">
         <MapButton title="Zoom in" onClick={() => zoomBy(1.25)}>

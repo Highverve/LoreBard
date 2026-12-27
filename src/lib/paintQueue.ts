@@ -11,6 +11,7 @@ import { deleteImage, saveImage } from "./images";
 import { pictureInUse } from "../store";
 import { makeLibraryEntry } from "./imagegen";
 import { timedPicture } from "./pace";
+import { styled } from "./styles";
 
 export type Spec = {
   kind: LibraryKind;
@@ -82,13 +83,14 @@ async function work() {
       if (!spec || abort.signal.aborted) break;
       usePaintQueue.setState({ current: spec, queue: rest });
       // Read settings each time, so a style changed mid-queue applies to what's left.
-      const { settings, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
+      const { settings, worlds, saveLibraryEntry, deleteLibraryEntry } = useStore.getState();
+      const world = spec.worldId ? worlds[spec.worldId] : undefined;
       const started = performance.now();
       /** Learns this picture's time, for estimates (icons and portraits apart). */
       const timed = () => timedPicture(spec.kind === "icon" ? "pictureItem" : "pictureCreature", (performance.now() - started) / 1000);
       try {
         if (spec.monsterId) {
-          const { image } = await generateImage(settings, { kind: "portrait", prompt: spec.prompt, signal: abort.signal, creature: { avoid: spec.avoid ?? "" } });
+          const { image } = await generateImage(styled(settings, world, "creatures"), { kind: "portrait", prompt: spec.prompt, signal: abort.signal, creature: { avoid: spec.avoid ?? "" } });
           const ref = await saveImage(image);
           const m = useStore.getState().monsters[spec.monsterId];
           if (m) useStore.getState().saveMonster({ ...m, image: ref });
@@ -99,7 +101,7 @@ async function work() {
         // A catalog item's icon goes on the item only (as creature portraits do); keeping every
         // draw in the Gallery too piled up old icons. The one it replaces goes if nothing else shows it.
         if (spec.itemId && !spec.replaces) {
-          const { image } = await generateImage(settings, { kind: "icon", prompt: spec.prompt, signal: abort.signal });
+          const { image } = await generateImage(styled(settings, world, "items"), { kind: "icon", prompt: spec.prompt, signal: abort.signal });
           const ref = await saveImage(image);
           const it = useStore.getState().items[spec.itemId];
           if (it) {

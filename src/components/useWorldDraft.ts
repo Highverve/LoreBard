@@ -61,7 +61,7 @@ export function useWorldDraft(original: World) {
       const loc = locId ? w.locations.find((l) => l.id === locId) : undefined;
       const parent = loc?.parentId ? w.locations.find((l) => l.id === loc.parentId) : undefined;
       const context = [parent && `${parent.name}: ${parent.description}`, worldText()].filter(Boolean).join("\n");
-      applyPicture(locId, loc ? await paintLocation(settings, loc, context) : await paintWorld(settings, w));
+      applyPicture(locId, loc ? await paintLocation(settings, loc, context, w) : await paintWorld(settings, w));
     });
   const upload = (locId: ID | null, file: File) =>
     track(locId ? `place:${locId}` : `world:${w.id}`, async () =>

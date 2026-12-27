@@ -1,9 +1,7 @@
-import { DateInput } from "./DateInput";
-import { NumberField } from "./NumberField";
-import { ageAt, bornYearsBefore, calendarOf, dateOf, yearLabel, yearMinutes } from "../lib/calendar";
+import { Birthday } from "./Birthday";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Cake, Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
+import { Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
 import type { Ability, BarRule, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
@@ -358,7 +356,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                     <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
                   </Field>
                 </div>
-                <Birthday c={c} onChange={(born) => patch({ born })} />
+                <Birthday born={c.born} world={world} onChange={(born) => patch({ born })} />
                 <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(6, attributesOf(rules).length)}, minmax(0, 1fr))` }}>
                   {attributesOf(rules).map((a) => (
                     <div key={a.key} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={[a.name, a.text].filter(Boolean).join(": ")}>
@@ -799,34 +797,5 @@ function HomesEditor({ homes, onChange }: { homes: Home[]; onChange: (h: Home[])
         })}
       </div>
     </div>
-  );
-}
-
-/** When they were born, on the calendar of the world they live in, and how old that makes them in its present. */
-function Birthday({ c, onChange }: { c: Character; onChange: (born: number | undefined) => void }) {
-  const world = useStore((s) => (c.homes?.[0] ? s.worlds[c.homes[0].worldId] : undefined));
-  const cal = calendarOf(world);
-  if (c.born === undefined)
-    return (
-      <div className="flex items-center gap-2 text-sm text-muted">
-        <Cake size={14} /> No birthday yet.
-        <button className="text-ember hover:underline" onClick={() => onChange(bornYearsBefore(cal, cal.present, 30))}>
-          Give them one
-        </button>
-      </div>
-    );
-  const age = ageAt(cal, c.born, cal.present);
-  return (
-    <Field label={`Born${world ? ` (${world.name}'s calendar)` : ""}`}>
-      <div className="flex flex-wrap items-center gap-3">
-        <DateInput cal={cal} value={c.born} onChange={onChange} />
-        <label className="flex items-center gap-1.5 text-sm text-muted">
-          Age
-          {/* Same birthday, that many years before the present. */}
-          <NumberField className="field w-20 tabular-nums" min={0} integer value={age} onChange={(n) => onChange(c.born! + (age - n) * yearMinutes(cal))} />
-          in {yearLabel(cal, dateOf(cal, cal.present).year)}
-        </label>
-      </div>
-    </Field>
   );
 }

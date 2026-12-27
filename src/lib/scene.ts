@@ -226,7 +226,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
     if (e.type === "move") {
       const from = c.currentLocationId;
       if (from === e.locationId) continue;
-      if (e.discovered && !(c.places ?? []).some((l) => l.id === e.discovered!.id)) c.places = [...(c.places ?? []), e.discovered];
+      for (const l of [e.around, e.discovered]) if (l && !(c.places ?? []).some((x) => x.id === l.id)) c.places = [...(c.places ?? []), l];
       c.currentLocationId = e.locationId;
       for (const p of c.participants) {
         // The group travels with the player; everyone else present stays where they were.

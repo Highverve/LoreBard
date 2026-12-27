@@ -4,12 +4,13 @@
  */
 import { callName } from "./callname";
 import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
-import { bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
+import { beastName, bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
 import { skyText } from "./climate";
 import { holidayText } from "./culture";
+import { childHere, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
@@ -228,6 +229,8 @@ export type Action =
   /** detail: a one-line description, used when the place is new. */
   | {
       kind: "move";
+      /** The part of the town it's in, when the map has none for it yet. */
+      part?: string;
       location: string;
       detail?: string;
       /** For a new place: the one it's inside of (null = the world's own map). Unset = worked out from its name. */
@@ -647,6 +650,9 @@ export function guessItem(name: string): { kind: Item["kind"]; dice?: string } {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** Whether a child is in the scene as it stands. */
+const childAbout = (ctx: ResolveContext) => childHere(ctx.chat, ctx.characters, ctx.world);
+
 /** Thrown when an action names someone outside the party (e.g. an NPC or monster), or a bar they don't have. */
 class NotInPartyError extends Error {}
 
@@ -691,6 +697,10 @@ export function resolveActions(
   // and drop a "lose" that just mirrors a "gain" of the same thing (the DM
   // often attributes the giver's loss to the receiver).
   const gained = actions.filter((a): a is Extract<Action, { kind: "gain_item" }> => a.kind === "gain_item");
+  // How it fares isn't part of a creature's name, and one that is a creature is no background figure too.
+  actions = actions.map((a) => (a.kind === "monster_add" && beastName(a.name) !== a.name ? { ...a, name: beastName(a.name), detail: [a.detail, a.name].filter(Boolean).join(", ") } : a));
+  const beasts = [...actions.flatMap((a) => (a.kind === "monster_add" ? [a.name] : [])), ...(ctx.chat.monsters ?? []).filter((i) => ctx.chat.participants.some((p) => p.characterId === i.id && isPresent(p))).map((i) => i.sheet.name)];
+  actions = actions.filter((a) => a.kind !== "crowd_add" || !beasts.some((n) => sameName(n, beastName(a.name))));
   // Someone who steps into the scene isn't an object as well.
   const figures = actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []));
   actions = actions.filter((a) => a.kind !== "thing_add" || !figures.some((n) => sameName(n, a.thing.name)));
@@ -1097,6 +1107,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}` } : spell);
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
+      if (aimedAt && aimedAt.id !== caster.id && ROMANTIC.test(`${spell.name} ${spell.description} ${a.detail ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
       if (contested && !contest(caster, contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx)) return;
       // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
       if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
@@ -1175,6 +1186,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const actor = who(a.actor)!;
       const target = who(a.target)!;
       if (actor.id === target.id) return;
+      if (ROMANTIC.test(a.label) && childAbout(ctx)) return;
       const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx);
       const rolled = events[events.length - 1];
       if (a.free && rolled.type === "contest") rolled.free = true;
@@ -1205,6 +1217,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     }
 
     case "check":
+      if (ROMANTIC.test(a.label) && childAbout(ctx)) return;
       rollCheck(who(a.actor), a.ability, a.label, a.dc, ctx, events);
       return;
 
@@ -1411,11 +1424,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A place the map doesn't have yet: discovered, inside the current one or beside it.
       const name = placeName(a.location, here);
       if (here && norm(name) === norm(here.name)) throw new NotInPartyError("Already here");
-      const discovered = foundPlace(places, here?.id, { id: newId(), name, description: a.detail?.trim() ?? "", ...(a.interior !== undefined && { interior: a.interior }) }, a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined));
-      push({ type: "move", locationId: discovered.id, locationName: name, discovered });
-      push(travelTime(ctx.world, [...places, discovered], ctx.chat.currentLocationId, discovered.id, name));
+      // In a part of town the map doesn't have yet either: that goes on it too, with the place inside.
+      const around = a.part && a.inside ? foundPlace(places, here?.id, { id: newId(), name: a.part, description: "", ...{ interior: false } }, a.inside) : undefined;
+      const known = around ? [...places, around] : places;
+      const discovered = foundPlace(known, here?.id, { id: newId(), name, description: a.detail?.trim() ?? "", ...(a.interior !== undefined && { interior: a.interior }) }, around?.id ?? (a.inside === undefined ? guessInside(places, here?.id, name) : (a.inside ?? undefined)));
+      push({ type: "move", locationId: discovered.id, locationName: name, discovered, ...(around && { around }) });
+      push(travelTime(ctx.world, [...known, discovered], ctx.chat.currentLocationId, discovered.id, name));
       // Later actions in this batch see the new place.
-      ctx.chat = { ...ctx.chat, currentLocationId: discovered.id, places: [...(ctx.chat.places ?? []), discovered] };
+      ctx.chat = { ...ctx.chat, currentLocationId: discovered.id, places: [...(ctx.chat.places ?? []), ...(around ? [around] : []), discovered] };
       return;
     }
 
@@ -1499,7 +1515,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         spawned.push(i); // its name is taken again
         n--;
       }
-      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned)) push({ type: "monster", change: "spawn", instance });
+      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned, a.detail)) push({ type: "monster", change: "spawn", instance });
       return;
     }
 
@@ -1583,7 +1599,7 @@ export function spanMinutes(text: string, hoursPerDay = 24): number | undefined 
 
 /** The time a journey takes, scaled by the world's time scale. */
 export function travelTime(world: World | undefined, places: Location[], from: ID | undefined, to: ID, name: string): GameEvent {
-  return timeEvent(travelMinutes(places, from, to) * calendarOf(world).timeScale, `the way to ${name}`);
+  return timeEvent(travelMinutes(places, from, to, calendarOf(world)), `the way to ${name}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1636,7 +1652,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     }
     case "move":
       if (e.toward) return `The group comes to ${e.locationName}, on the way to ${e.toward.name}`;
-      return e.discovered ? `The group finds ${e.locationName}` : `The group moves to ${e.locationName}`;
+      return e.discovered ? `The group finds ${e.locationName}${e.around ? `, in ${e.around.name}` : ""}` : `The group moves to ${e.locationName}`;
     case "scene": {
       const who = characters[e.characterId]?.name ?? "Someone";
       switch (e.change) {
@@ -1654,7 +1670,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       break;
     }
     case "monster":
-      return `${e.instance.name} appears`;
+      return `${e.instance.name} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
     case "crowd":
       return e.change === "add"
         ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`

@@ -63,7 +63,7 @@ export function paintPlace(chatId: ID, locationId: ID) {
     if (!chat || !place) return;
     const parent = place.parentId ? placeOf(chat, world, place.parentId) : undefined;
     const worldText = [parent && `${parent.name}: ${parent.description}`, world?.description].filter(Boolean).join("\n");
-    const pic = await paintLocation(s.settings, place, worldText);
+    const pic = await paintLocation(s.settings, place, worldText, world);
     const patch = (l: Location) => (l.id === locationId ? { ...l, ...pic } : l);
     const now = useStore.getState();
     const w = world && now.worlds[world.id];
@@ -139,8 +139,9 @@ export function setCrowdPortrait(chatId: ID, crowdId: ID, portrait: string | und
 export function newCrowdPortrait(chatId: ID, crowdId: ID) {
   return track(`crowd:${crowdId}`, async () => {
     const s = useStore.getState();
-    const member = s.chats[chatId]?.crowd?.find((m) => m.id === crowdId);
+    const chat = s.chats[chatId];
+    const member = chat?.crowd?.find((m) => m.id === crowdId);
     if (!member) return;
-    setCrowdPortrait(chatId, crowdId, await crowdPortrait(s.settings, member));
+    setCrowdPortrait(chatId, crowdId, await crowdPortrait(s.settings, member, chat.worldId ? s.worlds[chat.worldId] : undefined));
   });
 }

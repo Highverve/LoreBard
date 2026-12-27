@@ -193,6 +193,8 @@ export function buildFork(chat: Chat, messageId: ID, o: { characters: Record<ID,
 
   // Messages get ids of their own, so work on one adventure never shows in the other.
   const ids = new Map(kept.map((m) => [m.id, newId()]));
+  // Days told by then come along; one the fork cuts into is told anew.
+  const chronicle = (chat.chronicle ?? []).flatMap((d) => (ids.has(d.first) && ids.has(d.last) ? [{ ...d, id: newId(), first: ids.get(d.first)!, last: ids.get(d.last)! }] : []));
   const now = Date.now();
   return {
     ...c,
@@ -202,6 +204,8 @@ export function buildFork(chat: Chat, messageId: ID, o: { characters: Record<ID,
     weatherSeed: chat.weatherSeed ?? chat.id,
     messages: kept.map((m) => ({ ...m, id: ids.get(m.id)! })),
     memories: memories.map((m) => ({ ...m, id: newId(), upto: m.upto && ids.get(m.upto) })),
+    chronicle,
+    chronicleToday: undefined,
     // Past the fork, the DM reads on from the last passage it had written memories from.
     memoriesUpto: mark < 0 ? undefined : ids.get(chat.messages[Math.min(mark, at)].id),
     createdAt: now,

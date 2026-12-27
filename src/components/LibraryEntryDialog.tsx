@@ -5,7 +5,8 @@ import type { LibraryKind } from "../types";
 import { useStore } from "../store";
 import { makeBackdrop, resizeImage, saveImage } from "../lib/images";
 import { LOOKS } from "../lib/library";
-import { GIVE, KIND_LABEL, drawForGallery, givePicture, sizeKind, targetsFor } from "../lib/gallery";
+import { GIVE, KIND_LABEL, STYLE_OF, drawForGallery, givePicture, sizeKind, targetsFor } from "../lib/gallery";
+import { styled } from "../lib/styles";
 import { newId } from "../lib/defaults";
 
 export type EntryDialogMode = { kind: "upload" | "create"; tab: LibraryKind; world: string };
@@ -76,6 +77,8 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
   useEffect(() => setTarget(""), [kind, worldId]);
 
   const size = settings.images.sizes[sizeKind(kind)];
+  // A world's picture is drawn in that world's style.
+  const art = styled(settings, worldId ? useStore.getState().worlds[worldId] : undefined, STYLE_OF[kind]);
   const targets = mode && GIVE[kind] ? targetsFor(kind, worldId) : [];
   // Portraits and icons are found by their tags.
   const tagged = !target && (kind === "portrait" || kind === "icon");
@@ -88,7 +91,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
     setDrawing(true);
     setError(null);
     try {
-      setDrawn(await drawForGallery(settings, kind, prompt.trim(), abort.current.signal, kind === "creature" ? target : undefined));
+      setDrawn(await drawForGallery(art, kind, prompt.trim(), abort.current.signal, kind === "creature" ? target : undefined));
     } catch (err) {
       if (!abort.current.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -114,7 +117,7 @@ export function LibraryEntryDialog({ mode, onClose }: { mode: EntryDialogMode | 
           ...(backdrop && { backdrop }),
           tags,
           label: name,
-          ...(mode.kind === "create" && { words: prompt.trim(), style: settings.images.style }),
+          ...(mode.kind === "create" && { words: prompt.trim(), style: art.images.style }),
           worldId: worldId || undefined,
           createdAt: Date.now(),
         });

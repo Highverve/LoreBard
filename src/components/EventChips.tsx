@@ -17,33 +17,33 @@ import { SkyCard } from "./SkyCard";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
-  roll: { icon: Dices, cls: "border-ember/30 bg-ember/10 text-amber-200" },
-  contest: { icon: Swords, cls: "border-ember/30 bg-ember/10 text-amber-200" },
-  hp: { icon: Heart, cls: "border-rose-400/30 bg-rose-500/10 text-rose-200" },
-  mana: { icon: Droplet, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
-  resource: { icon: Gauge, cls: "border-arcane/30 bg-arcane/10 text-violet-200" },
-  item: { icon: Backpack, cls: "border-sky-400/25 bg-sky-500/10 text-sky-200" },
-  coins: { icon: Coins, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
-  xp: { icon: Star, cls: "border-amber-300/35 bg-amber-400/10 text-amber-100" },
-  equip: { icon: Shirt, cls: "border-sky-400/25 bg-sky-500/10 text-sky-200" },
-  condition: { icon: Sparkles, cls: "border-amber-300/25 bg-amber-300/10 text-amber-100" },
-  scene: { icon: UserRound, cls: "border-teal-300/25 bg-teal-400/10 text-teal-100" },
-  monster: { icon: Skull, cls: "border-rose-400/30 bg-rose-950/40 text-rose-200" },
-  crowd: { icon: UsersRound, cls: "border-white/12 bg-white/5 text-zinc-300" },
-  move: { icon: MapPin, cls: "border-emerald-400/25 bg-emerald-500/10 text-emerald-200" },
-  relation: { icon: HeartHandshake, cls: "border-pink-300/25 bg-pink-400/10 text-pink-100" },
-  quest: { icon: ScrollText, cls: "border-orange-300/30 bg-orange-400/10 text-orange-100" },
-  effect: { icon: Sparkles, cls: "border-amber-300/25 bg-amber-300/10 text-amber-100" },
+  roll: { icon: Dices, cls: "text-amber-400" },
+  contest: { icon: Swords, cls: "text-amber-400" },
+  hp: { icon: Heart, cls: "text-rose-400" },
+  mana: { icon: Droplet, cls: "text-violet-400" },
+  resource: { icon: Gauge, cls: "text-violet-400" },
+  item: { icon: Backpack, cls: "text-sky-400" },
+  coins: { icon: Coins, cls: "text-yellow-400" },
+  xp: { icon: Star, cls: "text-amber-400" },
+  equip: { icon: Shirt, cls: "text-sky-400" },
+  condition: { icon: Sparkles, cls: "text-amber-400" },
+  scene: { icon: UserRound, cls: "text-teal-400" },
+  monster: { icon: Skull, cls: "text-rose-400" },
+  crowd: { icon: UsersRound, cls: "text-zinc-300" },
+  move: { icon: MapPin, cls: "text-emerald-400" },
+  relation: { icon: HeartHandshake, cls: "text-pink-400" },
+  quest: { icon: ScrollText, cls: "text-orange-400" },
+  effect: { icon: Sparkles, cls: "text-amber-400" },
   clock: { icon: Hourglass, cls: "" },
-  note: { icon: AlertCircle, cls: "border-white/10 bg-white/5 text-muted" },
-  time: { icon: Hourglass, cls: "border-indigo-300/25 bg-indigo-400/10 text-indigo-100" },
-  combat: { icon: Swords, cls: "border-rose-400/30 bg-rose-500/10 text-rose-200" },
-  sky: { icon: CloudSun, cls: "border-sky-300/25 bg-sky-400/10 text-sky-100" },
-  holiday: { icon: PartyPopper, cls: "border-ember/30 bg-ember/10 text-amber-200" },
-  shop: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
-  trade: { icon: Store, cls: "border-yellow-400/30 bg-yellow-500/10 text-yellow-100" },
-  stunt: { icon: Mountain, cls: "border-ember/30 bg-ember/10 text-amber-200" },
-  thing: { icon: Box, cls: "border-amber-600/35 bg-amber-700/15 text-amber-200" },
+  note: { icon: AlertCircle, cls: "text-muted" },
+  time: { icon: Hourglass, cls: "text-indigo-400" },
+  combat: { icon: Swords, cls: "text-rose-400" },
+  sky: { icon: CloudSun, cls: "text-sky-400" },
+  holiday: { icon: PartyPopper, cls: "text-amber-400" },
+  shop: { icon: Store, cls: "text-yellow-400" },
+  trade: { icon: Store, cls: "text-yellow-400" },
+  stunt: { icon: Mountain, cls: "text-amber-400" },
+  thing: { icon: Box, cls: "text-amber-400" },
 };
 
 /** Counts through random values before landing on the real total. */
@@ -122,7 +122,7 @@ export function EventChips({
   // Everything after a fight's end came of it: it goes under that card.
   const over = events.findIndex((e) => e.type === "combat" && e.change === "end");
   const chips = (from: number, to: number, cls = "mt-2") => (
-    <div className={`${cls} flex flex-wrap gap-1.5`}>
+    <div className={`${cls} flex flex-wrap gap-x-4 gap-y-1`}>
       {events.map((e, i) => {
         if (i < from || i >= to) return null;
         if (isBig(e) && chatId) return null;
@@ -137,18 +137,17 @@ export function EventChips({
         const text = describeEvent(e, characters);
         // Custom bars use their own color.
         const bar = e.type === "resource" || e.type === "mana" ? characters[e.actorId] && resourceDef(characters[e.actorId], e.type === "mana" ? "mana" : e.key) : undefined;
-        const tint = bar ? { borderColor: `${bar.color}55`, background: `${bar.color}1a`, color: `color-mix(in srgb, ${bar.color} 45%, #fff)` } : undefined;
+        const tint = bar ? { color: bar.color } : undefined;
         return (
           <motion.span
             key={`${i}-${e.type}`}
             initial={fresh ? { opacity: 0, y: 6, scale: 0.9 } : false}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ delay: fresh ? i * 0.12 : 0, type: "spring", stiffness: 420, damping: 26 }}
-            className={`event-chip group/chip inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-sans text-xs ${cls}`}
-            style={tint}
+            className="event-chip group/chip inline-flex items-start gap-1.5 py-0.5 text-left font-sans text-xs text-parchment/70 not-italic"
             title={e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
           >
-            <Icon size={12} />
+            <Icon size={12} className={`mt-0.5 shrink-0 ${cls}`} style={tint} />
             {e.type === "roll" ? (
               <span>
                 {text.slice(0, text.lastIndexOf("=") + 1)}{" "}

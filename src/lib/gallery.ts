@@ -2,7 +2,7 @@
  * Pictures made in the Gallery itself: how each kind is drawn, and giving one
  * to an item, a creature or a place.
  */
-import type { ID, ImageKind, LibraryKind, Settings } from "../types";
+import type { ID, ImageKind, LibraryKind, Settings, StyleKind } from "../types";
 import { generateImage } from "./comfy";
 import { monsterAvoid, monsterPrompt } from "./monsters";
 import { releaseImages, useStore } from "../store";
@@ -14,6 +14,9 @@ export const GIVE: Partial<Record<LibraryKind, string>> = { icon: "an item", cre
 
 /** The size setting a kind goes by: a creature's picture is a portrait. */
 export const sizeKind = (k: LibraryKind): ImageKind => (k === "creature" ? "portrait" : k);
+
+/** The style a kind goes by in a world with several (see styles.ts). */
+export const STYLE_OF: Record<LibraryKind, StyleKind> = { portrait: "characters", icon: "items", creature: "creatures", location: "places", scene: "scenes" };
 
 /** What someone wrote, framed for its kind. */
 function framed(kind: LibraryKind, words: string, creatureId?: ID): { prompt: string; creature?: { avoid: string } } {

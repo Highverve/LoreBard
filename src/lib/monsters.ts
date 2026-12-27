@@ -108,6 +108,43 @@ export const isPeaceful = (m: Monster) =>
   m.threat === "harmless" ||
   /\b(docile|peaceful(ly)?|harmless|gentle|gently|passive(ly)?|timid|tame|placid|playful|serene|grazers?|(without|no|little) (any )?(aggression|interest)|(rarely|never) attack\w*|cautious curiosity|innocent curiosity)\b/i.test(m.behavior);
 
+/** How something came to be hurt, by what it is made of. Plain enough for any world. */
+const WOUNDS: Record<string, string[]> = {
+  flesh: ["a half-healed gash along one side", "an old break that never set, and it favours that leg", "fresh bite marks from something larger", "burns down one flank", "one eye swollen shut", "worn thin by hunger and sickness"],
+  dead: ["part of it is missing, long gone", "half its bones are cracked", "scorched black down one side"],
+  made: ["a deep crack runs through it", "one limb drags, its joint broken", "pieces of it have been torn away"],
+  shape: ["it flickers and thins, part of it spent", "it is smaller than it should be, as if something had fed on it"],
+  plant: ["half of it is cut back or burned", "part of it has withered"],
+};
+const MADE_OF: Record<string, keyof typeof WOUNDS> = { Undead: "dead", Construct: "made", Elemental: "shape", Ooze: "shape", Shadow: "shape", Plant: "plant" };
+/** How often one is met already hurt. The mightiest rarely are. */
+const HURT: Partial<Record<Threat, number>> = { harmless: 0.1, minion: 0.2, standard: 0.2, elite: 0.12, boss: 0.05, legendary: 0.03 };
+const HURT_WORDS = /\b(wounded|injured|bleeding|hurt|limping|battered|half-dead|dying|crippled|maimed)\b/i;
+
+const HURT_NAME = new RegExp(`^${HURT_WORDS.source}\\s+(?=\\S)`, "i");
+/** What a creature is without how it fares: "Wounded reef crab" and "Reef crab (wounded)" are a reef crab. */
+export function beastName(name: string): string {
+  const bare = name.replace(/\s*\(([^)]*)\)\s*$/, (all, inside) => (HURT_WORDS.test(inside) ? "" : all)).replace(HURT_NAME, "").trim();
+  return bare ? bare[0].toUpperCase() + bare.slice(1) : name;
+}
+
+/** One of a kind as it's met: no two are quite as sturdy, and now and then one is already hurt (or the story says so). */
+function asMet(sheet: Monster, told: string): Pick<MonsterInstance, "sheet" | "wound" | "hp"> {
+  const own = structuredClone(sheet);
+  // Within its kind's own reach: a sixth more or less.
+  if (own.hp >= 6) own.hp = Math.max(1, Math.round(own.hp * (0.85 + Math.random() * 0.3)));
+  const said = HURT_WORDS.test(told);
+  if (own.hp < 3 || (!said && Math.random() >= (HURT[own.threat] ?? 0.15))) return { sheet: own };
+  const causes = WOUNDS[MADE_OF[own.type] ?? "flesh"];
+  // How, if the story told that too ("one claw torn off and bleeding"), not only that it is.
+  const how = said ? told.split(/[,.;]\s*/).find((part) => HURT_WORDS.test(part) && part.trim().split(/\s+/).length >= 4) : undefined;
+  return {
+    sheet: own,
+    wound: how?.trim().slice(0, 160) ?? causes[Math.floor(Math.random() * causes.length)],
+    hp: Math.max(1, Math.round(own.hp * (0.4 + Math.random() * 0.35))),
+  };
+}
+
 /** What sets apart several of a kind. Words that suit any creature, and read well in a story. */
 const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restless", "Old", "Ragged", "Squat", "Quick", "Quiet"];
 
@@ -116,7 +153,7 @@ const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restles
  * kind they're told apart by looks, not numbers: "Goblin", "Scarred Goblin",
  * "Lean Goblin". Every name differs, as the rules and the model go by name.
  */
-export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = []): MonsterInstance[] {
+export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = [], told = ""): MonsterInstance[] {
   // The slain and those cleared away free their name; one that may come back keeps it.
   const dead = new Set(chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "scene" && e.change === "die" ? [e.characterId] : [])));
   const status = new Map(chat.participants.map((p) => [p.characterId, p.status]));
@@ -135,7 +172,7 @@ export function newInstances(chat: Chat, sheet: Monster, count: number, already:
     id: newId(),
     monsterId: sheet.id,
     name: names[k],
-    sheet: structuredClone(sheet),
+    ...asMet(sheet, told),
     createdAt: Date.now(),
   }));
 }
@@ -152,7 +189,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
     name: i.name,
     avatar: s.image,
     color: s.color,
-    description: `${s.description}${s.type ? ` (${threatOf(s.threat).label.toLowerCase()} ${s.type.toLowerCase()})` : ""}`,
+    description: `${s.description}${s.type ? ` (${threatOf(s.threat).label.toLowerCase()} ${s.type.toLowerCase()})` : ""}${i.wound ? ` This one was already hurt when the story met it: ${i.wound}. It shows in how it moves and fights.` : ""}`,
     personality:
       `${s.behavior || (s.threat === "harmless" ? "Timid: it keeps its distance and flees if threatened." : "Hostile.")} ` +
       (s.threat === "harmless" ? "It is no threat: it never starts a fight, and only bites or kicks to get away. " : "") +
@@ -168,7 +205,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
       level: s.level,
       abilities: s.abilities,
       armorClass: s.armorClass,
-      resources: [preset("hp", Math.max(1, s.hp))],
+      resources: [{ ...preset("hp", Math.max(1, s.hp)), ...(i.hp && { start: i.hp }) }],
     },
     spells: s.attacks.map((a) => ({ ...a, manaCost: 0, group: a.group || "Attacks" })),
     inventory: [],

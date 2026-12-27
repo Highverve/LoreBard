@@ -24,7 +24,6 @@ const KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
 
 interface Draft {
   /** Only asked for when mature content is on. */
-  undergarments?: { name: string; description: string }[];
   name: string;
   /** The first and last name within `name`; only asked for when the name is made up here. */
   firstName?: string;
@@ -241,7 +240,7 @@ ${slots.length ? `Write them in this order; place = the place given, and each on
               dealt.length ? `\nThe kinds of names:\n${dealt.map(typeLine).join("\n")}` : ""
             }
 Mix genders, ages and walks of life unless the request says otherwise. No two may have the same work, the same story or names that sound alike.
-${refused.size ? `Refused, since they or someone too like them live here: ${[...refused].join(", ")}. Make up someone else.\n` : args.cast?.length ? `${castNotes(args.cast, world.locations, slots[0]?.id, `${world.name} ${world.description} ${loreOf(world)}`)}\n` : ""}${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
+${refused.size ? `Refused, since they or someone too like them live here: ${[...refused].join(", ")}. Make up someone else.\n` : args.cast?.length ? `${castNotes(args.cast, world.locations, slots[0]?.id, `${world.name} ${world.description} ${loreOf(world)}`)}\n` : ""}Keep it non-explicit.
 ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` : ""}${
               sounds.length ? `\nMany names already start with these letters; start no new first name or family name with them: ${sounds.map((x) => x[0].toUpperCase() + x.slice(1)).join(", ")}.` : ""
             }`,
@@ -394,13 +393,6 @@ async function renamed(c: Character, { settings, world, existingNames, signal }:
 }
 
 async function writeCharacter({ world, locationId, idea, direction, settings, existingNames, cast = [], catalog = [], signal }: GenerateArgs): Promise<Character> {
-  // Mature: they get underwear too, from the catalog where something fits.
-  const under = settings.allowNsfw ? catalog.filter((i) => (i.kind === "armor" || i.kind === "misc") && UNDERGARMENT.test(i.name)) : [];
-  const underLine = settings.allowNsfw
-    ? `\n- undergarments: 1-2 things they wear underneath, fitting who they are (not also listed in inventory).${
-        under.length ? ` Prefer these items from the world's catalog, by their exact name, when one fits: ${under.map((i) => `${i.name} (${i.description.split(/(?<=[.!?])\s/)[0]})`).join("; ")}.` : ""
-      }`
-    : "";
   const location = world.locations.find((l) => l.id === locationId);
   const parent = location?.parentId ? world.locations.find((l) => l.id === location.parentId) : undefined;
   // Gear from the world's own catalog, so its characters carry its items: everyday things first, a few rarer ones.
@@ -434,22 +426,7 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
     profile: settings.chatModel,
     signal,
     schemaName: "character",
-    // Mature: underwear is its own required field, or the model leaves it out.
-    schema: settings.allowNsfw
-      ? {
-          ...base,
-          properties: {
-            ...base.properties,
-            undergarments: {
-              type: "array",
-              minItems: 1,
-              maxItems: 2,
-              items: { type: "object", properties: { name: str, description: str }, required: ["name", "description"] },
-            },
-          },
-          required: [...base.required, "undergarments"],
-        }
-      : base,
+    schema: base,
     maxTokens: 2200,
     temperature: 0.85,
     messages: [
@@ -470,8 +447,8 @@ Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name 
 - level 1-10; abilities 3-18 (10 is average)${rules.attributes.length ? `: ${rules.attributes.map((a) => `${a.key} = ${a.name}, ${a.text ?? ""}`).join("; ")}` : ""}; armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.${rules.bars.length ? ` Everyone here already has these; don't list them, but actions may cost them: ${rules.bars.map((b) => b.name).join(", ")}.` : ""}
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none).
-- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}${underLine}
-${settings.allowNsfw ? "Mature themes are allowed. All characters are adults." : "Keep it non-explicit."}
+- inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}
+Keep it non-explicit.
 ${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}${cast.length ? `\n${castNotes(cast, world.locations, locationId, `${world.name} ${world.description} ${loreOf(world)}`)}` : ""}`,
       },
       {
@@ -496,11 +473,6 @@ ${existingNames.length && !idea ? `Do not reuse these existing names: ${existing
   const c = toCharacter(draft, world, locationId);
   const named = idea ? idea.named : partsOf(c.name, draft.firstName, draft.lastName);
   if (named?.full === c.name) c.named = named;
-  for (const u of draft.undergarments ?? []) {
-    const name = u.name?.trim();
-    if (!name || c.inventory.some((i) => i.name.toLowerCase() === name.toLowerCase())) continue;
-    c.inventory.push({ id: newId(), name, description: u.description?.trim() ?? "", kind: "armor", quantity: 1, equipped: true });
-  }
   // Gear named like a catalog item is a copy of it (icon, rarity, value), worn as before.
   c.inventory = c.inventory.map((i) => {
     const match = catalogMatch(catalog, i.name) ?? looseMatch(catalog, i.name);

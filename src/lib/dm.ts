@@ -20,7 +20,9 @@ import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt
 import { THING_GUIDE, THING_SCHEMA, thingFrom, type RawThing } from "./thinggen";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
-import { lineage } from "./map";
+import { isInterior } from "./climate";
+import { lineage, placesOn } from "./map";
+import { childHere } from "./minors";
 import { checkInside, guessInside } from "./travel";
 import type { Option } from "./gameai";
 
@@ -279,7 +281,7 @@ Action kinds:
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
 - add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
-- trade: shopping starts with a present character who could sell: the player asks what they have for sale, or wants to buy or sell something with them, or they show or offer their wares. actor = the seller. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
+- trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
 
 Time (only when the latest message makes it clear; talking and short actions need nothing):
@@ -481,6 +483,11 @@ function feelingsSheet(ctx: Ctx, states: States, player: { name: string; charact
     .join("\n");
 }
 
+/** Places big enough to have parts, and what such a part is called. */
+const TOWN = /\b(city|town|capital|metropolis|port|harbou?r town|megacity|colony|station)\b/i;
+const PART = /\b(district|quarter|ward|row|docks?|market|harbou?r|borough|sector|block|side|end|hill|heights|yards?|streets?|square|plaza|gate|town)\b/i;
+const ROOMY = /\b(room|upstairs|cellar|basement|attic|kitchen|chamber|stairs|corridor|balcony|roof|cell)\b/i;
+
 const WAY_IN = /\b(door|doorway|hatch|entrance|threshold|trapdoor|portal)$/i;
 const WHAT_IT_IS = ["a place of its own", "a spot in the room they were in", "no place: people or a thing"];
 
@@ -489,20 +496,23 @@ const WHAT_IT_IS = ["a place of its own", "a spot in the room they were in", "no
  * outside it is in the town. null = none of the places around the group, so
  * it goes on the world's own map.
  */
-export async function placeInside(ctx: Ctx, messageIndex: number, name: string, detail: string, signal?: AbortSignal): Promise<{ inside: ID | null; interior?: boolean; called?: string; nowhere?: boolean }> {
+export async function placeInside(ctx: Ctx, messageIndex: number, name: string, detail: string, signal?: AbortSignal): Promise<{ inside: ID | null; interior?: boolean; called?: string; nowhere?: boolean; /** A part of town to put on the map too, with the place inside. */ part?: string }> {
   const places = chatPlaces(ctx.chat, ctx.world);
   const around = lineage(places, ctx.chat.currentLocationId);
   if (!around.length) return { inside: null };
   // Named for the way in ("The Marble Door"): what lies behind it needs a name of its own.
   const way = WAY_IN.test(name);
+  // In a town big enough to have parts, a shop goes in the part it belongs to rather than beside the main square.
+  const town = around.find((l) => TOWN.test(`${l.name} ${l.description.split(/(?<=[.!?])\s/)[0]}`) && !isInterior(places, l.id) && !PART.test(l.name));
+  const parts = town ? placesOn(places, town.id).filter((l) => PART.test(l.name) && !around.includes(l) && !isInterior(places, l.id)).slice(0, 8) : [];
   const NONE = "none of these";
   const msg = ctx.chat.messages[messageIndex];
   try {
-    const res = await completeJSON<{ is: string; called?: string; inside: string; roofed: boolean }>({
+    const res = await completeJSON<{ is: string; called?: string; inside: string; roofed: boolean; part?: string }>({
       profile: dmProfile(ctx.settings),
       signal,
       schemaName: "place_inside",
-      maxTokens: 110,
+      maxTokens: 140,
       temperature: 0,
       schema: {
         type: "object",
@@ -511,8 +521,9 @@ export async function placeInside(ctx: Ctx, messageIndex: number, name: string, 
           ...(way && { called: { type: "string", maxLength: 40 } }),
           inside: { type: "string", enum: [...new Set([...around.map((l) => l.name), NONE])] },
           roofed: { type: "boolean" },
+          ...(town && { part: { type: "string", maxLength: 40 } }),
         },
-        required: ["is", ...(way ? ["called"] : []), "inside", "roofed"],
+        required: ["is", ...(way ? ["called"] : []), "inside", "roofed", ...(town ? ["part"] : [])],
       },
       messages: [
         {
@@ -524,7 +535,12 @@ ${way ? '- called: they went through it, so this is the place BEHIND it. A short
 - A room, cellar, back room, stairs or balcony of a building is inside that building.
 - A street, square, market, yard, other building or gate that was reached by going OUT of a building is not inside that building. It is inside whatever holds them both: the town, or the land.
 - Going from one outdoor spot to another, or into a building from a square: the new place is beside the old one, so it is inside whatever holds them both.
-- "${NONE}" only when it lies outside all of them.`,
+- "${NONE}" only when it lies outside all of them.${
+            town
+              ? `
+- part: only for a shop, workshop, temple, house or other building in ${town.name} that they crossed town to reach: the part of ${town.name} it stands in. ${parts.length ? `Use one of these if it fits: ${parts.map((l) => l.name).join(", ")}. Otherwise a` : "A"} short proper name that suits what is found there ("Crafters' District", "Lantern Row", "The Docks"). "" for anything else: a street, a square, a room, or a building right where they already were.`
+              : ""
+          }`,
         },
         {
           role: "user",
@@ -542,6 +558,13 @@ What is it, and what is it inside of?`,
     });
     const picked = around.find((l) => l.name === res.inside);
     const rest = { interior: res.roofed, ...(way && { called: res.called?.trim() && !WAY_IN.test(res.called.trim()) ? placeName(res.called, around[0]) : `Beyond ${name.replace(/^The /, "the ")}` }), ...(res.is !== WHAT_IT_IS[0] && { nowhere: true }) };
+    // Its own part of town: one the map has, or a new one.
+    const part = town && res.roofed && res.is === WHAT_IT_IS[0] && (picked === town || (picked === around[0] && !isInterior(places, picked.id)) || !picked) && !ROOMY.test(name) ? res.part?.trim().replace(/[.]+$/, "") : "";
+    if (town && part) {
+      const known = parts.find((l) => sameName(l.name, part));
+      if (known) return { inside: known.id, ...rest };
+      if (!places.some((l) => sameName(l.name, part)) && !sameName(part, name) && /^\p{Lu}/u.test(part)) return { inside: town.id, ...rest, part };
+    }
     if (picked || res.inside === NONE) return { inside: checkInside(places, picked?.id, name) ?? null, ...rest };
   } catch (err) {
     if (signal?.aborted) throw err;
@@ -1620,6 +1643,7 @@ const KINDS_OF_CONTEST = ["a match of bodies or blades: someone wins", "a battle
 /** Moves that cost nothing, made for what is going on right now: some for the player, some for whoever is across from them. */
 export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal, stays?: { quiet?: boolean; called?: string }): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean }> {
   const spar = intent.aim === "spar";
+  const child = childHere(ctx.chat, ctx.characters, ctx.world);
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   const them = foes.map((f) => f.name).join(" and ");
   const move = { type: "object", properties: { name: { type: "string", maxLength: 60 }, about: { type: "string", maxLength: 70 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "about", "by", "against"] };
@@ -1647,7 +1671,7 @@ export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Charact
         role: "system",
         content: `You are the game master of a roleplay. ${
           spar
-            ? `${player.name} and ${them} are in a contest or a shared moment that both are in willingly. It can be anything at all: a wrestling match, a debate, a court trial, haggling, a dance, a riddle game, a drinking bout, flirting, a tender or intimate moment. The scene says which; never assume it is combat.`
+            ? `${player.name} and ${them} are in a contest or a shared moment that both are in willingly. It can be anything at all: a wrestling match, a debate, a court trial, haggling, a dance, a riddle game, ${child ? "a race, a game" : "a drinking bout, flirting, a tender or intimate moment"}. The scene says which; never assume it is combat.`
             : `${player.name} and ${them} are in a brawl: fists, no blades.`
         } You write the moves each could make next.${intent.detail ? `\nIt began as: ${intent.detail}.` : ""}${stays ? " It is still that, and there is a score. Whatever else they talk of, each move is something one does IN that contest to win it (at cards: a bluff, a raise, reading their face), coloured by the talk." : ""}
 
@@ -1655,14 +1679,14 @@ ${[player, ...foes].map(about).join("\n")}
 
 - now: what is really going on between them at this moment, and what ${player.name} wants from it. The latest messages count most: a match may have turned into something else.
 - called: what it is, in 1 to 3 words ("Court trial", "Arm wrestling", "Stolen moment").
-- kind: what it is by its nature, going by "now". Wrestling, fencing, boxing, a race or a practice bout, however friendly, is a match of bodies or blades. A debate, a trial, haggling, riddles or cards is a battle of words, wits or skill. Flirting, seduction, tenderness, a secret shared by candlelight, a dance together or a pillow fight is closeness or play, even when it began as a match.
+- kind: what it is by its nature, going by "now". Wrestling, fencing, boxing, a race or a practice bout, however friendly, is a match of bodies or blades. A debate, a trial, haggling, riddles or cards is a battle of words, wits or skill. ${child ? "A game, a secret shared or a dance" : "Flirting, seduction, tenderness, a secret shared by candlelight, a dance together or a pillow fight"} is closeness or play, even when it began as a match.
 - moves: 4 or 5 things ${player.name} could do next. theirs: 3 for ${them}, from their place in it (in a trial, the accuser's moves and not the accused's).
   Each picks up something from the scene: what was just said or done, what is at hand, who they are. "Question the missing ledger" is better than "Strong argument". They differ in kind and mood, from careful to bold.
   In a contest of words, a move is a line of argument or a way of saying it. In a contest of bodies, a hold, a throw, a feint. In a shared moment, a gesture, a word or a touch that suits its mood, and that the other may welcome or turn down.
   name = 2 to 5 words, whole and without a colon, no names of people. about (only for moves) = what one does, under 10 words, not whether it works.
   by = what it rests on. against = what the other needs to see through it, hold out or get away. Vary these with the move.
 ${spar ? "- Nothing that wounds anyone.\n" : "- Rough and dirty, but nothing that kills, and no blades.\n"}${old.length ? `- Offered before; now find others, for how things stand now: ${old.join(", ")}.\n` : ""}
-${contentRules(ctx.settings)}`,
+${contentRules(child)}`,
       },
       { role: "user", content: `${place ? `Where: ${place.name}.\n\n` : ""}${transcript(ctx, ctx.chat.messages.length, 6)}\n\nWhat is going on, and which moves fit it?` },
     ],

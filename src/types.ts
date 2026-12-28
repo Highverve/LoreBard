@@ -83,6 +83,8 @@ export interface Monster {
   abilities: AbilityScores;
   /** Attacks and abilities (free to use). */
   attacks: Spell[];
+  /** How it's built, for what it can wear and hold and where it can be hurt. Unset: read from what it is. */
+  body?: BodyPlan;
   /** Can talk; otherwise it only acts and makes sounds. */
   speaks: boolean;
   /** Worlds that use it; empty = any world. */
@@ -117,6 +119,8 @@ export interface CatalogItem {
   name: string;
   description: string;
   kind: ItemKind;
+  /** Where it's worn or held: a kind of slot, "two-handed", "under" or "none" (see lib/body.ts). Unset: read from its name. */
+  slot?: string;
   rarity: Rarity;
   /** Worth in coins. */
   value: number;
@@ -147,6 +151,10 @@ export interface Item {
   /** Free-form mechanical notes shown to the DM, e.g. "+1 AC", "restores 10 mana". */
   effect?: string;
   equipped?: boolean;
+  /** Where it's worn or held, as on a catalog item. */
+  slot?: string;
+  /** The slots it takes up on whoever has it on, by key. Worked out in play. */
+  at?: string[];
   /** By rule, as on a catalog item. Unset: as the catalog item says. */
   bars?: BarChange[];
   effects?: EffectUse[];
@@ -264,6 +272,8 @@ export interface Effect {
   breaks?: boolean;
   /** Each round they roll this to shake it off. */
   shake?: Ability;
+  /** It's the state of one part of their body: which slot, and what state (lib/body.ts says what each means). */
+  part?: { slot: string; state: PartState };
 }
 
 /** An action anyone in the world can learn, or that everyone simply has. */
@@ -271,7 +281,40 @@ export interface RuleAction extends Spell {
   everyone?: boolean;
 }
 
+/** What can be the matter with a part of a body. */
+export type PartState = "hurt" | "maimed" | "restrained";
+
+/** A place on a body to wear or hold something, and a part that can be injured. */
+export interface BodySlot {
+  key: string;
+  name: string;
+  /** The kind of thing that goes there: "head", "hand", "accessory", or one of its own ("tail"). */
+  fits: string;
+  /** Can't be injured. */
+  tough?: boolean;
+  /** Still of use, and holds what's in it, when maimed. */
+  keeps?: boolean;
+}
+
+/** A people of a world: what their bodies are like, and what comes with being one. */
+export interface Race {
+  id: ID;
+  name: string;
+  /** What they look like and how they are. */
+  text: string;
+  /** Added to everyone's scores, by attribute. */
+  abilities?: Record<Ability, number>;
+  /** Actions (of the world's rules) they all have. */
+  actions?: ID[];
+  slots: BodySlot[];
+}
+
+/** How a creature is built. */
+export type BodyPlan = "person" | "beast" | "winged" | "crawler" | "serpent" | "shapeless";
+
 export interface Rules {
+  /** Unset: only people, with a person's slots. */
+  races?: Race[];
   bars: BarRule[];
   /** Empty: the classic six. */
   attributes: AttributeDef[];
@@ -344,6 +387,10 @@ export interface Character {
    * A character is part of a world's cast (and can be brought into scenes by the DM) only when listed here.
    */
   homes?: Home[];
+  /** Their race, among those of their world (Characters > Races). */
+  race?: ID;
+  /** Creatures only: how they're built. */
+  body?: BodyPlan;
   /** When they were born, on the calendar of their first home's world (minutes since year 1). Their age follows from it. */
   born?: number;
   /** @deprecated Single world from before homes existed; migrated on load. */
@@ -1006,7 +1053,7 @@ export type GameEvent =
       toward?: { id: ID; name: string };
     }
   /** Puts on / takes off clothing, armor or a weapon (the item stays in the inventory). */
-  | { type: "equip"; actorId: ID; itemName: string; equipped: boolean; /** Conditional effects that hold for them. */ yes?: ID[] }
+  | { type: "equip"; actorId: ID; itemName: string; equipped: boolean; /** The slots it goes in. */ at?: string[]; /** Conditional effects that hold for them. */ yes?: ID[] }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string; discovered?: Location }
   /** A monster appears in the scene. Applied to the chat directly. */

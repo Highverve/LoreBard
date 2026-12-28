@@ -3,6 +3,7 @@
  * uses, and how a monster in a chat becomes a character the engine can run
  * (HP, AC, attacks, turns, damage) without being saved as one.
  */
+import { buildOf } from "./body";
 import type { Character, Chat, ID, Monster, MonsterInstance, Spell, Threat } from "../types";
 import { PALETTE, newId, preset } from "./defaults";
 import { isGone } from "./scene";
@@ -209,6 +210,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
     },
     spells: s.attacks.map((a) => ({ ...a, manaCost: 0, group: a.group || "Attacks" })),
     inventory: [],
+    body: buildOf(s),
     homes: [],
     createdAt: i.createdAt,
     updatedAt: i.createdAt,

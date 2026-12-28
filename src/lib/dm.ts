@@ -3,6 +3,7 @@
  * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
  * *who* acts and *what mechanically happened*.
  */
+import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
 import { genderIn, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
@@ -65,7 +66,7 @@ function partySheet(ctx: Ctx, states: States): string {
       // What they have on: undressing is read against it.
       const inv =
         s.inventory
-          .map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}${i.equipped ? (i.kind === "armor" ? " (worn)" : " (in hand)") : ""}`)
+          .map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}${i.equipped ? wornAs(i) : ""}`)
           .join(", ") || "nothing";
       const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? barMax(r, s)}/${barMax(r, s)}`).join(", ") || "no tracked bars";
       const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.monster ? " [monster]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
@@ -279,7 +280,7 @@ Action kinds:
 - equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
-- add_condition / remove_condition: actor gains/loses a lasting condition. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
+- add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
 - resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 - trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
@@ -659,7 +660,7 @@ function toAction(r: RawAction): Action | null {
  */
 export async function spellEffect(ctx: Ctx, caster: Character, target: Character, spell: Spell, states: States, signal?: AbortSignal, detail?: string): Promise<Action[]> {
   const st = states[target.id];
-  const inv = (st?.inventory ?? []).map((i) => `${i.name}${i.equipped ? (i.kind === "armor" ? " (worn)" : " (in hand)") : ""}`).join(", ") || "nothing";
+  const inv = (st?.inventory ?? []).map((i) => `${i.name}${i.equipped ? wornAs(i) : ""}`).join(", ") || "nothing";
   const KINDS = ["unequip_item", "equip_item", "lose_item", "add_condition", "remove_condition", "resource", "damage", "heal"] as const;
   const result = await completeJSON<{ actions: RawAction[] }>({
     profile: dmProfile(ctx.settings),

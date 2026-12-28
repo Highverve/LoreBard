@@ -3,7 +3,8 @@
  * rules behind what items and actions so far only say in words. The model
  * picks from lists; everything it says is checked and tidied here.
  */
-import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Rules, Settings, Spell, World } from "../types";
+import { HUMAN, racesOf } from "./body";
+import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Race, Rules, Settings, Spell, World } from "../types";
 import { newId } from "./defaults";
 import { ABILITY_RULE, settleEffect } from "./generate";
 import { completeJSON } from "./llm";
@@ -319,6 +320,53 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Races
+// ---------------------------------------------------------------------------
+
+/** Peoples for a world, beside those it has: what they add to scores, which of its actions they share, and what their bodies have more or less than a person's. */
+export async function generateRaces(ask: RulesAsk): Promise<Race[]> {
+  const rules = rulesOf(ask.world);
+  const have = racesOf(rules);
+  const attributes = attributesOf(rules);
+  const none = "none";
+  const made = await listFrom<{ name: string; looks: string; better_at: string; worse_at: string; action: string; extra_part: string; missing_part: string }>(
+    ask,
+    "races",
+    `You write rules for a roleplay game set in the world below. Invent ${ask.count} race${ask.count === 1 ? "" : "s"}: whole peoples who live there beside ${have.map((r) => r.name).join(", ")}, born that way. Not a job, a guild, a faith or a nation. They come from this world's lore and genre: other species, engineered or built people, or far kin of humans, whatever fits it.
+- name: what one of them is called, singular, 1-2 words, Title Case.
+- looks: one sentence: how you'd know one at a glance, then how they tend to be.
+- better_at and worse_at: the attribute they're born stronger and weaker in; never the same one.
+- action: one of the actions that all of them could do from birth, or "${none}" when none truly fits.
+- extra_part: a limb or part that sticks out of their body and people don't have: "tail", "wings", "horns", "antennae". Never skin, scales, bones, blood or anything inside. One word, or "${none}" for most.
+- missing_part: a part a person has and they don't, or "${none}" for most.`,
+    {
+      name: str,
+      looks: str,
+      better_at: oneOf(attributes.map((a) => a.name)),
+      worse_at: oneOf(attributes.map((a) => a.name)),
+      action: oneOf([none, ...rules.actions.filter((a) => !a.everyone).map((a) => a.name)]),
+      extra_part: str,
+      missing_part: oneOf([none, "head", "back", "legs", "feet", "hands"]),
+    },
+    130,
+  );
+  const out: Race[] = [];
+  for (const m of made) {
+    const name = m.name?.trim();
+    if (!name || [...have, ...out].some((r) => same(r.name, name))) continue;
+    const key = (n: string) => attributes.find((a) => a.name === n)?.key;
+    const [up, down] = [key(m.better_at), key(m.worse_at)];
+    const part = m.extra_part?.trim().toLowerCase().replace(/[^\p{L} ]/gu, "");
+    const own = part && part !== none && part.split(" ").length <= 2 && !/\b(bones?|veins?|blood|skin|scales?|hide|eyes?|heart|lungs?|glands?|organs?|voice|hair|fur|patch(es)?|vestigial|nonfunctional|useless)\b/.test(part) && !HUMAN.slots.some((s) => s.name.toLowerCase() === part || s.fits === part) ? part : undefined;
+    const slots = structuredClone(HUMAN.slots).filter((s) => s.fits !== m.missing_part);
+    if (own) slots.splice(-3, 0, { key: `slot_${newId().slice(0, 6)}`, name: own.charAt(0).toUpperCase() + own.slice(1), fits: own });
+    const action = rules.actions.find((a) => a.name === m.action);
+    out.push({ id: newId(), name, text: m.looks?.trim() ?? "", abilities: { ...(down && down !== up && { [down]: -1 }), ...(up && { [up]: 2 }) }, ...(action && { actions: [action.id] }), slots });
+  }
+  return out;
+}
+
 /** The whole of a world's rules in one go: bars, then effects that know the bars, then actions that use both. */
 export async function generateRules({ settings, world, signal, own = false, onStage }: { settings: Settings; world: World; signal?: AbortSignal; /** Its own attributes too, not the classic six. */ own?: boolean; onStage?: (doing: string, soFar: Rules) => void }): Promise<Rules> {
   let rules: Rules = { ...rulesOf(undefined), attributes: own ? [] : rulesOf(world).attributes };
@@ -333,6 +381,8 @@ export async function generateRules({ settings, world, signal, own = false, onSt
   rules = { ...rules, effects: [...(await generateEffects({ ...at(), count: 5 })), ...rules.effects] };
   onStage?.("Writing its actions…", rules);
   rules = { ...rules, actions: await generateActions({ ...at(), count: 5 }) };
+  onStage?.("Writing its races…", rules);
+  rules = { ...rules, races: [...racesOf(rules), ...(await generateRaces({ ...at(), count: 3 }))] };
   return rules;
 }
 

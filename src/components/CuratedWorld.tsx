@@ -169,7 +169,7 @@ function Progress({ world, stage, running, last }: { world?: World; stage: Curat
     climate: world?.climate ? `${world.climate.climates.length} climate${world.climate.climates.length === 1 ? "" : "s"}` : "",
     culture: world?.names?.length || world?.history?.length || world?.holidays?.length ? `${world.names?.length ?? 0} kinds of names, ${world.history?.length ?? 0} events, ${world.holidays?.length ?? 0} holidays` : "",
     travel: world?.travel?.landmarks ? `${world.travel.landmarks.length} landmarks` : "",
-    rules: world?.rules ? `${world.rules.bars.length} bars, ${world.rules.effects.length} effects, ${world.rules.actions.length} actions` : "",
+    rules: world?.rules ? `${world.rules.races?.length ?? 1} races, ${world.rules.bars.length} bars, ${world.rules.effects.length} effects, ${world.rules.actions.length} actions` : "",
     items: id ? `${itemsForWorld(Object.values(items), id).filter((i) => i.worldIds?.includes(id)).length}${t ? ` of ${t.itemsEach * t.categories.length}` : ""}` : "",
     characters: id ? `${Object.values(characters).filter((c) => c.homes?.some((h) => h.worldId === id)).length}${t ? ` of ${t.characters}` : ""}` : "",
     creatures: id ? `${Object.values(monsters).filter((m) => m.worldIds.includes(id)).length}${t ? ` of ${t.creatures}` : ""}` : "",

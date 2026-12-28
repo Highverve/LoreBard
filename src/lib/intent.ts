@@ -87,7 +87,7 @@ export const SNATCH = "Snatch";
 const STOLEN = "stolen by ";
 
 /** Held in a way that lets them be led off. */
-const FAST = /\b(restrained|grappled|bound|pinned|chained|entangled)\b/i;
+const FAST = /\b(restrained(?! (?:left |right )?(?:hand|head|back|chest|body|wings|tail)\b)|grappled|bound|pinned|chained|entangled)\b/i;
 /** Someone has hold of them, and they have had a turn to get free. */
 export const isCaught = (st: ParticipantState, round: number) => (st.effects ?? []).some((a) => FAST.test(a.effect.name) && a.round < round);
 export const isHeld = (st: ParticipantState) => st.conditions.some((x) => FAST.test(x));
@@ -145,7 +145,7 @@ export function takeEvents(from: Character, to: Character, loot: { item?: Item; 
   const [lost, got] = [`${STOLEN}${to.name}`, `stolen from ${from.name}`];
   if (loot.coins) return [{ type: "coins", actorId: from.id, delta: -loot.coins, reason: lost }, { type: "coins", actorId: to.id, delta: loot.coins, reason: got }];
   if (!loot.item) return [];
-  const { id: _id, quantity: _n, equipped: _on, ...item } = loot.item;
+  const { id: _id, quantity: _n, equipped: _on, at: _at, ...item } = loot.item;
   return [
     { type: "item", actorId: from.id, itemName: loot.item.name, delta: -1, reason: lost, item },
     { type: "item", actorId: to.id, itemName: loot.item.name, delta: 1, reason: got, item },

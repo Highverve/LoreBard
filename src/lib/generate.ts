@@ -3,6 +3,7 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
+import { BUILDS, FITS, guessFit, racesOf } from "./body";
 import { loreOf } from "./lore";
 import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
@@ -23,6 +24,8 @@ const EFFECTS = ["damage", "healing", "utility"] as const;
 const KINDS: ItemKind[] = ["weapon", "armor", "consumable", "quest", "misc"];
 
 interface Draft {
+  /** The name of one, where the world has several. */
+  race?: string;
   /** Only asked for when mature content is on. */
   name: string;
   /** The first and last name within `name`; only asked for when the name is made up here. */
@@ -417,11 +420,14 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
   // Measured by the world's own attributes.
   const keys = attributesOf(rules).map((a) => a.key);
   const SHEET = { ...SCHEMA, properties: { ...SCHEMA.properties, abilities: { type: "object", properties: Object.fromEntries(keys.map((k) => [k, int])), required: keys } } };
+  const races = racesOf(rules);
+  // Only where there's a choice.
+  if (races.length > 1) Object.assign(SHEET, { properties: { race: { type: "string", enum: races.map((r) => r.name) }, ...SHEET.properties }, required: ["race", ...SHEET.required] });
   const { name: _, ...sheet } = SHEET.properties;
   // An idea already says who this is: the sheet can only carry that name.
   const base = idea
     ? { ...SHEET, properties: { ...SHEET.properties, name: { type: "string", enum: [idea.name] }, gender: { type: "string", enum: [idea.gender] } } }
-    : { ...SHEET, properties: { name: str, firstName: str, lastName: str, ...sheet }, required: ["name", "firstName", "lastName", ...SCHEMA.required.slice(1)] };
+    : { ...SHEET, properties: { name: str, firstName: str, lastName: str, ...sheet }, required: ["name", "firstName", "lastName", ...SHEET.required.filter((k) => k !== "name")] };
   const draft = await completeJSON<Draft>({
     profile: settings.chatModel,
     signal,
@@ -436,6 +442,7 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
 
 Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name and their family name as they stand in name, without titles ("" if they have none).'}
 - name is a person's: never the name of the world or of a place in it.
+${races.length > 1 ? `\n- race: theirs, and their looks show it: ${races.map((r) => `${r.name}${r.text ? ` (${r.text.replace(/\.$/, "")})` : ""}`).join("; ")}. Mostly the ones usual where they live. Leave what a race adds out of their scores: the game adds it.` : ""}
 - description: 2-4 sentences: appearance (including what they wear), background, rooted in the world.
 - ${PORTRAIT_PICTURE_RULE}
 - personality: 2-3 sentences on how they think, talk and behave.
@@ -471,6 +478,8 @@ ${existingNames.length && !idea ? `Do not reuse these existing names: ${existing
   }
 
   const c = toCharacter(draft, world, locationId);
+  const race = races.length > 1 ? races.find((r) => r.name === draft.race) : undefined;
+  if (race) c.race = race.id;
   const named = idea ? idea.named : partsOf(c.name, draft.firstName, draft.lastName);
   if (named?.full === c.name) c.named = named;
   // Gear named like a catalog item is a copy of it (icon, rarity, value), worn as before.
@@ -561,7 +570,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       dice: dice(i.dice),
       effect: i.effect?.trim() || undefined,
       ...readItem({ name: i.name.trim(), kind: KINDS.includes(i.kind) ? i.kind : "misc", dice: dice(i.dice), effect: i.effect }, rules),
-      equipped: i.kind === "weapon" || i.kind === "armor" || /cloth|cloak|coat|robe|dress|boots|hat|ring|amulet|necklace|belt/i.test(i.name) ? true : undefined,
+      equipped: guessFit(i.name, i.kind) ? true : undefined,
     })),
     coins: clamp(d.coins, 0, 100000, 0) || undefined,
     homes: [{ worldId: world.id, locationIds: locationId ? [locationId] : [] }],
@@ -582,6 +591,8 @@ export interface ItemDraft {
   name: string;
   description: string;
   kind: ItemKind;
+  /** Where it's worn or held, when its name doesn't say. */
+  slot?: string;
   rarity: Rarity;
   value: number;
   dice?: string;
@@ -625,13 +636,15 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   const out: ItemDraft[] = [];
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
   const rarityGuide = RARITIES.map((r) => `${r.label} ~${r.value} coins`).join(", ");
+  // Slots the people of this world have, their own kinds too.
+  const fits = [...new Set([...FITS.map((f) => f.key), ...racesOf(rulesOf(world)).flatMap((r) => r.slots.map((s) => s.fits))]), "none"];
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(ITEM_BATCH, count - out.length);
     const avoid = [...taken].slice(-80);
     // First words only: "Cloak" or "Blade" may repeat, "Terraweave" and "Settler's" on everything may not.
     const overused = overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
-    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string })[] }>({
+    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string })[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "items",
@@ -650,13 +663,14 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
                 name: str,
                 description: str,
                 kind: { type: "string", enum: KINDS },
+                worn_on: { type: "string", enum: fits },
                 rarity: { type: "string", enum: RARITIES.map((r) => r.key) },
                 value: int,
                 dice: str,
                 effect: str,
                 picture: str,
               },
-              required: ["name", "description", "kind", "rarity", "value", "dice", "effect", "picture"],
+              required: ["name", "description", "kind", "worn_on", "rarity", "value", "dice", "effect", "picture"],
             },
           },
         },
@@ -671,6 +685,7 @@ Field guide:
 - name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
 - kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
+- worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; under = underwear; none = not worn or held (potions, food, goods).
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
@@ -707,6 +722,9 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
         effect: r.effect?.trim() || undefined,
         picture: r.picture?.trim() || undefined,
       });
+      // Kept only where the name alone would say something else. What isn't worn by its kind can't be worn.
+      const made = fresh[fresh.length - 1];
+      if (r.worn_on && fits.includes(r.worn_on) && !["consumable", "quest"].includes(made.kind) && !(made.kind === "weapon" && !["hand", "two-handed"].includes(r.worn_on)) && !(made.kind === "armor" && r.worn_on === "none") && r.worn_on !== (guessFit(name, made.kind) ?? "none")) made.slot = r.worn_on;
       Object.assign(fresh[fresh.length - 1], readItem(fresh[fresh.length - 1], rulesOf(world)));
     }
     // A batch of only repeats twice running: the model has run out of ideas.
@@ -870,6 +888,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     hp: number;
     abilities: Record<string, number>;
     speaks: boolean;
+    build: string;
     attacks: { name: string; description: string; dice: string; leaves: string }[];
   }>({
     profile: settings.chatModel,
@@ -888,6 +907,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
         hp: int,
         abilities: { type: "object", properties: Object.fromEntries(ABILITIES.map((a) => [a, int])), required: ABILITIES },
         speaks: { type: "boolean" },
+        build: { type: "string", enum: Object.keys(BUILDS) },
         attacks: {
           type: "array",
           minItems: 1,
@@ -895,7 +915,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
           items: { type: "object", properties: { name: str, description: str, dice: str, leaves: { type: "string", enum: ["", ...rulesOf(world).effects.filter((e) => !e.good).map((e) => e.name)] } }, required: ["name", "description", "dice", "leaves"] },
         },
       },
-      required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "attacks"],
+      required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "build", "attacks"],
     },
     messages: [
       {
@@ -907,6 +927,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
 - A ${t.label.toLowerCase()} is usually level ${t.level.join("-")}, HP ${t.hp.join("-")}, AC ${t.ac.join("-")}, attacks around ${t.dice}.
 - abilities 1-30 (10 is an average person).
 - speaks: true only if it can talk (most beasts can't).
+- build: its body: ${Object.entries(BUILDS).map(([k, b]) => `${k} (${b.label.toLowerCase()})`).join(", ")}. person = it has hands.
 - attacks: 1-3, each with dice like "1d6+2" for the damage it does. leaves: the effect a hit leaves (a venomous bite: Poisoned; a web: Restrained), or "" for most.`,
       },
       { role: "user", content: worldBlock(world) + `## Monster\n${idea.name} (${t.label} ${idea.type}): ${idea.description}` },
@@ -927,6 +948,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     hp: clampTo(r.hp ?? 0, t.hp),
     abilities,
     speaks: !!r.speaks,
+    ...(r.build in BUILDS && { body: r.build as Monster["body"] }),
     attacks: attacks.length ? attacks : [attack("Attack", t.dice)],
   };
 }

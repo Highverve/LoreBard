@@ -2034,7 +2034,7 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
   const bought: TradeLine[] = [];
   const sold: TradeLine[] = [];
   const events: GameEvent[] = [];
-  const fields = ({ id: _i, quantity: _q, equipped: _e, own: _o, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;
+  const fields = ({ id: _i, quantity: _q, equipped: _e, at: _a, own: _o, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;
   for (const b of buy) {
     const w = v.wares.find((x) => same(x.name, b.name));
     if (!w || b.quantity < 1 || b.quantity > w.quantity) return state().setError(`${merchant.name} doesn't have ${b.quantity} ${b.name}.`);

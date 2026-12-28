@@ -4,6 +4,8 @@
  * model then picks one of the best few (dm.ts chooseAction), the rules engine
  * rolls it, and the reply is written knowing how it went.
  */
+import { placeFor, slotsOf } from "./body";
+import { deriveThings, groundOf } from "./things";
 import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
 import { BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costsOf, roundsOf, shortOf } from "./rules";
@@ -126,7 +128,7 @@ export function natureOf(c: Character): { bold: number; caring: number } {
 }
 
 /** Held fast: they can still strike or call out, but not run. */
-const HELD = /\b(pinned|restrained|grappled|bound|trapped|entangled|rooted|paraly[sz]ed|chained|stuck|petrified)\b/i;
+const HELD = /\b(pinned|restrained(?! (?:left |right )?(?:hand|head|back|chest|body|wings|tail)\b)|grappled|bound|trapped|entangled|rooted|paraly[sz]ed|chained|stuck|petrified)\b/i;
 /** Out of it: nothing they do on purpose this turn. */
 const HELPLESS = /\b(asleep|sleeping|paraly[sz]ed|petrified|stunned|comatose)\b/i;
 
@@ -189,6 +191,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     if (shortOf(s, me, st)) return null;
     return Math.max(0, ...costsOf(s).map(({ key, cost }) => cost / Math.max(1, st.resources[key] ?? 0)));
   };
+  const canHold = (i: Item) => !slotsOf(me).some((s) => s.fits === "hand") || !!placeFor(me, st, i);
   const out: Option[] = [];
 
   // --- What the fight is for ------------------------------------------------
@@ -246,7 +249,12 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
       const cost = price(s);
       if (s.effect === "damage" && s.dice && cost !== null) means.push({ name: s.name, dice: averageDice(s.dice), cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }) });
     }
-    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0 && canHold(i)) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+    // A better weapon lying about: whoever has hands and none of their own picks it up, and strikes with it next time.
+    const ground = !fists && fighting && aim !== "spar" && !timid && !st.inventory.some((i) => i.kind === "weapon") ? groundOf(chat.currentLocationId) : undefined;
+    const lying = ground && slotsOf(me).some((s) => s.fits === "hand") ? (deriveThings(then, undefined).holds[ground]?.items ?? []).filter((w) => w.kind === "weapon" && w.dice && placeFor(me, st, { ...w, id: w.name })) : [];
+    const arm = lying.sort((a, b) => averageDice(b.dice!) - averageDice(a.dice!))[0];
+    if (arm && averageDice(arm.dice!) > Math.max(0, ...means.map((m) => m.dice)) + 1) out.push({ kind: "hinder", label: `Pick up the ${arm.name}`, score: 62 + bold * 8, why: "it is a better weapon than any they have", action: { kind: "swap", actor: me.id, hold: ground!, take: [{ name: arm.name, quantity: 1 }] } });
     // Nothing that wounds: fists will have to do.
     if (!means.length && inFight && !(free.length && aim === "spar")) means.push({ name: BARE_HANDS, dice: fists ? 2.5 : 1.5, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }) });
     const most = Math.max(1, ...means.map((m) => m.dice));

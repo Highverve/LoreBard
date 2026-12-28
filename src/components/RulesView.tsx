@@ -56,14 +56,14 @@ export function RulesView() {
 }
 
 /** Changes a world's rules as they are by then: something may have been written meanwhile. */
-function changeRules(worldId: ID, fn: (r: Rules) => Rules) {
+export function changeRules(worldId: ID, fn: (r: Rules) => Rules) {
   const { worlds, saveWorld } = useStore.getState();
   const w = worlds[worldId];
   if (w) saveWorld({ ...w, rules: fn(rulesOf(w)), updatedAt: Date.now() });
 }
 
 /** One bar, attribute, action or effect: a line that opens to edit it. */
-function RuleCard({ open, onToggle, icon, name, line, side, onDelete, children }: { open: boolean; onToggle: () => void; icon: React.ReactNode; name: string; line: string; side?: React.ReactNode; onDelete: () => void; children: React.ReactNode }) {
+export function RuleCard({ open, onToggle, icon, name, line, side, onDelete, children }: { open: boolean; onToggle: () => void; icon: React.ReactNode; name: string; line: string; side?: React.ReactNode; onDelete: () => void; children: React.ReactNode }) {
   return (
     <section className={`rounded-2xl border bg-ink-950/30 ${open ? "border-ember/25" : "border-white/5"}`}>
       <div className="flex items-center">

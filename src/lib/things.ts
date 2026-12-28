@@ -357,4 +357,4 @@ export function thingBriefing(scene: SceneThings, placeId: ID | undefined): stri
 }
 
 /** The fields an item keeps when it changes hands. */
-export const wareFields = ({ id: _i, quantity: _q, equipped: _e, own: _o, yes: _y, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;
+export const wareFields = ({ id: _i, quantity: _q, equipped: _e, at: _a, own: _o, yes: _y, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;

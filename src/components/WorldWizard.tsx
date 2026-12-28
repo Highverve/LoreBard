@@ -47,6 +47,7 @@ import { generateNameTypes } from "../lib/names";
 import { LandmarkCards, StopsPicker } from "./LandmarksPage";
 import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
 import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
+import { RaceList } from "./RacesPage";
 import { ActionList, AttributeList, BarList, EffectList } from "./RulesView";
 import { Tick as TickBox } from "./ruleParts";
 import { generateRules } from "../lib/rulesgen";
@@ -59,7 +60,7 @@ const STEPS = [
   { key: "climate", title: "Climate", hint: "Its climates and weather" },
   { key: "culture", title: "Culture", hint: "Its names, history and holidays" },
   { key: "travel", title: "Travel", hint: "What lies between its places, and stands in them" },
-  { key: "rules", title: "Rules", hint: "Its bars, attributes, actions and effects" },
+  { key: "rules", title: "Rules", hint: "Its races, bars, attributes, actions and effects" },
   { key: "items", title: "Items", hint: "Gear, goods and treasures" },
   { key: "characters", title: "Characters", hint: "The people who live there" },
   { key: "creatures", title: "Creatures", hint: "Beasts and monsters" },
@@ -888,6 +889,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                   <TickBox on={ownAttributes} onChange={setOwnAttributes} label="Its own attributes, in place of Strength, Dexterity and the rest" />
                   {world.rules && (
                     <>
+                      <div className="space-y-2">
+                        <h4 className="label">Races</h4>
+                        <RaceList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
                       <div className="space-y-2">
                         <h4 className="label">Bars</h4>
                         <BarList world={world} open={openRule} setOpen={setOpenRule} />
@@ -1783,7 +1788,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "climate", label: "Climate", made: world.climate ? n(world.climate.climates.length, "climate") : `Built-in: ${climateOf(world).climates.map((c) => c.name.toLowerCase()).join(", ")}` },
     { key: "culture", label: "Culture", made: world.names?.length || world.history?.length || world.holidays?.length ? `${n(world.names?.length ?? 0, "kind")} of names, ${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
     { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}; ${n(world.locations.reduce((t, l) => t + (l.things?.length ?? 0), 0), "object")}` },
-    { key: "rules", label: "Rules", made: world.rules ? `${n(world.rules.bars.length, "bar")}, ${n(world.rules.actions.length, "action")}, ${n(world.rules.effects.length, "effect")}; ${world.rules.attributes.length ? `its own ${world.rules.attributes.length} attributes` : "the classic six attributes"}` : "Built-in" },
+    { key: "rules", label: "Rules", made: world.rules ? `${n(world.rules.races?.length ?? 1, "race")}, ${n(world.rules.bars.length, "bar")}, ${n(world.rules.actions.length, "action")}, ${n(world.rules.effects.length, "effect")}; ${world.rules.attributes.length ? `its own ${world.rules.attributes.length} attributes` : "the classic six attributes"}` : "Built-in" },
     { key: "items", label: "Items", made: n(items.length, "item") },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },

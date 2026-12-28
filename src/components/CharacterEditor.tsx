@@ -1,4 +1,6 @@
 import { Birthday } from "./Birthday";
+import { SlotSelect } from "./SlotSelect";
+import { raceOf, racesOf } from "../lib/body";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
@@ -356,7 +358,20 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                     <NumberInput min={0} value={c.coins ?? 0} onChange={(v) => patch({ coins: v || undefined })} />
                   </Field>
                 </div>
-                <Birthday born={c.born} world={world} onChange={(born) => patch({ born })} />
+                <div className="flex flex-wrap items-end gap-3">
+                  <Birthday born={c.born} world={world} onChange={(born) => patch({ born })} />
+                  {(racesOf(rules).length > 1 || c.race) && (
+                    <Field label="Race" className="w-48" hint={raceOf(c, rules).text || undefined}>
+                      <select className="field" value={raceOf(c, rules).id} onChange={(e) => patch({ race: e.target.value })}>
+                        {racesOf(rules).map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                </div>
                 <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(6, attributesOf(rules).length)}, minmax(0, 1fr))` }}>
                   {attributesOf(rules).map((a) => (
                     <div key={a.key} className="rounded-xl border border-white/5 bg-ink-950/50 p-2 text-center" title={[a.name, a.text].filter(Boolean).join(": ")}>
@@ -586,8 +601,9 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove item" onClick={() => patch({ inventory: c.inventory.filter((x) => x.id !== i.id) })}>
                         <X size={14} />
                       </button>
-                      <input className="field col-span-6" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
-                      <input className="field col-span-6" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
+                      <SlotSelect className="col-span-3" item={i} rules={rules} onChange={(slot) => updateItem(i.id, { slot })} />
+                      <input className="field col-span-4" value={i.effect ?? ""} onChange={(e) => updateItem(i.id, { effect: e.target.value || undefined })} placeholder='Effect, e.g. "Restores 10 mana", "+5 stamina" or "Restores HP"' />
+                      <input className="field col-span-5" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
                       <div className="col-span-12">
                         <button className="flex items-center gap-1 text-xs text-muted hover:text-parchment" onClick={() => setRulesOfItem(rulesOfItem === i.id ? null : i.id)}>
                           <ChevronDown size={12} className={rulesOfItem === i.id ? "rotate-180" : ""} /> By rule: {draftText({ bars: itemRules(i).bars ?? [], effects: itemRules(i).effects ?? [], tags: itemRules(i).tags ?? [] }, rules) || "nothing"}

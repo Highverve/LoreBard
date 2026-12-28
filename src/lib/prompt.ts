@@ -2,6 +2,7 @@
  * Builds the message list sent to the model for one turn, either a character's
  * reply or the narrator's.
  */
+import { raceOf, racesOf, wornAs } from "./body";
 import { childHere } from "./minors";
 import { callName } from "./callname";
 import { nameGuide } from "./names";
@@ -282,6 +283,15 @@ function ageLine(c: Character, clock?: Clock): string {
 
 const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, n).replace(/\s+\S*$/, "")}…`);
 
+/** In a hand, not on the body. */
+const isHeld = (i: Parameters<typeof wornAs>[0]) => wornAs(i) === " (in hand)";
+/** Said where a world has more than one kind of people. */
+const raceLine = (c: Character, rules: import("../types").Rules) => {
+  if (c.body || racesOf(rules).length < 2) return "";
+  const r = raceOf(c, rules);
+  return `Race: ${r.name}${r.text ? ` (${r.text.replace(/\.$/, "")})` : ""}.`;
+};
+
 function characterSheet(c: Character, states: States, clock?: Clock): string {
   const s = c.stats;
   const st = states[c.id];
@@ -290,9 +300,9 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   const items = st?.inventory ?? c.inventory;
   const label = (i: (typeof items)[number]) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`;
   // What they have on matters: undressed characters should know it.
-  const worn = items.filter((i) => i.kind === "armor" && i.equipped).map(label);
+  const worn = items.filter((i) => i.equipped && !isHeld(i)).map(label);
   const off = items.filter((i) => i.kind === "armor" && !i.equipped).map(label);
-  const inv = items.filter((i) => i.kind !== "armor").map((i) => `${label(i)}${i.kind === "weapon" && i.equipped ? " (in hand/ready)" : ""}`);
+  const inv = items.filter((i) => i.kind !== "armor" && !(i.equipped && !isHeld(i))).map((i) => `${label(i)}${i.equipped ? " (in hand/ready)" : ""}`);
   // What things do, in their own words, so the story can make use of it. What is on or in hand comes first.
   const does = items
     .filter((i) => i.effect?.trim())
@@ -314,6 +324,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   ];
   return [
     ageLine(c, clock),
+    raceLine(c, rules),
     `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${now.stats.armorClass}. Coins: ${coins}.`,
     `${attributesOf(rules).map((a) => `${rules.attributes.length ? a.name : a.short} ${now.stats.abilities[a.key] ?? 10}`).join(rules.attributes.length ? ", " : " ")}.`,
     spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",

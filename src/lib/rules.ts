@@ -7,8 +7,9 @@
  * through their world's rules (`inPlay`), so the same character can live in
  * several worlds, and editing the rules reaches adventures already running.
  */
+import { fitOf, raceOf } from "./body";
 import { describeThing } from "./things";
-import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Resource, Rules, Spell, World } from "../types";
+import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
 import { callName } from "./callname";
 import { roll } from "./dice";
 import { isMonsterCharacter, withMonsters } from "./monsters";
@@ -146,6 +147,7 @@ type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags">;
 let catalog: Record<ID, CatalogItem> = {};
 /** The store keeps this up to date, so a carried copy follows the catalog item it came from. */
 export const setCatalog = (items: Record<ID, CatalogItem>) => void (catalog = items);
+export const catalogOf = (i: Pick<Item, "catalogId">): CatalogItem | undefined => (i.catalogId ? catalog[i.catalogId] : undefined);
 /** What an item does by rule: its own, or else its catalog item's. */
 export const itemRules = (i: Item): ItemRules => {
   const from = i.catalogId ? catalog[i.catalogId] : undefined;
@@ -213,6 +215,12 @@ export const effectNamed = (rules: Rules, name: string) => {
 const seen = new WeakMap<Character, { rules: Rules; me: boolean; out: Character }>();
 const tables = new WeakMap<Record<ID, Character>, { rules: Rules; me?: ID; out: Record<ID, Character> }>();
 
+/** Their scores with their race's counted in. */
+function ofRace(abilities: Character["stats"]["abilities"], race?: Race): Character["stats"]["abilities"] {
+  const more = Object.entries(race?.abilities ?? {}).filter(([, n]) => n);
+  return more.length ? { ...abilities, ...Object.fromEntries(more.map(([k, n]) => [k, Math.max(1, (abilities[k] ?? 10) + n)])) } : abilities;
+}
+
 function underRules(c: Character, rules: Rules, me: boolean): Character {
   const hit = seen.get(c);
   if (hit && hit.rules === rules && hit.me === me) return hit.out;
@@ -228,8 +236,9 @@ function underRules(c: Character, rules: Rules, me: boolean): Character {
     ...theirs.filter((b) => !own.some((r) => r.key === b.key)),
   ];
   const known = new Set(c.spells.map((s) => s.name.toLowerCase()));
-  const shared = beast ? [] : rules.actions.filter((a) => a.everyone && a.name.trim() && !known.has(a.name.toLowerCase()));
-  const out: Character = { ...c, spells: shared.length ? [...c.spells, ...shared] : c.spells, stats: { ...c.stats, resources, abilities: withClassic(c.stats.abilities, rules), rules } };
+  const race = beast ? undefined : raceOf(c, rules);
+  const shared = beast ? [] : rules.actions.filter((a) => (a.everyone || race?.actions?.includes(a.id)) && a.name.trim() && !known.has(a.name.toLowerCase()));
+  const out: Character = { ...c, spells: shared.length ? [...c.spells, ...shared] : c.spells, stats: { ...c.stats, resources, abilities: withClassic(ofRace(c.stats.abilities, race), rules), rules } };
   seen.set(c, { rules, me, out });
   return out;
 }
@@ -278,8 +287,8 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
       if (effect) out.push({ effect, from: "bar" });
     }
   for (const i of st.inventory) {
-    // A ring, a cord, a relic: nobody puts those on in play, so having it is enough.
-    if (!i.equipped && i.kind !== "misc" && i.kind !== "quest") continue;
+    // A cord, a relic, a keepsake: nobody puts those on, so having it is enough. What has a slot has to be in it.
+    if (!i.equipped && ((i.kind !== "misc" && i.kind !== "quest") || fitOf(i))) continue;
     for (const u of itemRules(i).effects ?? []) {
       const effect = u.when === "worn" && suits(u, i, c) ? effectOf(u, rules) : undefined;
       if (effect) out.push({ effect, from: "item" });

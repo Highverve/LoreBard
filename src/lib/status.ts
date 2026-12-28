@@ -25,17 +25,21 @@ interface ModelStatus {
   speed?: number;
   /** Freeing video memory and reloading the model after a slow reply. */
   recovering: boolean;
+  /** The Unload button is taking the chat model out of memory, or waiting for a reply to end first. */
+  unloading: boolean;
+  /** The model was unloaded with the button; it's loaded back when something needs it. */
+  unloaded: boolean;
   /** What's being drawn because nothing else is going on (lib/idleDraw). */
   idleDraw?: string;
   /** Why drawing while idle last failed, until it's tried again. */
   idleProblem?: string;
 }
 
-export const useModelStatus = create<ModelStatus>(() => ({ offline: false, working: 0, doing: [], painting: false, parked: false, recovering: false }));
+export const useModelStatus = create<ModelStatus>(() => ({ offline: false, working: 0, doing: [], painting: false, parked: false, recovering: false, unloading: false, unloaded: false }));
 
 const set = (p: Partial<ModelStatus>) => useModelStatus.setState(p);
 
-export const reportLoaded = (models: string[]) => set({ loaded: models, offline: false });
+export const reportLoaded = (models: string[]) => set({ loaded: models, offline: false, ...(models.length ? { unloaded: false } : {}) });
 export const reportOffline = () => set({ offline: true });
 export const reportLoading = (model: string | undefined) => set({ loading: model });
 export const reportWorking = (n: number) => set({ working: n });
@@ -89,6 +93,8 @@ export const useDoing = () => useModelStatus((s) => (s.loading ? "Waiting for th
 export const reportPainting = (on: boolean) => set({ painting: on });
 export const reportParked = (on: boolean) => set({ parked: on });
 export const reportRecovering = (on: boolean) => set({ recovering: on });
+export const reportUnloading = (on: boolean) => set({ unloading: on });
+export const reportUnloaded = () => set({ loaded: [], unloaded: true });
 export const reportIdleDraw = (line: string | undefined) => set({ idleDraw: line });
 export const reportIdleProblem = (why: string | undefined) => set({ idleProblem: why });
 export const reportSpeed = (tokensPerSecond: number | undefined) => set({ speed: tokensPerSecond === undefined ? undefined : Math.round(tokensPerSecond * 10) / 10 });

@@ -1,3 +1,4 @@
+import { SlotSelect } from "./SlotSelect";
 import { useEffect, useState } from "react";
 import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X } from "lucide-react";
 import type { CatalogItem, ItemKind, Rarity, Rules } from "../types";
@@ -188,7 +189,7 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
               autoFocus={isNew}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               <Field label="Kind">
                 <select className="field capitalize" value={d.kind} onChange={(e) => patch({ kind: e.target.value as ItemKind })}>
                   {ITEM_KINDS.map((k) => (
@@ -197,6 +198,9 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
                     </option>
                   ))}
                 </select>
+              </Field>
+              <Field label="Worn or held">
+                <SlotSelect item={d} rules={rulesOf(useStore.getState().worlds[d.worldIds[0] ?? ""])} onChange={(slot) => patch({ slot })} />
               </Field>
               <Field label="Rarity">
                 <select className={`field ${r.text}`} value={d.rarity} onChange={(e) => setRarity(e.target.value as Rarity)}>

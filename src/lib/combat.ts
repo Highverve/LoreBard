@@ -4,6 +4,7 @@
  * whose turn it is follows from the messages since, so undoing, swiping or
  * forking the story takes the fight along.
  */
+import { placeFor, slotsOf } from "./body";
 import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Message, ParticipantState } from "../types";
 import { BARE_HANDS, HP, asMeant, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { costText, heldBy, shortOf } from "./rules";
@@ -280,11 +281,11 @@ export const freeAction = (actor: ID, target: ID, f: FreeMove): Action => ({ kin
 export function movesOf(me: Character, st: ParticipantState, intent?: FightIntent, free: FreeMove[] = []): Move[] {
   const brawl = intent?.aim === "brawl";
   const moves: Move[] = free.map((f) => ({ key: `f:${f.name}`, name: f.name, kind: "free", at: "foe", dice: `${f.ability.toUpperCase()} vs ${f.resist.toUpperCase()}`, about: f.about, action: (target) => freeAction(me.id, target, f) }));
-  const strike = (name: string, dice: string | undefined, about?: string) =>
-    moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", raises: raisedBy(intent, name), dice, at: "foe", about, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
+  const strike = (name: string, dice: string | undefined, about?: string, blocked?: string) =>
+    moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", raises: raisedBy(intent, name), dice, at: "foe", about, blocked, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
   const mod = Math.floor((Math.max(me.stats.abilities.str, me.stats.abilities.dex) - 10) / 2);
   if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Bare hands: no weapons here");
-  for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description);
+  for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description, !slotsOf(me).some((s) => s.fits === "hand") || placeFor(me, st, i) ? undefined : "No hand to hold it with");
   for (const s of me.spells.map(asMeant)) {
     const cost = costText(s, me);
     const short = shortOf(s, me, st);

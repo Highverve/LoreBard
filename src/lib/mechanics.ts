@@ -3,8 +3,9 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { beastName, bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
+import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
@@ -122,7 +123,12 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     }
     case "equip": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
-      if (it) s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped, yes: e.yes } : i));
+      if (!it) break;
+      // Each slot holds one thing: what was there goes into the pack.
+      const at = e.equipped ? (placeFor(c, s, it, e.at?.[0]) ?? (fitOf(it) ? undefined : [])) : undefined;
+      if (e.equipped && !at) break;
+      const off = at ? inTheWay(s, it, at) : [];
+      s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped, at, yes: e.yes } : off.includes(i) ? { ...i, equipped: false, at: undefined } : i));
       break;
     }
     case "coins":
@@ -160,6 +166,9 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       if (e.change === "start") {
         s.effects.push({ effect: e.effect, by: e.by, at: e.at, round: e.round });
         s.conditions.push(name);
+        // A maimed part lets go of what it held, and so do tied hands.
+        const bad = e.effect.part ? letGo(c, s) : new Set<string>();
+        if (bad.size) s.inventory = s.inventory.map((i) => (i.equipped && i.at?.some((k) => bad.has(k)) ? { ...i, equipped: false, at: undefined } : i));
       }
       break;
     }
@@ -177,7 +186,7 @@ export function deriveStates(chat: Chat, characters: Record<ID, Character>, upto
     const st = structuredClone(p.state);
     // Inventory starts from the character as they are now, so editor changes reach chats already
     // running; what happened in the story (gains, losses, equipping) replays on top.
-    if (c) st.inventory = structuredClone(c.inventory);
+    if (c) st.inventory = dress(c, structuredClone(c.inventory));
     // Coins and level start from the character as they are now too; the story adds to them.
     st.coins = c?.coins ?? 0;
     st.level = c?.stats.level ?? 1;
@@ -223,7 +232,7 @@ export type Action =
   | { kind: "gain_item"; actor: string; item: string; quantity?: number; description?: string; itemKind?: Item["kind"] }
   | { kind: "lose_item"; actor: string; item: string; quantity?: number; reason?: string }
   /** Puts on / takes off clothing or armor, readies / stows a weapon. */
-  | { kind: "equip"; actor: string; item: string; equipped: boolean }
+  | { kind: "equip"; actor: string; item: string; equipped: boolean; /** The slot picked for it, when it fits more than one. */ slot?: string }
   /** by: who brought it on them, when that matters (a charm). */
   | { kind: "condition"; actor: string; condition: string; add: boolean; by?: ID }
   /** detail: a one-line description, used when the place is new. */
@@ -816,6 +825,7 @@ export function resolveActions(
     if (ctx.told !== undefined && (a.kind === "thing" || (a.kind === "check" && /^(Athletics|Acrobatics|Sleight of hand)\b/.test(a.label)))) failed ||= events.slice(before).some((e) => failedTry(e));
   }
 
+  injuries(ctx, events, push);
   fallen(ctx, events, push);
   // Places found and figures added along the way count for whatever is resolved next.
   given.chat = ctx.chat;
@@ -885,6 +895,71 @@ function takeHold(uses: EffectUse[] | undefined, when: EffectUse["when"], from: 
     const whom = u.self ? from : target;
     if (effect && whom && (!u.only?.trim() || ctx.yes?.(u.only.trim()))) layOn(effect, whom, from.id, ctx, push, events);
   }
+}
+
+/** Puts something on or takes it off. What was in its slots comes off first, and is told too. */
+function wear(actor: Character, item: Item, on: boolean, ctx: ResolveContext, push: (e: GameEvent) => void, want?: string, yes: ID[] = []) {
+  const st = ctx.states[actor.id];
+  const at = on ? placeFor(actor, st, item, want) : undefined;
+  const fit = fitOf(item);
+  // What's under the ropes stays there.
+  const fast = !on && item.at?.find((k) => tied(st).has(k));
+  if (fast) throw new Error(`${actor.name} can't take the ${item.name} off: it's held fast there`);
+  if (on && fit && !at) {
+    const gone = slotsOf(actor).find((s) => s.fits === (fit === "two-handed" ? "hand" : fit) && ruined(actor, st).has(s.key));
+    throw new Error(gone ? `${actor.name} can't use the ${item.name} now: their ${gone.name.toLowerCase()} ${/s$|feet$/i.test(gone.name) ? "are" : "is"} ${partsOf(st).find((a) => a.effect.part!.slot === gone.key)?.effect.part!.state ?? "hurt"}` : `${actor.name} has nowhere to put the ${item.name}`);
+  }
+  for (const i of at ? inTheWay(st, item, at) : []) push({ type: "equip", actorId: actor.id, itemName: i.name, equipped: false });
+  push({ type: "equip", actorId: actor.id, itemName: item.name, equipped: on, ...(at?.length && { at }), ...(yes.length && { yes }) });
+}
+
+/** What a day's rest takes off the time an injury needs, in days. */
+const RESTED = 1;
+/** Healing goes to the worst injury too, and mends it. */
+function mend(id: ID, ctx: ResolveContext, push: (e: GameEvent) => void, reason: string) {
+  const worst = [...injuriesOf(ctx.states[id])].sort((a, b) => Number(!!PART_STATES[b.effect.part!.state].useless) - Number(!!PART_STATES[a.effect.part!.state].useless))[0];
+  if (worst) push({ type: "effect", change: "end", actorId: id, effect: worst.effect, at: worst.at, round: worst.round, reason });
+}
+
+/**
+ * What these blows did to bodies: words that say a part is broken injure it, and
+ * a critical hit or one that takes a third of someone's health may. Armor on the
+ * part makes that half as likely. A part already hurt is maimed. One each at most,
+ * never in a friendly match. Healing mends the worst one.
+ */
+function injuries(ctx: ResolveContext, events: GameEvent[], push: (e: GameEvent) => void) {
+  const done = new Set<ID>();
+  for (const [n, e] of [...events].entries()) {
+    if (e.type !== "hp" || !e.delta || done.has(e.actorId)) continue;
+    const c = ctx.characters[e.actorId];
+    const st = ctx.states[e.actorId];
+    const hp = c && resourceDef(c, HP);
+    if (!c || !st || !hp || isDead(st)) continue;
+    if (e.delta > 0) {
+      if (e.reason === "long rest" || e.reason === WITH_TIME || !injuriesOf(st).length) continue;
+      done.add(c.id);
+      mend(c.id, ctx, push, e.reason);
+      continue;
+    }
+    if (isDown(c, st) || fightOf(ctx.chat)?.intent?.aim === "spar") continue;
+    const said = partIn(e.reason, c);
+    const lost = -e.delta / Math.max(1, barMax(hp, st));
+    let crit = false;
+    for (let i = n - 1; i >= 0 && events[i].type !== "hp"; i--) crit ||= events[i].type === "roll" && (events[i] as { label: string }).label.endsWith("critical hit!");
+    const part = said ?? (crit || lost >= 1 / 3 ? anyPart(c, st) : undefined);
+    if (!part) continue;
+    const covered = st.inventory.some((i) => i.equipped && i.kind === "armor" && i.at?.includes(part.key));
+    if (!said && Math.random() >= (crit ? 0.5 : 0.25) * (covered ? 0.5 : 1)) continue;
+    done.add(c.id);
+    hurtPart(c, part, !!said || lost >= 1 / 2, ctx, push, events);
+  }
+}
+/** Injures a part of someone; one already hurt gets worse. */
+function hurtPart(c: Character, part: BodySlot, bad: boolean, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const had = injuriesOf(ctx.states[c.id]).find((a) => a.effect.part!.slot === part.key);
+  const worse = had && PART_STATES[had.effect.part!.state].worse;
+  if (had && !worse) return;
+  layOn(partEffect(part, worse ?? (bad ? "maimed" : "hurt")), c, undefined, ctx, push, events);
 }
 
 /** What a defeated monster is worth: XP, and what it leaves on the ground. In a fight that waits for the end, and comes with the card that says how it went. */
@@ -1156,7 +1231,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (item.kind === "weapon") {
         const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
         const itemDice = realDice(item.dice);
-        if (itemDice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${itemDice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(item).effects, "hit", user, hit, ctx, push, events))) return;
+        // It has to be in hand: drawing it takes no time, but needs a hand to do it.
+        if (!item.equipped && slotsOf(user).some((s) => s.fits === "hand")) {
+          wear(user, item, true, ctx, push);
+          item = fuzzyFind(ctx.states[user.id].inventory, item.name)!;
+        }
+        const arm = item;
+        if (itemDice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${itemDice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(arm).effects, "hit", user, hit, ctx, push, events))) return;
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
         if (itemDice) amountOf(`${itemDice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
@@ -1370,7 +1451,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
       if (!!item.equipped === a.equipped) return;
       const yes = a.equipped ? (itemRules(item).effects ?? []).filter((u) => u.when === "worn" && u.only?.trim() && ctx.yes?.(u.only.trim())).map(idOfUse) : [];
-      push({ type: "equip", actorId: actor.id, itemName: item.name, equipped: a.equipped, ...(yes.length && { yes }) });
+      wear(actor, item, a.equipped, ctx, push, a.slot, yes);
       return;
     }
 
@@ -1393,6 +1474,23 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "condition": {
       const actor = who(a.actor)!;
       const condition = conditionWord(a.condition);
+      // "A broken arm" or "bound feet" is about a part of them, or the end of that.
+      const about = stateIn(condition, actor);
+      const on = partsOf(ctx.states[actor.id]);
+      if (about && a.add) {
+        for (const part of about.parts) {
+          if (about.state === "maimed") hurtPart(actor, part, true, ctx, push, events);
+          else if (!on.some((x) => x.effect.part!.slot === part.key && x.effect.part!.state === about.state)) layOn(partEffect(part, about.state), actor, a.by, ctx, push, events);
+        }
+        return;
+      }
+      if (!a.add) {
+        const wound = (x: (typeof on)[number]) => !!PART_STATES[x.effect.part!.state].wound;
+        // "No longer restrained" frees every part of them.
+        const over = on.filter((x) => (about ? about.parts.some((p) => p.key === x.effect.part!.slot) && wound(x) === !!PART_STATES[about.state].wound : !wound(x) && /^(restrained|bound|tied( up)?|shackled|chained|cuffed)$/i.test(condition)));
+        for (const x of over) push({ type: "effect", change: "end", actorId: actor.id, effect: x.effect, at: x.at, round: x.round });
+        if (over.length && about) return;
+      }
       const has = ctx.states[actor.id].conditions.some((x) => norm(x) === norm(condition));
       if (has === a.add) return;
       // One the world has rules for: it does what they say, for as long as they say.
@@ -1534,6 +1632,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const cur = st.resources[r.key] ?? start;
         if (cur !== start) push(resourceEvent(actor.id, r.key, start - cur, "long rest"));
       }
+      // A night's sleep does an injury more good than a day on their feet.
+      for (const a of injuriesOf(st)) {
+        const l = a.effect.lasts;
+        if (typeof l === "object") push({ type: "effect", change: "start", actorId: actor.id, effect: { ...a.effect, lasts: { ...l, n: Math.max(1, l.n - RESTED) } }, at: a.at, round: a.round, reason: "mending" });
+      }
       return;
     }
 
@@ -1639,6 +1742,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "condition":
       return `${name} ${e.add ? "is now" : "is no longer"} ${conditionWord(e.condition)}`;
     case "effect":
+      if (e.effect.part) return e.change === "end" ? `${name} no longer has ${partText(e.effect)}${e.reason ? ` (${e.reason})` : ""}` : e.reason === "mending" ? `${name} rests ${partText(e.effect)}: it heals sooner` : `${name} has ${partText(e.effect)}`;
       return e.change === "start" ? `${name} is ${e.effect.name.toLowerCase()} now` : `${name} is no longer ${e.effect.name.toLowerCase()}${e.reason ? ` (${e.reason})` : ""}`;
     case "clock":
       return "";

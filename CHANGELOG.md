@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Body slots**: everyone has a head, back, chest, legs, feet, gloves, two hands and three accessories, and each slot holds one thing. The Items button in the Cast panel shows them on top, and the pack below with only what isn't worn. Click a worn thing to take it off, one in the pack to put it on, or an empty slot to see what fits.
+  - Where an item goes is read from its name, and can be set in its dialog. Generated items come with their slot. Big weapons take both hands, and attacking with a weapon readies it first.
+  - Rings, belts and other accessories now have to be worn to work. Characters who wore two of a kind start with the first on and the rest in the pack.
+- **The state of a body part**: a slot can be **hurt**, **maimed** or **restrained**. Critical hits and very hard blows may injure a part (armor there halves the chance), and so does a story that says an arm is broken.
+  - Hurt parts heal in two days and maimed ones in seven, sooner with a long rest. Healing mends the worst one at once.
+  - A maimed part can't be used until it heals. Bound hands can't hold a weapon; bound feet make running, climbing, kicking and dodging much harder. It ends when someone frees them, or they break loose.
+- **Races** (Characters tab > Races, and in Generate a world): each has its looks, points added to or taken from scores, actions everyone of it knows, and its own body slots, such as a tail. Drag the slots into the order you like, and choose for each whether it can be injured, and whether it keeps its gear when maimed. Worlds start with humans, and LoreBard can write more. New characters get a race, existing ones can be given theirs from their descriptions, and the character editor has it under Stats.
+- **Creatures have bodies too**: like a person, on four legs, winged, many-legged, without legs or without parts. A foe with hands and no weapon may pick up a better one from the ground.
+- **An Unload button** beside the model status, left of Reload: takes the chat model out of memory, for when you want the graphics card for something else. A reply being written is finished first, and the next message loads the model back.
 - **The Chronicle**: when a day of an adventure is over, it is told in a short paragraph over the story, as in a dream. The moon button above the story opens it at any time, with the day so far as its last entry. All days are one long scroll that drifts after your hand; the one in the middle is clear and the rest are faded. Click a faded day to go to it, and click elsewhere or press Escape to go on. Settings > Appearance can keep it from opening by itself. Adventures already under way get pages for their past days when you open it, or at the next exchange.
 - **Art styles for each world** (Worlds tab > Pictures, and in Generate a world): one style for everything, and one of its own for characters, creatures, items, places or scenes. Worlds without one use the style in Settings, as before.
 - Four new styles: **Retro sci-fi, Cyberpunk, Film noir and Comic book**.
@@ -257,6 +266,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **The Characters tab always shows one world**, the first one until you pick another. "All characters" is gone, and a character whose worlds were all deleted is under "No world".
 - What happened in a message is shown as plain lines with a colored icon instead of badges, and characters in the side panel have no box of their own around them.
 - While you wait, the DM says what it is doing: "Judging what you try…", "Creating objects…", "Drawing a new place on the map…", "Waiting for the model to load…".
 - Typed physical actions rarely wound anyone now. Shoving, grabbing, tripping or tackling is a contest of strength, a slap or a playful punch takes no dice, and only a blow meant to hurt is an attack. In a match, everything you type is one of its moves unless you plainly mean harm.

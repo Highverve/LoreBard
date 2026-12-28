@@ -77,6 +77,7 @@ export const copyFields = (c: CatalogItem): Omit<Item, "id" | "quantity"> => ({
   name: c.name,
   description: c.description,
   kind: c.kind,
+  ...(c.slot && { slot: c.slot }),
   dice: c.dice,
   effect: c.effect,
   rarity: c.rarity,

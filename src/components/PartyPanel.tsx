@@ -3,7 +3,7 @@ import { InteriorSelect } from "./InteriorSelect";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  BookmarkPlus, Box, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Shirt, Sparkles, Store, UserPlus, Users, UsersRound, X,
+  BookmarkPlus, Box, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
 import type { Character, CrowdMember, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -12,7 +12,7 @@ import {
   endEffect,
 } from "../lib/engine";
 import { calendarOf, chatTime } from "../lib/calendar";
-import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, itemRules, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
+import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -27,9 +27,8 @@ import { QuestPanel } from "./QuestPanel";
 import { ThingsPanel } from "./ThingsPanel";
 import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
-import { iconFor } from "../lib/library";
-import { iconKey } from "../lib/items";
-import { useImage } from "../lib/images";
+import { fitOf } from "../lib/body";
+import { Gear } from "./Gear";
 import { ambienceFor, SILENT } from "../lib/ambience";
 import { ambiencesOf } from "../lib/audio";
 import { setPlaceAmbience } from "../lib/pictures";
@@ -413,7 +412,6 @@ function MemberCard({
   // Only you and your group act on command; others act on their own turns.
   const canAct = isPlayer || status === "group";
   const playAnyone = useStore((s) => s.settings.playAnyone);
-  const itemIcons = useStore((s) => s.chats[chatId]?.itemIcons);
   const [open, setOpen] = useCardOpen(`${chatId}:${c.id}`);
 
   return (
@@ -612,43 +610,22 @@ function MemberCard({
                   })
                 ))}
 
-              {tab === "items" &&
-                (st.inventory.length === 0 ? (
-                  <div className="px-1 py-2 text-xs text-muted">Empty pockets.</div>
-                ) : (
-                  st.inventory.map((i) => {
-                    // Clothing and armor: clicking puts it on or takes it off.
-                    const wearable = i.kind === "armor" || (i.kind === "misc" && !!itemRules(i).effects?.some((u) => u.when === "worn" && u.only?.trim()));
-                    const gear = wearable || i.kind === "weapon";
-                    return (
-                    <button
-                      key={i.id}
-                      disabled={busy || down || !canAct}
-                      title={[wearable ? (i.equipped ? "Click to take off" : "Click to put on") : i.kind === "weapon" ? (i.equipped ? "Click to put away" : "Click to ready") : "", i.effect, i.description].filter(Boolean).join(" — ")}
-                      onClick={() =>
-                        gear
-                          ? act({ kind: "equip", actor: c.id, item: i.name, equipped: !i.equipped }, `${c.name} ${i.kind === "weapon" ? (i.equipped ? "puts away" : "readies") : i.equipped ? "takes off" : "puts on"} the ${i.name}.`)
-                          : (used(),
-                            act(
-                              { kind: "use_item", actor: c.id, item: i.name, target: target.id },
-                              `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."),
-                            ))
-                      }
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-white/5 disabled:opacity-40"
-                    >
-                      <ItemIcon name={i.name} icon={i.icon ?? itemIcons?.[iconKey(i.name)]} fallback={wearable ? <Shirt size={12} className="text-muted" /> : <Package size={12} className="text-muted" />} />
-                      <span className={`flex-1 truncate ${gear && !i.equipped ? "text-parchment/60" : "text-parchment"}`}>{i.name}</span>
-                      {gear && (
-                        <span className={`shrink-0 rounded px-1 text-[10px] ${i.equipped ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-muted"}`}>
-                          {i.equipped ? "equipped" : "unequipped"}
-                        </span>
-                      )}
-                      {i.dice && <span className="font-mono text-muted">{i.dice}</span>}
-                      <span className="w-8 text-right tabular-nums text-muted">×{i.quantity}</span>
-                    </button>
-                    );
-                  })
-                ))}
+              {tab === "items" && (
+                <Gear
+                  chatId={chatId}
+                  c={c}
+                  st={st}
+                  locked={busy || down || !canAct}
+                  onWear={(i, on, slot) => {
+                    const held = i.kind === "weapon" || fitOf(i) === "hand";
+                    act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
+                  }}
+                  onUse={(i) => {
+                    used();
+                    act({ kind: "use_item", actor: c.id, item: i.name, target: target.id }, `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."));
+                  }}
+                />
+              )}
 
               {tab === "checks" && (
                 <>
@@ -828,14 +805,6 @@ export function Bar({ resource, value, max: maxNow }: { resource: Resource; valu
       </div>
     </div>
   );
-}
-
-/** An item's library icon, or a plain glyph when the library has none for it. */
-function ItemIcon({ name, icon, fallback }: { name: string; icon?: string; fallback: React.ReactNode }) {
-  const library = useStore((s) => s.library);
-  const entry = useMemo(() => (icon ? null : iconFor(Object.values(library), name)), [library, name, icon]);
-  const url = useImage(icon ?? entry?.image);
-  return url ? <img src={url} alt="" className="size-6 shrink-0 rounded object-cover ring-1 ring-white/10" /> : <>{fallback}</>;
 }
 
 /** Every place a found one could be inside of, as a tree: all but itself and what's in it. */

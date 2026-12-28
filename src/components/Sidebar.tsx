@@ -4,7 +4,7 @@ import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Ima
 import { DeleteIcon } from "./form";
 import { allHeads, useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
-import { inWorld } from "./CharactersView";
+import { inWorld, useCharactersWorld } from "./CharactersView";
 import { useImage } from "../lib/images";
 import { DEFAULTS } from "../lib/audio";
 import { blankWorld } from "../lib/defaults";
@@ -98,7 +98,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
           {view.kind === "library" && <GalleryWorlds world={view.world ?? ""} />}
           {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
           {(view.kind === "culture" || view.kind === "climate" || view.kind === "places" || view.kind === "rules" || view.kind === "audio") && <OneWorld kind={view.kind} worldId={view.worldId} />}
-          {view.kind === "characters" && <CharacterWorlds world={view.world} />}
+          {view.kind === "characters" && <CharacterWorlds />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
         </motion.div>
       </AnimatePresence>
@@ -267,23 +267,24 @@ function ChatRows({ list, under, open, toggle }: { list: ChatHead[]; under: Map<
   );
 }
 
-/** The Characters page's side panel: pick a world to see only who lives there. */
-function CharacterWorlds({ world }: { world?: string | null }) {
+/** The Characters page's side panel: pick a world to see who lives there. */
+function CharacterWorlds() {
+  const world = useCharactersWorld();
   const characters = useStore((s) => s.characters);
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
   const all = Object.values(characters);
-  const count = (w: string | null) => all.filter((c) => inWorld(c, w)).length;
+  const count = (w: string) => all.filter((c) => inWorld(c, w, worlds)).length;
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const homeless = count("none");
-  const pick = (w: string | null) => setView({ kind: "characters", editingId: null, world: w });
-  const row = (key: string | null, label: string, n: number, icon: ReactNode) => (
+  const pick = (w: string) => setView({ kind: "characters", editingId: null, world: w });
+  const row = (key: string, label: string, n: number, icon: ReactNode) => (
     <button
-      key={key ?? "all"}
+      key={key}
       onClick={() => pick(key)}
-      className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${(world ?? null) === key ? "bg-white/7" : "hover:bg-white/4"}`}
+      className={`relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm transition ${world === key ? "bg-white/7" : "hover:bg-white/4"}`}
     >
-      {(world ?? null) === key && <motion.div layoutId="char-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
+      {world === key && <motion.div layoutId="char-world" className="absolute top-2 bottom-2 left-0 w-0.5 rounded-full bg-ember" />}
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
       <span className="text-xs text-muted tabular-nums">{n}</span>
@@ -292,9 +293,8 @@ function CharacterWorlds({ world }: { world?: string | null }) {
   return (
     <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
       <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
-      {row(null, "All characters", all.length, <Users size={15} className="text-muted" />)}
       {list.map((w) => row(w.id, w.name, count(w.id), <WorldIcon image={w.image} small />))}
-      {homeless > 0 && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
+      {(homeless > 0 || world === "none") && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
     </div>
   );
 }

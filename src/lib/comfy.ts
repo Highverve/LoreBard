@@ -13,7 +13,7 @@ import type { ImageKind, ImageSettings, ImageSize, Settings } from "../types";
 import { isDesktop, readState, writeState } from "./storage";
 import { canStart, lms, startComfyUI } from "./services";
 import { resizeImage } from "./images";
-import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking, reportSpeed } from "./status";
+import { reportLoaded, reportLoading, reportOffline, reportPainting, reportParked, reportRecovering, reportWorking, reportSpeed, reportUnloaded, reportUnloading } from "./status";
 
 const doFetch: typeof fetch = isDesktop ? (tauriFetch as typeof fetch) : window.fetch.bind(window);
 const trim = (u: string) => u.replace(/\/+$/, "");
@@ -426,6 +426,11 @@ export async function withChatModel<T>(fn: () => Promise<T>, profile?: ChatProfi
     throw err;
   }
   try {
+    // Unloaded with the button: load it as it was, before LM Studio loads it by itself with other settings.
+    if (unloaded && profile) {
+      await reloadChatModel(profile);
+      unloaded = false;
+    }
     try {
       return await fn();
     } catch (err) {
@@ -545,6 +550,34 @@ export async function reloadNow(): Promise<string | undefined> {
   // ComfyUI has the GPU: taking it back loads the model fresh anyway.
   if (owner === "images") return void (await withChatModel(async () => {}));
   return freshReload();
+}
+
+/** The chat model was unloaded with the button, and nothing has needed it since. */
+let unloaded = false;
+/** The Unload button: takes the chat model out of memory once no reply is being written. The next request loads it back. */
+export async function unloadNow(): Promise<void> {
+  const { useStore } = await import("../store");
+  reportUnloading(true);
+  try {
+    await gpuReady;
+    // A turn is several requests: wait for all of it, or the next one would load the model right back.
+    while (handing || recovering || asking > 0 || inflight > 0 || useStore.getState().generating) await sleep(200);
+    const baseUrl = useStore.getState().settings.chatModel.baseUrl;
+    const run = (async () => {
+      const models = await loadedChatModels(baseUrl);
+      await rememberedReady;
+      remember(baseUrl, models);
+      await unloadModels(baseUrl, models);
+      unloaded = true;
+      reportSpeed(undefined);
+      reportUnloaded();
+    })().finally(() => (recovering = null));
+    // Requests meanwhile wait for this, then load the model again.
+    recovering = run.catch(() => {});
+    await run;
+  } finally {
+    reportUnloading(false);
+  }
 }
 
 let fresh: Promise<string | undefined> | null = null;

@@ -1,3 +1,4 @@
+import { BUILDS, buildOf } from "../lib/body";
 import { useEffect, useState } from "react";
 import { Clock, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
 import type { Ability, Monster, Threat } from "../types";
@@ -180,7 +181,7 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
               autoFocus={isNew}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-5 gap-2">
               <Field label="Type">
                 <input className="field" list="monster-types" value={d.type} onChange={(e) => patch({ type: e.target.value })} />
                 <datalist id="monster-types">
@@ -200,6 +201,16 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
               </Field>
               <Field label="Level">
                 <input type="number" min={1} max={30} className="field tabular-nums" value={d.level} onChange={(e) => patch({ level: num(e.target.value, 1, 30) })} />
+              </Field>
+              <Field label="Build">
+                <select className="field" title="What it can wear and hold, and where it can be hurt" value={d.body ?? ""} onChange={(e) => patch({ body: (e.target.value || undefined) as Monster["body"] })}>
+                  <option value="">Auto: {BUILDS[buildOf({ ...d, body: undefined })].label.toLowerCase()}</option>
+                  {Object.entries(BUILDS).map(([k, b]) => (
+                    <option key={k} value={k}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
               </Field>
               <Field label="Speaks">
                 <label className="flex h-[34px] items-center gap-2 text-sm text-muted">

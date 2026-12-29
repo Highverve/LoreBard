@@ -1,12 +1,18 @@
-import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Plus, RotateCcw, X } from "lucide-react";
-import type { Loot, LootRow, LootTable, World } from "../types";
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronUp, Plus, RotateCcw, Wand2, X } from "lucide-react";
+import type { CatalogItem, ItemKind, Loot, LootFilter, LootRow, LootTable, Rarity, Rules, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
-import { RARITIES, rarityOf } from "../lib/items";
-import { FRESH, KINDS_LOOTED, newTable, worldLoot } from "../lib/loot";
+import { FITS, fitLabel, racesOf } from "../lib/body";
+import { itemsForWorld, RARITIES, rarityOf } from "../lib/items";
+import { fits, FRESH, KINDS_LOOTED, newTable, wants, worldLoot } from "../lib/loot";
 import { THREATS, threatOf } from "../lib/monsters";
+import { rulesOf } from "../lib/rules";
+import { weaponKindsOf } from "../lib/weapons";
 import { ConfirmButton, DeleteIcon } from "./form";
+import { GenerateItemsDialog } from "./GenerateItemsDialog";
+import { ItemIconBox } from "./ItemDialog";
+import { ItemPickerDialog } from "./ItemPickerDialog";
 import { TagInput } from "./LibraryEntryDialog";
 import { NumberField } from "./NumberField";
 
@@ -56,9 +62,69 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function TableCard({ table: t, open, onOpen, onChange, onMove, onDelete }: { table: LootTable; open: boolean; onOpen: () => void; onChange: (p: Partial<LootTable>) => void; onMove: (by: -1 | 1) => void; onDelete: () => void }) {
+function Chance({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-muted">
+      <NumberField min={0} max={100} className="field w-16 px-2 py-1 text-center" aria-label="Chance" title="Chance" value={value} onChange={onChange} />%
+    </span>
+  );
+}
+
+/** One line of what a table draws from: a kind, narrowed by its type and by words. */
+function FilterLine({ filter: f, rules, onChange, onRemove }: { filter: LootFilter; rules: Rules; onChange: (f: LootFilter) => void; onRemove: () => void }) {
+  const types =
+    f.kind === "weapon"
+      ? weaponKindsOf(rules).map((k) => ({ key: k.key, label: k.name }))
+      : f.kind === "armor" || f.kind === "misc"
+        ? [...new Set([...FITS.map((x) => x.key), ...racesOf(rules).flatMap((r) => r.slots.map((x) => x.fits))])].map((key) => ({ key, label: fitLabel(key) }))
+        : [];
+  return (
+    <div className="flex items-start gap-2">
+      <select className="field w-32 shrink-0 px-2 text-xs" aria-label="Kind" value={f.kind ?? ""} onChange={(e) => onChange({ words: f.words, ...(e.target.value && { kind: e.target.value as ItemKind }) })}>
+        <option value="">Any kind</option>
+        {KINDS_LOOTED.map((k) => (
+          <option key={k} value={k}>
+            {k[0].toUpperCase() + k.slice(1)}
+          </option>
+        ))}
+      </select>
+      {types.length > 0 && (
+        <select className="field w-36 shrink-0 px-2 text-xs" aria-label="Type" value={f.type ?? ""} onChange={(e) => onChange({ ...f, type: e.target.value || undefined })}>
+          <option value="">Any type</option>
+          {f.type && !types.some((x) => x.key === f.type) && <option value={f.type}>{fitLabel(f.type)}</option>}
+          {types.map((x) => (
+            <option key={x.key} value={x.key}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="min-w-0 flex-1">
+        <TagInput tags={f.words} onChange={(words) => onChange({ ...f, words })} suggestions={[]} placeholder="Any name, or words in it" />
+      </div>
+      <button className="icon-btn mt-2 size-6 shrink-0" title="Remove" onClick={onRemove}>
+        <X size={12} />
+      </button>
+    </div>
+  );
+}
+
+/** How many of the world's items a table can draw, by rarity. */
+type Count = Map<Rarity, number>;
+/** The rarities a table wants more of than there are. */
+const short = (t: LootTable, count: Count) => t.rows.filter((r) => r.chance > 0 && r.items[1] > (count.get(r.rarity) ?? 0));
+
+function TableCard({ table: t, world, catalog, count, onGenerate, open, onOpen, onChange, onMove, onDelete }: { table: LootTable; world: World; catalog: CatalogItem[]; count: Count; onGenerate: () => void; open: boolean; onOpen: () => void; onChange: (p: Partial<LootTable>) => void; onMove: (by: -1 | 1) => void; onDelete: () => void }) {
   const words = FORS[t.for];
   const setRow = (i: number, p: Partial<LootRow>) => onChange({ rows: t.rows.map((r, n) => (n === i ? { ...r, ...p } : r)) });
+  const rules = rulesOf(world);
+  const [picking, setPicking] = useState(false);
+  const from = t.from ?? [];
+  const extras = t.extras ?? [];
+  const setFrom = (l: LootFilter[]) => onChange({ from: l.length ? l : undefined });
+  const setExtras = (l: NonNullable<LootTable["extras"]>) => onChange({ extras: l.length ? l : undefined });
+  const lacks = short(t, count);
+  const none = t.rows.length > 0 && !extras.length && ![...count.values()].some(Boolean);
   const free = RARITIES.find((r) => !t.rows.some((x) => x.rarity === r.key));
   const who = [...(t.for === "creature" ? (t.threats ?? []).map((x) => threatOf(x).label) : []), ...t.tags].join(", ") || words.any;
   return (
@@ -69,6 +135,7 @@ function TableCard({ table: t, open, onOpen, onChange, onMove, onDelete }: { tab
           <span className="w-32 shrink-0 truncate text-sm">{t.name || "Unnamed"}</span>
           <span className="w-20 shrink-0 text-xs text-muted">{words.label}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted">{who}</span>
+          {none && <span className="shrink-0 text-xs text-amber-300">No items fit</span>}
           <span className="flex shrink-0 gap-2 text-xs">
             {t.rows.map((r, i) => (
               <span key={i} className={rarityOf(r.rarity).text} title={`${rarityOf(r.rarity).label}: ${span(r.items)}, ${r.chance}%`}>
@@ -107,10 +174,32 @@ function TableCard({ table: t, open, onOpen, onChange, onMove, onDelete }: { tab
               <Picks all={THREATS.map((x) => ({ key: x.key, label: x.label }))} value={t.threats} onChange={(threats) => onChange({ threats })} />
             </Line>
           )}
-          <Line label="Only">
-            <Picks all={KINDS_LOOTED.map((k) => ({ key: k, label: k }))} value={t.kinds} onChange={(kinds) => onChange({ kinds })} />
+          <Line label="Items from">
+            <div className="space-y-1.5">
+              {from.map((f, i) => (
+                <FilterLine key={i} filter={f} rules={rules} onChange={(x) => setFrom(from.map((y, n) => (n === i ? x : y)))} onRemove={() => setFrom(from.filter((_, n) => n !== i))} />
+              ))}
+              <div className="flex items-center gap-2">
+                {!from.length && <span className="py-1.5 text-xs text-muted">All items</span>}
+                <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setFrom([...from, { words: [] }])}>
+                  <Plus size={12} /> Filter
+                </button>
+              </div>
+            </div>
           </Line>
-          <Line label="Items">
+          <Line label="Fits">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              {RARITIES.filter((r) => count.get(r.key) || t.rows.some((x) => x.rarity === r.key)).map((r) => (
+                <span key={r.key} className={lacks.some((x) => x.rarity === r.key) ? "text-amber-300" : r.text} title={lacks.some((x) => x.rarity === r.key) ? "Fewer than the table asks for" : undefined}>
+                  {count.get(r.key) ?? 0} {r.label.toLowerCase()}
+                </span>
+              ))}
+              <button className="btn-ghost px-2 py-1 text-xs" onClick={onGenerate}>
+                <Wand2 size={12} /> Generate
+              </button>
+            </div>
+          </Line>
+          <Line label="Rarity">
             <div className="space-y-1.5">
               {t.rows.map((r, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-3">
@@ -122,9 +211,7 @@ function TableCard({ table: t, open, onOpen, onChange, onMove, onDelete }: { tab
                     ))}
                   </select>
                   <Range label="Items" max={40} value={r.items} onChange={(items) => setRow(i, { items })} />
-                  <span className="flex items-center gap-1.5 text-xs text-muted">
-                    <NumberField min={0} max={100} className="field w-16 px-2 py-1 text-center" aria-label="Chance" title="Chance" value={r.chance} onChange={(chance) => setRow(i, { chance })} />%
-                  </span>
+                  <Chance value={r.chance} onChange={(chance) => setRow(i, { chance })} />
                   <button className="icon-btn size-6" title="Remove" onClick={() => onChange({ rows: t.rows.filter((_, n) => n !== i) })}>
                     <X size={12} />
                   </button>
@@ -133,6 +220,40 @@ function TableCard({ table: t, open, onOpen, onChange, onMove, onDelete }: { tab
               <button className="btn-ghost px-2 py-1 text-xs" onClick={() => onChange({ rows: [...t.rows, { rarity: free?.key ?? "common", items: [1, 1], chance: 25 }] })}>
                 <Plus size={12} /> Rarity
               </button>
+            </div>
+          </Line>
+          <Line label="Specific">
+            <div className="space-y-1.5">
+              {extras.map((x) => {
+                const i = catalog.find((c) => c.id === x.itemId);
+                const set = (p: Partial<typeof x>) => setExtras(extras.map((y) => (y.itemId === x.itemId ? { ...y, ...p } : y)));
+                return (
+                  <div key={x.itemId} className="flex flex-wrap items-center gap-3">
+                    <span className={`flex w-56 min-w-0 items-center gap-2 text-xs ${i ? rarityOf(i.rarity).text : "text-muted"}`}>
+                      <ItemIconBox icon={i?.icon} size={24} />
+                      <span className="truncate" title={i?.name}>{i?.name ?? "Item is gone"}</span>
+                    </span>
+                    <Range label="Amount" max={999} value={x.items} onChange={(items) => set({ items })} />
+                    <Chance value={x.chance} onChange={(chance) => set({ chance })} />
+                    <button className="icon-btn size-6" title="Remove" onClick={() => setExtras(extras.filter((y) => y.itemId !== x.itemId))}>
+                      <X size={12} />
+                    </button>
+                  </div>
+                );
+              })}
+              <button className="btn-ghost px-2 py-1 text-xs" onClick={() => setPicking(true)}>
+                <Plus size={12} /> Item
+              </button>
+              <ItemPickerDialog
+                open={picking}
+                onClose={() => setPicking(false)}
+                worldId={world.id}
+                have={Object.fromEntries(extras.map((x) => [x.itemId, x.items[1]]))}
+                onPick={(i) => {
+                  const has = extras.some((x) => x.itemId === i.id);
+                  setExtras(has ? extras.map((x) => (x.itemId === i.id ? { ...x, items: [x.items[0], x.items[1] + 1] } : x)) : [...extras, { itemId: i.id, items: [1, 1], chance: 100 }]);
+                }}
+              />
             </div>
           </Line>
           {t.for !== "merchant" && (
@@ -153,7 +274,38 @@ export function LootPage({ world }: { world: World }) {
   const saveWorld = useStore((s) => s.saveWorld);
   const [show, setShow] = useState<For | "all">("all");
   const [open, setOpen] = useState<string | null>(null);
-  const loot = worldLoot(world);
+  const loot = useMemo(() => worldLoot(world), [world]);
+  const items = useStore((s) => s.items);
+  const [making, setMaking] = useState<{ on: boolean; table?: LootTable }>({ on: false });
+  const rules = rulesOf(world);
+  const catalog = useMemo(() => itemsForWorld(Object.values(items), world.id), [items, world.id]);
+  const counts = useMemo(
+    () =>
+      new Map(
+        loot.tables.map((t) => {
+          const n: Count = new Map();
+          for (const i of catalog) if (fits(i, t, rules)) n.set(i.rarity, (n.get(i.rarity) ?? 0) + 1);
+          return [t.id, n];
+        }),
+      ),
+    [loot, catalog, rules],
+  );
+  /** What the generator starts with for a table: what it draws from, and the first rarity it's short of. */
+  const start = useMemo(() => {
+    const t = making.table;
+    if (!t) return undefined;
+    const lack = short(t, counts.get(t.id) ?? new Map())[0];
+    const kinds = new Set((t.from ?? []).map((f) => f.kind));
+    const what = wants(t, rules);
+    return {
+      direction: `${t.for === "merchant" ? "Goods sold by" : t.for === "creature" ? "Things left by" : "Things found in"}: ${t.name}${what ? `. Only: ${what}. Where words are given, use one of them in the name` : ""}`,
+      count: Math.max(5, lack?.items[1] ?? 0),
+      rarity: lack?.rarity,
+      kind: kinds.size === 1 ? [...kinds][0] : undefined,
+    };
+    // Only when it's opened: what's saved from it changes the counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [making]);
   const change = (fn: ((l: Loot) => Partial<Loot>) | undefined) => {
     const w = useStore.getState().worlds[world.id];
     if (!w) return;
@@ -201,9 +353,10 @@ export function LootPage({ world }: { world: World }) {
         {loot.tables
           .filter((t) => show === "all" || t.for === show)
           .map((t) => (
-            <TableCard key={t.id} table={t} open={open === t.id} onOpen={() => setOpen(open === t.id ? null : t.id)} onChange={(p) => tables((l) => l.map((x) => (x.id === t.id ? { ...x, ...p } : x)))} onMove={(by) => move(t.id, by)} onDelete={() => tables((l) => l.filter((x) => x.id !== t.id))} />
+            <TableCard key={t.id} table={t} world={world} catalog={catalog} count={counts.get(t.id)!} onGenerate={() => setMaking({ on: true, table: t })} open={open === t.id} onOpen={() => setOpen(open === t.id ? null : t.id)} onChange={(p) => tables((l) => l.map((x) => (x.id === t.id ? { ...x, ...p } : x)))} onMove={(by) => move(t.id, by)} onDelete={() => tables((l) => l.filter((x) => x.id !== t.id))} />
           ))}
       </div>
+      <GenerateItemsDialog open={making.on} onClose={() => setMaking((m) => ({ ...m, on: false }))} defaultWorldId={world.id} start={start} fits={(d) => !making.table || fits(d, making.table, rules)} />
       <div className="flex items-center gap-2 text-sm">
         New items
         <select className="field w-32 px-2 py-1" title="How often something found is newly made up. It joins this world's items." value={loot.fresh} onChange={(e) => change(() => ({ fresh: e.target.value as Loot["fresh"] }))}>

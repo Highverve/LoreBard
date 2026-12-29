@@ -8,7 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Loot tables** (Items > Loot), for each world: one list of tables for containers, creatures and merchants.
   - Tags say where a table counts: words in a container's name (or "locked"), a creature's name or type, a merchant's trade. Creatures can also go by threat. The table with the most fitting tags is used, the higher one if two fit equally, and one without tags is for everything else.
-  - Each rarity has its own number of items and chance, and a table can be kept to some kinds of items. A rarity the world has no items of gives the next one below. Containers and creatures also have coins.
+  - Each rarity has its own number of items and chance, and a rarity nothing fitting has gives the next one below. Containers and creatures also have coins.
+  - Filters say which items a table draws from, each by kind, by type (weapon types, or where it's worn) and by words in the item's name or tags. Where nothing fits, there is less, never something else.
+  - Specific items can be added to a table, each with its own amount and chance.
+  - Each table shows how many of the world's items fit it, and Generate makes more of what it's short of.
+  - Merchants by trade: blacksmiths, weaponsmiths, armorers, bowyers, tailors, hatters, cobblers, jewelers, taverns, alchemists, provisioners, arcanists (staves, wands and scrolls) and curios. Their role and tags decide.
   - Rarity goes by the table alone, no longer by the character's level. Harmless creatures can leave something too.
   - Loot settings made before are carried over.
 - **New finds**: now and then something found in a container or by searching is newly made up, as fine as the item it stands in for, and joins the world's items. Never, Rarely, Sometimes (the start) or Often, on the same page.

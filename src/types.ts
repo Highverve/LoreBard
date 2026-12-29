@@ -604,6 +604,22 @@ export interface LootRow {
   chance: number;
 }
 
+/** Which items: each part narrows it down, and what isn't set is open. */
+export interface LootFilter {
+  kind?: ItemKind;
+  /** A weapon's kind by key, or for anything else the kind of slot it's worn in. */
+  type?: string;
+  /** One of these is in its name or tags. */
+  words: string[];
+}
+
+/** One particular item, how many and how often in percent. */
+export interface LootExtra {
+  itemId: ID;
+  items: [number, number];
+  chance: number;
+}
+
 /** What turns up in one sort of container, on one sort of creature or with one sort of merchant. */
 export interface LootTable {
   id: ID;
@@ -613,9 +629,11 @@ export interface LootTable {
   tags: string[];
   /** Only creatures this dangerous. Unset: any. */
   threats?: Threat[];
-  /** Only these kinds. Unset: any. */
-  kinds?: ItemKind[];
+  /** What the rows draw from: items that fit any of these. None: everything. */
+  from?: LootFilter[];
   rows: LootRow[];
+  /** Particular items, on top of the rows. */
+  extras?: LootExtra[];
   /** How many coins at level 1, from and to; more later. Merchants have none. */
   coins: [number, number];
 }

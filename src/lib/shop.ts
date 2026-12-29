@@ -5,29 +5,34 @@
  * beyond their own inventory (picked from the world's catalog to suit their
  * trade). What's left, prices and haggling are worked out from the events.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Item, Loot, Ware } from "../types";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Item, LootTable, Ware, World } from "../types";
 import { rarityOf } from "./items";
-import { asWare, between, rollItems, tableFor, worldLoot } from "./loot";
+import { between, rollItems, tableFor, worldLoot } from "./loot";
 import type { States } from "./mechanics";
+import { rulesOf } from "./rules";
 import { isPresent } from "./scene";
 
 /** Words that mark someone who sells for a living. */
-const TRADE = /\b(merchant|trader|shop|shopkeep|vendor|peddler|pedlar|hawker|smith|blacksmith|armou?rer|weaponsmith|fletcher|bowyer|alchemist|apothecary|herbalist|innkeeper|tavern ?keeper|barkeep|fence|quartermaster|tinker|tailor|haberdasher|jeweler|jeweller|outfitter|provisioner|chandler|stall|market|wares|sells?)/i;
+const TRADE = /\b(merchant|trader|shop|shopkeep|vendor|peddler|pedlar|hawker|smith|blacksmith|armou?rer|weaponsmith|fletcher|bowyer|alchemist|apothecary|herbalist|innkeeper|tavern ?keeper|barkeep|fence|quartermaster|tinker|tailor|clothier|seamstress|hatter|milliner|cobbler|shoemaker|bootmaker|goldsmith|silversmith|wandmaker|baker|brewer|haberdasher|jeweler|jeweller|outfitter|provisioner|chandler|stall|market|wares|sells?)/i;
 
 const traits = (c: Character) => `${c.tags.join(" ")} ${c.stats.className} ${c.description} ${c.personality}`.replace(/_/g, " ");
 
 export const isMerchant = (c: Character) => TRADE.test(`${c.tags.join(" ")} ${c.stats.className}`.replace(/_/g, " ")) || /\b(merchant|shopkeep|trader|sells)\b/i.test(c.description);
+
+/** The table a merchant's wares come from, by their role and tags. Not by how they're described: a botanist in a wide hat sells no hats. */
+export const waresTable = (merchant: Character, tables: LootTable[]): LootTable | undefined =>
+  tableFor("merchant", `${merchant.tags.join(", ")}, ${merchant.stats.className}`.replace(/_/g, " "), tables);
 
 /**
  * Wares for a visit, by the world's loot tables: what suits their trade, and
  * more often what has to do with them. Someone who doesn't sell for a living
  * has only their own things.
  */
-export function pickWares(merchant: Character, catalog: CatalogItem[], loot: Loot = worldLoot(undefined)): Ware[] {
+export function pickWares(merchant: Character, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules">): Ware[] {
   if (!isMerchant(merchant)) return [];
-  const table = tableFor("merchant", traits(merchant), loot.tables);
+  const table = waresTable(merchant, worldLoot(world).tables);
   if (!table) return [];
-  return rollItems(table, catalog, traits(merchant)).map((i) => asWare(i, i.kind === "consumable" ? between([2, 5]) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1));
+  return rollItems(table, catalog, traits(merchant), { rules: rulesOf(world), many: (i) => (i.kind === "consumable" ? between([2, 5]) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1) });
 }
 
 /** What something is worth in coins: its own value, else its rarity's. */

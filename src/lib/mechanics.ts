@@ -27,7 +27,6 @@ import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
-import { worldLoot } from "./loot";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
@@ -418,7 +417,7 @@ function rollCheck(actor: Character | undefined, ability: Ability | undefined, l
 function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => void) {
   if (t.filled || !t.thing.holds) return;
   const me = ctx.chat.playerCharacterId;
-  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, worldLoot(ctx.world));
+  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, ctx.world);
   push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
 }
 
@@ -1032,7 +1031,7 @@ function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog">, pus
   if (!place) return;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
-    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], worldLoot(ctx.world));
+    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world);
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
@@ -1858,7 +1857,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
         push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], worldLoot(ctx.world)) });
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], ctx.world) });
       return;
     }
 

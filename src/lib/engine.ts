@@ -61,7 +61,7 @@ import { roll, isDiceExpression } from "./dice";
 import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { blankItem, copyFields, itemsForWorld } from "./items";
-import { FRESH, worldLoot } from "./loot";
+import { containerTable, fits, FRESH, wants, worldLoot } from "./loot";
 import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
@@ -2164,38 +2164,43 @@ function logAction(chatId: ID, action: Action, description: string, yes?: Resolv
 }
 
 /** Where something found in a chest or by searching could be new to the world: which of the events, and which item in it. */
-function freshSpot(events: GameEvent[]): { at: number; item: Ware } | undefined {
+function freshSpot(events: GameEvent[], world: World): { at: number; item: Ware } | undefined {
+  // Items a table asks for by name are there because they should be.
+  const { items } = state();
+  const set = new Set(worldLoot(world).tables.flatMap((t) => (t.extras ?? []).map((x) => items[x.itemId]?.name)));
   for (const [at, e] of events.entries()) {
     if (e.type !== "thing" || e.change !== "hold" || !(e.fill || e.reason === FOUND)) continue;
     // Already on its way into a pack or onto the floor, by name: it stays what it is.
     const rest = JSON.stringify(events.filter((_, i) => i !== at));
-    const item = e.items.find((w) => w.rarity && !rest.includes(w.name));
+    const item = e.items.find((w) => w.rarity && !set.has(w.name) && !rest.includes(w.name));
     if (item) return { at, item };
   }
 }
 /** The dice for it. Only in a quiet moment: nobody waits for an idea in a fight. */
-const mayBeFresh = (chat: Chat, world: World | undefined, events: GameEvent[]) => !!world && !fightOf(chat) && !!freshSpot(events) && Math.random() * 100 < FRESH[worldLoot(world).fresh];
+const mayBeFresh = (chat: Chat, world: World | undefined, events: GameEvent[]) => !!world && !fightOf(chat) && !!freshSpot(events, world) && Math.random() * 100 < FRESH[worldLoot(world).fresh];
 
 /** Now and then one of the things found is newly made up, as fine as the one it stands in for. It joins the world's items. */
 async function withFresh(chatId: ID, events: GameEvent[], signal: AbortSignal, sure = false): Promise<GameEvent[]> {
   const { chat, world, settings } = context(chatId);
   if (!chat || !world || signal.aborted || !(sure || mayBeFresh(chat, world, events))) return events;
-  const { at, item } = freshSpot(events)!;
+  const { at, item } = freshSpot(events, world)!;
   const e = events[at] as Extract<GameEvent, { type: "thing"; change: "hold" }>;
   const place = placeOf(chat, world, chat.currentLocationId);
   const inside = deriveThings(chat, world).things.find((t) => t.thing.id === e.holdId)?.thing;
+  const table = inside && containerTable(inside, worldLoot(world).tables);
+  const only = table ? wants(table, rulesOf(world)) : "";
   try {
     const [made] = await generateItems({
       settings,
       world,
-      direction: `One thing found ${inside ? `in this: ${inside.name}${inside.text ? ` (${inside.text})` : ""}, ` : "lying hidden "}at ${place?.name ?? "a place"}${place?.description ? `: ${place.description.slice(0, 300)}` : ""}. Something that would really be there.`,
+      direction: `One thing found ${inside ? `in this: ${inside.name}${inside.text ? ` (${inside.text})` : ""}, ` : "lying hidden "}at ${place?.name ?? "a place"}${place?.description ? `: ${place.description.slice(0, 300)}` : ""}. Something that would really be there.${only ? ` It must be one of these: ${only}.` : ""}`,
       count: 1,
       rarity: item.rarity,
       kind: item.kind,
       existingNames: catalogFor(world.id).map((i) => i.name),
       signal,
     });
-    if (!made || signal.aborted) return events;
+    if (!made || signal.aborted || (table && !fits(made, table, rulesOf(world)))) return events;
     const fresh: CatalogItem = { ...blankItem([world.id]), ...made };
     useStore.getState().saveItem(fresh);
     return events.map((x, i) => (i === at ? { ...e, items: e.items.map((w) => (w === item ? { ...copyFields(fresh), quantity: 1 } : w)) } : x));

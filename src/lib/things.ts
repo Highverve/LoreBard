@@ -9,9 +9,10 @@
  * scene comes out of their pack.
  */
 import { meantPlace } from "./scene";
-import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, Loot, MonsterInstance, Thing, Ware, World } from "../types";
+import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
 import { copyFields, rarityOf } from "./items";
-import { asWare, between, rollItems, tableFor, words4, worldLoot } from "./loot";
+import { between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
+import { rulesOf } from "./rules";
 import { chatPlaces } from "./scene";
 
 export type ThingEvent = Extract<GameEvent, { type: "thing" }>;
@@ -321,27 +322,27 @@ export function drawItems({ catalog, level, about, count, luck = 1 }: { catalog:
 /** Coins grow with the level of whoever finds them, or had them. */
 const richer = (level: number) => (1 + level) / 2;
 
-const asFound = (i: CatalogItem) => asWare(i, i.kind === "consumable" ? rand(1, 2) : 1);
+const asFound = (i: CatalogItem) => (i.kind === "consumable" ? rand(1, 2) : 1);
 
 /** What's in something nobody has looked into yet, by the world's loot tables. */
-export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number, loot: Loot = worldLoot(undefined)): Hold {
-  const table = tableFor("container", `${thing.name}${thing.lock ? ", locked" : ""}`, loot.tables);
+export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number, world?: Pick<World, "loot" | "rules">): Hold {
+  const table = containerTable(thing, worldLoot(world).tables);
   if (!table) return { items: [], coins: 0 };
   const about = `${thing.name} ${thing.text} ${place?.name ?? ""} ${place?.description ?? ""}`;
-  return { items: rollItems(table, catalog, about).map(asFound), coins: Math.round(between(table.coins) * richer(level)) };
+  return { items: rollItems(table, catalog, about, { rules: rulesOf(world), many: asFound }), coins: Math.round(between(table.coins) * richer(level)) };
 }
 
 /** Kinds of creature that carry things and money. */
 const CARRIES = /humanoid|undead|giant|fiend|dragon|fey|celestial/i;
 /** What a slain creature leaves on the ground. */
-export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], loot: Loot = worldLoot(undefined)): Hold {
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules">): Hold {
   const s = m.sheet;
-  const table = tableFor("creature", `${s.name}, ${s.type}`, loot.tables, s.threat ?? "standard");
+  const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
   if (!table) return { items: [], coins: 0 };
   // An animal has no purse, and leaves only what's of itself.
   const carries = CARRIES.test(s.type);
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  return { items: rollItems(table, catalog, about, !carries).map(asFound), coins: carries ? Math.round(between(table.coins) * richer(s.level)) : 0 };
+  return { items: rollItems(table, catalog, about, { suits: !carries, rules: rulesOf(world), many: asFound }), coins: carries ? Math.round(between(table.coins) * richer(s.level)) : 0 };
 }
 
 // ---------------------------------------------------------------------------

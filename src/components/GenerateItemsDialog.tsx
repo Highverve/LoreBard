@@ -10,7 +10,7 @@ import { generateItems, type ItemDraft } from "../lib/generate";
 const MAX = 50;
 
 /** "Generate items": text-only items in bulk, reviewed before they're saved. */
-export function GenerateItemsDialog({ open, onClose, defaultWorldId }: { open: boolean; onClose: () => void; defaultWorldId?: string }) {
+export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits }: { open: boolean; onClose: () => void; defaultWorldId?: string; /** What to fill in to begin with. */ start?: { direction: string; count: number; rarity?: Rarity; kind?: ItemKind }; /** Whether one is what was wanted; those that aren't are marked. */ fits?: (d: ItemDraft) => boolean }) {
   const worlds = useStore((s) => s.worlds);
   const settings = useStore((s) => s.settings);
   const items = useStore((s) => s.items);
@@ -27,7 +27,14 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId }: { open: b
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (open) setWorldId(defaultWorldId ?? "");
+    if (!open) return;
+    setWorldId(defaultWorldId ?? "");
+    if (!start) return;
+    setDirection(start.direction);
+    setCount(start.count);
+    setRarity(start.rarity ?? "");
+    setKind(start.kind ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultWorldId]);
 
   const close = () => {
@@ -185,6 +192,7 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId }: { open: b
                       <span className="font-semibold text-parchment">{d.name}</span>
                       <span className={`text-xs ${r.text}`}>{r.label}</span>
                       <span className="text-xs text-muted capitalize">{d.kind}</span>
+                      {fits && !fits(d) && <span className="shrink-0 text-xs text-amber-300">Doesn't fit the table</span>}
                       {(d.dice || d.effect) && <span className="truncate text-xs text-muted">· {[d.dice, d.effect].filter(Boolean).join(" · ")}</span>}
                       <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-amber-200/80">
                         <Coins size={11} /> {coins(d.value)}

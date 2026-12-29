@@ -133,6 +133,13 @@ export function isGroup(label: string): boolean {
   return /^(crowd|group|crew|gang|band|pair|couple|trio|family|folk|people|children|men|women|patrol|squad|audience|staff)$/.test(last) || /(men|women|folk|people|[^siu]s)$/.test(last) && !/(woman|as)$/.test(last);
 }
 
+/** "An approaching person", "a hooded figure", "someone": nobody can tell yet who or what they are. */
+export function isDim(label: string): boolean {
+  if (isGroup(label)) return false;
+  const main = join(label).replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+(?:with|in|at|of|by|from|on|behind|near|wearing)\s+/)[0];
+  return /^(person|figure|stranger|someone|somebody|newcomer|visitor|silhouette|shape|shadow|voice|individual|arrival|passer-?by|presence)$/.test(main.split(/\s+/).pop() ?? "");
+}
+
 /** Which of these background figures a text speaks of: by name, or by what they are when that fits only one. */
 export function calledOut(text: string, crowd: CrowdMember[]): CrowdMember[] {
   // Called just what they're called here: that's who it is, and those words don't also mean "the vendors" beside them.

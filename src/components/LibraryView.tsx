@@ -54,7 +54,7 @@ const repaintSpec = (entry: LibraryEntry): Spec => ({
 const TABS: { key: LibraryKind; label: string; empty: string }[] = [
   { key: "portrait", label: "Portraits", empty: "No portraits here yet. Upload or create one, or draw a character's in the Characters tab." },
   { key: "icon", label: "Items", empty: "No item icons here yet. Upload or create one, or draw them in the Items tab." },
-  { key: "creature", label: "Creatures", empty: "No creature pictures here yet. Upload or create one, or draw them in the Creatures tab." },
+  { key: "creature", label: "Creatures", empty: "No creature pictures here yet. Upload or create one, or draw them on the Creatures page of the Characters tab." },
   { key: "location", label: "Places", empty: "No places painted here yet. Upload or create one, paint one in the Places tab, or a place gets painted when the group arrives." },
   { key: "scene", label: "Scenes", empty: 'No scenes here yet. Upload or create one, or use "Picture this moment" on a message in an adventure.' },
 ];

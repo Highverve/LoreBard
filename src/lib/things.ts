@@ -9,8 +9,9 @@
  * scene comes out of their pack.
  */
 import { meantPlace } from "./scene";
-import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
+import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, ItemKind, Location, Loot, MonsterInstance, Thing, Ware, World } from "../types";
 import { copyFields, rarityOf } from "./items";
+import { worldLoot, tableFor } from "./loot";
 import { chatPlaces } from "./scene";
 
 export type ThingEvent = Extract<GameEvent, { type: "thing" }>;
@@ -298,14 +299,14 @@ const FROM_LEVEL = { common: 1, uncommon: 1, rare: 2, very_rare: 6, legendary: 1
  * as the level rises, and those that suit what they're found in or on first.
  * `suits`: only what shares a word with it (a wolf carries no sword, but may leave a wolf pelt).
  */
-export function drawItems({ catalog, level, about, count, luck = 1, suits = false }: { catalog: CatalogItem[]; level: number; about: string; count: number; luck?: number; suits?: boolean }): Ware[] {
+export function drawItems({ catalog, level, about, count, luck = 1, suits = false, kinds }: { /** Mostly these. */ kinds?: ItemKind[]; catalog: CatalogItem[]; level: number; about: string; count: number; luck?: number; suits?: boolean }): Ware[] {
   const near = words4(about);
   const pool = catalog
     .filter((i) => i.kind !== "quest" && level >= FROM_LEVEL[i.rarity])
     .map((i) => {
       const echoes = [...words4(`${i.name} ${suits ? "" : i.description}`)].some((w) => near.has(w));
       const fine = i.rarity === "common" ? 1 : (0.5 + level / 10) * luck;
-      return { i, w: suits && !echoes ? 0 : rarityOf(i.rarity).weight * fine * (echoes ? 3 : 1) };
+      return { i, w: suits && !echoes ? 0 : rarityOf(i.rarity).weight * fine * (echoes ? 3 : 1) * (!kinds?.length ? 1 : kinds.includes(i.kind) ? 3 : 0.15) };
     })
     .filter((p) => p.w > 0);
   const out: Ware[] = [];
@@ -318,35 +319,32 @@ export function drawItems({ catalog, level, about, count, luck = 1, suits = fals
   return out;
 }
 
-const SMALL = /\b(pouch|purse|drawer|box|jar|vase|urn|pot|basket|bowl|sack|satchel|bag|coat|cloak|bucket)\b/i;
-const RICH = /\b(treasure|hoard|strongbox|coffer|vault|safe|royal|gilded|jewel)/i;
+/** Coins grow with the level of whoever finds them, or had them. */
+const richer = (level: number) => (1 + level) / 2;
 
-/** What's in something nobody has looked into yet. More behind a lock, and in a treasure chest; often nothing in a sack. */
-export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number): Hold {
+/** What's in something nobody has looked into yet, by the world's loot tables. A lock is there for a reason: more behind it, and finer. */
+export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number, loot: Loot = worldLoot(undefined)): Hold {
   const about = `${thing.name} ${thing.text} ${place?.name ?? ""} ${place?.description ?? ""}`;
-  const rich = RICH.test(`${thing.name} ${thing.text}`);
-  const small = !rich && SMALL.test(thing.name);
+  const table = tableFor(thing, loot.tables);
   const sealed = !!thing.lock;
-  const count = Math.max(0, rand(small ? 0 : 1, small ? 1 : 3) + (sealed ? 1 : 0) + (rich ? 1 : 0));
-  const luck = (sealed ? 1.5 : 1) * (rich ? 2 : 1);
-  const purse = (rich ? 3 : sealed ? 1.6 : small ? 0.5 : 0.8) * (4 + level * 4);
-  // Most hold a few coins; an unlocked one about half the time.
-  const coins = sealed || rich || Math.random() < 0.5 ? Math.max(1, Math.round(purse * (0.5 + Math.random()))) : 0;
-  return { items: drawItems({ catalog, level, about, count, luck }), coins };
+  const [least, most] = table.items;
+  const count = rand(least, Math.max(least, most)) + (sealed && most > 0 ? 1 : 0);
+  const [low, high] = table.coins;
+  // Most hold a few coins; an unlocked one with none to be sure of, about half the time.
+  const coins = high > 0 && (low > 0 || sealed || Math.random() < 0.5) ? Math.max(1, Math.round(rand(low, Math.max(low, high)) * richer(level) * (sealed ? 2 : 1))) : 0;
+  return { items: drawItems({ catalog, level, about, count, luck: (sealed ? 1.5 : 1) * table.finer, kinds: table.kinds }), coins };
 }
 
 /** Kinds of creature that carry things and money. */
 const CARRIES = /humanoid|undead|giant|fiend|dragon|fey|celestial/i;
-const DROPS = { harmless: [0, 0], minion: [0.2, 0.3], standard: [0.45, 1], elite: [1.2, 2.5], boss: [2.4, 6], legendary: [3.4, 12] } as const;
-
 /** What a slain creature leaves on the ground. */
-export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[]): Hold {
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], loot: Loot = worldLoot(undefined)): Hold {
   const s = m.sheet;
-  const [items, purse] = DROPS[s.threat ?? "standard"];
+  const { items, coins: purse } = loot.creatures[s.threat ?? "standard"];
   const carries = CARRIES.test(s.type);
   const count = Math.floor(items) + (Math.random() < items % 1 ? 1 : 0);
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  const coins = carries && purse ? Math.round(purse * (2 + s.level * 2) * (0.4 + Math.random() * 1.2)) : 0;
+  const coins = carries && purse ? Math.round(purse * richer(s.level) * (0.4 + Math.random() * 1.2)) : 0;
   return { items: count ? drawItems({ catalog, level: s.level, about, count, suits: !carries }) : [], coins };
 }
 

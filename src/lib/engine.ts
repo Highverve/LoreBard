@@ -6,7 +6,7 @@ import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
 import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
-import type { CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
+import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat, type ChatMessage } from "./llm";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
@@ -28,7 +28,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMi
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
+import { saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -56,11 +56,12 @@ import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork, resettle } from "./fork";
 import { sameName, applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
-import { generateCharacter } from "./generate";
+import { generateCharacter, generateItems } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
-import { itemsForWorld } from "./items";
+import { blankItem, copyFields, itemsForWorld } from "./items";
+import { FRESH, worldLoot } from "./loot";
 import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
@@ -1056,6 +1057,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       // A search that finds what an errand asks for has found enough.
       if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step }));
     }
+    resolved.splice(0, resolved.length, ...(await withFresh(chatId, resolved, signal)));
     const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted, early);
     // The reward told of and the reward the quest pays are the same coins.
     const reward = quests.find((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
@@ -1535,8 +1537,13 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const crowd = crowdCandidates(chat);
   if (contextual.length === 0 && crowd.length === 0) return always;
 
+  // Something done without a word to anyone may be the narrator's to tell, whoever is around.
+  const lastly = chat.messages[chat.messages.length - 1];
+  const said = lastly?.role === "user" ? activeText(lastly) : "";
+  const silent = !!said && !fightOf(chat) && !/["“”«»]/.test(said) && !contextual.some((id) => namedIn(said.toLowerCase(), callName(characters[id]?.name ?? ""))) && !calledOut(said.toLowerCase(), crowdHere(chat)).length;
+  const teller = silent && settings.dmDecideTurns ? [TELLER] : [];
   // Alone in the scene with the player: a contextual character always answers.
-  if (npcs.length === 1 && contextual.length === 1 && crowd.length === 0) return contextual.map(charRef);
+  if (!teller.length && npcs.length === 1 && contextual.length === 1 && crowd.length === 0) return contextual.map(charRef);
 
   const last = chat.messages[chat.messages.length - 1];
   const text = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
@@ -1559,8 +1566,11 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
     const candidates: Candidate[] = [
       ...contextual.map((id) => ({ key: id, name: characters[id]?.name ?? "", about: [characters[id]?.stats.className, characters[id]?.personality].filter(Boolean).join(". ") })).filter((c) => c.name),
       ...crowd,
+      ...teller,
     ];
     const chosen = await dmDecide(chatId, candidates);
+    // The story's own voice: nobody present is given words.
+    if (chosen?.[0] === TELLER.key) return always;
     if (chosen) {
       // The background stays there: unasked, one of them speaks only where nobody else is around to.
       const refs = chosen.map(keyToRef);
@@ -2139,8 +2149,60 @@ function logAction(chatId: ID, action: Action, description: string, yes?: Resolv
   const mine = "actor" in action && findParticipant({ chat, characters }, action.actor)?.id === chat.playerCharacterId;
   const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), yes, round: roundsOf(chat) + (mine && ATTEMPT_KINDS.has(action.kind) ? 1 : 0) });
   const turn = mine && ATTEMPT_KINDS.has(action.kind) && events.some((e) => e.type !== "note");
-  appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
+  const line = appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
   syncFight(chatId);
+  if (!mayBeFresh(chat, world, events)) return;
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: line.id, abort, phase: "dm" });
+  void withFresh(chatId, events, abort.signal, true)
+    .then((made) => {
+      if (made === events || abort.signal.aborted) return;
+      // What came of it since (a fight that began) stays.
+      patchMessage(chatId, line.id, (m) => ({ ...m, swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, events: (s.events ?? []).map((e) => made[events.indexOf(e)] ?? e) } : s)) }));
+    })
+    .finally(() => state().setGenerating(null));
+}
+
+/** Where something found in a chest or by searching could be new to the world: which of the events, and which item in it. */
+function freshSpot(events: GameEvent[]): { at: number; item: Ware } | undefined {
+  for (const [at, e] of events.entries()) {
+    if (e.type !== "thing" || e.change !== "hold" || !(e.fill || e.reason === FOUND)) continue;
+    // Already on its way into a pack or onto the floor, by name: it stays what it is.
+    const rest = JSON.stringify(events.filter((_, i) => i !== at));
+    const item = e.items.find((w) => w.rarity && !rest.includes(w.name));
+    if (item) return { at, item };
+  }
+}
+/** The dice for it. Only in a quiet moment: nobody waits for an idea in a fight. */
+const mayBeFresh = (chat: Chat, world: World | undefined, events: GameEvent[]) => !!world && !fightOf(chat) && !!freshSpot(events) && Math.random() * 100 < FRESH[worldLoot(world).fresh];
+
+/** Now and then one of the things found is newly made up, as fine as the one it stands in for. It joins the world's items. */
+async function withFresh(chatId: ID, events: GameEvent[], signal: AbortSignal, sure = false): Promise<GameEvent[]> {
+  const { chat, world, settings } = context(chatId);
+  if (!chat || !world || signal.aborted || !(sure || mayBeFresh(chat, world, events))) return events;
+  const { at, item } = freshSpot(events)!;
+  const e = events[at] as Extract<GameEvent, { type: "thing"; change: "hold" }>;
+  const place = placeOf(chat, world, chat.currentLocationId);
+  const inside = deriveThings(chat, world).things.find((t) => t.thing.id === e.holdId)?.thing;
+  try {
+    const [made] = await generateItems({
+      settings,
+      world,
+      direction: `One thing found ${inside ? `in this: ${inside.name}${inside.text ? ` (${inside.text})` : ""}, ` : "lying hidden "}at ${place?.name ?? "a place"}${place?.description ? `: ${place.description.slice(0, 300)}` : ""}. Something that would really be there.`,
+      count: 1,
+      rarity: item.rarity,
+      kind: item.kind,
+      existingNames: catalogFor(world.id).map((i) => i.name),
+      signal,
+    });
+    if (!made || signal.aborted) return events;
+    const fresh: CatalogItem = { ...blankItem([world.id]), ...made };
+    useStore.getState().saveItem(fresh);
+    return events.map((x, i) => (i === at ? { ...e, items: e.items.map((w) => (w === item ? { ...copyFields(fresh), quantity: 1 } : w)) } : x));
+  } catch (err) {
+    if (!signal.aborted) console.warn("Nothing new was made up", err);
+    return events;
+  }
 }
 
 /** Whether a game line can be rolled again: it has dice, and nothing the player did since depends on it. */
@@ -2451,7 +2513,7 @@ function tellAlone(chatId: ID): string {
   const found = events.flatMap((e) => (e.type === "thing" && e.change === "hold" && e.reason === FOUND ? [e] : []))[0];
   const won = events.some((e) => e.type === "roll" && / vs DC \d+: success/.test(e.label));
   return (
-    `Nobody else is here to answer. In 2 to 4 sentences, tell what comes of what ${name} just did. ` +
+    `${(chat?.participants ?? []).some((p) => isPresent(p) && p.characterId !== chat?.playerCharacterId) || (chat && crowdHere(chat).length) ? "Nobody here has anything to say to this: give no one any lines, and keep whoever is around in the background at most." : "Nobody else is here to answer."} In 2 to 4 sentences, tell what comes of what ${name} just did. ` +
     (kept ? `They did NOT get into ${kept}: it is closed to them, and nobody has let them in. Show what keeps them out (a lock, a guard, a sign, a bolted gate, whatever suits the place); they are still outside. ` : failed ? `The dice decided: the try FAILED. It turns up nothing and changes nothing, and it shows why. ` : found ? `The dice decided: the search WORKED. It turns up exactly this: ${holdText(found)}${found.items.map((i) => (i.description ? `. ${i.name}: ${i.description.split(/(?<=[.!?])\s/)[0]}` : "")).join("")} Show where it was and how it looks, by its name, and leave it lying there: nobody has picked it up. ` : won ? `The dice decided: the try WORKED. Show plainly what it brings, one concrete thing that fits this place and what ${name} was after. ` : "") +
     `Leave ${name}'s words, thoughts and next move to the player, and stop where they can act.`
   );

@@ -345,9 +345,9 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       } else if (member) {
         // "add" for someone already here, or a new detail about them.
         // "named Mara": the serving woman now goes by her name (the old label stays as a detail).
-        const named = e.detail?.match(/^(?:[Nn]amed|[Nn]ame is|[Cc]alled|[Gg]oes by)\s+(\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*){0,2})\.?$/u)?.[1];
+        const named = e.detail?.match(/^(?:[Nn]amed|[Nn]ame is|[Cc]alled|[Gg]oes by)\s+(\p{Lu}[\p{L}'-]*(?:\s+\p{Lu}[\p{L}'-]*){0,2})\.?$/u)?.[1] ?? e.as;
         if (named && norm(named) !== norm(member.name)) {
-          c.crowd = c.crowd!.map((m) => (m === member ? { ...m, name: named, details: [...m.details, `known before as "${m.name}"`] } : m));
+          c.crowd = c.crowd!.map((m) => (m === member ? { ...m, name: named, details: [...m.details, `known before as "${m.name}"`, ...(e.as && e.detail && !m.details.includes(e.detail) ? [e.detail] : [])], ...(e.as && e.tags && { tags: e.tags }) } : m));
         } else if (e.detail && !member.details.includes(e.detail)) {
           c.crowd = c.crowd!.map((m) => (m === member ? { ...m, details: [...m.details, e.detail!] } : m));
         }

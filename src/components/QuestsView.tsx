@@ -3,6 +3,7 @@ import { ArrowRight, Coins, Link2, MapPin, Plus, ScrollText, Search, Star, Wand2
 import type { Quest, QuestTier } from "../types";
 import { useStore } from "../store";
 import { QUEST_TIERS, blankQuest, groupQuests, tierInfo } from "../lib/quests";
+import { questsIn, useCatalogWorld } from "../lib/catalogworld";
 import { Avatar } from "./Avatar";
 import { DeleteIcon } from "./form";
 import { QuestDialog } from "./QuestDialog";
@@ -28,8 +29,7 @@ export function QuestsView() {
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
   const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
-  // Picked in the sidebar's world list.
-  const world = useStore((s) => (s.view.kind === "quests" ? (s.view.world ?? "") : ""));
+  const world = useCatalogWorld("quests");
   const [tier, setTier] = useState<QuestTier | "">("");
   const sorting = useSort("lorebard.questSort", SORTS, byTitle);
 
@@ -39,17 +39,16 @@ export function QuestsView() {
     if (!openId) return;
     const found = useStore.getState().quests[openId];
     if (found) setEditing(found);
-    const v = useStore.getState().view;
-    useStore.getState().setView({ kind: "quests", world: v.kind === "quests" ? v.world : undefined });
+    useStore.getState().setView({ kind: "quests", world });
   }, [openId]);
 
-  const all = useMemo(() => Object.values(quests), [quests]);
+  const all = useMemo(() => questsIn(Object.values(quests), world, worlds), [quests, world, worlds]);
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
     return all
-      .filter((x) => (!world || x.worldId === world) && (!tier || x.tier === tier))
+      .filter((x) => (!tier || x.tier === tier))
       .filter((x) => !words || `${x.title} ${x.hook} ${x.arc ?? ""} ${x.steps.map((s) => s.goal).join(" ")}`.toLowerCase().includes(words));
-  }, [all, q, world, tier]);
+  }, [all, q, tier]);
   const groups = useMemo(() => {
     const all = groupQuests(shown);
     const lines = all.filter((g) => g.arc);
@@ -59,13 +58,13 @@ export function QuestsView() {
     lines.sort((a, b) => sorting.compare(rep(a), rep(b)));
     return [...lines, ...(loose ? [{ quests: [...loose.quests].sort(sorting.compare) }] : [])];
   }, [shown, sorting.compare]);
-  const defaultWorld = world || worldList[0]?.id;
+  const defaultWorld = worlds[world]?.id ?? worldList[0]?.id;
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-white/6 px-6 py-4">
         <div>
-          <h1 className="font-display text-2xl text-parchment">Quests</h1>
+          <h1 className="font-display text-2xl text-parchment">Quests<span className="text-muted"> · {worlds[world]?.name ?? "No world"}</span></h1>
           <p className="text-sm text-muted">Tasks people in your worlds can give: main quests, side quests and errands, built from the world's places, people and items.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -116,7 +115,7 @@ export function QuestsView() {
                 {g.quests.map((x, i) => (
                   <div key={x.id} className={g.arc ? "flex shrink-0 items-center gap-2" : "contents"}>
                     {g.arc && i > 0 && <ArrowRight size={14} className="shrink-0 text-muted/60" />}
-                    <QuestCard quest={x} part={g.arc ? i + 1 : undefined} showWorld={!world} onOpen={() => setEditing(x)} />
+                    <QuestCard quest={x} part={g.arc ? i + 1 : undefined} showWorld={world === "none"} onOpen={() => setEditing(x)} />
                   </div>
                 ))}
               </div>

@@ -6,6 +6,8 @@ import { blankCharacter } from "../lib/defaults";
 import { Avatar } from "./Avatar";
 import { Modal } from "./PortraitGrid";
 import { CharacterEditor } from "./CharacterEditor";
+import { firstWorld } from "../lib/catalogworld";
+import { MonstersView } from "./MonstersView";
 import { NamesPage } from "./NamesPage";
 import { RacesPage } from "./RacesPage";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
@@ -33,11 +35,12 @@ export function inWorld(c: Character, world: string, worlds: Record<string, Worl
 export function useCharactersWorld(): ID | "none" {
   return useStore((s) => {
     if (s.view.kind !== "characters") return "none";
-    const { world, editingId } = s.view;
+    const { world, editingId, creatureId } = s.view;
     if (world && (world === "none" || s.worlds[world])) return world;
     const opened = editingId ? s.characters[editingId] : undefined;
     if (opened) return opened.homes?.find((h) => s.worlds[h.worldId])?.worldId ?? "none";
-    return Object.values(s.worlds).sort((a, b) => a.name.localeCompare(b.name))[0]?.id ?? "none";
+    const creature = creatureId ? s.monsters[creatureId]?.worldIds.find((id) => s.worlds[id]) : undefined;
+    return creature ?? firstWorld(s.worlds);
   });
 }
 
@@ -52,7 +55,7 @@ export function CharactersView() {
   const editingId = view.kind === "characters" ? view.editingId : null;
   const [q, setQ] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [page, setPage] = useState<"people" | "races" | "names">("people");
+  const page = (view.kind === "characters" && view.page) || "people";
   const sorting = useSort("lorebard.characterSort", SORTS, byName);
 
   const all = useMemo(() => Object.values(characters).filter((c) => inWorld(c, world, worlds)), [characters, world, worlds]);
@@ -62,8 +65,19 @@ export function CharactersView() {
       .filter((c) => !words || `${c.name} ${c.stats.className} ${c.tags.join(" ")} ${c.description}`.toLowerCase().includes(words))
       .sort(sorting.compare);
   }, [all, q, sorting.compare]);
-  const open = (id: string | null) => setView({ kind: "characters", editingId: id, world });
+  const open = (id: string | null) => setView({ kind: "characters", editingId: id, world, page });
   const worldName = worlds[world]?.name ?? "No world";
+
+  const tabs = (
+    <div className="flex gap-1 px-6 pt-3">
+      {(["people", "creatures", "races", "names"] as const).map((p) => (
+        <button key={p} onClick={() => setView({ kind: "characters", editingId: null, world, page: p })} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
+          {{ people: "People", creatures: "Creatures", races: "Races", names: "Names" }[p]}
+        </button>
+      ))}
+    </div>
+  );
+  if (page === "creatures") return <MonstersView world={world} tabs={tabs} />;
 
   return (
     <div className="flex h-full flex-col">
@@ -92,13 +106,7 @@ export function CharactersView() {
       </header>
       <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={worlds[world]?.id} />
 
-      <div className="flex gap-1 px-6 pt-3">
-        {(["people", "races", "names"] as const).map((p) => (
-          <button key={p} onClick={() => setPage(p)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {{ people: "People", races: "Races", names: "Names" }[p]}
-          </button>
-        ))}
-      </div>
+      {tabs}
 
       {page !== "people" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">

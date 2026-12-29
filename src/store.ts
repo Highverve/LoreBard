@@ -44,16 +44,18 @@ interface Generating {
   phase: "writing" | "dm";
 }
 
+export type CharactersPage = "people" | "creatures" | "races" | "names";
+
 export type View =
   | { kind: "chat" }
   /** world: the side panel's filter (a world id, "none" for no world, or everyone). */
-  | { kind: "characters"; editingId: ID | null; world?: ID | "none" | null }
+  /** page: which of its pages; creatureId: the creature to open there. */
+  | { kind: "characters"; editingId: ID | null; world?: ID | "none" | null; page?: CharactersPage; creatureId?: ID }
   | { kind: "worlds"; editingId: ID | null }
   // world: only this world's pictures.
   | { kind: "library"; world?: string }
-  // world: "" for all worlds, "any" for those made for any world (items, creatures), or a world's id.
+  // world: a world's id, or "none" for what is left without one. Unset: the first world.
   | { kind: "items"; editingId?: ID | null; world?: string }
-  | { kind: "monsters"; editingId?: ID | null; world?: string }
   | { kind: "quests"; editingId?: ID | null; world?: string }
   /** worldId: whose sounds, or "default" for the defaults. */
   | { kind: "audio"; worldId?: ID }

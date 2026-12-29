@@ -7,7 +7,7 @@ import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
-import { genderIn, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
+import { genderIn, isDim, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
 import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter } from "./monsters";
 import { ASKS_TO_TRADE, HOURS, JOINS, MONEY as PAYS, RESTS, SUM } from "./cues";
@@ -93,6 +93,9 @@ export interface Candidate {
   about: string;
 }
 
+/** Offered beside those present when the player only acts: nobody has to have something to say. */
+export const TELLER: Candidate = { key: "narrator", name: "Narrator", about: "tells what comes of it, when nobody has a reason to speak" };
+
 /**
  * Picks who reacts to the latest message. `followUp`: the round already
  * happened, so only pick someone who would clearly chime in (usually no one).
@@ -121,7 +124,10 @@ export async function decideResponders(ctx: Ctx, candidates: Candidate[], signal
             "because they were addressed, the talk concerns their job or business, or it would be odd for them to stay silent? Usually the answer is nobody. Pick at most one."
           : "You are the game master of a group roleplay. Decide which of the listed characters would naturally react to the latest message. " +
             "Pick a character if they are addressed, if the message concerns them, their work, their place or their belongings (whoever runs the tavern, when it or its furniture is talked of), or if their personality would make them chime in. " +
-            "Background figures speak only when addressed or directly involved. Pick nobody if no one would plausibly react. Order them by who reacts first.",
+            "Background figures speak only when addressed or directly involved. Pick nobody if no one would plausibly react. Order them by who reacts first." +
+            (candidates.includes(TELLER)
+              ? " Pick only the Narrator when the latest message speaks to nobody and does nothing to anyone listed: looking around, walking, waiting, resting, handling things, thinking; and whenever the story says the player is alone, or the people listed aren't near."
+              : ""),
       },
       {
         role: "user",
@@ -1314,8 +1320,11 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
       livesAt(c, chatPlaces(ctx.chat, ctx.world), ctx.chat.currentLocationId),
   );
 
+  // Figures the story hasn't made out yet: whoever shows up next may be them.
+  const dim = crowd.filter((m) => isDim(m.name));
+  const NEW = "someone else";
   const bestiary = ctx.bestiary ?? [];
-  const result = await completeJSON<{ people: RawPerson[]; creatures: { name: string; count: number; threat: Threat; looks: string }[] }>({
+  const result = await completeJSON<{ people: (RawPerson & { was?: string })[]; creatures: { name: string; count: number; threat: Threat; looks: string }[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "people_in_scene",
@@ -1337,8 +1346,9 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
               age: { type: "string", enum: [...LOOKS.age, "unknown"] },
               ancestry: { type: "string", enum: [...LOOKS.ancestry, "unknown"] },
               role: { type: "string", enum: [...LOOKS.role, "other"] },
+              ...(dim.length && { was: { type: "string", enum: [NEW, ...dim.map((m) => m.name)] } }),
             },
-            required: ["name", "present", "new_fact", "gender", "age", "ancestry", "role"],
+            required: ["name", "present", "new_fact", "gender", "age", "ancestry", "role", ...(dim.length ? ["was"] : [])],
           },
         },
         creatures: {
@@ -1366,6 +1376,8 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "Also list people only talked about, with present=false. name = their name if the text gives one, else a short label as the text calls them (\"the serving woman\", \"a guard\"); " +
           "if they match someone under KNOWN, use that exact name, even if the text now gives them a proper name (then put \"named <Name>\" in new_fact). new_fact = one short concrete fact the LATEST message reveals about them (look, job, attitude, history, their name), or \"\" if nothing new. " +
           "gender, age, ancestry and role describe how they look and what they do, as far as the story tells or implies it (a barmaid is a woman and a barkeep; guess human when unsaid). " +
+          "One person gets one entry, under the clearest words the text has for them: a figure who comes closer and turns out to be a guard is \"a guard\", nothing else. " +
+          (dim.length ? `${dim.map((m) => m.name).join(" and ")} (under KNOWN) could not be made out before. was = that exact name for whoever the LATEST message now shows them to be, else "${NEW}". ` : "") +
           "Ignore animals and crowds without a single person singled out. Someone from a group under KNOWN (\"Guards\") uses that group's name rather than a new entry (\"a guard\", \"the guard's companion\"). Return an empty list if no one qualifies.\n\n" +
           "creatures: monsters, hostile beasts or enemies who arrive ready to fight or threaten in the LATEST message (attacking, charging, emerging, surrounding), and are NOT already under IGNORE. Not people who are merely rude or armed. " +
           "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
@@ -1412,6 +1424,8 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
       if (p.present) actions.push({ kind: "enter", who: known.name });
     } else if (member) {
       if (fact) actions.push({ kind: "crowd_note", name: member.name, detail: fact });
+    } else if (p.present && !isDim(name) && !isGroup(name) && dim.some((m) => m.name === p.was && !actions.some((a) => a.kind === "crowd_note" && a.as && a.name === m.name))) {
+      actions.push({ kind: "crowd_note", name: p.was!, detail: fact ?? "", as: name });
     } else if (p.present) {
       // "The barkeep" where the tavern keeper stands already is no one new; and in their own tavern, it's them.
       if (present.some((c) => worksAs(c, name))) continue;

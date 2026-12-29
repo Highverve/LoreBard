@@ -265,6 +265,9 @@ export interface Holding extends Omit<ActiveEffect, "at" | "round"> {
   round?: number;
 }
 
+/** Changes bars once, as it starts: on a bar's mark this is a moment (it bursts, and drains the bar), not a state that holds while the bar stays there. */
+const happens = (e: Effect) => !!e.bars?.length && !e.every;
+
 /** The mark a bar stands past on each side: the furthest one. */
 function marksOf(r: Resource, value: number, max: number): BarMark[] {
   if (!r.marks?.length) return [];
@@ -287,7 +290,7 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
   for (const r of resourceDefs(c))
     for (const m of marksOf(r, st.resources[r.key] ?? barStart(r), barMax(r, st))) {
       const effect = find(m.effect);
-      if (effect) out.push({ effect, from: "bar" });
+      if (effect && !happens(effect)) out.push({ effect, from: "bar" });
     }
   for (const i of st.inventory) {
     // A cord, a relic, a keepsake: nobody puts those on, so having it is enough. What has a slot has to be in it.
@@ -399,9 +402,21 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
   const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId] && states[p.characterId]);
   const ours = here.filter((p) => p.status === "group" || p.characterId === chat.playerCharacterId);
   const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0).map((r) => r.key)))].sort();
-  const busy = here.some((p) => effectsOn(characters[p.characterId], states[p.characterId]).some((h) => h.from === "effect" || h.effect.every));
+  /** What someone's bars have brought to a head, with these values. */
+  const reached = (c: Character, value: (r: Resource) => number, st: ParticipantState) =>
+    resourceDefs(c).flatMap((r) =>
+      marksOf(r, value(r), barMax(r, st)).flatMap((m) => {
+        const effect = rulesFor(c).effects.find((e) => e.id === m.effect);
+        return effect && happens(effect) ? [{ id: `${c.id}|${r.key}|${effect.id}`, effect }] : [];
+      }),
+    );
+  const heads = (c: Character) => reached(c, (r) => states[c.id].resources[r.key] ?? barStart(r), states[c.id]);
+  // Before the first time, only what a bar starts out at is nothing new.
+  const struck = last ? (last.struck ?? []) : here.flatMap((p) => reached(characters[p.characterId], barStart, states[p.characterId]).map((x) => x.id));
+  let still = struck.filter((x) => !here.some((p) => x.startsWith(`${p.characterId}|`)));
+  const busy = struck.length > 0 || here.some((p) => heads(characters[p.characterId]).length) || here.some((p) => effectsOn(characters[p.characterId], states[p.characterId]).some((h) => h.from === "effect" || h.effect.every));
   if (!drifting.length && !busy) return;
-  const stamp = () => push({ type: "clock", at: now.at, round: now.round, bars: drifting });
+  const stamp = () => push({ type: "clock", at: now.at, round: now.round, bars: drifting, ...(still.length && { struck: still }) });
   // The first time, there is nothing to catch up on.
   const from: { at: number; round: number; bars: string[] } = last ?? { ...now, bars: [] };
   const crossed = (minutes: number, since: number, until = now.at) => Math.max(0, Math.floor(until / minutes) - Math.floor(since / minutes));
@@ -450,12 +465,24 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
       push({ type: "roll", actorId: c.id, label: `Shake off ${e.name} (${attributeShort(e.shake, rulesFor(c))}) vs ${SHAKE}: ${won ? "success" : "failure"}`, expression: `1d20${mod < 0 ? mod : `+${mod}`}`, rolls: r.rolls, modifier: mod, total: r.total + mod });
       if (won) end("shaken off");
     }
+    // A bar that came to its mark sets this off, once: it takes what it takes from the bars, and lasts as long as it says.
+    for (const { id, effect: e } of heads(c)) {
+      if (struck.includes(id)) continue;
+      for (const b of e.bars ?? []) change(b.key, (b.amount.startsWith("-") ? -1 : 1) * roll(b.amount.replace(/^[+-]/, "")).total, e.name);
+      if (e.lasts === "once") push({ type: "note", text: `${c.name}: ${e.name.toLowerCase()}` });
+      else push({ type: "effect", change: "start", actorId: c.id, effect: e, at: now.at, round: now.round });
+      still.push(id);
+    }
+    // Off the mark again: it can happen anew.
+    const at = heads(c).map((x) => x.id);
+    still = still.filter((x) => !x.startsWith(`${c.id}|`) || at.includes(x));
+    still.push(...at.filter((x) => struck.includes(x) && !still.includes(x)));
     // Something a bar brought on (or that has passed) is worth saying.
     const after = effectsOn(c, st).filter((h) => h.from === "bar").map((h) => h.effect.name);
     for (const name of after) if (!before.has(name)) push({ type: "note", text: `${c.name} is now ${name.toLowerCase()}` });
   }
   // Kept only when there's something new to remember.
-  if (!last || from.round !== now.round || crossed(60, from.at) || drifting.join() !== from.bars.join()) stamp();
+  if (!last || from.round !== now.round || crossed(60, from.at) || drifting.join() !== from.bars.join() || still.join() !== struck.join()) stamp();
 }
 
 /** The questions an item or action hangs on, for the model to answer before it's used that way. */

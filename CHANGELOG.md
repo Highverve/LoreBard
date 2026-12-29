@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Loot tables** (Items > Loot), for each world: how many items and coins turn up in which containers, how fine they are and what kinds they lean toward, what slain creatures leave, and how many wares merchants have. The items still come from the world's catalog, and until you change something it goes much as before.
+- **New finds**: now and then something found in a container or by searching is newly made up, as fine as the item it stands in for, and joins the world's items. Never, Rarely, Sometimes (the start) or Often, on the same page.
 - **Replies per turn** (Settings > Dungeon Master, 1 to 8, normally 2): how many may answer before it is your turn again, the narrator included. Whoever you speak to always answers. The other turns go to those who have waited longest, so anyone left out comes up next. Fights aren't affected.
 - **Objects told of elsewhere wait there**: something you only hear about is listed as "Heard of" with its place, and lies there once you arrive. What is described as you arrive belongs to the new place, and only what is clearly left behind stays at the old one.
 - A search can settle an errand: a successful one finds who or what the errand is after, and the narrator tells it first.
@@ -305,6 +307,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **Creatures** moved from a tab of their own to the Characters tab, between People and Races.
+- Items, Quests and Creatures show one world at a time, like Characters. "All" and "For any world" are gone from the left panel; items and creatures for any world are listed in every world. "No world" shows only when something belongs to a world that is gone.
+- When you speak to nobody in particular, the DM may let the narrator tell what happens, even with a character present.
 - Generated places have short names, without the area around them: "Ancient Fountain", not "Eastern Island - Ancient Fountain".
 - The narrator tells the arrival at a place, unless you speak to someone there as you come in. Before, a character present there could end up describing it.
 - On the way to a closed place, the group gets as far as its door: into the house, but not down to its cellar.
@@ -379,6 +384,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- An effect set off by a bar reaching a mark now happens once: it changes the bars as it should and wears off after its time. Before, it stayed for as long as the bar was full and never changed it. Effects without a bar change of their own still hold while the bar is past the mark.
+- Someone first seen as "Approaching person" or "hooded figure" becomes the guard they turn out to be, instead of a second person.
 - Reporting back only counts with whoever asked, not in the reply of someone else nearby, and handing over or swapping something isn't done by talking about it.
 - A quest step is no longer ticked for something that happened in an earlier step.
 - The person an errand is about stands apart from the crowd's groups, and turning them into a character no longer removes a group with a similar name.

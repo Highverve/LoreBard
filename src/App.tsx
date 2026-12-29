@@ -12,7 +12,6 @@ import { LibraryView } from "./components/LibraryView";
 import { QuestsView } from "./components/QuestsView";
 import { AudioView } from "./components/AudioView";
 import { ItemsView } from "./components/ItemsView";
-import { MonstersView } from "./components/MonstersView";
 import { NewChatDialog } from "./components/NewChatDialog";
 import { PlacesView } from "./components/PlacesView";
 import { CultureView } from "./components/CultureView";
@@ -60,7 +59,7 @@ export default function App() {
   const key =
     view.kind === "chat"
       ? `chat-${activeChatId}`
-      : view.kind === "library" || view.kind === "audio" || view.kind === "items" || view.kind === "monsters" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate" || view.kind === "rules"
+      : view.kind === "library" || view.kind === "audio" || view.kind === "items" || view.kind === "characters" || view.kind === "places" || view.kind === "culture" || view.kind === "climate" || view.kind === "rules"
         ? view.kind
         : `${view.kind}-${view.editingId ?? "none"}`;
 
@@ -73,8 +72,6 @@ export default function App() {
     ) : (
       <Placeholder title="Worlds" text="Pick a world to edit, or create a new one." />
     );
-  } else if (view.kind === "monsters") {
-    content = <MonstersView />;
   } else if (view.kind === "quests") {
     content = <QuestsView />;
   } else if (view.kind === "items") {

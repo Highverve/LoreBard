@@ -1,9 +1,10 @@
 import { useEffect, useMemo, type ReactNode, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Images, MapPin, MessagesSquare, Plus, Scale, ScrollText, Settings, Skull, Users, Wand2 } from "lucide-react";
+import { AudioLines, ChevronRight, CloudSun, Gem, GitFork, Globe2, Landmark, Images, MapPin, MessagesSquare, Plus, Scale, ScrollText, Settings, Users, Wand2 } from "lucide-react";
 import { DeleteIcon } from "./form";
 import { allHeads, useStore, type View } from "../store";
 import { Avatar } from "./Avatar";
+import { questsIn, sharedIn, useCatalogWorld } from "../lib/catalogworld";
 import { inWorld, useCharactersWorld } from "./CharactersView";
 import { useImage } from "../lib/images";
 import { DEFAULTS } from "../lib/audio";
@@ -33,11 +34,8 @@ const TAB_ROWS: NavTab[][] = [
     { kind: "characters", label: "Characters", icon: Users },
   ],
   [
-    { kind: "monsters", label: "Creatures", icon: Skull },
     { kind: "items", label: "Items", icon: Gem },
     { kind: "quests", label: "Quests", icon: ScrollText },
-  ],
-  [
     { kind: "rules", label: "Rules", icon: Scale },
   ],
 ];
@@ -96,7 +94,7 @@ export function Sidebar({ onOpenSettings }: { onOpenSettings: () => void }) {
         >
           {view.kind === "chat" && <ChatList />}
           {view.kind === "library" && <GalleryWorlds world={view.world ?? ""} />}
-          {(view.kind === "items" || view.kind === "monsters" || view.kind === "quests") && <CatalogWorlds kind={view.kind} world={view.world ?? ""} />}
+          {(view.kind === "items" || view.kind === "quests") && <CatalogWorlds kind={view.kind} />}
           {(view.kind === "culture" || view.kind === "climate" || view.kind === "places" || view.kind === "rules" || view.kind === "audio") && <OneWorld kind={view.kind} worldId={view.worldId} />}
           {view.kind === "characters" && <CharacterWorlds />}
           {view.kind === "worlds" && <WorldList editingId={view.editingId} />}
@@ -273,11 +271,12 @@ function CharacterWorlds() {
   const characters = useStore((s) => s.characters);
   const worlds = useStore((s) => s.worlds);
   const setView = useStore((s) => s.setView);
-  const all = Object.values(characters);
-  const count = (w: string) => all.filter((c) => inWorld(c, w, worlds)).length;
+  const monsters = useStore((s) => s.monsters);
+  const page = useStore((s) => (s.view.kind === "characters" ? s.view.page : undefined));
+  const count = (w: string) => (page === "creatures" ? sharedIn(Object.values(monsters), w, worlds).length : Object.values(characters).filter((c) => inWorld(c, w, worlds)).length);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const homeless = count("none");
-  const pick = (w: string) => setView({ kind: "characters", editingId: null, world: w });
+  const pick = (w: string) => setView({ kind: "characters", editingId: null, world: w, page });
   const row = (key: string, label: string, n: number, icon: ReactNode) => (
     <button
       key={key}
@@ -299,25 +298,17 @@ function CharacterWorlds() {
   );
 }
 
-/** The world list for Items, Creatures and Quests: all, those for any world, or one world's. */
-function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests"; world: string }) {
+/** The world list for Items and Quests. */
+function CatalogWorlds({ kind }: { kind: "items" | "quests" }) {
+  const world = useCatalogWorld(kind);
   const worlds = useStore((s) => s.worlds);
   const items = useStore((s) => s.items);
-  const monsters = useStore((s) => s.monsters);
   const quests = useStore((s) => s.quests);
   const setView = useStore((s) => s.setView);
   const list = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
-  // Items and creatures for any world count toward every world, as the list shows them there.
-  const shared: { worldIds: string[] }[] = kind === "items" ? Object.values(items) : kind === "monsters" ? Object.values(monsters) : [];
-  const all = kind === "quests" ? Object.values(quests).length : shared.length;
-  const count = (key: string) =>
-    kind === "quests"
-      ? Object.values(quests).filter((q) => q.worldId === key).length
-      : key === "any"
-        ? shared.filter((x) => x.worldIds.length === 0).length
-        : shared.filter((x) => x.worldIds.length === 0 || x.worldIds.includes(key)).length;
-  const noun = kind === "items" ? "items" : kind === "monsters" ? "creatures" : "quests";
-  const pick = (w: string) => setView({ kind, world: w || undefined });
+  const count = (key: string) => (kind === "items" ? sharedIn(Object.values(items), key, worlds) : questsIn(Object.values(quests), key, worlds)).length;
+  const homeless = count("none");
+  const pick = (w: string) => setView({ kind, world: w });
   const row = (key: string, label: string, n: number, icon: ReactNode) => (
     <button
       key={key || "all"}
@@ -333,9 +324,8 @@ function CatalogWorlds({ kind, world }: { kind: "items" | "monsters" | "quests";
   return (
     <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
       <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted/70">Worlds</div>
-      {row("", `All ${noun}`, all, <Globe2 size={15} className="text-muted" />)}
-      {kind !== "quests" && row("any", "For any world", count("any"), <Globe2 size={15} className="text-muted/50" />)}
       {list.map((w) => row(w.id, w.name, count(w.id), <WorldIcon image={w.image} small />))}
+      {(homeless > 0 || world === "none") && row("none", "No world", homeless, <Globe2 size={15} className="text-muted/50" />)}
     </div>
   );
 }

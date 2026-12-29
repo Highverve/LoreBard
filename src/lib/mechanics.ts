@@ -27,6 +27,7 @@ import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
+import { worldLoot } from "./loot";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
@@ -302,7 +303,7 @@ export type Action =
   | { kind: "dies"; who: string; reason?: string }
   // Background figures
   | { kind: "crowd_add"; name: string; detail?: string; tags?: string[]; behind?: boolean }
-  | { kind: "crowd_note"; name: string; detail: string }
+  | { kind: "crowd_note"; name: string; detail: string; /** Who they turn out to be. */ as?: string; tags?: string[] }
   | { kind: "crowd_leave"; name: string }
   /** Monsters appear: one from the world's bestiary by name, else an improvised one of that threat. */
   | { kind: "monster_add"; name: string; count?: number; threat?: Threat; detail?: string }
@@ -417,7 +418,7 @@ function rollCheck(actor: Character | undefined, ability: Ability | undefined, l
 function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => void) {
   if (t.filled || !t.thing.holds) return;
   const me = ctx.chat.playerCharacterId;
-  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1);
+  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, worldLoot(ctx.world));
   push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
 }
 
@@ -1031,7 +1032,7 @@ function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog">, pus
   if (!place) return;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
-    const loot = m && drawSpoils(m, place, ctx.catalog ?? []);
+    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], worldLoot(ctx.world));
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
@@ -1779,6 +1780,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       }
     case "crowd_note": {
       const detail = newFacts(crowdHere(ctx.chat), a.name, a.detail.trim());
+      if (a.as) return push({ type: "crowd", change: "note", name: a.name.trim(), detail: detail || undefined, as: a.as.trim(), tags: a.tags?.length ? a.tags : undefined });
       return detail ? push({ type: "crowd", change: "note", name: a.name.trim(), detail }) : undefined;
     }
     case "crowd_leave":
@@ -1856,7 +1858,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
         push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? []) });
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], worldLoot(ctx.world).wares) });
       return;
     }
 
@@ -2016,7 +2018,9 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return e.change === "add"
         ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`
         : e.change === "note"
-          ? `${cap(e.name)}: ${e.detail}`
+          ? e.as
+            ? `${cap(e.name)} is ${/^((the|an?|The|An?)\s|\p{Lu})/u.test(e.as) ? e.as : `${/^[aeiou]/.test(e.as) ? "an" : "a"} ${e.as}`}${e.detail ? `: ${e.detail}` : ""}`
+            : `${cap(e.name)}: ${e.detail}`
           : `${cap(e.name)} leaves`;
     case "quest":
       return describeQuestEvent(e);

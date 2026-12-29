@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Coins, Gem, Loader2, Paintbrush, Plus, Search, Square, Wand2 } from "lucide-react";
 import type { CatalogItem, ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
-import { ITEM_KINDS, RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
+import { ITEM_KINDS, RARITIES, blankItem, coins, rarityOf } from "../lib/items";
+import { sharedIn, useCatalogWorld } from "../lib/catalogworld";
 import { usePaintQueue } from "../lib/paintQueue";
 import { ItemDialog, ItemIconBox, drawIcons, useIconState } from "./ItemDialog";
+import { LootPage } from "./LootPage";
 import { GenerateItemsDialog } from "./GenerateItemsDialog";
 import { SortControl, useSort, type SortOption } from "./SortControl";
-
-/** World filter: everything, only items for any world, or what one world uses. */
-type WorldFilter = "" | "any" | string;
 
 /** Each sort's natural order (A-Z, rarest, newest, by kind, dearest); the arrow flips it. */
 const SORTS: SortOption<CatalogItem>[] = [
@@ -34,25 +33,25 @@ export function ItemsView() {
     if (!openId) return;
     const st = useStore.getState();
     if (st.items[openId]) setEditing(st.items[openId]);
-    st.setView({ kind: "items", world: st.view.kind === "items" ? st.view.world : undefined });
+    st.setView({ kind: "items", world });
   }, [openId]);
   const [generating, setGenerating] = useState(false);
+  const [page, setPage] = useState<"items" | "loot">("items");
   const [q, setQ] = useState("");
-  // Picked in the sidebar's world list.
-  const world: WorldFilter = useStore((s) => (s.view.kind === "items" ? (s.view.world ?? "") : ""));
+  const world = useCatalogWorld("items");
+  const preset = worlds[world]?.id;
   const [rarity, setRarity] = useState<Rarity | "">("");
   const [kind, setKind] = useState<ItemKind | "">("");
   const sorting = useSort("lorebard.itemSort", SORTS, byName);
 
-  const all = useMemo(() => Object.values(items), [items]);
+  const all = useMemo(() => sharedIn(Object.values(items), world, worlds), [items, world, worlds]);
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
-    const inWorld = world === "" ? all : world === "any" ? all.filter((i) => i.worldIds.length === 0) : itemsForWorld(all, world);
-    return inWorld
+    return all
       .filter((i) => (!rarity || i.rarity === rarity) && (!kind || i.kind === kind))
       .filter((i) => !words || `${i.name} ${i.description} ${i.effect ?? ""}`.toLowerCase().includes(words))
       .sort(sorting.compare);
-  }, [all, q, world, rarity, kind, sorting.compare]);
+  }, [all, q, rarity, kind, sorting.compare]);
   const noIcon = shown.filter((i) => !i.icon);
   const drawingIcons = !!job.abort && (!!job.current?.itemId || job.queue.some((s) => s.itemId));
 
@@ -60,10 +59,10 @@ export function ItemsView() {
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-white/6 px-6 py-4">
         <div>
-          <h1 className="font-display text-2xl text-parchment">Items</h1>
+          <h1 className="font-display text-2xl text-parchment">Items<span className="text-muted"> · {worlds[world]?.name ?? "No world"}</span></h1>
           <p className="text-sm text-muted">Weapons, armor, potions and treasures your worlds can hand out. Characters carry their own copies.</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {page === "items" && <div className="flex shrink-0 items-center gap-2">
           {imagesOn && noIcon.length > 0 && (
             <button className="btn-ghost" title="Draw an icon for every item shown that has none" onClick={() => drawIcons(noIcon)}>
               <Paintbrush size={14} /> Draw {noIcon.length} missing icon{noIcon.length === 1 ? "" : "s"}
@@ -72,11 +71,30 @@ export function ItemsView() {
           <button className="btn-ghost border border-ember/25 text-ember" onClick={() => setGenerating(true)}>
             <Wand2 size={14} /> Generate items
           </button>
-          <button className="btn-primary" onClick={() => setEditing(blankItem(world && world !== "any" ? [world] : []))}>
+          <button className="btn-primary" onClick={() => setEditing(blankItem(preset ? [preset] : []))}>
             <Plus size={14} /> Create an item
           </button>
-        </div>
+        </div>}
       </header>
+      <div className="flex gap-1 px-6 pt-3">
+        {(["items", "loot"] as const).map((p) => (
+          <button key={p} onClick={() => setPage(p)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
+            {{ items: "Items", loot: "Loot" }[p]}
+          </button>
+        ))}
+      </div>
+
+      {page === "loot" && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {worlds[world] ? (
+            <div key={world} className="mx-auto max-w-4xl">
+              <LootPage world={worlds[world]} />
+            </div>
+          ) : (
+            <p className="flex h-full items-center justify-center text-center text-sm text-muted">Loot belongs to a world. Pick one on the left.</p>
+          )}
+        </div>
+      )}
 
       {drawingIcons && (
         <div className="mx-6 mt-3 rounded-lg bg-white/4 px-3 py-2 text-sm">
@@ -93,7 +111,7 @@ export function ItemsView() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 px-6 pt-3">
+      {page === "items" && <div className="flex flex-wrap items-center gap-2 px-6 pt-3">
         <div className="relative w-64">
           <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
           <input className="field py-1.5 pl-7 text-sm" placeholder="Search items…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -118,9 +136,9 @@ export function ItemsView() {
         <span className="ml-auto text-xs text-muted">
           {shown.length === all.length ? `${all.length} item${all.length === 1 ? "" : "s"}` : `${shown.length} of ${all.length}`}
         </span>
-      </div>
+      </div>}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+      {page === "items" && <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {shown.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted">
             <Gem size={28} />
@@ -133,10 +151,10 @@ export function ItemsView() {
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
       <ItemDialog item={editing} onClose={() => setEditing(null)} />
-      <GenerateItemsDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={world && world !== "any" ? world : undefined} />
+      <GenerateItemsDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={preset} />
     </div>
   );
 }

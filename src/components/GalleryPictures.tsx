@@ -91,7 +91,7 @@ export function useLocationPictures(): PaintedPicture[] {
   }, [worlds, chats, shelf]);
 }
 
-/** Every creature's portrait, from the Creatures tab. */
+/** Every creature's portrait, from the Creatures page. */
 export function useCreaturePictures(): PaintedPicture[] {
   const monsters = useStore((s) => s.monsters);
   const worlds = useStore((s) => s.worlds);
@@ -107,7 +107,7 @@ export function useCreaturePictures(): PaintedPicture[] {
           createdAt: m.updatedAt,
           worldIds: m.worldIds,
           square: true,
-          links: [{ name: m.name, label: "Open the creature", open: () => useStore.getState().setView({ kind: "monsters", editingId: m.id }) }],
+          links: [{ name: m.name, label: "Open the creature", open: () => useStore.getState().setView({ kind: "characters", editingId: null, page: "creatures", creatureId: m.id }) }],
           remove: () => {
             const now = useStore.getState().monsters[m.id];
             if (!now) return;

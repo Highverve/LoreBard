@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Heart, Loader2, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
-import type { Monster, Threat } from "../types";
+import type { ID, Monster, Threat } from "../types";
 import { useStore } from "../store";
-import { THREATS, blankMonster, monstersForWorld, threatOf } from "../lib/monsters";
+import { THREATS, blankMonster, threatOf } from "../lib/monsters";
+import { sharedIn } from "../lib/catalogworld";
 import { usePaintQueue } from "../lib/paintQueue";
 import { MonsterDialog, MonsterPortrait, drawPortraits, usePortraitState } from "./MonsterDialog";
 import { GenerateMonstersDialog } from "./GenerateMonstersDialog";
@@ -19,7 +20,8 @@ const SORTS: SortOption<Monster>[] = [
 ];
 const byName = (a: Monster, b: Monster) => a.name.localeCompare(b.name);
 
-export function MonstersView() {
+/** The Creatures page of the Characters tab. `tabs`: the row to its other pages. */
+export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactNode }) {
   const monsters = useStore((s) => s.monsters);
   const worlds = useStore((s) => s.worlds);
   const imagesOn = useStore((s) => s.settings.images.enabled);
@@ -27,41 +29,37 @@ export function MonstersView() {
   const job = usePaintQueue();
   const [editing, setEditing] = useState<Monster | null>(null);
   // Opened from elsewhere (the Gallery): show that creature's editor.
-  const openId = useStore((s) => (s.view.kind === "monsters" ? s.view.editingId : null));
+  const openId = useStore((s) => (s.view.kind === "characters" ? s.view.creatureId : undefined));
   useEffect(() => {
     if (!openId) return;
     const m = useStore.getState().monsters[openId];
     if (m) setEditing(m);
-    const v = useStore.getState().view;
-    useStore.getState().setView({ kind: "monsters", world: v.kind === "monsters" ? v.world : undefined });
+    useStore.getState().setView({ kind: "characters", editingId: null, world, page: "creatures" });
   }, [openId]);
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
-  // Picked in the sidebar's world list.
-  const world = useStore((s) => (s.view.kind === "monsters" ? (s.view.world ?? "") : ""));
   const [threat, setThreat] = useState<Threat | "">("");
   const [type, setType] = useState("");
   const sorting = useSort("lorebard.creatureSort", SORTS, byName);
 
-  const all = useMemo(() => Object.values(monsters), [monsters]);
+  const all = useMemo(() => sharedIn(Object.values(monsters), world, worlds), [monsters, world, worlds]);
   const types = useMemo(() => [...new Set(all.map((m) => m.type))].sort(), [all]);
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
-    const inWorld = world === "" ? all : world === "any" ? all.filter((m) => m.worldIds.length === 0) : monstersForWorld(all, world);
-    return inWorld
+    return all
       .filter((m) => (!threat || m.threat === threat) && (!type || m.type === type))
       .filter((m) => !words || `${m.name} ${m.description} ${m.behavior} ${m.type}`.toLowerCase().includes(words))
       .sort(sorting.compare);
-  }, [all, q, world, threat, type, sorting.compare]);
+  }, [all, q, threat, type, sorting.compare]);
   const noImage = shown.filter((m) => !m.image);
   const drawing = !!job.abort && (!!job.current?.monsterId || job.queue.some((s) => s.monsterId));
-  const preset = world && world !== "any" ? world : undefined;
+  const preset = worlds[world]?.id;
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center justify-between gap-4 border-b border-white/6 px-6 py-4">
         <div>
-          <h1 className="font-display text-2xl text-parchment">Creatures</h1>
+          <h1 className="font-display text-2xl text-parchment">Characters<span className="text-muted"> · {worlds[world]?.name ?? "No world"}</span></h1>
           <p className="text-sm text-muted">Monsters and beasts the DM can bring into your worlds. In an adventure they act on their own turns, after your group.</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -78,6 +76,7 @@ export function MonstersView() {
           </button>
         </div>
       </header>
+      {tabs}
 
       {drawing && (
         <div className="mx-6 mt-3 rounded-lg bg-white/4 px-3 py-2 text-sm">

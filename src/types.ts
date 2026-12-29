@@ -597,6 +597,32 @@ export interface Thing {
   state?: string;
 }
 
+/** What turns up in one sort of container. */
+export interface LootTable {
+  id: ID;
+  name: string;
+  /** Names of containers it's for, with commas between. The first table that fits counts. */
+  words: string;
+  /** How many things, from and to. */
+  items: [number, number];
+  /** How many coins at level 1, from and to; more later. From 0, there are none about half the time. */
+  coins: [number, number];
+  /** Times the usual chance of something better than common. */
+  finer: number;
+  /** Mostly these kinds. Unset: a bit of everything. */
+  kinds?: ItemKind[];
+}
+
+export interface Loot {
+  tables: LootTable[];
+  /** What a slain creature leaves on average, the coins at level 1. */
+  creatures: Record<Threat, { items: number; coins: number }>;
+  /** How many wares from the catalog a merchant has. */
+  wares: number;
+  /** How often something found is newly made up, and joins the catalog. */
+  fresh: "never" | "rarely" | "sometimes" | "often";
+}
+
 /** landmark: something ordinary by the road. stopover: people and rest. dungeon: a way in to danger. */
 export type LandmarkKind = "landmark" | "stopover" | "dungeon";
 
@@ -693,6 +719,8 @@ export interface World {
   audio?: { ambiences?: AmbienceDef[]; music?: MusicDef[] };
   /** Stops on journeys, and the landmarks they're drawn from (see lib/travel.ts). */
   travel?: Travel;
+  /** How much is found in what (see lib/loot.ts). What isn't set goes as usual. */
+  loot?: Partial<Loot>;
   createdAt: number;
   updatedAt: number;
 }
@@ -1167,7 +1195,7 @@ export type GameEvent =
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
   /** comes: (for "add") a figure from the place just left came along. False: someone new, even if a figure elsewhere is called the same. */
-  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean; /** Someone of their own: not one of a group with a name like theirs. */ own?: boolean }
+  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean; /** (for "note") Seen better now, they go by this: the approaching figure is a guard. */ as?: string; /** Someone of their own: not one of a group with a name like theirs. */ own?: boolean }
   /** The group is back at a place at another time than before: its figures of `was` give way to those of `now`, but for `keep`. */
   | { type: "hours"; placeId: ID; was: "day" | "night"; now: "day" | "night"; keep: string[] }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
@@ -1181,7 +1209,7 @@ export type GameEvent =
   /** An effect takes hold of someone, or ends (see lib/rules.ts). */
   | { type: "effect"; change: "start" | "end"; actorId: ID; effect: Effect; by?: ID; at: number; round: number; reason?: string }
   /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */
-  | { type: "clock"; at: number; round: number; bars: string[] }
+  | { type: "clock"; at: number; round: number; bars: string[]; /** Marks already reached whose effect has happened, as "who|bar|effect": it happens again once the bar has been off the mark. */ struck?: string[] }
   /** In-game time passes: travel, a rest, waiting, "the next morning". */
   | { type: "time"; minutes: number; reason: string }
   /**

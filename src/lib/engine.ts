@@ -5,7 +5,7 @@
 import { callName } from "./callname";
 import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
-import type { Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
+import type { CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
 import { newId } from "./defaults";
 import { streamChat, type ChatMessage } from "./llm";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
@@ -14,8 +14,9 @@ import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, nature
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { failedTry, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
+import { barredBy } from "./access";
 import { earned } from "./earned";
 import { xpRules } from "./levels";
 import { FOUND, holdText, turnsUp, coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
@@ -26,7 +27,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMi
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { saidAndDone, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
+import { saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -41,6 +42,11 @@ import {
   type QuestLog,
   type QuestNames,
 } from "./questlog";
+import { isNight } from "./climate";
+import { writeErrands } from "./errandgen";
+import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
+import { peopleHere } from "./population";
+import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
 import { keepUp } from "./chronicle";
 import { ASKS_TO_TRADE, HOURS, JOINS, MONEY, RESTS } from "./cues";
@@ -429,7 +435,7 @@ function withScene(chatId: ID, change: () => void) {
 }
 
 function applyMoves(chatId: ID, events: GameEvent[]) {
-  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster" || e.type === "place")) return;
+  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "hours" || e.type === "monster" || e.type === "place")) return;
   update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
 }
 
@@ -456,8 +462,11 @@ function context(chatId: ID) {
  * resolve any mechanics in it. History is every message before `messageId`.
  */
 async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: SpeakerRef, direction?: string, before: Before = {}) {
-  const { chat, characters, world, settings } = context(chatId);
+  const { chat, characters, world, settings: usual } = context(chatId);
   if (!chat) return;
+  // Back after a short while: a line or two will do, whatever length is set.
+  const again = ref.kind === "narrator" && justBack(chat, world) !== undefined;
+  const settings = again ? { ...usual, narratorLength: "brief" as const } : usual;
   const member = ref.kind === "crowd" ? chat.crowd?.find((m) => m.id === ref.id) : undefined;
   const speaker: Speaker | null =
     ref.kind === "narrator"
@@ -495,7 +504,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     ? beatPrompt({ ...base, history: history.filter((m) => m.id !== told.id) }, mover, activeText(told), told.action, told.swipes[told.activeSwipe]?.events ?? [])
     : beat && turn && (turn.plan.kind !== "talk" || (mute && !chat.messages[idx].aside)) && speaker.kind === "character"
       ? beatPrompt(base, speaker.character, `${turn.plan.label}.`, turn.plan.action, turn.events, !mute)
-      : buildPrompt({ ...base, speaker, beat, items: catalogFor(world?.id), quests: beat ? undefined : questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character.id : speaker.kind), plan: turn });
+      : buildPrompt({ ...base, speaker, beat, items: catalogFor(world?.id), quests: beat ? undefined : questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character : speaker.kind === "crowd" ? speaker.member : "narrator"), plan: turn });
 
   state().setGenerating({ chatId, messageId, abort, phase: "writing" });
 
@@ -811,12 +820,15 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     // The player's own try is asked for on its own, at the same time: the broad pass tends to miss it.
     const mine = chat.messages[idx].role === "user" && actor && !isDown(actor, states[actor.id]) ? actor : undefined;
     const early = settled || acted || !chat.worldId ? undefined : askQuests({ chat, characters, world, settings }, idx, questsAt(chat, characters, world, idx, deriveQuestLog(chat, idx)).args, signal);
+    // Telling of a place left a moment ago puts nothing and nobody new in it.
+    const again = chat.messages[idx].role === "narrator" && justBack(chat, world) !== undefined;
     const scenery = Promise.all(
       settled || acted
         ? []
         : [
             detectPeople(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("People pass failed", err), [])),
-            detectThings(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("Objects pass failed", err), [])),
+            again ? [] : detectThings(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("Objects pass failed", err), [])),
+            detectAccess(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("Access pass failed", err), [])),
           ],
     );
     const [all, attempt] = await Promise.all([
@@ -852,8 +864,17 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
         if (own) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
       }
-    const [people = [], things = []] = await scenery;
-    const actions = turn && actor ? pastPlan([...mechanics, ...people, ...things], turn, actor, characters, chat) : [...mechanics, ...people, ...things];
+    const [people = [], things = [], access = []] = await scenery;
+    // A reply about a closed door isn't a way through it: it takes them in only if it lets them in, or they're hauled there.
+    const hauled = turn?.plan.action?.kind === "haul";
+    const through = (a: Action) => {
+      if (a.kind !== "move" || hauled || chat.messages[idx].role === "user") return true;
+      const to = knownPlace(chat, world, a.location);
+      const bar = to && barredBy(chat, world, to.id);
+      return !bar || access.some((x) => x.kind === "access" && x.open && (x.place === bar.id || x.place === to.id));
+    };
+    const read = [...access, ...mechanics.filter(through), ...people, ...things];
+    const actions = turn && actor ? pastPlan(read, turn, actor, characters, chat) : read;
     if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
     const msg = chat.messages[idx];
@@ -924,6 +945,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const player = characters[chat.playerCharacterId ?? ""];
     const withYou = new RegExp(`\\b(you\\w*|we|us|our|together${player ? `|${escapeRe(callName(player.name))}` : ""})\\b`, "i");
     const fresh = actions.filter((a) => {
+      if (again && (a.kind === "crowd_add" || a.kind === "thing_add")) return false;
       if (a.kind === "move" && noPlace(a.location)) return false;
       if (a.kind === "leave" && a.destination && noPlace(a.destination)) return false;
       // Someone else on their way ("the fishers hurry past") takes nobody along.
@@ -1045,38 +1067,77 @@ const GIVES = /\b(giv(e|es|ing)|gave|hand(s|ed|ing)? (it|them|him|her|the|this|t
 const toldLately = (chat: Chat, idx: number, place?: Location) =>
   [place?.name ?? "", place?.description ?? "", ...chat.messages.slice(Math.max(0, idx - 12), idx).filter((m) => m.role === "narrator" || m.role === "character").map(activeText)].join("\n");
 
+/** Messages after coming to a place in which its errands may still be written, should that fail at first. */
+const NEWLY = 6;
+
 /**
- * A place without objects of its own gets some the first time the story is
- * there. They're kept on the latest message, like the sky. False when it was
- * stopped meanwhile; if it fails, it's tried again next turn.
+ * Makes ready the place the story is at, the first time it's there: objects of
+ * its own, and a small quest or two to come across. Coming back at another time
+ * of day, other people are about. It's kept on the latest message, like the
+ * sky. False when it was stopped meanwhile; what fails is tried again next turn.
  */
-async function furnishHere(chatId: ID): Promise<boolean> {
+async function settleIn(chatId: ID): Promise<boolean> {
+  changeOfHours(chatId);
   const { chat, world, settings } = context(chatId);
   const place = placeOf(chat, world, chat?.currentLocationId);
-  if (!chat || !world || !place || !settings.furnish || !chat.messages.length || place.things?.length || fightOf(chat)) return true;
+  if (!chat || !world || !place || !chat.messages.length || fightOf(chat)) return true;
   const scene = deriveThings(chat, world);
-  if (scene.furnished.has(place.id)) return true;
+  const bare = settings.furnish && !place.things?.length && !scene.furnished.has(place.id);
+  const came = arrivalOf(chat, world);
+  const log = deriveQuestLog(chat);
+  const own = questBook(chat.worldId).some((q) => q.locationId === place.id && !log[q.id]);
+  const quiet = settings.placeErrands && !own && chat.messages.length - (came?.at ?? 0) <= NEWLY && !plantedIn(chat).some((p) => p.placeId === place.id);
+  if (!bare && !quiet) return true;
   const abort = new AbortController();
+  const failed = (what: string) => (err: unknown) => {
+    if (!abort.signal.aborted) console.warn(`${what} failed`, err);
+    return [];
+  };
   state().setGenerating({ chatId, messageId: "", abort, phase: "dm" });
   try {
-    const things = await generateThings({
-      settings,
-      world,
-      places: chatPlaces(chat, world),
-      place,
-      count: 3,
-      avoid: thingsAt(scene, place.id).map((t) => t.thing.name),
-      now: chat.messages.slice(-2).map(activeText).join("\n") || chat.scenario,
-      signal: abort.signal,
-    });
+    const now = chat.messages.slice(-2).map(activeText).join("\n") || chat.scenario || "";
+    const places = chatPlaces(chat, world);
+    const { kind, room } = peopleHere(chat, world);
+    const crowd = crowdHere(chat).map((m) => m.name);
+    const [things, errands] = await Promise.all([
+      bare ? generateThings({ settings, world, places, place, count: 3, avoid: thingsAt(scene, place.id).map((t) => t.thing.name), now, signal: abort.signal }).catch(failed("Furnishing the place")) : [],
+      quiet
+        ? writeErrands({ settings, world, places, place, count: kind.most >= 6 ? 2 : 1, people: room > 0 || crowd.length > 0, crowd, avoid: [...Object.values(log).map((q) => q.quest.title), ...plantedIn(chat).map((p) => p.title)], now, signal: abort.signal }).catch(failed("Writing errands for the place"))
+        : [],
+    ]);
     const last = context(chatId).chat?.messages.slice(-1)[0];
-    if (!abort.signal.aborted && last && things.length) patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), { type: "thing", change: "add", placeId: place.id, things, arrival: true }] });
-  } catch (err) {
-    if (!abort.signal.aborted) console.warn("Furnishing the place failed", err);
+    if (!abort.signal.aborted && last) {
+      const events: GameEvent[] = things.length ? [{ type: "thing", change: "add", placeId: place.id, things, arrival: true }] : [];
+      // Something tucked away lies in a thing nobody has looked into yet.
+      const boxes = [...thingsAt(scene, place.id).filter((t) => t.thing.holds && !t.filled && !t.broken).map((t) => t.thing), ...things.filter((t) => t.holds)];
+      let left = room;
+      for (const e of errands) {
+        if (e.found === "person" && !crowd.some((n) => sameName(n, e.name)) && left-- <= 0) continue;
+        events.push(...plant(e, { world, placeId: place.id, box: e.found === "item" ? boxes.shift() : undefined }));
+      }
+      if (events.length) {
+        patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
+        applyMoves(chatId, events);
+      }
+    }
   } finally {
     state().setGenerating(null);
   }
   return !abort.signal.aborted;
+}
+
+/** Back at a place after a good while, by day where they left it at night or the other way round: other people are about. */
+function changeOfHours(chatId: ID) {
+  const { chat, world } = context(chatId);
+  const came = chat && arrivalOf(chat, world);
+  const placeId = chat?.currentLocationId;
+  if (!chat || !placeId || came?.away === undefined || came.away <= SHORT_WHILE || !(chat.crowd ?? []).some((m) => m.locationId === placeId)) return;
+  if (chat.messages.slice(came.at).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "hours"))) return;
+  const part = (night: boolean) => (night ? "night" : "day");
+  const last = chat.messages[chat.messages.length - 1];
+  const event: GameEvent = { type: "hours", placeId, was: part(!!came.night), now: part(isNight(calendarOf(world), chatTime(chat, world, came.at + 1))), keep: neededHere(chat) };
+  patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), event] });
+  applyMoves(chatId, [event]);
 }
 
 /**
@@ -1102,7 +1163,7 @@ async function layOut(ctx: Parameters<typeof placeInside>[0], idx: number, actio
       else if (found.called) a.kind === "move" ? (a.location = found.called) : (a.destination = found.called);
     }
     else if (a.kind === "move" && chat.messages[idx].role === "user") {
-      const stop = nextStop(chat, world, known.id);
+      const stop = barredBy(chat, world, known.id) ? undefined : nextStop(chat, world, known.id);
       const place = stop && (await makeStop({ settings, world, places: chatPlaces(chat, world), stop, signal }));
       if (place) a.stop = { place, isNew: !stop.place };
     }
@@ -1128,10 +1189,10 @@ function questNames(chat: Chat, characters: Record<ID, Character>, world?: World
 }
 
 /** What the speaker should know about quests: the group's, and any the speaker could offer now. */
-function questsForPrompt(chat: Chat, characters: Record<ID, Character>, world: World | undefined, idx: number, who: ID | "narrator" | "crowd") {
+function questsForPrompt(chat: Chat, characters: Record<ID, Character>, world: World | undefined, idx: number, who: Character | CrowdMember | "narrator") {
   if (!chat.worldId) return undefined;
   const log = deriveQuestLog(chat, idx);
-  const offers = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (who === "narrator" ? !q.giverId : q.giverId === who));
+  const offers = [...offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (who === "narrator" ? !q.giverId : q.giverId === who.id)), ...errandsOf(chat, log, who, idx)];
   if (!activeQuests(log).length && !offers.length) return undefined;
   return { log, offers, names: questNames(chat, characters, world) };
 }
@@ -1146,10 +1207,11 @@ function questFollowUps(chatId: ID, events: GameEvent[]): GameEvent[] {
   const { chat, characters, world } = context(chatId);
   if (!chat?.worldId) return [];
   const log = deriveQuestLog(chat);
-  if (!activeQuests(log).length) return [];
+  const found = comesUp(chat, log, events);
+  if (!activeQuests(log).length) return found;
   const states = deriveStates(chat, characters);
   for (const e of events) applyEvent(states, e, characters);
-  return settle(log, chat, characters, world, chat.messages.length, questChecks(log, chat, events, { world, catalog: catalogFor(world?.id) }), [], states);
+  return [...found, ...settle(log, chat, characters, world, chat.messages.length, questChecks(log, chat, events, { world, catalog: catalogFor(world?.id) }), [], states)];
 }
 
 /** Adds quest events to a log, then any completions they cause and the rewards. */
@@ -1193,6 +1255,9 @@ async function questStage(
   };
   add(questChecks(log, chat, events, { world, catalog }));
   if (chat.messages[idx].role === "user") add(spotted(log, chat, events, world));
+  // What was looked at or into may have an errand to it.
+  const lying: GameEvent[] = [];
+  if (chat.messages[idx].role === "user") for (const e of comesUp(chat, log, events, activeText(chat.messages[idx]))) e.type === "quest" ? add([e]) : lying.push(e);
 
   const { args, open, offerable, npc, speaker } = questsAt(chat, characters, world, idx, log);
   const extra: Action[] = [];
@@ -1200,7 +1265,7 @@ async function questStage(
     const found: Awaited<ReturnType<typeof detectQuests>> = !ask ? { offered: [], progress: [] } : await questAnswer(early, { chat, characters, world, settings }, idx, args, signal);
     for (const title of found.offered) {
       const t = offerable.find((q) => q.title === title);
-      if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t) }]);
+      if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t), ...(state().quests[t.id] ? {} : { invented: true }) }]);
     }
     for (const p of found.progress) {
       const asked = open.find((x) => x.quest.title === p.quest);
@@ -1247,7 +1312,8 @@ async function questStage(
         extra.push(...rewardActions(q.quest, chat, characters, catalog));
       }
     }
-    const e = found.errand;
+    // What they asked is the errand they had all along, not another.
+    const e = found.offered.length ? undefined : found.errand;
     if (e && !Object.values(log).some((q) => q.quest.title.toLowerCase() === e.title.trim().toLowerCase())) {
       const now = Date.now();
       const crowdName = chat.messages[idx].speakerName ?? "one who asked";
@@ -1273,7 +1339,7 @@ async function questStage(
   }
   if (!out.length) return [];
   // `out` is already folded into `log`; settle adds completions and rewards against the log before them.
-  return settle(deriveQuestLog(chat, idx), chat, characters, world, idx, out, extra, states);
+  return [...lying, ...settle(deriveQuestLog(chat, idx), chat, characters, world, idx, out, extra, states)];
 }
 
 /** What the player rolled just before, if it failed: telling of a failed search finds nothing either. */
@@ -1289,6 +1355,9 @@ function questsAt(chat: Chat, characters: Record<ID, Character>, world: World | 
   const speaker = msg.role === "character" && msg.characterId ? characters[msg.characterId] : undefined;
   const npc = !!speaker && speaker.id !== chat.playerCharacterId && !isMonsterCharacter(speaker);
   const offerable = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (msg.role === "narrator" ? !q.giverId : npc && q.giverId === speaker!.id));
+  const figure = msg.crowdId ? chat.crowd?.find((m) => m.id === msg.crowdId) : undefined;
+  const teller = msg.role === "narrator" ? "narrator" : npc ? speaker : figure;
+  if (teller) offerable.push(...errandsOf(chat, log, teller, idx));
   const names = questNames(chat, characters, world);
   // What was asked of them lately counts too: saying yes, or just doing it, takes it on.
   const open = Object.values(log).filter((q) => q.status === "offered" && idx - q.at <= 12 && msg.role === "user");
@@ -1384,7 +1453,7 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, record
   const crowdName = ref.kind === "crowd" ? state().chats[chatId]?.crowd?.find((m) => m.id === ref.id)?.name : undefined;
   if (ref.kind === "crowd" && !crowdName) return;
   syncSky(chatId);
-  if (!(await furnishHere(chatId))) return;
+  if (!(await settleIn(chatId))) return;
   const message = appendMessage(
     chatId,
     ref.kind === "narrator" ? "narrator" : "character",
@@ -2323,11 +2392,12 @@ function tellAlone(chatId: ID): string {
   const last = chat?.messages[chat.messages.length - 1];
   const events = last?.swipes[last.activeSwipe]?.events ?? [];
   const failed = events.some(failedTry);
+  const kept = keptOut(events);
   const found = events.flatMap((e) => (e.type === "thing" && e.change === "hold" && e.reason === FOUND ? [e] : []))[0];
   const won = events.some((e) => e.type === "roll" && / vs DC \d+: success/.test(e.label));
   return (
     `Nobody else is here to answer. In 2 to 4 sentences, tell what comes of what ${name} just did. ` +
-    (failed ? `The dice decided: the try FAILED. It turns up nothing and changes nothing, and it shows why. ` : found ? `The dice decided: the search WORKED. It turns up exactly this: ${holdText(found)}${found.items.map((i) => (i.description ? `. ${i.name}: ${i.description.split(/(?<=[.!?])\s/)[0]}` : "")).join("")} Show where it was and how it looks, by its name, and leave it lying there: nobody has picked it up. ` : won ? `The dice decided: the try WORKED. Show plainly what it brings, one concrete thing that fits this place and what ${name} was after. ` : "") +
+    (kept ? `They did NOT get into ${kept}: it is closed to them, and nobody has let them in. Show what keeps them out (a lock, a guard, a sign, a bolted gate, whatever suits the place); they are still outside. ` : failed ? `The dice decided: the try FAILED. It turns up nothing and changes nothing, and it shows why. ` : found ? `The dice decided: the search WORKED. It turns up exactly this: ${holdText(found)}${found.items.map((i) => (i.description ? `. ${i.name}: ${i.description.split(/(?<=[.!?])\s/)[0]}` : "")).join("")} Show where it was and how it looks, by its name, and leave it lying there: nobody has picked it up. ` : won ? `The dice decided: the try WORKED. Show plainly what it brings, one concrete thing that fits this place and what ${name} was after. ` : "") +
     `Leave ${name}'s words, thoughts and next move to the player, and stop where they can act.`
   );
 }
@@ -2336,6 +2406,8 @@ function tellAlone(chatId: ID): string {
 function tellArrival(chatId: ID, fromId: ID | undefined): string {
   const { chat, world } = context(chatId);
   const from = placeOf(chat, world, fromId);
+  if (justBack(chat, world) !== undefined)
+    return `The group is back at ${placeOf(chat, world, chat.currentLocationId)?.name}, which it left only a short while ago. Say so in one or two sentences: all is as they left it. Don't describe the place again or bring in anyone new. Then stop at a moment that invites the player to act.`;
   return (
     `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${placeOf(chat, world, chat.currentLocationId)?.name}. In a few sentences, describe the way there and the arrival: ` +
     `what they see, hear and smell, and who is around. ${hourNow(chat, world)} Other places on the map are not part of this one. Then stop at a moment that invites the player to act.`
@@ -2519,7 +2591,7 @@ export function setInGroup(chatId: ID, characterId: ID, inGroup: boolean) {
 export async function travelTo(chatId: ID, locationId: ID) {
   const { chat, world } = context(chatId);
   const loc = placeOf(chat, world, locationId);
-  if (!loc || locationId === chat.currentLocationId || isBusy()) return;
+  if (!loc || locationId === chat.currentLocationId || isBusy() || barredBy(chat, world, locationId)) return;
   const from = placeOf(chat, world, chat.currentLocationId);
   const stop = nextStop(chat, world, locationId);
   if (stop && world) {
@@ -2590,6 +2662,13 @@ function keepOne(chatId: ID, placeId: ID) {
   state().saveWorld({ ...world, locations: [...world.locations, place], roads: [...kept, ...roads.map((r) => ({ ...r, id: newId() }))], updatedAt: Date.now() });
   update(chatId, (c) => ({ ...c, places: (c.places ?? []).filter((l) => l.id !== placeId) }));
 }
+/** Closes a place to the group by hand, or opens it. */
+export function setAccess(chatId: ID, placeId: ID, open: boolean) {
+  const { chat, world } = context(chatId);
+  const place = placeOf(chat, world, placeId);
+  if (chat && place) sceneChange(chatId, `${place.name} is ${open ? "open to the group" : "off-limits"} now.`, [{ type: "access", placeId, name: place.name, open }]);
+}
+
 /** Says whether a place is interior (weather doesn't reach it), on the world's map or found in this adventure. */
 export function setInterior(chatId: ID, placeId: ID, interior: boolean | undefined) {
   const { chat, world } = context(chatId);
@@ -2684,6 +2763,8 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
     const character = twin(made.name) ?? made;
     const isNew = character === made && !known;
     if (isNew) state().saveCharacter(character);
+    // Their quests go with them. Gathered now: next their lines are signed by the character.
+    const asked = handOver(state().chats[chatId] ?? chat, member, character);
     // Swap the crowd entry for the new character, at the same place.
     update(chatId, (c) => {
       // Drop the figure, and any other crowd entry the story already tied to this name.
@@ -2701,7 +2782,7 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
     const now = state().chats[chatId];
     const added = new Set(now?.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "thing" && e.change === "add" && !e.arrival ? e.things.map((t) => t.id) : [])));
     const theirs = now ? thingsAt(deriveThings(now, world), member.locationId ?? now.currentLocationId).filter((t) => added.has(t.thing.id) && t.thing.takes && !!named(character.inventory, t.thing.name, (i) => i.name)) : [];
-    const kept: GameEvent[] = theirs.map((t) => ({ type: "thing", change: "set", thingId: t.thing.id, name: t.thing.name, gone: true, how: "taken" }));
+    const kept: GameEvent[] = [...asked, ...theirs.map((t): GameEvent => ({ type: "thing", change: "set", thingId: t.thing.id, name: t.thing.name, gone: true, how: "taken" }))];
     const label = member.name.charAt(0).toUpperCase() + member.name.slice(1);
     const who = label.toLowerCase() === character.name.toLowerCase() ? character.name : `${label} is ${character.name}, and`;
     if (isNew) appendMessage(chatId, "system", `${who} is now a saved character of ${world.name} (${character.stats.className}).`, {}, kept);

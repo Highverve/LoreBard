@@ -214,7 +214,7 @@ export function newFacts(crowd: CrowdMember[], name: string, detail: string): st
 }
 
 /** Crowd members at the player's location (crowd from places the player left stays there). */
-export const crowdHere = (chat: Chat) => (chat.crowd ?? []).filter((m) => !m.locationId || m.locationId === chat.currentLocationId);
+export const crowdHere = (chat: Chat) => (chat.crowd ?? []).filter((m) => !m.off && (!m.locationId || m.locationId === chat.currentLocationId));
 
 /**
  * Applies location, scene and crowd events to a chat. These describe who is
@@ -275,6 +275,12 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       c.participants.push({ ...participantFrom(monsterCharacter(e.instance), "always", "scene"), monster: true });
     } else if (e.type === "place") {
       if (!(c.places ?? []).some((l) => l.id === e.place.id)) c.places = [...(c.places ?? []), e.place];
+    } else if (e.type === "hours") {
+      c.crowd = c.crowd!.map((m) => {
+        if (m.locationId !== e.placeId) return m;
+        const hours = m.hours ?? e.was;
+        return { ...m, hours, off: hours !== e.now && !e.keep.some((n) => sameName(n, m.name) || m.details.includes(`known before as "${n}"`)) };
+      });
     } else if (e.type === "crowd") {
       const near = c.crowd!.filter((m) => !m.locationId || m.locationId === c.currentLocationId);
       let member = e.comes === undefined ? findCrowd(c.crowd!, e.name) : (findCrowd(near, e.name) ?? (e.comes ? findCrowd(c.crowd!, e.name) : undefined));
@@ -282,6 +288,12 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
         const moved = { ...member, locationId: c.currentLocationId };
         c.crowd = c.crowd!.map((m) => (m === member ? moved : m));
         member = moved;
+      }
+      // Someone of the other half of the day turns up after all.
+      if (member?.off && e.change !== "leave") {
+        const about = { ...member, off: false };
+        c.crowd = c.crowd!.map((m) => (m === member ? about : m));
+        member = about;
       }
       if (e.change === "leave") {
         if (member) c.crowd = c.crowd!.filter((m) => m !== member);

@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Flag, GripVertical, House, Loader2, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
+import { ChevronRight, Flag, GripVertical, House, Loader2, Lock, LockOpen, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import { InteriorSelect } from "./InteriorSelect";
+import { PopulationSelect } from "./PopulationSelect";
 import { PlaceThings } from "./ThingEditor";
 import { GenerateButton, TextArea } from "./form";
 import { writeLocationDescription } from "../lib/fieldgen";
@@ -94,7 +95,7 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
   const [genIn, setGenIn] = useState<ID | undefined | null>(null);
   const addGenerated = (drafts: LocationDraft[], parentId?: ID) => {
     if (!drafts.length) return;
-    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, parentId }));
+    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, restricted: d.restricted, population: d.population, parentId }));
     setW((x) => ({ ...x, locations: [...x.locations, ...locs], startingLocationId: x.startingLocationId ?? locs[0].id }));
     if (parentId) setOpen((s) => new Set(s).add(parentId));
   };
@@ -249,26 +250,18 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                       <div className="flex items-center gap-2">
                         <MapPin size={15} className={isStart ? "text-ember" : "text-muted"} />
                         <input
-                          className="field flex-1 font-semibold"
+                          className="field min-w-0 flex-1 font-semibold"
                           value={loc.name}
                           onChange={(e) => updateLoc(loc.id, { name: e.target.value })}
                         />
-                        <select
-                          className="field w-44"
-                          title="Inside of…"
-                          value={loc.parentId ?? ""}
-                          onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined, map: undefined })}
+                        <button
+                          className={`icon-btn ${loc.restricted ? "!text-ember" : ""}`}
+                          title={loc.restricted ? "Restricted: the group has to be let in" : "Open to anyone"}
+                          aria-pressed={!!loc.restricted}
+                          onClick={() => updateLoc(loc.id, { restricted: loc.restricted ? undefined : true })}
                         >
-                          <option value="">Top level</option>
-                          {w.locations
-                            .filter((l) => !blocked.has(l.id))
-                            .map((l) => (
-                              <option key={l.id} value={l.id}>
-                                in {l.name}
-                              </option>
-                            ))}
-                        </select>
-                        <InteriorSelect places={w.locations} loc={loc} onChange={(interior) => updateLoc(loc.id, { interior })} />
+                          {loc.restricted ? <Lock size={14} /> : <LockOpen size={14} />}
+                        </button>
                         <button
                           className={`icon-btn ${isStart ? "!text-ember" : ""}`}
                           title={isStart ? "Adventures start here" : "Make this where adventures start"}
@@ -290,6 +283,25 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                         <button className="icon-btn" title="Remove place" onClick={() => removeLoc(loc.id)}>
                           <X size={14} />
                         </button>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <select
+                          className="field w-44"
+                          title="Inside of…"
+                          value={loc.parentId ?? ""}
+                          onChange={(e) => updateLoc(loc.id, { parentId: e.target.value || undefined, map: undefined })}
+                        >
+                          <option value="">Top level</option>
+                          {w.locations
+                            .filter((l) => !blocked.has(l.id))
+                            .map((l) => (
+                              <option key={l.id} value={l.id}>
+                                in {l.name}
+                              </option>
+                            ))}
+                        </select>
+                        <InteriorSelect places={w.locations} loc={loc} onChange={(interior) => updateLoc(loc.id, { interior })} />
+                        <PopulationSelect loc={loc} onChange={(population) => updateLoc(loc.id, { population })} />
                       </div>
                       <div className="mt-1">
                         <div className="mb-1.5 flex items-center justify-end gap-2">

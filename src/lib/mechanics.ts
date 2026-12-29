@@ -13,12 +13,15 @@ import { isInterior, skyText } from "./climate";
 import { holidayText } from "./culture";
 import { childHere, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
-import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, worldCast } from "./scene";
+import { peopleHere } from "./population";
+import { neededHere } from "./errands";
+import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
+import { barredBy, closedNow } from "./access";
 import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
@@ -291,6 +294,7 @@ export type Action =
   // Who is in the scene
   | { kind: "enter"; who: string }
   /** inside: as for move, when the destination is new. */
+  | { kind: "access"; place: ID; open: boolean; reason?: string }
   | { kind: "leave"; who: string; destination?: string; inside?: ID | null; interior?: boolean }
   | { kind: "join_group"; who: string }
   | { kind: "leave_group"; who: string }
@@ -374,6 +378,9 @@ function sceneNow(ctx: Pick<ResolveContext, "chat" | "world">, events: GameEvent
 }
 
 /** A try against the world that the dice went against. */
+/** What is said when the way is closed; told apart by these words. */
+export const offLimits = (name: string) => `${name} is off-limits`;
+export const keptOut = (events: GameEvent[]) => events.flatMap((e) => (e.type === "note" && e.text.endsWith(" is off-limits") ? [e.text.slice(0, -" is off-limits".length)] : []))[0];
 export const failedTry = (e: GameEvent) => e.type === "roll" && / vs DC \d+: failure/.test(e.label);
 
 /** Whether the story has spoken of such a thing lately. */
@@ -1638,6 +1645,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
       const loc = knownPlace(ctx.chat, ctx.world, a.location);
       if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
+      // Your own words don't get you past a closed door: someone has to let you in.
+      const bar = ctx.told !== undefined ? barredBy(ctx.chat, ctx.world, loc?.id) : undefined;
+      if (bar) throw new Error(offLimits(bar.name));
       if (loc && a.stop) {
         const { place, isNew } = a.stop;
         const all = isNew ? [...places, place] : places;
@@ -1663,6 +1673,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       push(travelTime(ctx.world, [...known, discovered], ctx.chat.currentLocationId, discovered.id, name));
       // Later actions in this batch see the new place.
       ctx.chat = { ...ctx.chat, currentLocationId: discovered.id, places: [...(ctx.chat.places ?? []), ...(around ? [around] : []), discovered] };
+      return;
+    }
+
+    case "access": {
+      const place = placeOf(ctx.chat, ctx.world, a.place);
+      if (place && closedNow(ctx.chat, ctx.world).has(place.id) === a.open) push({ type: "access", placeId: place.id, name: place.name, open: a.open, ...(a.reason?.trim() && { reason: a.reason.trim() }) });
       return;
     }
 
@@ -1719,6 +1735,17 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const left = lastLeft(ctx.chat, events);
         const comes = !findCrowd(crowdHere(ctx.chat), a.name) && !!left && !!findCrowd((ctx.chat.crowd ?? []).filter((m) => m.locationId === left), a.name);
         const detail = newFacts(ctx.chat.crowd?.filter((m) => m.locationId === (comes ? left : ctx.chat.currentLocationId)) ?? [], a.name, a.detail?.trim() ?? "");
+        // A place has room for so many: someone new takes the place of whoever the story has left alone the longest.
+        const now = applySceneEvents(ctx.chat, events.filter((e) => e.type === "move" || e.type === "scene" || e.type === "crowd"), ctx.characters);
+        if (!findCrowd(crowdHere(now), a.name)) {
+          const { kind, room } = peopleHere(now, ctx.world);
+          if (!kind.most) return;
+          if (!room) {
+            const out = idleFigure(now, events);
+            if (!out) return;
+            push({ type: "crowd", change: "leave", name: out.name });
+          }
+        }
         return push({ type: "crowd", change: "add", name: a.name.trim(), detail: detail || undefined, tags: a.tags?.length ? a.tags : undefined, comes });
       }
     case "crowd_note": {
@@ -1950,8 +1977,12 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     }
     case "place":
       return `${e.place.name} is on the map now${e.inName ? `, in ${e.inName}` : ""}`;
+    case "access":
+      return `${e.name} is ${e.open ? "open to the group" : "off-limits"} now${e.reason ? ` (${e.reason})` : ""}`;
     case "monster":
       return `${e.instance.name} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
+    case "hours":
+      return "";
     case "crowd":
       return e.change === "add"
         ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`
@@ -1997,8 +2028,22 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
   }
 }
 
+/** The figure here who has been out of the story the longest, if any has for a while and no errand hangs on them. */
+function idleFigure(chat: Chat, events: GameEvent[]) {
+  const needed = neededHere(chat);
+  const lately = chat.messages.slice(-6);
+  const told = lately.map((m) => m.swipes[m.activeSwipe]?.content ?? "").join("\n").toLowerCase();
+  const head = (n: string) => n.toLowerCase().match(/[\p{L}'’-]+/gu)?.pop() ?? n.toLowerCase();
+  return crowdHere(chat).find(
+    (m) => !told.includes(head(m.name)) && !lately.some((x) => x.crowdId === m.id) && !events.some((e) => e.type === "crowd" && sameName(e.name, m.name)) && !needed.some((n) => sameName(n, m.name) || m.details.includes(`known before as "${n}"`)),
+  );
+}
+
 function describeQuestEvent(e: QuestEvent): string {
   switch (e.change) {
+    case "plant":
+    case "giver":
+      return "";
     case "offer":
       return `${e.invented ? "New errand" : "Quest offered"}: ${e.title}`;
     case "accept":

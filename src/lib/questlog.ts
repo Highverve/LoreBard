@@ -34,9 +34,23 @@ const ASK_AGAIN_AFTER = 16;
 
 export const isQuestEvent = (e: GameEvent): e is QuestEvent => e.type === "quest";
 
+/** The quest with its giver a character by now: theirs, and told by their name. */
+export function givenBy(quest: Quest, e: Extract<QuestEvent, { change: "giver" }>): Quest {
+  const any = [...e.labels].sort((a, b) => b.length - a.length).map((l) => l.replace(/^(the|an?)\s+/i, "").replace(/[^\p{L}\p{N} ]/gu, "."));
+  const called = new RegExp(`(?<!\\p{L})(?:(?:the|an?)\\s+)?(?:${any.join("|")})(?!\\p{L})`, "giu");
+  const say = (s: string) => (any.length ? s.replace(called, () => e.name) : s);
+  return { ...quest, giverId: e.characterId, hook: say(quest.hook), steps: quest.steps.map((s) => ({ ...s, goal: say(s.goal) })) };
+}
+
 /** Applies one quest event to a log in place. `at` = the message index it's on. */
 export function applyQuestEvent(log: QuestLog, e: QuestEvent, at: number) {
+  // Not heard of yet.
+  if (e.change === "plant") return;
   const q = log[e.questId];
+  if (e.change === "giver") {
+    if (q) log[e.questId] = { ...q, quest: givenBy(q.quest, e) };
+    return;
+  }
   // The bonus steps a quest was written with stay out of sight until they're come across.
   const copy = (t: Quest): Quest => ({ ...structuredClone(t), steps: t.steps.map((s) => ({ ...structuredClone(s), ...(s.bonus && { hidden: true }) })) });
   switch (e.change) {

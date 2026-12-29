@@ -540,6 +540,8 @@ export interface Quest {
   updatedAt: number;
 }
 
+export type Population = "none" | "sparse" | "some" | "busy" | "dense";
+
 export interface Location {
   id: ID;
   name: string;
@@ -556,6 +558,10 @@ export interface Location {
   map?: MapCell;
   /** Under a roof or underground, so weather doesn't reach it; false = in the open. Unset = guessed from the name, or as the place it's inside. */
   interior?: boolean;
+  /** Not open to just anyone, until the story lets the group in (see lib/access.ts). */
+  restricted?: boolean;
+  /** How many people are about there, at most (see lib/population.ts). Unset = guessed from the name and description. */
+  population?: Population;
   /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
   between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind };
   /** Objects standing here: chests, doors, torches. Unset = given some when a story first arrives (see lib/things.ts). */
@@ -1155,11 +1161,15 @@ export type GameEvent =
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string; discovered?: Location }
   /** A building or place near here is heard of or seen, and goes on the map unvisited. Applied to the chat directly. */
   | { type: "place"; place: Location; inName?: string }
+  /** A place is closed to the group, or opened to it. */
+  | { type: "access"; placeId: ID; name: string; open: boolean; reason?: string }
   /** A monster appears in the scene. Applied to the chat directly. */
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
   /** comes: (for "add") a figure from the place just left came along. False: someone new, even if a figure elsewhere is called the same. */
   | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean }
+  /** The group is back at a place at another time than before: its figures of `was` give way to those of `now`, but for `keep`. */
+  | { type: "hours"; placeId: ID; was: "day" | "night"; now: "day" | "night"; keep: string[] }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
   | { type: "relation"; actorId: ID; targetId: ID; delta: number; reason: string }
   /** Quest progress in this adventure (see lib/questlog.ts). */
@@ -1238,6 +1248,10 @@ export type GameEvent =
 export type QuestEvent =
   /** Someone offers it (a copy of the quest; `invented` when the DM made it up in play). */
   | { type: "quest"; change: "offer"; questId: ID; title: string; quest: Quest; invented?: boolean }
+  /** Waits at a place until someone comes across it (see lib/errands.ts): on a person, on an object, or inside one. */
+  | { type: "quest"; change: "plant"; questId: ID; title: string; quest: Quest; placeId: ID; by: "person" | "notice" | "inside"; name: string; thingId?: ID }
+  /** The figure who asks it is a character now; `labels` are what they were called before. */
+  | { type: "quest"; change: "giver"; questId: ID; title: string; characterId: ID; name: string; labels: string[] }
   /** Taken on: from an offer, or straight from the quest panel (then `quest` is the copy). */
   | { type: "quest"; change: "accept"; questId: ID; title: string; quest?: Quest }
   | { type: "quest"; change: "decline" | "abandon"; questId: ID; title: string }
@@ -1259,6 +1273,10 @@ export interface CrowdMember {
   /** What we know about them, one detail per entry. */
   details: string[];
   locationId?: ID;
+  /** The part of the day they are about here, once the group has been here by day and by night. */
+  hours?: "day" | "night";
+  /** Not about at this hour: they're back when the group comes at theirs. */
+  off?: boolean;
   /** Portrait (an image ref), usually picked from the library. */
   portrait?: string;
   /** Library tags describing them (gender, age, ancestry, role...), used to pick a portrait. */
@@ -1524,6 +1542,8 @@ export interface Settings {
   dmDecideTurns: boolean;
   /** A place with no objects of its own is given some when a story first arrives there. */
   furnish: boolean;
+  /** A small quest or two waits, unseen, at each place a story newly comes to. */
+  placeErrands: boolean;
   /** Crowd members the player keeps dealing with become saved characters of the world. */
   promoteCrowd: boolean;
   /** How many of the player's messages have to do with someone before that. */

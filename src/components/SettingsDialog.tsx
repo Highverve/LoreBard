@@ -274,6 +274,19 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "dm-errands",
+      section: "dm",
+      words: "errands small quests places arrival notice letter discover hidden",
+      render: () => (
+        <ToggleRow
+          title="Errands at new places"
+          hint="Each place a story newly comes to has a small quest or two waiting: a worried face, a notice on a wall, a letter in a crate. You hear of it once you talk to the right person or look at the right thing."
+          checked={draft.placeErrands}
+          onChange={(v) => setDraft((d) => ({ ...d, placeErrands: v }))}
+        />
+      ),
+    },
+    {
       id: "dm-promote",
       section: "dm",
       words: "promote crowd members background figures save as character talk interact times",

@@ -21,6 +21,9 @@ import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef
 import { typeNote, typeOf } from "./actiontypes";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
 import { LENGTHS } from "./defaults";
+import { closedNow, placesAbout } from "./access";
+import { peopleHere } from "./population";
+import { justBack } from "./visits";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
 import { lineage, placesOn } from "./map";
@@ -228,7 +231,7 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
 }
 
 /** A favour this speaker could ask: steers them toward offering it, once, when it fits. */
-function offerSection(args: BuildArgs, asker: string, player: string): string[] {
+function offerSection(args: Pick<BuildArgs, "quests">, asker: string, player: string): string[] {
   const offers = args.quests?.offers ?? [];
   if (!offers.length) return [];
   const lines = offers.map((q) => {
@@ -395,9 +398,15 @@ function sceneSections(args: BuildArgs): string[] {
   if (world) out.push(`## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world)}` : ""}`);
   if (location) {
     out.push(`## Current location: ${location.name}${parent ? ` (in ${parent.name})` : ""}\n${location.description}${roadLines(args)}`);
+    const back = justBack(chat, world, history.length);
+    if (back !== undefined) out.push(`## Just back\nThe group left here only ${spanLabel(calendarOf(world), Math.max(1, back))} ago. Everything and everyone is as it was: don't describe the place again, only what is different or happens now.`);
   }
   const near = aroundHere(args);
   if (near) out.push(`## Getting around (how long it takes from here)\n${near}\nKeep to these distances when anyone speaks of the way or how far off something is.`);
+  const shut = closedNow(chat, world);
+  const barred = shut.size ? placesAbout(chat, world).filter((l) => shut.has(l.id)) : [];
+  if (barred.length)
+    out.push(`## Closed to the group\n${barred.map((l) => `- ${l.name}${l.id === location?.id ? " (they are in here all the same)" : ""}`).join("\n")}\nThey can't simply walk in: something or someone keeps them out. Only someone in charge of the place can let them in.`);
   const things = location && thingBriefing(deriveThings(chat, world, history.length), location.id);
   if (things) out.push(`## Things here (the game keeps how they stand)\n${things}\nBring them up where they fit, exactly as they stand: don't open, unlock, light or break them on your own say, and never add to what they hold.`);
   const names = nameGuide(world?.names, chatPlaces(chat, world), chat.currentLocationId);
@@ -425,6 +434,12 @@ function sceneSections(args: BuildArgs): string[] {
       `## Background figures here (they speak for themselves on their own turns)\n` +
         crowd.map((m) => `- ${m.name}${m.details.length ? `: ${m.details.join("; ")}` : ""}`).join("\n"),
     );
+  }
+  if (location) {
+    const { kind, room } = peopleHere(chat, world);
+    if (!kind.most) out.push("## Who is about\nNobody but those named here: this is a place without people. Bring in no one else.");
+    else if (!room) out.push("## Who is about\nAs many people as belong here are named already. Use them, and bring in no one new.");
+    else if (kind.most <= 2) out.push(`## Who is about\nFew people come here: ${room === 1 ? "one more" : "one or two"} at the most, and only if there's a reason.`);
   }
   return out;
 }
@@ -510,6 +525,7 @@ function crowdSystemPrompt(args: BuildArgs, member: CrowdMember): string {
   ];
   for (const c of all) parts.push(`## Present: ${c.name}\n${c.description}`);
   parts.push(...playerSection(player, settings, states, clockOf(args)));
+  if (args.quests) parts.push(...offerSection(args, name, player.name));
   return parts.join("\n\n");
 }
 

@@ -13,7 +13,7 @@ import { applySceneEvents, chatPlaces, findCrowd, isGone, withGone, withoutGone 
 const textOf = (m: Message) => m.swipes[m.activeSwipe]?.content ?? "";
 const eventsOf = (m: Message): GameEvent[] => m.swipes[m.activeSwipe]?.events ?? [];
 /** Events that change the chat itself rather than being replayed (see applySceneEvents). */
-const changesScene = (e: GameEvent) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster" || e.type === "place";
+const changesScene = (e: GameEvent) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "hours" || e.type === "monster" || e.type === "place";
 
 /** Game lines that record a change made to the chat directly. */
 const GONE = /^(.+) (?:is gone|slips away)\.$/;
@@ -145,7 +145,7 @@ export function resettle(was: Chat, now: Chat, characters: Record<ID, Character>
     const [before, after] = [figure(a, m), figure(b, m)];
     if (before && !after) return [];
     if (!before || !after) return [m];
-    return [{ ...m, ...(before.locationId === m.locationId && { locationId: after.locationId }), ...(before.details.join("|") === m.details.join("|") && { details: after.details }) }];
+    return [{ ...m, ...(before.locationId === m.locationId && { locationId: after.locationId }), ...(before.details.join("|") === m.details.join("|") && { details: after.details }), ...(before.off === m.off && { off: after.off, hours: after.hours }) }];
   });
   // Someone since made into a character isn't a figure again.
   for (const m of b.crowd!) if (!figure(a, m) && !figure(c, m)) c.crowd.push(m);

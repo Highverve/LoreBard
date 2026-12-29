@@ -385,7 +385,7 @@ export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinu
 const SHAKE = 12;
 /** Why a bar changed by itself. Not worth a line each time. */
 export const WITH_TIME = "with time";
-export const quiet = (e: GameEvent) => e.type === "clock" || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+export const quiet = (e: GameEvent) => e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
 
 /**
  * Carries the rules forward to now: bars drift, effects do what they do each

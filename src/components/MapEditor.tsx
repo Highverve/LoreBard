@@ -113,6 +113,7 @@ export function MapEditor({
             mode={mode}
             selected={first}
             inside={inside}
+            locked={(id) => !!world.locations.find((l) => l.id === id)?.restricted}
             empty={here ? "Nothing inside this place yet. Add places inside it in the world editor." : "No places yet. Add some in the world editor."}
             onOpen={mode === "edit" ? (id) => go(id) : undefined}
             onMove={(id, to) => {

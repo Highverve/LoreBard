@@ -3,6 +3,7 @@
  * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
  * *who* acts and *what mechanically happened*.
  */
+import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
@@ -1453,6 +1454,55 @@ export function belongs(text: string, thing: string): boolean {
   const theirs = new RegExp(`(?:\\b(?:his|her|their|my|your)|[\\p{L}]['’]s)\\s+(?:[\\p{L}'-]+,?\\s+){0,3}${t}\\b`, "iu");
   const held = new RegExp(`\\b(?:strum|play|pluck|tun|hold|held|carry|carri|clutch|grip|cradl|wield|wear|wore|brandish|sip|drink|drain|polish|sling|slung|shoulder)\\p{L}*\\b[^.!?"]{0,40}\\b${t}\\b`, "iu");
   return theirs.test(text) || held.test(text);
+}
+
+/**
+ * Whether the latest message closes a place to the group or opens one. Only
+ * asked when its words may be about that, and only of places near.
+ */
+export async function detectAccess(ctx: Ctx, messageIndex: number, signal?: AbortSignal): Promise<Action[]> {
+  const msg = ctx.chat.messages[messageIndex];
+  if (!msg || (msg.role !== "character" && msg.role !== "narrator") || !ABOUT_ACCESS.test(activeText(msg))) return [];
+  const near = placesAbout(ctx.chat, ctx.world).slice(0, 24);
+  if (!near.length) return [];
+  const closed = closedNow(ctx.chat, ctx.world, messageIndex);
+  const here = near.find((l) => l.id === ctx.chat.currentLocationId);
+  // Asked how it stands after this, not whether it changed: asked that, the model always says no. The game compares.
+  const NOW = ["they must stay out", "they may go in"];
+  const res = await completeJSON<{ place: string; by: string; in_charge: boolean; now: string }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "place_access",
+    maxTokens: 110,
+    temperature: 0,
+    schema: {
+      type: "object",
+      properties: {
+        place: { type: "string", enum: ["none", ...new Set(near.map((l) => l.name))] },
+        by: { type: "string", maxLength: 80 },
+        in_charge: { type: "boolean" },
+        now: { type: "string", enum: NOW },
+      },
+      required: ["place", "by", "in_charge", "now"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `In a roleplay story, some places are closed to the player's group. Say whether the LATEST message closes one of these places to them, or lets them into one.
+${near.map((l) => `- ${l.name}: ${closed.has(l.id) ? "CLOSED to them" : "open to them"}${l === here ? " (they are here)" : ""}`).join("\n")}
+
+- place: the place the message closes or opens as a whole; "none" when it's about something else (a chest, a shop's hours, a topic, a person, a part of a place that isn't listed).
+- by: who closes or opens it and how, in a few words ("the quartermaster puts the cellar off-limits").
+- in_charge: true if that person decides who goes in there, or the way in really is shut or opened in the scene. False for a warning, a rumour, advice, a threat, a wish or a question.
+- now: how it stands for the group once this message is over. A condition they haven't met yet (a writ to bring, a price to pay) means they must stay out.`,
+      },
+      { role: "user", content: `Earlier context:\n${transcript(ctx, messageIndex, 3) || "(none)"}\n\nLATEST MESSAGE (${nameOf(ctx, msg)}):\n${activeText(msg)}\n\nWhat about the places?` },
+    ],
+  });
+  const place = near.find((l) => l.name === res.place);
+  const open = res.now === NOW[1];
+  if (!place || !res.in_charge || closed.has(place.id) !== open) return [];
+  return [{ kind: "access", place: place.id, open, reason: res.by }];
 }
 
 /**

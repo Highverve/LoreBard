@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Footprints, Maximize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Footprints, Lock, LockOpen, Maximize2, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
-import { travelTo } from "../lib/engine";
+import { barredBy, closedNow } from "../lib/access";
+import { setAccess, travelTo } from "../lib/engine";
 import { chatPlaces, chatRoads } from "../lib/scene";
 import { levelOf, lineage, placesOn, roadsOn } from "../lib/map";
 import { calendarOf, spanLabel, travelMinutes } from "../lib/calendar";
@@ -12,8 +13,8 @@ import { Modal } from "./PortraitGrid";
 
 /**
  * The chat's map: the level the group is on, with a marker where they are.
- * Click a place to travel there; double-click one with places inside to look
- * at its own map. Opens large with the expand button.
+ * Click a place to travel there, or to look at the places inside it from where
+ * you are; a restricted one has a lock, and nobody just walks in. Opens large with the expand button.
  */
 export function ChatMap({ chatId }: { chatId: ID }) {
   const chat = useStore((s) => s.chats[chatId]);
@@ -40,12 +41,18 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   // Standing at a stop: going on is offered without asking for it on the map.
   const journey = asking ? undefined : journeyOf(chat);
   const target = places.find((l) => l.id === (asking ?? journey?.id));
-  const stop = target && nextStop(chat, world, target.id);
+  const closed = closedNow(chat, world);
+  const gate = target && barredBy(chat, world, target.id);
+  const atIt = target?.id === current;
+  const shut = !!target && closed.has(target.id);
+  const stop = target && !atIt && !gate && nextStop(chat, world, target.id);
   const cal = calendarOf(world);
   const trip = target && `${spanLabel(cal, travelMinutes(places, current, target.id, cal))}${stop ? `, ${stop.left > 1 ? `${stop.left} stops` : "a stop"} on the way` : ""}`;
 
+  const look = (id: ID) => (setLevel(id), setAsking(undefined));
+
   /** The way to a place from where the group is, for the map's hover. */
-  const wayTo = (id: ID) => (id === current ? "you are here" : `${spanLabel(cal, travelMinutes(places, current, id, cal))} away`);
+  const wayTo = (id: ID) => (id === current ? "you are here" : barredBy(chat, world, id) ? "restricted" : `${spanLabel(cal, travelMinutes(places, current, id, cal))} away`);
 
   const pane = (large: boolean) => (
     <div className="flex h-full flex-col">
@@ -82,36 +89,55 @@ export function ChatMap({ chatId }: { chatId: ID }) {
           marker={marker?.id}
           markerInside={!!marker && marker.id !== current}
           inside={inside}
+          locked={(id) => closed.has(id)}
           note={wayTo}
           scale={large ? 1 : 0.62}
           empty="Nothing on this map yet."
-          onPick={(id) => setAsking(id === current ? undefined : id)}
-          onOpen={(id) => inside(id) > 0 && (setLevel(id), setAsking(undefined))}
+          onPick={setAsking}
+          onOpen={(id) => inside(id) > 0 && look(id)}
         />
         {target && (
-          <div className="absolute inset-x-2 top-2 flex items-center gap-2 rounded-xl bg-ink-950/90 px-3 py-2 text-xs text-parchment shadow-lg ring-1 ring-white/10">
-            <Footprints size={14} className="shrink-0 text-ember" />
-            <span className="min-w-0 flex-1">
-              {journey ? "On the way to" : "Take the group to"} <b className="font-semibold">{target.name}</b>
-              {!journey && "?"} <span className="whitespace-nowrap text-muted">{trip}</span>
-            </span>
-            <button
-              className="btn-primary px-2.5 py-1 text-xs"
-              disabled={busy}
-              title={busy ? "Wait for the current reply to finish" : undefined}
-              onClick={() => {
-                setAsking(undefined);
-                setBig(false);
-                void travelTo(chatId, target.id);
-              }}
-            >
-              {journey ? "Go on" : "Go"}
-            </button>
-            {!journey && (
-              <button className="icon-btn size-6" title="Stay" onClick={() => setAsking(undefined)}>
-                <X size={12} />
-              </button>
-            )}
+          <div className="absolute inset-x-2 top-2 rounded-xl bg-ink-950/90 px-3 py-2 text-xs text-parchment shadow-lg ring-1 ring-white/10">
+            <div className="flex items-center gap-2">
+              {gate ? <Lock size={14} className="shrink-0 text-ember" /> : <Footprints size={14} className="shrink-0 text-ember" />}
+              <span className="min-w-0 flex-1">
+                {gate || atIt ? "" : journey ? "On the way to " : "Go to "}
+                <b className="font-semibold">{target.name}</b>
+                {!gate && !atIt && !journey && "?"}{" "}
+                <span className="text-muted">{atIt ? "You are here" : gate ? (gate.id === target.id ? "Restricted" : `${gate.name} is restricted`) : trip}</span>
+              </span>
+              {!journey && (
+                <button className="icon-btn size-6" title="Close" onClick={() => setAsking(undefined)}>
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              {!atIt && !gate && (
+                <button
+                  className="btn-primary px-2.5 py-1 text-xs"
+                  disabled={busy}
+                  title={busy ? "Wait for the current reply to finish" : undefined}
+                  onClick={() => {
+                    setAsking(undefined);
+                    setBig(false);
+                    void travelTo(chatId, target.id);
+                  }}
+                >
+                  {journey ? "Go on" : "Go"}
+                </button>
+              )}
+              {inside(target.id) > 0 && target.id !== level && (
+                <button className="btn-ghost px-2.5 py-1 text-xs" onClick={() => look(target.id)}>
+                  <Eye size={13} /> Look inside
+                </button>
+              )}
+              {!journey && (
+                <button className="icon-btn ml-auto size-6" disabled={busy} title={shut ? "Open it to the group" : "Restrict it"} onClick={() => setAccess(chatId, target.id, shut)}>
+                  {shut ? <LockOpen size={12} /> : <Lock size={12} />}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

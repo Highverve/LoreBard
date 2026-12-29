@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Population** for each place: None, Sparse, Some, Busy or Dense, in the Places tab. It caps how many people are about at once; when a place is full, someone new takes the place of whoever the story has left alone the longest. Left on Auto, it's guessed from the name and description. Generated places come with one, in Generate a world too.
+- **Errands at new places**: each place a story newly comes to has a small quest or two waiting, unseen: a worried face, a notice on a wall, a letter in a crate. You hear of it by talking to the right person or looking at the right thing. Can be turned off in Settings.
+- Quests asked by a background figure stay theirs when they become a character: the character is the giver from then on, by name.
+- **Places remember**: coming back within two hours finds the place as you left it, told in a line or two, with nobody and nothing new. Coming back by night to a place you knew by day (or the other way round) finds other people there, and the first ones return at their own hours.
+- **Look inside places on the map** without going there: click a place and choose Look inside, or click the number on its corner.
+- **Restricted places**: they show a lock on the map, and the group can't walk in, by the map or in words, until someone in charge lets them. The story can also close a place, or open one.
+  - Set a place as restricted with the lock in the Places tab. Generated places inside others come restricted where it fits (a prison, a vault), in Generate a world too.
+  - In an adventure, the lock on a place's card on the map opens or closes it by hand.
 - **XP rewards are up to each world** (Rules > Levels, and the Rules step of Generate a world): for each kind of foe and each kind of quest.
 - **XP for exploring**: each quest step and the first visit to a place bring 2, something hard pulled off (against 16 or more) 2, something found or learned 1. Each pays once.
 - **XP multiplier** for an adventure, from ×0.5 to ×5: in New adventure, or next to your XP in the Cast panel at any time.

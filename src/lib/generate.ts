@@ -3,6 +3,8 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
+import { POPULATIONS, isPopulation } from "./population";
+import type { Population } from "../types";
 import { BUILDS, FITS, guessFit, racesOf } from "./body";
 import { loreOf } from "./lore";
 import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
@@ -1003,6 +1005,9 @@ export interface LocationDraft {
   description: string;
   /** Under a roof or underground. */
   interior: boolean;
+  /** Not open to just anyone. */
+  restricted?: boolean;
+  population?: Population;
 }
 
 /** Which of these places are under a roof or the ground, going by what is written of them. */
@@ -1079,7 +1084,7 @@ The world's description and lore are background only: use them lightly and only 
       profile: settings.chatModel,
       signal,
       schemaName: "locations",
-      maxTokens: 110 * n + 80,
+      maxTokens: 120 * n + 80,
       temperature: 0.9,
       schema: {
         type: "object",
@@ -1088,7 +1093,7 @@ The world's description and lore are background only: use them lightly and only 
             type: "array",
             minItems: n,
             maxItems: n,
-            items: { type: "object", properties: { name: str, description: str, interior: { type: "boolean" } }, required: ["name", "description", "interior"] },
+            items: { type: "object", properties: { name: str, description: str, interior: { type: "boolean" }, population: { type: "string", enum: POPULATIONS.map((p) => p.key) }, ...(parent && { restricted: { type: "boolean" } }) }, required: ["name", "description", "interior", "population", ...(parent ? ["restricted"] : [])] },
           },
         },
         required: ["locations"],
@@ -1101,6 +1106,8 @@ ${focus}
 - name: a proper place name, 1-4 words, Title Case, original to this world. Vary the naming: not every name "The X Y".
 - description: 1-2 sentences: what it looks like and what happens there. Concrete and evocative.
 - interior: true if it is under a roof or underground, where weather can't reach (a tavern, a hall, a cave); false if it is open to the sky (a region, a town, a street, a courtyard).
+- population: how many people are usually about at one spot of it: ${POPULATIONS.map((p) => `${p.key} = ${p.about}`).join("; ")}.${parent ? `
+- restricted: true ONLY if strangers are kept out: a prison, a vault, a ruler's private rooms, a guarded store. False for anywhere people come and go (a tavern, a shop, a temple, a street, a ruin). Most places are false.` : ""}
 Do not reuse these names: ${[...taken].join(", ") || "none"}.${
             overusedWords([...taken]).length ? `\nThese words are already in several names; use none of them in a new name: ${overusedWords([...taken]).join(", ")}.` : ""
           }`,
@@ -1119,7 +1126,7 @@ Do not reuse these names: ${[...taken].join(", ") || "none"}.${
       const name = l.name?.trim() ?? "";
       if (!name || taken.has(name.toLowerCase())) continue;
       taken.add(name.toLowerCase());
-      out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true });
+      out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true, ...(isPopulation(l.population) && { population: l.population }), ...(parent && l.restricted === true && { restricted: true }) });
     }
   }
   return out.slice(0, want);

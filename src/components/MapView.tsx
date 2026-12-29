@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Layers, Locate, MapPin, Minus, Plus, Users } from "lucide-react";
+import { Layers, Locate, Lock, MapPin, Minus, Plus, Users } from "lucide-react";
 import type { ID, Location, MapCell, Road } from "../types";
 import { useImage } from "../lib/images";
 import { CELL, layout } from "../lib/map";
@@ -14,7 +14,7 @@ type View = { x: number; y: number; s: number };
 
 /**
  * One map level on parchment: drag to scroll, wheel to zoom. In "view" mode a
- * click picks a place and a double-click opens its own map; in "edit" mode
+ * click picks a place, and a double-click or its badge opens its own map; in "edit" mode
  * places are dragged to new squares; in "roads" mode clicks pick places to join.
  */
 export function MapView({
@@ -25,6 +25,7 @@ export function MapView({
   markerInside,
   selected,
   inside,
+  locked,
   note,
   onPick,
   onOpen,
@@ -41,6 +42,8 @@ export function MapView({
   selected?: ID;
   /** How many places are inside each place, for the badge that says it has a map of its own. */
   inside?: (id: ID) => number;
+  /** Which places are restricted. */
+  locked?: (id: ID) => boolean;
   /** Something to say about a place while the pointer is on it (how far it is). */
   note?: (id: ID) => string;
   onPick?: (id: ID) => void;
@@ -61,6 +64,8 @@ export function MapView({
     sy: number;
     view: View;
     id?: ID;
+    /** Pressed on the badge that says how many places are inside. */
+    peek?: boolean;
     /** Where the pointer grabbed the place, from its top-left corner. */
     grab?: { x: number; y: number };
     moved: boolean;
@@ -114,6 +119,7 @@ export function MapView({
       sy: e.clientY,
       view,
       id,
+      peek: !!(e.target as HTMLElement).closest("[data-inside]"),
       grab: cell && { x: at.x - cell.x * CELL, y: at.y - cell.y * CELL },
       moved: false,
     };
@@ -151,6 +157,7 @@ export function MapView({
     }
     if (p.moved || !p.id) return;
     const id = p.id;
+    if (p.peek && onOpen && mode !== "roads") return onOpen(id);
     // A second click on the same place soon after is a double-click: open its map. (Worked out here,
     // because with the pointer captured the browser's own dblclick lands on the map, not the place.)
     const now = Date.now();
@@ -212,6 +219,7 @@ export function MapView({
               here={marker === l.id ? (markerInside ? "inside" : "at") : undefined}
               selected={selected === l.id}
               inside={inside?.(l.id) ?? 0}
+              locked={!!locked?.(l.id)}
               grabbable={mode === "edit"}
             />
           );
@@ -268,6 +276,7 @@ function PlaceTile({
   here,
   selected,
   inside,
+  locked,
   grabbable,
 }: {
   place: Location;
@@ -277,6 +286,7 @@ function PlaceTile({
   here?: "at" | "inside";
   selected: boolean;
   inside: number;
+  locked: boolean;
   grabbable: boolean;
 }) {
   const url = useImage(place.image);
@@ -311,6 +321,13 @@ function PlaceTile({
           <div className="line-clamp-2 text-center font-display text-[11px] leading-tight font-semibold">{place.name}</div>
         </div>
       )}
+      {locked && (
+        <span title="Restricted" className="absolute inset-0 flex items-start justify-center rounded-xl bg-ink-950/20 pt-4">
+          <span className="flex size-9 items-center justify-center rounded-full bg-ink-950/85 text-ember shadow ring-1 ring-ember/50">
+            <Lock size={18} />
+          </span>
+        </span>
+      )}
       {here && (
         <span
           title={here === "at" ? "Your group is here" : "Your group is somewhere inside"}
@@ -321,8 +338,9 @@ function PlaceTile({
       )}
       {inside > 0 && (
         <span
-          title={`${inside} place${inside === 1 ? "" : "s"} inside: double-click to look`}
-          className="absolute -top-2 -left-2 flex h-5 items-center gap-0.5 rounded-full bg-ink-950/85 px-1.5 text-[10px] text-parchment shadow"
+          data-inside
+          title={`${inside} place${inside === 1 ? "" : "s"} inside: click to look`}
+          className="absolute -top-2 -left-2 flex h-5 items-center gap-0.5 rounded-full bg-ink-950/85 px-1.5 text-[10px] text-parchment shadow hover:bg-ink-950 hover:text-ember"
         >
           <Layers size={10} /> {inside}
         </span>

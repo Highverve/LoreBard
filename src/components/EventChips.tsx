@@ -14,7 +14,7 @@ import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
-import { GraduationCap, TrendingUp } from "lucide-react";
+import { GraduationCap, Lock, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -33,6 +33,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   condition: { icon: Sparkles, cls: "text-amber-400" },
   scene: { icon: UserRound, cls: "text-teal-400" },
   monster: { icon: Skull, cls: "text-rose-400" },
+  hours: { icon: UsersRound, cls: "text-zinc-300" },
   crowd: { icon: UsersRound, cls: "text-zinc-300" },
   move: { icon: MapPin, cls: "text-emerald-400" },
   relation: { icon: HeartHandshake, cls: "text-pink-400" },
@@ -48,6 +49,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   trade: { icon: Store, cls: "text-yellow-400" },
   stunt: { icon: Mountain, cls: "text-amber-400" },
   place: { icon: MapPin, cls: "text-emerald-400" },
+  access: { icon: Lock, cls: "text-ember" },
   thing: { icon: Box, cls: "text-amber-400" },
 };
 

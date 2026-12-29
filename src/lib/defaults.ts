@@ -50,6 +50,7 @@ export const defaultSettings = (): Settings => ({
   contestRounds: [3, 5, 7],
   dmDecideTurns: true,
   furnish: true,
+  placeErrands: true,
   promoteCrowd: true,
   promoteAfter: 3,
   playAnyone: false,

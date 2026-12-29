@@ -145,7 +145,7 @@ export const cleanAmount = (text: string): string | undefined => {
   return /^[+-]/.test(t) ? t : `+${t}`;
 };
 
-type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches">;
+type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches" | "weapon">;
 let catalog: Record<ID, CatalogItem> = {};
 /** The store keeps this up to date, so a carried copy follows the catalog item it came from. */
 export const setCatalog = (items: Record<ID, CatalogItem>) => void (catalog = items);
@@ -153,7 +153,7 @@ export const catalogOf = (i: Pick<Item, "catalogId">): CatalogItem | undefined =
 /** What an item does by rule: its own, or else its catalog item's. */
 export const itemRules = (i: Item): ItemRules => {
   const from = i.catalogId ? catalog[i.catalogId] : undefined;
-  return { bars: i.bars ?? from?.bars, effects: i.effects ?? from?.effects, tags: i.tags ?? from?.tags, teaches: i.teaches ?? from?.teaches };
+  return { bars: i.bars ?? from?.bars, effects: i.effects ?? from?.effects, tags: i.tags ?? from?.tags, teaches: i.teaches ?? from?.teaches, weapon: i.weapon ?? from?.weapon };
 };
 export const hasRules = (i: ItemRules) => !!(i.bars?.length || i.effects?.length || i.tags?.length || i.teaches);
 

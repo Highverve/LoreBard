@@ -9,7 +9,7 @@ import { performAction } from "../lib/engine";
 import { barsWith, grownAbilities, levelRules, pointsLeft, roomIn } from "../lib/levels";
 import { abilityMod, deriveStates, fmtMod, resourceDef } from "../lib/mechanics";
 import { attributesOf, rulesFor } from "../lib/rules";
-import { canLearn, canStrengthen, lessonsOf, rankText, skillsLeft } from "../lib/skills";
+import { canLearn, lessonsOf, skillsLeft, trainables } from "../lib/skills";
 import { typeOf } from "../lib/actiontypes";
 import { useChatCharacters } from "./useChatCharacters";
 
@@ -34,7 +34,7 @@ export function PointsButton({ chatId, c, st }: { chatId: ID; c: Character; st: 
 /** Skill points are of use while something can be strengthened or learned with them. */
 function usable(c: Character, st: ParticipantState): boolean {
   const rules = rulesFor(c);
-  return c.spells.some((s) => canStrengthen(s, st.trained?.[s.id] ?? 0, c)) || (skillsLeft(c, st) >= levelRules(rules).learnCost && lessonsOf(rules).some((a) => canLearn(c, st, a)));
+  return trainables(c, st).some((t) => t.can(t.rank)) || (skillsLeft(c, st) >= levelRules(rules).learnCost && lessonsOf(rules).some((a) => canLearn(c, st, a)));
 }
 
 /** Your new points, above the message box: where they go is up to you. */
@@ -63,7 +63,7 @@ export function LevelUp({ chatId }: { chatId: ID }) {
   const { learnCost } = levelRules(rules);
   const lessons = skills ? lessonsOf(rules).filter((a) => canLearn(me, st, a)) : [];
   const fresh = lessons.filter((a) => learn.includes(a.id));
-  const mine = skills ? me.spells.map((s) => ({ s, was: st.trained?.[s.id] ?? 0, n: train[s.id] ?? 0 })).filter(({ s, was, n }) => n || canStrengthen(s, was, me)) : [];
+  const mine = skills ? trainables(me, st).map((s) => ({ s, was: s.rank, n: train[s.id] ?? 0 })).filter(({ s, was, n }) => n || s.can(was)) : [];
   const skillsPut = mine.reduce((n, x) => n + x.n, 0) + fresh.length * learnCost;
   const skillsOver = skills - skillsPut;
   const stuck = left > 0 && all.every((a) => roomIn(a.key, me, st) <= (add[a.key] ?? 0));
@@ -121,16 +121,16 @@ export function LevelUp({ chatId }: { chatId: ID }) {
       {mine.length > 0 && (
         <div className="grid gap-1.5 sm:grid-cols-2">
           {mine.map(({ s, was, n }) => (
-            <div key={s.id} title={[typeOf(s, rules).name, s.description].filter(Boolean).join(": ")} className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-sm ${n ? "border-amber-300/40 bg-amber-300/10" : "border-white/8 bg-white/3"}`}>
+            <div key={s.id} title={s.spell && [typeOf(s.spell, rules).name, s.spell.description].filter(Boolean).join(": ")} className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-sm ${n ? "border-amber-300/40 bg-amber-300/10" : "border-white/8 bg-white/3"}`}>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-parchment">{s.name}</span>
-                <span className="block truncate text-[11px] text-muted">{n ? rankText(s, was, was + n, me) : rankText(s, was, was + 1, me)}</span>
+                <span className="block truncate text-[11px] text-muted">{s.text(n || 1)}</span>
               </span>
               <button className="icon-btn size-6" aria-label={`Less ${s.name}`} disabled={!n} onClick={() => setTrain((t) => ({ ...t, [s.id]: n - 1 }))}>
                 <Minus size={12} />
               </button>
               <span className="w-14 text-center text-xs tabular-nums">Rank {was + n}</span>
-              <button className="icon-btn size-6" aria-label={`More ${s.name}`} disabled={skillsOver < 1 || !canStrengthen(s, was + n, me)} onClick={() => setTrain((t) => ({ ...t, [s.id]: n + 1 }))}>
+              <button className="icon-btn size-6" aria-label={`More ${s.name}`} disabled={skillsOver < 1 || !s.can(was + n)} onClick={() => setTrain((t) => ({ ...t, [s.id]: n + 1 }))}>
                 <Plus size={12} />
               </button>
             </div>

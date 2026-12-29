@@ -14,6 +14,7 @@ import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld
 import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { averageDice } from "./dice";
+import { rankBonus, wield } from "./weapons";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
 
@@ -240,7 +241,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
       const cost = price(s);
       if (s.effect === "damage" && s.dice && cost !== null) means.push({ name: s.name, dice: averageDice(s.dice), cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }) });
     }
-    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0 && canHold(i)) means.push({ name: i.name, dice: averageDice(i.dice), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0 && canHold(i)) means.push({ name: i.name, dice: averageDice(i.dice) + rankBonus(i.dice, wield(me, st, i, undefined).rank), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
     // A better weapon lying about: whoever has hands and none of their own picks it up, and strikes with it next time.
     const ground = !fists && fighting && aim !== "spar" && !timid && !st.inventory.some((i) => i.kind === "weapon") ? groundOf(chat.currentLocationId) : undefined;
     const lying = ground && slotsOf(me).some((s) => s.fits === "hand") ? (deriveThings(then, undefined).holds[ground]?.items ?? []).filter((w) => w.kind === "weapon" && w.dice && placeFor(me, st, { ...w, id: w.name })) : [];

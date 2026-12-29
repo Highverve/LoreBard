@@ -51,6 +51,7 @@ import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
 import { RaceList } from "./RacesPage";
 import { ActionTypeList } from "./ActionTypes";
 import { LevelsPage } from "./LevelsPage";
+import { WeaponsPage } from "./WeaponsPage";
 import { ActionList, AttributeList, BarList, EffectList } from "./RulesView";
 import { Tick as TickBox } from "./ruleParts";
 import { generateRules } from "../lib/rulesgen";
@@ -911,6 +912,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       <div className="space-y-2">
                         <h4 className="label">Action types</h4>
                         <ActionTypeList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
+                      <div className="space-y-2">
+                        <h4 className="label">Weapons</h4>
+                        <WeaponsPage world={world} />
                       </div>
                       <div className="space-y-2">
                         <h4 className="label">Effects</h4>

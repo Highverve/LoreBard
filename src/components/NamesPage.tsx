@@ -10,7 +10,7 @@ import type { CultureRunner } from "./HistoryPage";
 import { moved } from "./Sortable";
 import { DeleteIcon, Field, TextArea } from "./form";
 
-/** The Names page of the Culture tab: the kinds of names a world's people have, where, and how often. */
+/** The Names page of the Characters tab: the kinds of names a world's people have, where, and how often. */
 export function NamesPage({ world }: { world: World }) {
   const saveWorld = useStore((s) => s.saveWorld);
   const settings = useStore((s) => s.settings);

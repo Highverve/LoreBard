@@ -20,7 +20,8 @@ import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn } from "./levels";
-import { canLearn, canStrengthen, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft } from "./skills";
+import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
+import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
@@ -1052,13 +1053,13 @@ function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, pus
   // You choose for yourself; anyone else does as suits them. Pushing it has already played it out on `st`.
   if (id !== ctx.chat.playerCharacterId && !isMonsterCharacter(c)) {
     putPoints(c, st, choosePoints(c, st), push);
-    train(c, chooseSkills(c, st), push);
+    train(c, st, chooseSkills(c, st), push);
   }
 }
 
 /** Skill points into actions, one event each. */
-function train(c: Character, add: Record<ID, number>, push: (e: GameEvent) => void) {
-  for (const s of c.spells) if (add[s.id] > 0) push({ type: "train", actorId: c.id, action: s.id, name: s.name, amount: add[s.id] });
+function train(c: Character, st: ParticipantState, add: Record<ID, number>, push: (e: GameEvent) => void) {
+  for (const t of trainables(c, st)) if (add[t.id] > 0) push({ type: "train", actorId: c.id, action: t.id, name: t.name, amount: add[t.id] });
 }
 
 /** A new action of theirs, as it is before any rank. */
@@ -1074,6 +1075,13 @@ function putPoints(c: Character, st: ParticipantState, add: Record<Ability, numb
     const bars = barsWith(ability, amount, c, st);
     push({ type: "grow", actorId: c.id, ability, amount, ...(Object.keys(bars).length && { bars }) });
   }
+}
+
+/** Bare hands: in a brawl or a match they are meant to count, elsewhere it's what's left. A weak arm takes nothing off. */
+export function fists(c: Character, st: ParticipantState | undefined, brawl: boolean): { mod: number; damage: string } {
+  const { mod, rank } = wield(c, st, undefined, undefined);
+  const more = (brawl ? Math.max(0, mod - rank) : 0) + rank;
+  return { mod, damage: `${brawl ? "1d4" : "1d2"}${more ? fmtMod(more) : ""}` };
 }
 
 /**
@@ -1278,8 +1286,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const user = who(a.actor)!;
       const st = ctx.states[user.id];
       if (a.item === BARE_HANDS) {
-        const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
-        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, ["brawl", "spar"].includes(fightOf(ctx.chat)?.intent?.aim ?? "") ? `1d4${mod > 0 ? fmtMod(mod) : ""}` : "1d2", "Unarmed strike", push, events)) {
+        const { mod, damage } = fists(user, st, ["brawl", "spar"].includes(fightOf(ctx.chat)?.intent?.aim ?? ""));
+        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, "Unarmed strike", push, events)) {
           const r = roll(`1d20${fmtMod(mod + 2)}`);
           events.push({ type: "roll", actorId: user.id, label: "Unarmed strike", expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
         }
@@ -1297,18 +1305,18 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const target = who(a.target) ?? user;
 
       if (item.kind === "weapon") {
-        const mod = Math.max(abilityMod(user.stats.abilities.str), abilityMod(user.stats.abilities.dex));
         const itemDice = realDice(item.dice);
+        const { mod, damage } = wield(user, st, item, itemDice);
         // It has to be in hand: drawing it takes no time, but needs a hand to do it.
         if (!item.equipped && slotsOf(user).some((s) => s.fits === "hand")) {
           wear(user, item, true, ctx, push);
           item = fuzzyFind(ctx.states[user.id].inventory, item.name)!;
         }
         const arm = item;
-        if (itemDice && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, `${itemDice}${fmtMod(mod)}`, item.name, push, events, (hit) => takeHold(itemRules(arm).effects, "hit", user, hit, ctx, push, events))) return;
+        if (damage && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, item.name, push, events, (hit) => takeHold(itemRules(arm).effects, "hit", user, hit, ctx, push, events))) return;
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
-        if (itemDice) amountOf(`${itemDice}${fmtMod(mod)}`, `${item.name} damage`, user.id, events);
+        if (damage) amountOf(damage, `${item.name} damage`, user.id, events);
         return;
       }
 
@@ -1759,14 +1767,15 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (Object.values(add).reduce((n, x) => n + x, 0) > pointsLeft(actor, st)) return push({ type: "note", text: `${actor.name} doesn't have that many points` });
       const full = Object.entries(add).find(([k, n]) => n > roomIn(k, actor, st));
       if (full) return push({ type: "note", text: `${attributeName(full[0], rulesFor(actor))} can't go that high` });
-      const more = Object.fromEntries(actor.spells.flatMap((s) => (a.train?.[s.id] && a.train[s.id] > 0 ? [[s.id, a.train[s.id]]] : [])));
+      const can = trainables(actor, st);
+      const more = Object.fromEntries(can.flatMap((t) => (a.train?.[t.id] && a.train[t.id] > 0 ? [[t.id, a.train[t.id]]] : [])));
       const fresh = lessonsOf(rulesFor(actor)).filter((x) => a.learn?.includes(x.id) && canLearn(actor, st, x));
       const { learnCost } = levelRules(rulesFor(actor));
       if (Object.values(more).reduce((n, x) => n + x, 0) + fresh.length * learnCost > skillsLeft(actor, st)) return push({ type: "note", text: `${actor.name} doesn't have that many skill points` });
-      const most = actor.spells.find((s) => more[s.id] && !canStrengthen(s, (st.trained?.[s.id] ?? 0) + more[s.id] - 1, actor));
+      const most = can.find((t) => more[t.id] && !t.can(t.rank + more[t.id] - 1));
       if (most) return push({ type: "note", text: `${most.name} can't be made that strong` });
       putPoints(actor, st, add, push);
-      train(actor, more, push);
+      train(actor, st, more, push);
       for (const x of fresh) teach(actor, x, undefined, push, learnCost);
       return;
     }

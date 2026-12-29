@@ -137,6 +137,8 @@ export interface CatalogItem {
   tags?: string[];
   /** The world's action it teaches whoever uses it, by id. */
   teaches?: ID;
+  /** A weapon's kind, by key. Unset: read from its name. */
+  weapon?: string;
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Icon (an image ref). */
@@ -167,6 +169,8 @@ export interface Item {
   effects?: EffectUse[];
   tags?: string[];
   teaches?: ID;
+  /** A weapon's kind, by key. Unset: read from its name. */
+  weapon?: string;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
   /** The catalog item this is a copy of. */
@@ -334,6 +338,13 @@ export interface ActionType {
   slow?: boolean;
 }
 
+/** A kind of weapon: wielded with the best of its attributes, for hitting and for damage (lib/weapons.ts). */
+export interface WeaponKind {
+  key: string;
+  name: string;
+  abilities: Ability[];
+}
+
 export interface RuleAction extends Spell {
   everyone?: boolean;
 }
@@ -376,6 +387,8 @@ export interface Rules {
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
+  /** Kinds of weapons. Unset: the built-in ones. */
+  weaponKinds?: WeaponKind[];
   /** What differs from the usual: see DEFAULT_LEVELS. */
   levels?: Partial<LevelRules>;
   /** Unset: the ones built in. */

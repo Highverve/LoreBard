@@ -5,9 +5,10 @@
  * forking the story takes the fight along.
  */
 import { placeFor, slotsOf } from "./body";
-import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Message, ParticipantState } from "../types";
-import { BARE_HANDS, HP, asMeant, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, Message, ParticipantState } from "../types";
+import { BARE_HANDS, HP, asMeant, fists, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
+import { wield } from "./weapons";
 import { costText, heldBy, rulesFor, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
@@ -278,15 +279,20 @@ export interface Move {
 /** A free move as the engine rolls it. */
 export const freeAction = (actor: ID, target: ID, f: FreeMove): Action => ({ kind: "contest", actor, target, ability: f.ability, resist: f.resist, label: f.name, free: true });
 
+/** "Blades, rank 2. +1 against wolves": its kind, their skill at it, and what it does. */
+function aboutWeapon(me: Character, st: ParticipantState, i: Item): string {
+  const { kind, rank } = wield(me, st, i, undefined);
+  return [`${kind.name}${rank ? `, rank ${rank}` : ""}`, i.effect || i.description].filter(Boolean).join(". ");
+}
+
 /** Everything a character can do with a turn: weapons, actions, then what they carry. */
 export function movesOf(me: Character, st: ParticipantState, intent?: FightIntent, free: FreeMove[] = []): Move[] {
   const brawl = intent?.aim === "brawl";
   const moves: Move[] = free.map((f) => ({ key: `f:${f.name}`, name: f.name, kind: "free", at: "foe", dice: `${f.ability.toUpperCase()} vs ${f.resist.toUpperCase()}`, about: f.about, action: (target) => freeAction(me.id, target, f) }));
   const strike = (name: string, dice: string | undefined, about?: string, blocked?: string) =>
     moves.push({ key: `w:${name}`, name: name === BARE_HANDS ? "Unarmed strike" : name, kind: "attack", raises: raisedBy(intent, name), dice, at: "foe", about, blocked, action: (target) => ({ kind: "use_item", actor: me.id, item: name, target }) });
-  const mod = Math.floor((Math.max(me.stats.abilities.str, me.stats.abilities.dex) - 10) / 2);
-  if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Bare hands: no weapons here");
-  for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description, !slotsOf(me).some((s) => s.fits === "hand") || placeFor(me, st, i) ? undefined : "No hand to hold it with");
+  if (brawl) strike(BARE_HANDS, fists(me, st, true).damage, "Bare hands: no weapons here");
+  for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, aboutWeapon(me, st, i), !slotsOf(me).some((s) => s.fits === "hand") || placeFor(me, st, i) ? undefined : "No hand to hold it with");
   const rules = rulesFor(me);
   for (const s of me.spells.map(asMeant)) {
     const cost = costText(s, me);
@@ -305,7 +311,7 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),
     });
   }
-  if (!brawl) strike(BARE_HANDS, "1d2");
+  if (!brawl) strike(BARE_HANDS, fists(me, st, false).damage);
   for (const i of st.inventory)
     if (i.kind === "consumable" && i.quantity > 0)
       moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });

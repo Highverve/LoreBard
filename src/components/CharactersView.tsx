@@ -6,6 +6,7 @@ import { blankCharacter } from "../lib/defaults";
 import { Avatar } from "./Avatar";
 import { Modal } from "./PortraitGrid";
 import { CharacterEditor } from "./CharacterEditor";
+import { NamesPage } from "./NamesPage";
 import { RacesPage } from "./RacesPage";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { SortControl, useSort, type SortOption } from "./SortControl";
@@ -51,7 +52,7 @@ export function CharactersView() {
   const editingId = view.kind === "characters" ? view.editingId : null;
   const [q, setQ] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [page, setPage] = useState<"people" | "races">("people");
+  const [page, setPage] = useState<"people" | "races" | "names">("people");
   const sorting = useSort("lorebard.characterSort", SORTS, byName);
 
   const all = useMemo(() => Object.values(characters).filter((c) => inWorld(c, world, worlds)), [characters, world, worlds]);
@@ -92,22 +93,22 @@ export function CharactersView() {
       <GenerateCharacterDialog open={generating} onClose={() => setGenerating(false)} defaultWorldId={worlds[world]?.id} />
 
       <div className="flex gap-1 px-6 pt-3">
-        {(["people", "races"] as const).map((p) => (
+        {(["people", "races", "names"] as const).map((p) => (
           <button key={p} onClick={() => setPage(p)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {p === "people" ? "People" : "Races"}
+            {{ people: "People", races: "Races", names: "Names" }[p]}
           </button>
         ))}
       </div>
 
-      {page === "races" && (
+      {page !== "people" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {worlds[world] ? (
             <div key={world} className="mx-auto max-w-4xl space-y-4">
-              <RacesPage world={worlds[world]} />
+              {page === "races" ? <RacesPage world={worlds[world]} /> : <NamesPage world={worlds[world]} />}
             </div>
           ) : (
             <p className="flex h-full items-center justify-center text-center text-sm text-muted">
-              {Object.keys(worlds).length ? "Races belong to a world. Pick one on the left." : "Create a world first, in the Worlds tab."}
+              {Object.keys(worlds).length ? `${page === "races" ? "Races" : "Names"} belong to a world. Pick one on the left.` : "Create a world first, in the Worlds tab."}
             </p>
           )}
         </div>

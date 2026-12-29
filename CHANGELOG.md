@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Weapon types** (Rules > Weapons, and the Rules step of Generate a world): blades, heavy weapons, polearms, bows, firearms, throwing, magical focuses and unarmed. Each is wielded with the best of its attributes, for hitting and for damage. Rename them, change their attributes, or add your own.
+  - A weapon's type is read from its name, or set on the item. Before, every weapon went by Strength or Dexterity, whichever was better.
+- **Weapon skill**: skill points can go into the types of weapons you carry, and into fighting unarmed. Each rank adds 1 to hit and about a fifth to the damage. Companions do so too.
+- **Names** moved from the Culture tab to the Characters tab, next to Races.
 - **Skill points**: one with every level, or as the world says (Rules > Levels). They strengthen an action or teach one of the world's, on the same card as attribute points. Levels gained earlier in an adventure count too.
   - Each rank adds 1 to an action's rolls and about a fifth to its dice. An action with neither costs less instead. Up to rank 5 unless the world says otherwise.
   - Learning an action takes 2 points. Actions that belong to a race can't be learned by others.

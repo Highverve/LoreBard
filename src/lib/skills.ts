@@ -11,6 +11,7 @@ import { averageDice, realDice } from "./dice";
 import { levelRules } from "./levels";
 import { resistOf } from "./mechanics";
 import { barsOf, costText, rulesFor, withBars } from "./rules";
+import { rankBonus, weaponKind, weaponSkill } from "./weapons";
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -88,6 +89,33 @@ export function rankText(given: Spell, from: number, to: number, c: Character): 
 /** Whether another rank would do anything, and the world allows it. */
 export const canStrengthen = (s: Spell, rank: number, c: Character) => rank < levelRules(rulesFor(c)).ranks && !!rankText(s, rank, rank + 1, c);
 
+/** Something skill points can go into: an action, or a kind of weapon. */
+export interface Trainable {
+  id: ID;
+  name: string;
+  rank: number;
+  /** Set for an action. */
+  spell?: Spell;
+  /** What so many more ranks do. */
+  text: (more: number) => string;
+  /** Whether there is a rank after this one. */
+  can: (rank: number) => boolean;
+}
+/** Their actions, the kinds of weapons they carry, and bare hands. */
+export function trainables(c: Character, st: ParticipantState | undefined): Trainable[] {
+  const rules = rulesFor(c);
+  const at = (id: ID) => st?.trained?.[id] ?? 0;
+  const actions = c.spells.map((s): Trainable => ({ id: s.id, name: s.name, rank: at(s.id), spell: s, text: (n) => rankText(s, at(s.id), at(s.id) + n, c), can: (rank) => canStrengthen(s, rank, c) }));
+  const arms = new Map<ID, Trainable>();
+  for (const i of [...(st?.inventory ?? []).filter((x) => x.kind === "weapon" && realDice(x.dice)), undefined]) {
+    const kind = weaponKind(i, rules);
+    const id = weaponSkill(kind);
+    const dice = i?.dice ?? "1d2";
+    if (!arms.has(id)) arms.set(id, { id, name: kind.name, rank: at(id), text: (n) => `+${n} to hit, +${rankBonus(dice, at(id) + n) - rankBonus(dice, at(id))} damage`, can: (rank) => rank < levelRules(rules).ranks });
+  }
+  return [...actions, ...arms.values()];
+}
+
 // ---------------------------------------------------------------------------
 // Points and learning
 // ---------------------------------------------------------------------------
@@ -114,10 +142,13 @@ export function canLearn(c: Character, st: ParticipantState | undefined, action:
 export function chooseSkills(c: Character, st: ParticipantState): Record<ID, number> {
   const rules = rulesFor(c);
   const out: Record<ID, number> = {};
-  const at = (s: Spell) => (st.trained?.[s.id] ?? 0) + (out[s.id] ?? 0);
-  const worth = (s: Spell) => (realDice(s.dice) && s.effect !== "utility" ? 1.5 : rolls(plainOf(s), rules) ? 1 : 0) - at(s);
+  const at = (t: Trainable) => t.rank + (out[t.id] ?? 0);
+  // Whoever has a weapon or a harmful action doesn't practise with their fists.
+  const fists = weaponSkill(weaponKind(undefined, rules));
+  const all = trainables(c, st).filter((t) => t.id !== fists);
+  const worth = ({ spell: s, ...t }: Trainable) => (!s || (realDice(s.dice) && s.effect !== "utility") ? 1.5 : rolls(plainOf(s), rules) ? 1 : 0) - at(t);
   for (let left = skillsLeft(c, st); left > 0; left--) {
-    const open = c.spells.filter((s) => canStrengthen(s, at(s), c));
+    const open = all.filter((t) => t.can(at(t)));
     if (!open.length) break;
     const best = open.reduce((a, b) => (worth(b) > worth(a) ? b : a));
     out[best.id] = (out[best.id] ?? 0) + 1;

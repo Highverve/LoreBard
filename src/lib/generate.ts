@@ -20,6 +20,7 @@ import { levelRules } from "./levels";
 import { attributesOf, effectNamed, rulesOf } from "./rules";
 import { readItem } from "./rulesgen";
 import { lessonsOf } from "./skills";
+import { guessWeapon, weaponKindsOf } from "./weapons";
 import { isDiceExpression } from "./dice";
 import { bornYearsBefore, calendarOf, yearsForAge } from "./calendar";
 
@@ -618,6 +619,7 @@ export interface ItemDraft {
   bars?: BarChange[];
   effects?: EffectUse[];
   tags?: string[];
+  weapon?: string;
 }
 
 /** For an item's icon: the object alone, in everyday words, since made-up names mislead the picture model. */
@@ -654,13 +656,14 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   // Slots the people of this world have, their own kinds too.
   const fits = [...new Set([...FITS.map((f) => f.key), ...racesOf(rulesOf(world)).flatMap((r) => r.slots.map((s) => s.fits))]), "none"];
   const lessons = lessonsOf(rulesOf(world)).map((a) => a.name).slice(0, 30);
+  const arms = weaponKindsOf(rulesOf(world)).filter((k) => k.name.trim());
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(ITEM_BATCH, count - out.length);
     const avoid = [...taken].slice(-80);
     // First words only: "Cloak" or "Blade" may repeat, "Terraweave" and "Settler's" on everything may not.
     const overused = overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
-    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string })[] }>({
+    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string; weapon_type?: string })[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "items",
@@ -680,13 +683,14 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
                 description: str,
                 kind: { type: "string", enum: KINDS },
                 worn_on: { type: "string", enum: fits },
+                weapon_type: { type: "string", enum: ["none", ...arms.map((k) => k.name)] },
                 rarity: { type: "string", enum: RARITIES.map((r) => r.key) },
                 value: int,
                 dice: str,
                 effect: str,
                 picture: str,
               },
-              required: ["name", "description", "kind", "worn_on", "rarity", "value", "dice", "effect", "picture"],
+              required: ["name", "description", "kind", "worn_on", "weapon_type", "rarity", "value", "dice", "effect", "picture"],
             },
           },
         },
@@ -702,6 +706,7 @@ Field guide:
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
 - kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
 - worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; none = not worn or held (potions, food, goods), and underwear.
+- weapon_type: for a weapon, which of these it is: ${arms.map((k) => k.name).join(", ")}. "none" for anything else.
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
@@ -741,6 +746,9 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
       // Kept only where the name alone would say something else. What isn't worn by its kind can't be worn.
       const made = fresh[fresh.length - 1];
       if (r.worn_on && fits.includes(r.worn_on) && !["consumable", "quest"].includes(made.kind) && !(made.kind === "weapon" && !["hand", "two-handed"].includes(r.worn_on)) && !(made.kind === "armor" && r.worn_on === "none") && r.worn_on !== (guessFit(name, made.kind) ?? "none")) made.slot = r.worn_on;
+      // The name is surer than the model where it speaks for itself.
+      const arm = made.kind === "weapon" && guessWeapon(name, rulesOf(world)) === "other" ? arms.find((k) => k.name === r.weapon_type) : undefined;
+      if (arm) made.weapon = arm.key;
       Object.assign(fresh[fresh.length - 1], readItem(fresh[fresh.length - 1], rulesOf(world)));
     }
     // A batch of only repeats twice running: the model has run out of ideas.

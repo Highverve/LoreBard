@@ -15,6 +15,7 @@ import { castNotes, nameClash, placeNamed } from "./alike";
 import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf, structureLine, typeBrief, typeLine } from "./names";
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
+import { typeGuide, typeKey, typesOf } from "./actiontypes";
 import { attributesOf, effectNamed, rulesOf } from "./rules";
 import { readItem } from "./rulesgen";
 import { isDiceExpression } from "./dice";
@@ -47,7 +48,7 @@ interface Draft {
   maxHp: number;
   abilities: Record<Ability, number>;
   extraBars: { name: string; max: number }[];
-  actions: { name: string; description: string; group: string; cost: number; costBar: string; dice: string; effect: (typeof EFFECTS)[number]; leaves?: string }[];
+  actions: { name: string; description: string; group: string; cost: number; costBar: string; dice: string; effect: (typeof EFFECTS)[number]; leaves?: string; type?: string }[];
   inventory: { name: string; description: string; kind: ItemKind; quantity: number; dice: string; effect: string }[];
 }
 
@@ -425,6 +426,9 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
   // Measured by the world's own attributes.
   const keys = attributesOf(rules).map((a) => a.key);
   const SHEET = { ...SCHEMA, properties: { ...SCHEMA.properties, abilities: { type: "object", properties: Object.fromEntries(keys.map((k) => [k, int])), required: keys } } };
+  // The world's own kinds of actions.
+  const did = SCHEMA.properties.actions;
+  SHEET.properties = { ...SHEET.properties, actions: { ...did, items: { ...did.items, properties: { ...did.items.properties, type: { type: "string", enum: typesOf(rules).map((t) => t.name) } }, required: [...did.items.required, "type"] } } } as typeof SHEET.properties;
   const all = racesOf(rules);
   const asked = all.find((r) => r.id === idea?.race);
   const races = asked ? [asked] : all;
@@ -461,7 +465,7 @@ ${hasRace ? `\n- race: theirs, and their looks show it: ${races.map((r) => `${r.
 - coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
 - level 1-10; abilities 3-18 (10 is average)${rules.attributes.length ? `: ${rules.attributes.map((a) => `${a.key} = ${a.name}, ${a.text ?? ""}`).join("; ")}` : ""}; armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.${rules.bars.length ? ` Everyone here already has these; don't list them, but actions may cost them: ${rules.bars.map((b) => b.name).join(", ")}.` : ""}
-- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none).
+- actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none). type: what sort of action it is: ${typeGuide(rules)}. Someone talking, sneaking or fixing things needs no magic.
 - inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}
 Keep it non-explicit.
 ${existingNames.length && !idea ? `Do not reuse these existing names: ${existingNames.join(", ")}.` : ""}${cast.length ? `\n${castNotes(cast, world.locations, locationId, `${world.name} ${world.description} ${loreOf(world)}`)}` : ""}`,
@@ -552,6 +556,7 @@ function toCharacter(d: Draft, world: World, locationId?: string): Character {
       costKey,
       ...settleEffect(a),
       ...leaving(a.leaves, rules),
+      type: typeKey(a.type, rules),
     };
   });
 

@@ -1,5 +1,5 @@
 import type { Rules, Spell } from "../types";
-import { guessResist } from "../lib/mechanics";
+import { resistOf } from "../lib/mechanics";
 import { DEFAULT_RULES, attributeName, attributesOf } from "../lib/rules";
 
 /**
@@ -8,7 +8,7 @@ import { DEFAULT_RULES, attributeName, attributesOf } from "../lib/rules";
  * armor unless an ability is picked.
  */
 export function ResistSelect({ spell, onChange, className = "", rules = DEFAULT_RULES }: { rules?: Rules; spell: Spell; onChange: (resist: Spell["resist"]) => void; className?: string }) {
-  const guess = spell.effect === "utility" || !spell.effect ? guessResist(`${spell.name} ${spell.description}`) : undefined;
+  const guess = spell.effect === "utility" || !spell.effect ? resistOf({ ...spell, effect: "utility", resist: undefined }, rules) : undefined;
   return (
     <select
       className={`field ${className}`}

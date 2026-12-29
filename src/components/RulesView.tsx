@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Activity, ChevronDown, Dumbbell, Gauge, Plus, RotateCcw, Sparkles, Swords, Wand2, X } from "lucide-react";
+import { Activity, ChevronDown, Dumbbell, Gauge, Plus, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
 import type { AttributeDef, BarRule, Effect, ID, RuleAction, Rules, Spell, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
@@ -10,14 +10,17 @@ import { DiceInput } from "./CharacterEditor";
 import { MakeBar, useCultureRun } from "./cultureParts";
 import { NumberField } from "./NumberField";
 import { ResistSelect } from "./ResistSelect";
+import { ActionTypesPage, TypeSelect, iconOf } from "./ActionTypes";
+import { typeOf } from "../lib/actiontypes";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "attributes" | "actions" | "effects";
+type Page = "bars" | "attributes" | "actions" | "types" | "effects";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "attributes", label: "Attributes" },
   { key: "actions", label: "Actions" },
+  { key: "types", label: "Action types" },
   { key: "effects", label: "Effects" },
 ];
 
@@ -47,7 +50,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : <EffectsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : <EffectsPage world={world} />}
           </div>
         )}
       </div>
@@ -63,7 +66,7 @@ export function changeRules(worldId: ID, fn: (r: Rules) => Rules) {
 }
 
 /** One bar, attribute, action or effect: a line that opens to edit it. */
-export function RuleCard({ open, onToggle, icon, name, line, side, onDelete, children }: { open: boolean; onToggle: () => void; icon: React.ReactNode; name: string; line: string; side?: React.ReactNode; onDelete: () => void; children: React.ReactNode }) {
+export function RuleCard({ open, onToggle, icon, name, line, side, onDelete, children }: { open: boolean; onToggle: () => void; icon: React.ReactNode; name: string; line: string; side?: React.ReactNode; onDelete?: () => void; children: React.ReactNode }) {
   return (
     <section className={`rounded-2xl border bg-ink-950/30 ${open ? "border-ember/25" : "border-white/5"}`}>
       <div className="flex items-center">
@@ -78,7 +81,7 @@ export function RuleCard({ open, onToggle, icon, name, line, side, onDelete, chi
           {side}
           <ChevronDown size={15} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
         </button>
-        <DeleteIcon className="icon-btn mr-2 shrink-0" title={`Delete ${name || "it"}`} onConfirm={onDelete} />
+        {onDelete && <DeleteIcon className="icon-btn mr-2 shrink-0" title={`Delete ${name || "it"}`} onConfirm={onDelete} />}
       </div>
       {open && <div className="space-y-4 border-t border-white/5 px-4 py-4">{children}</div>}
     </section>
@@ -461,10 +464,10 @@ export function ActionsPage({ world }: { world: World }) {
 
 const KIND = { damage: "Damage", healing: "Healing", utility: "Utility" };
 
-/** An action in a line: "5 Mana · 2d6 damage · leaves Burning". */
+/** An action in a line: "Magic · 5 Mana · 2d6 damage · leaves Burning". */
 function actionLine(a: Spell, rules: Rules) {
   const leaves = (a.effects ?? []).map((u) => u.is?.name ?? rules.effects.find((e) => e.id === u.effect)?.name).filter(Boolean);
-  return [costText(a, undefined, rules), a.dice && `${a.dice} ${a.effect === "healing" ? "healing" : "damage"}`, leaves.length && `leaves ${leaves.join(", ")}`, a.description].filter(Boolean).join(" · ");
+  return [typeOf(a, rules).name, costText(a, undefined, rules), a.dice && `${a.dice} ${a.effect === "healing" ? "healing" : "damage"}`, leaves.length && `leaves ${leaves.join(", ")}`, a.description].filter(Boolean).join(" · ");
 }
 
 export function ActionList({ world, open, setOpen }: { world: World; open: ID | null; setOpen: (id: ID | null) => void }) {
@@ -472,12 +475,14 @@ export function ActionList({ world, open, setOpen }: { world: World; open: ID | 
   const update = (id: ID, p: Partial<RuleAction>) => changeRules(world.id, (r) => ({ ...r, actions: r.actions.map((a) => (a.id === id ? { ...a, ...p } : a)) }));
   return (
     <div className="space-y-2">
-      {rules.actions.map((a) => (
+      {rules.actions.map((a) => {
+        const Icon = iconOf(typeOf(a, rules));
+        return (
         <RuleCard
           key={a.id}
           open={open === a.id}
           onToggle={() => setOpen(open === a.id ? null : a.id)}
-          icon={<Swords size={15} />}
+          icon={<Icon size={15} />}
           name={a.name}
           line={actionLine(a, rules)}
           side={a.everyone && <span className="shrink-0 rounded-full border border-ember/25 px-2 py-0.5 text-[11px] text-ember">everyone</span>}
@@ -486,6 +491,9 @@ export function ActionList({ world, open, setOpen }: { world: World; open: ID | 
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Name" className="w-52">
               <input className="field" value={a.name} onChange={(e) => update(a.id, { name: e.target.value })} />
+            </Field>
+            <Field label="Type" className="w-52">
+              <TypeSelect spell={a} rules={rules} onChange={(type) => update(a.id, { type })} />
             </Field>
             <Field label="Group" className="w-36">
               <input className="field" value={a.group ?? ""} placeholder="Martial" onChange={(e) => update(a.id, { group: e.target.value || undefined })} />
@@ -518,7 +526,8 @@ export function ActionList({ world, open, setOpen }: { world: World; open: ID | 
           <Tick on={!!a.everyone} onChange={(v) => update(a.id, { everyone: v || undefined })} label="Everyone in this world can do it" />
           {a.dice && !isDiceExpression(a.dice) && <p className="text-xs text-rose-300">The dice don't read as dice: write them like 2d6+3.</p>}
         </RuleCard>
-      ))}
+        );
+      })}
     </div>
   );
 }

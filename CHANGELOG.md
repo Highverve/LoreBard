@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Action types**: every action is Magic, a Combat technique, Social, Physical, Knowledge or Craft, so talking someone round is no longer told like a spell. "Bram tries Convince", and the characters and the narrator know it is only words.
+  - The type decides what an action is rolled with, and what usually resists it: Social is Charisma against Wisdom. Physical, Knowledge and Craft actions that nobody resists are now a check against 10, and leave their effects only if they succeed.
+  - Craft takes too long for a fight, apart from healing.
+  - Actions you already have are read from their words. Pick another type in the character editor, the creature editor or Rules > Actions. Generated actions come with theirs.
+  - Rules > Action types renames them, changes how they work, or adds a world's own, such as Hacking. They are in the Rules step of Generate a world too.
 - **Body slots**: everyone has a head, back, chest, legs, feet, gloves, two hands and three accessories, and each slot holds one thing. The Items button in the Cast panel shows them on top, and the pack below with only what isn't worn. Click a worn thing to take it off, one in the pack to put it on, or an empty slot to see what fits.
   - Where an item goes is read from its name, and can be set in its dialog. Generated items come with their slot. Big weapons take both hands, and attacking with a weapon readies it first.
   - Rings, belts and other accessories now have to be worn to work. Characters who wore two of a kind start with the first on and the rest in the pack.

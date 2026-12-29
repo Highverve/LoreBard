@@ -5,6 +5,7 @@
  */
 import { HUMAN, racesOf } from "./body";
 import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Race, Rules, Settings, Spell, World } from "../types";
+import { typeGuide, typeKey, typesOf } from "./actiontypes";
 import { newId } from "./defaults";
 import { ABILITY_RULE, settleEffect } from "./generate";
 import { completeJSON } from "./llm";
@@ -266,13 +267,14 @@ export async function generateActions(ask: RulesAsk): Promise<RuleAction[]> {
   // Not what they have to look after: magic paid for in Hunger, or in whatever keeps the ground from shifting, makes no sense.
   const powers = rules.bars.filter((b) => !b.drift?.amount && b.start === undefined);
   const pay = powers.length ? powers : [{ key: "mana", name: "Mana" }, { key: "stamina", name: "Stamina" }];
-  const made = await listFrom<{ name: string; does: string; group: string; effect: string; dice: string; cost: number; cost_bar: string; leaves: string; resisted_by: string; everyone: boolean }>(
+  const made = await listFrom<{ name: string; does: string; group: string; effect: string; dice: string; cost: number; cost_bar: string; leaves: string; resisted_by: string; everyone: boolean; type: string }>(
     ask,
     "actions",
     `You write rules for a roleplay game set in the world below. Invent ${ask.count} action${ask.count === 1 ? "" : "s"} its people can learn or simply do: spells, techniques, prayers, customs, tricks of a trade.
 Already there, don't repeat them or anything like them: ${[...new Set([...rules.actions.map((a) => a.name), ...(ask.known ?? [])])].slice(0, 80).join(", ") || "none"}.
 - name: 1-3 words, Title Case.
 - does: one plain sentence on what it does, clear enough to tell what changes when it works.
+- type: what sort of action it is: ${typeGuide(rules)}.
 - group: a short heading such as "Martial", "Prayers", "Tricks".
 - ${ABILITY_RULE}
 - cost and cost_bar: what it spends; 0 for something free. Bars of 100 cost 5-20, bars of 20 cost 1-6.
@@ -282,6 +284,7 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
     {
       name: str,
       does: str,
+      type: oneOf(typesOf(rules).map((t) => t.name)),
       group: str,
       effect: oneOf(["damage", "healing", "utility"]),
       dice: str,
@@ -310,6 +313,7 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
       name,
       description: m.does?.trim() ?? "",
       group: m.group?.trim() || undefined,
+      type: typeKey(m.type, rules),
       ...settled,
       ...withBars(cost ? [{ key: from.key, amount: `-${cost}` }] : []),
       ...(leaves && { effects: [{ effect: leaves.id, when: "use" }] }),
@@ -369,7 +373,7 @@ export async function generateRaces(ask: RulesAsk): Promise<Race[]> {
 
 /** The whole of a world's rules in one go: bars, then effects that know the bars, then actions that use both. */
 export async function generateRules({ settings, world, signal, own = false, onStage }: { settings: Settings; world: World; signal?: AbortSignal; /** Its own attributes too, not the classic six. */ own?: boolean; onStage?: (doing: string, soFar: Rules) => void }): Promise<Rules> {
-  let rules: Rules = { ...rulesOf(undefined), attributes: own ? [] : rulesOf(world).attributes };
+  let rules: Rules = { ...rulesOf(undefined), actionTypes: world.rules?.actionTypes, attributes: own ? [] : rulesOf(world).attributes };
   const at = () => ({ settings, world: { ...world, rules }, signal, count: 0 });
   if (own) {
     onStage?.("Naming its attributes…", rules);

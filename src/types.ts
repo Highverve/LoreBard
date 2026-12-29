@@ -36,6 +36,8 @@ export interface Spell {
   costKey?: string;
   /** Free-form grouping shown in the UI, e.g. "Spellbook", "Martial", "Prayers". Spells are "Actions" in the UI. */
   group?: string;
+  /** Its kind, by key: see `ActionType`. Unset: read from its words. */
+  type?: string;
   /** Dice expression for damage/healing, e.g. "8d6" or "1d8+3". Optional. */
   dice?: string;
   /** What the dice represent. */
@@ -277,6 +279,24 @@ export interface Effect {
 }
 
 /** An action anyone in the world can learn, or that everyone simply has. */
+/** A kind of action: magic, a social skill, a craft (lib/actiontypes.ts). */
+export interface ActionType {
+  key: string;
+  name: string;
+  /** How using one is told: "casts", "tries". */
+  verb: string;
+  /** What it is, for whoever tells it. */
+  text: string;
+  /** Rolled with the best of these. Empty: whatever fits. */
+  abilities: Ability[];
+  /** What someone it's aimed at resists with, when the action doesn't say. */
+  resist?: Ability;
+  /** When nobody resists, it still has to be pulled off: a check. */
+  check?: boolean;
+  /** Takes too long for a fight. */
+  slow?: boolean;
+}
+
 export interface RuleAction extends Spell {
   everyone?: boolean;
 }
@@ -319,6 +339,8 @@ export interface Rules {
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
+  /** Unset: the ones built in. */
+  actionTypes?: ActionType[];
   effects: Effect[];
 }
 

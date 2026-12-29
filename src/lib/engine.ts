@@ -12,6 +12,7 @@ import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, c
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
+import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
@@ -173,10 +174,11 @@ function rollsOf(chat: Chat, characters: Record<ID, Character>, a: Action): { wh
   if (!who) return [];
   if (a.kind === "check") return [{ who, roll: a.label }];
   const target = a.target ? findParticipant({ chat, characters }, a.target) : undefined;
-  if (!target || target.id === who.id) return [];
+  const known = a.kind === "cast" ? findByName(who.spells, a.spell) : undefined;
+  const tried = known && isTried(asMeant(known), rulesFor(who)) ? [{ who, roll: known.name }] : [];
+  if (!target || target.id === who.id) return tried;
   if (a.kind === "contest") return [who, target].map((c) => ({ who: c, roll: a.label }));
-  const spell = findByName(who.spells, a.spell);
-  return spell && resistOf(spell) ? [who, target].map((c) => ({ who: c, roll: spell.name })) : [];
+  return known && resistOf(known, rulesFor(who)) ? [who, target].map((c) => ({ who: c, roll: known.name })) : tried;
 }
 
 /** The same for something done from a button or a command: shows that the game is thinking while it asks. */
@@ -1853,7 +1855,7 @@ export function castText(caster: Character, given: Character["spells"][number], 
   // The player's own words for this use win over the generic description.
   const said = detail?.trim() || (spell.effect !== "damage" ? spell.description.trim() : "");
   const what = said ? `: ${said.replace(/\.?$/, "")}` : "";
-  return `${caster.name} casts ${spell.name}${on}${what}.`;
+  return `${caster.name} ${typeOf(spell, rulesFor(caster)).verb.trim() || "uses"} ${spell.name}${on}${what}.`;
 }
 
 /** A mechanical action the player triggered from the UI (cast, use item, rest, check). */

@@ -12,6 +12,9 @@ import {
   endEffect,
 } from "../lib/engine";
 import { calendarOf, chatTime } from "../lib/calendar";
+import { isSlow, typeOf } from "../lib/actiontypes";
+import { fightOf } from "../lib/combat";
+import { iconOf } from "./ActionTypes";
 import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
@@ -399,6 +402,7 @@ function MemberCard({
   /** What exactly they do with the next action ("convince her to hand over the key"); cleared once used. */
   const [detail, setDetail] = useState("");
   const how = detail.trim() || undefined;
+  const fighting = useStore((s) => tab === "spells" && !!s.chats[chatId] && !!fightOf(s.chats[chatId]));
   const used = () => setDetail("");
   const down = isDown(c, st);
   // With every effect on them counted in.
@@ -584,12 +588,15 @@ function MemberCard({
                     const showGroup = new Set(c.spells.map((x) => x.group?.trim() || "Actions")).size > 1 && (i === 0 || (c.spells[i - 1].group?.trim() || "Actions") !== group);
                     const cost = resourceDef(c, barsOf(s)[0]?.key ?? "");
                     const short = shortOf(s, c, st);
+                    const type = typeOf(s, rulesFor(c));
+                    const Icon = iconOf(type);
+                    const slow = fighting && isSlow(s, rulesFor(c));
                     return (
                       <div key={s.id}>
                       {showGroup && <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted/70">{group}</div>}
                       <button
-                        disabled={busy || !!short || down || !canAct}
-                        title={short ? `Needs ${short.cost} ${barName(short.key, c)}` : [s.description, costText(s, c)].join(" — ")}
+                        disabled={busy || !!short || slow || down || !canAct}
+                        title={slow ? "Takes too long in a fight" : short ? `Needs ${short.cost} ${barName(short.key, c)}` : [type.name, s.description, costText(s, c)].join(" — ")}
                         onClick={() =>
                           (used(),
                           target.id !== c.id
@@ -598,7 +605,7 @@ function MemberCard({
                         }
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
                       >
-                        <Flame size={12} className={s.effect === "healing" ? "text-emerald-400" : "text-ember"} />
+                        <Icon size={12} className={s.effect === "healing" ? "text-emerald-400" : "text-ember"} />
                         <span className="flex-1 truncate text-parchment">{s.name}</span>
                         {s.dice && <span className="font-mono text-muted">{s.dice}</span>}
                         <span className="w-16 truncate text-right tabular-nums" style={{ color: cost?.color ?? "#9d93a8" }}>

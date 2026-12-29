@@ -5,6 +5,7 @@ import type { Ability, Monster, Threat } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ResistSelect } from "./ResistSelect";
+import { TypeSelect } from "./ActionTypes";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
 import { writeMonsterField } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
@@ -283,11 +284,12 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                   <option value="healing">Healing</option>
                   <option value="utility">Other</option>
                 </select>
-                <ResistSelect className="col-span-4" spell={a} onChange={(resist) => setAttack(a.id, { resist })} />
+                <ResistSelect className="col-span-4" spell={a} rules={rulesOf(worlds[d.worldIds[0]])} onChange={(resist) => setAttack(a.id, { resist })} />
                 <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove" onClick={() => patch({ attacks: d.attacks.filter((x) => x.id !== a.id) })}>
                   <X size={14} />
                 </button>
-                <input className="field col-span-11 mb-1" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
+                <TypeSelect className="col-span-4 col-start-8 row-start-2 mb-1" spell={a} rules={rulesOf(worlds[d.worldIds[0]])} onChange={(type) => setAttack(a.id, { type })} />
+                <input className="field col-span-7 col-start-1 row-start-2 mb-1" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
                 <div className="col-span-11 mb-2 flex items-start gap-2" title="What a hit leaves on whoever it strikes">
                   <span className="shrink-0 pt-1.5 text-xs text-muted">Leaves</span>
                   <div className="min-w-0 flex-1">

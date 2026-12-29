@@ -7,7 +7,8 @@
 import { placeFor, slotsOf } from "./body";
 import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Message, ParticipantState } from "../types";
 import { BARE_HANDS, HP, asMeant, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
-import { costText, heldBy, shortOf } from "./rules";
+import { isSlow } from "./actiontypes";
+import { costText, heldBy, rulesFor, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
@@ -286,10 +287,11 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
   const mod = Math.floor((Math.max(me.stats.abilities.str, me.stats.abilities.dex) - 10) / 2);
   if (brawl) strike(BARE_HANDS, mod > 0 ? `1d4+${mod}` : "1d4", "Bare hands: no weapons here");
   for (const i of st.inventory) if (i.kind === "weapon" && i.quantity > 0) strike(i.name, i.dice, i.effect || i.description, !slotsOf(me).some((s) => s.fits === "hand") || placeFor(me, st, i) ? undefined : "No hand to hold it with");
+  const rules = rulesFor(me);
   for (const s of me.spells.map(asMeant)) {
     const cost = costText(s, me);
     const short = shortOf(s, me, st);
-    const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }) ? "hinder" : "other";
+    const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }, rules) ? "hinder" : "other";
     moves.push({
       key: `s:${s.id}`,
       name: s.name,
@@ -297,7 +299,7 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
       raises: kind === "attack" && intent?.aim === "spar" ? "brawl" : undefined,
       dice: s.dice,
       cost: cost === "free" ? undefined : cost,
-      blocked: short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
+      blocked: isSlow(s, rules) ? "Takes too long in a fight" : short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
       at: kind === "heal" ? "friend" : kind === "other" ? "self" : "foe",
       about: s.description,
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),

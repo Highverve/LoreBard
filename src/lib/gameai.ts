@@ -8,7 +8,8 @@ import { placeFor, slotsOf } from "./body";
 import { deriveThings, groundOf } from "./things";
 import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
 import { BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
-import { costsOf, roundsOf, shortOf } from "./rules";
+import { isSlow } from "./actiontypes";
+import { costsOf, roundsOf, rulesFor, shortOf } from "./rules";
 import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
 import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
@@ -188,7 +189,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   /** What they can pay for, and what share of the bar it takes. */
   const price = (s: Spell): number | null => {
-    if (shortOf(s, me, st)) return null;
+    if (shortOf(s, me, st) || (fight && isSlow(s, rulesFor(me)))) return null;
     return Math.max(0, ...costsOf(s).map(({ key, cost }) => cost / Math.max(1, st.resources[key] ?? 0)));
   };
   const canHold = (i: Item) => !slotsOf(me).some((s) => s.fits === "hand") || !!placeFor(me, st, i);
@@ -289,7 +290,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     out.push(...(all ? strikes : [...best, ...(second ? [second] : [])]).map((x) => x.option));
 
     // Something that hampers a foe instead: they get to resist it.
-    const hampers = me.spells.map(asMeant).filter((s) => s.effect !== "damage" && s.effect !== "healing" && resistOf(s) && price(s) !== null);
+    const hampers = me.spells.map(asMeant).filter((s) => s.effect !== "damage" && s.effect !== "healing" && resistOf(s, rulesFor(me)) && price(s) !== null);
     const strongest = [...foes].filter((f) => all || !busy || f.id !== mark?.id || foes.length === 1).sort((a, b) => (health(b)?.now ?? 0) - (health(a)?.now ?? 0))[0];
     for (const s of hampers.slice(0, 2)) {
       out.push({

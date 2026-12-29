@@ -17,6 +17,7 @@ import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
+import { typeNote, typeOf } from "./actiontypes";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
 import { LENGTHS } from "./defaults";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
@@ -92,7 +93,10 @@ function planNote({ plan, chat }: BuildArgs, name: string, characters: Record<st
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
   if (p.kind === "truce") return ` This turn ${name} ${events.some((e) => e.type === "combat") ? "holds back and offers a truce, in words. No attack, spell or item, and nobody has answered yet" : "falters, torn between fighting on and giving way. No attack, spell or item"}.${mind}`;
   const outcome = outcomeNote(chat, p.action, events, characters, states);
-  return ` This turn is settled. ${name} does this: ${p.label}.${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
+  const act = p.action?.kind === "cast" ? p.action : undefined;
+  const doer = act && Object.values(characters).find((c) => c.id === act.actor || c.name === act.actor);
+  const used = doer?.spells.find((s) => s.name === act!.spell);
+  return ` This turn is settled. ${name} does this: ${p.label}.${used ? ` ${typeNote(used, rulesFor(doer))}` : ""}${outcome ? ` The game rolled it: ${outcome}` : ""} Show exactly this action with exactly this result, without numbers or game terms, and no other attack, spell or item. Leave others' answers to their own turns.${mind}`;
 }
 
 /** What the fight going on is for, in a line; empty outside one. */
@@ -309,7 +313,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
     .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
     .slice(0, 8)
     .map((i) => `${i.name}: ${clip(i.effect!.trim().replace(/[.;]+$/, ""), 120)}`);
-  const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`);
+  const spells = c.spells.map((sp) => `${sp.name} (${typeOf(sp, rules).name.toLowerCase()}, ${spellCost(c, sp)})`);
   // A world's bar says what it measures: a full "Hunger" would read as starving.
   const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}${(r as { text?: string }).text && r.tags?.length ? ` (${(r as { text?: string }).text!.charAt(0).toLowerCase()}${(r as { text?: string }).text!.slice(1)})` : ""}`);
   const coins = st?.coins ?? c.coins ?? 0;
@@ -327,7 +331,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
     raceLine(c, rules),
     `Level ${st?.level ?? s.level} ${s.className}. ${bars.length ? `${bars.join(", ")}, ` : ""}AC ${now.stats.armorClass}. Coins: ${coins}.`,
     `${attributesOf(rules).map((a) => `${rules.attributes.length ? a.name : a.short} ${now.stats.abilities[a.key] ?? 10}`).join(rules.attributes.length ? ", " : " ")}.`,
-    spells.length ? `Actions and spells: ${spells.join(", ")}.` : "",
+    spells.length ? `Actions: ${spells.join(", ")}.` : "",
     `Wearing: ${worn.length ? worn.join(", ") : off.length ? "nothing (undressed)" : "nothing tracked"}.`,
     off.length ? `Has but is NOT wearing: ${off.join(", ")}.` : "",
     inv.length ? `Carrying: ${inv.join(", ")}.` : "",
@@ -448,7 +452,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `. ${args.beat ? beatOf(chat).instruction : LENGTHS[settings.characterLength].instruction}`,
     contentRules(childHere(chat, characters, args.world)),
     `Game mechanics (HP and other bars, dice, inventory) are tracked by the game engine and shown as [Game: ...] notes. ` +
-      `Respect those numbers and dice outcomes: a failed roll fails; with too little mana, ${speaker.name} cannot cast costly spells; ` +
+      `Respect those numbers and dice outcomes: a failed roll fails; without enough of what an action costs, ${speaker.name} cannot do it; ` +
       `only use items ${speaker.name} is actually carrying.`,
     ...sceneSections(args),
     `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states, clockOf(args))}` +
@@ -577,7 +581,15 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }
-    return did.some((e) => e.type === "contest") ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
+    // What sort of thing they did, while it's fresh: a social skill isn't told like a spell.
+    const act = m.action?.kind === "cast" && history.indexOf(m) >= history.length - 4 ? m.action : undefined;
+    const doer = act && characters[act.actor];
+    const used = doer?.spells.find((s) => s.name === act!.spell);
+    if (used) {
+      const rolls = did.filter((e) => e.type === "contest" || (e.type === "roll" && / vs DC \d+: /.test(e.label)));
+      return [text, rolls.length ? `(${did.map((e) => describeEvent(e, characters)).join("; ")})` : "", typeNote(used, rulesFor(doer))].filter(Boolean).join(" ");
+    }
+    return did.some((e) => e.type === "contest" || (m.action?.kind === "cast" && e.type === "roll" && / vs DC \d+: /.test(e.label))) ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
   };
   const turns: ChatMessage[] = [];
   for (const m of history) {

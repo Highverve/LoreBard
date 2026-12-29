@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { beastName, bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { catalogMatch, copyFields } from "./items";
@@ -18,6 +18,7 @@ import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeShort, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
@@ -1081,13 +1082,13 @@ export function asMeant(spell: Spell): Spell {
 /** "1d8+3" → "2d8+3", for a critical hit. */
 const doubleDice = (dice: string) => dice.replace(/(\d*)d(\d+)/g, (_, n, d) => `${(Number(n) || 1) * 2}d${d}`);
 
-/** What a spell is resisted with: set on the spell, or guessed from what it does. Damage is aimed at armor instead. */
-export function resistOf(given: Spell): Ability | undefined {
+/** What an action is resisted with: set on it, the usual for its kind, or guessed from what it does. Damage is aimed at armor instead. */
+export function resistOf(given: Spell, rules: Rules): Ability | undefined {
   const spell = asMeant(given);
   if (spell.resist === "none") return undefined;
   if (spell.resist) return spell.resist;
   if (spell.effect === "damage" || spell.effect === "healing" || (!spell.effect && !spell.effects?.length)) return undefined;
-  return guessResist(`${spell.name} ${spell.description}`);
+  return usualResist(given, rules) ?? guessResist(`${spell.name} ${spell.description}`);
 }
 
 /** The ability that resists an effect, from its words; undefined for things nobody resists (a buff, a light). */
@@ -1141,8 +1142,13 @@ export function contest(actor: Character, ability: Ability, target: Character, r
   return won;
 }
 
-/** Attack bonus for spells and techniques: proficiency plus the best mental or physical modifier. */
-const spellBonus = (c: Character) => 2 + Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a])));
+/** Attack bonus for an action: proficiency plus the best attribute for its kind (for a creature, its best of all). */
+const spellBonus = (c: Character, spell: Spell) => {
+  const by = isMonsterCharacter(c) ? undefined : bestFor(c, typeOf(spell, rulesFor(c)));
+  return 2 + (by ? abilityMod(c.stats.abilities[by] ?? 10) : Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a]))));
+};
+/** An ordinary try at something they know how to do. */
+const KNOWN_DC = 10;
 
 function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
   const who = (x?: string) => {
@@ -1171,6 +1177,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (!known) return push({ type: "note", text: `${caster.name} doesn't know "${a.spell}"` });
       const spell = asMeant(known);
       const st = ctx.states[caster.id];
+      const kinds = rulesFor(caster);
+      if (fightOf(ctx.chat) && isSlow(spell, kinds)) return push({ type: "note", text: `${spell.name} takes too long in a fight` });
       for (const { key, cost } of costsOf(spell)) {
         const def = resourceDef(caster, key);
         if (!def) return push({ type: "note", text: `${caster.name} has no ${barName(key, undefined, rulesOf(ctx.world))} to pay for ${spell.name}` });
@@ -1181,11 +1189,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const land = (target: Character) => takeHold(spell.effects, "use", caster, target, ctx, push, events);
       // Aimed at someone who can resist it: an opposed roll. If they win, nothing else happens.
       // The player's details can say what it does this time ("convince her to drop the knife").
-      const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}` } : spell);
+      const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}`, type: typeOf(spell, kinds).key } : spell, kinds);
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
       if (aimedAt && aimedAt.id !== caster.id && ROMANTIC.test(`${spell.name} ${spell.description} ${a.detail ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
-      if (contested && !contest(caster, contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx)) return;
+      if (contested && !contest(caster, bestFor(caster, typeOf(spell, kinds)) ?? contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx)) return;
+      // Nobody resists, but it can go wrong.
+      if (!contested && isTried(spell, kinds) && rollCheck(caster, bestFor(caster, typeOf(spell, kinds)), spell.name, KNOWN_DC, ctx, events).total < KNOWN_DC) return;
       // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
       if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
         const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
@@ -1194,7 +1204,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         return;
       }
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
-      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster), spell.dice, spell.name, push, events, land)) return;
+      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster, spell), spell.dice, spell.name, push, events, land)) return;
       if (spell.dice) {
         const r = roll(spell.dice);
         const label = `${spell.name} ${spell.effect === "healing" ? "healing" : spell.effect === "damage" ? "damage" : ""}`.trim();

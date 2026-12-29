@@ -13,7 +13,8 @@ import { completeJSON } from "./llm";
 import { activeText, authorName, contentRules, playerOf, purpose, spellCost } from "./prompt";
 import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
-import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesOf } from "./rules";
+import { isSlow, typeNote, typeOf } from "./actiontypes";
+import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -686,7 +687,7 @@ export async function spellEffect(ctx: Ctx, caster: Character, target: Character
     messages: [
       {
         role: "system",
-        content: `You apply spell effects for a D&D-style game. ${caster.name} used "${spell.name}" on ${target.name}, and it took hold. What it does: ${spell.description || spell.name}${detail ? `\nHow ${caster.name} used it this time (this decides the effect): ${detail}` : ""}
+        content: `You apply the effects of what people do in a D&D-style game. ${caster.name} used "${spell.name}" on ${target.name}, and it took hold. What it does: ${spell.description || spell.name}\n${typeNote(spell, rulesFor(caster))}${detail ? `\nHow ${caster.name} used it this time (this decides the effect): ${detail}` : ""}
 
 ${target.name} right now: inventory ${inv}.${st?.conditions.length ? ` Conditions: ${st.conditions.join(", ")}.` : ""}
 
@@ -933,7 +934,7 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
   for (const i of st.inventory.filter((i) => i.kind === "weapon")) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
   if (others.length && !noStunt) menu.set(STUNT, () => ({ kind: "stunt", actor: me.id, what: "", targets: [], ability: "str", dc: 0, need: 0, result: "" }));
   menu.set(`Attack with ${BARE_HANDS}`, (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }));
-  for (const s of me.spells) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
+  for (const s of me.spells) if (!fight || !isSlow(s, rulesFor(me))) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
   for (const i of st.inventory.filter((i) => i.kind === "consumable")) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
   for (const [text, label, ability] of FEATS) menu.set(locked.length ? text.replace("Pick a lock, disarm", "Disarm") : text, (_, d) => ({ kind: "check", actor: me.id, ability, label, dc: DIFFICULTY[d] ?? DIFFICULTY.moderate }));
   const before = menu.size;
@@ -952,12 +953,11 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
 
   const SELF = "themselves";
   const NOBODY = "nobody here";
-  const KIND = { damage: "an attack", healing: "heals", utility: "a spell or trick" } as const;
   const about = (label: string) => {
     const s = me.spells.find((x) => label === `Use their action "${x.name}"`);
     const i = st.inventory.find((x) => label === `Drink, eat or use up their ${x.name}`);
     const text = (s?.description || i?.effect || i?.description || "").split(/(?<=[.!?])\s/)[0].slice(0, 110);
-    return s ? ` (${KIND[s.effect ?? "utility"]}${text ? `: ${text}` : ""})` : i && text ? ` (${text})` : "";
+    return s ? ` (${s.effect === "damage" && s.dice ? "an attack" : s.effect === "healing" ? "heals" : typeOf(s, rulesFor(me)).name.toLowerCase()}${text ? `: ${text}` : ""})` : i && text ? ` (${text})` : "";
   };
   const result = await completeJSON<{ words: string; does: string; target: string; difficulty: keyof typeof DIFFICULTY; own?: Own }>({
     profile: dmProfile(ctx.settings),
@@ -1095,7 +1095,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
   }
   // Nobody strikes or hexes themselves: that's the model leaving out whom they mean.
   if (a && (a.kind === "cast" || a.kind === "use_item") && a.target === me.id) {
-    const hostile = a.kind === "cast" ? !!spell && spell.effect !== "healing" && (spell.effect === "damage" || !!resistOf(spell)) : !drink && !st.inventory.some((i) => i.kind === "consumable" && i.name === (a as { item: string }).item);
+    const hostile = a.kind === "cast" ? !!spell && spell.effect !== "healing" && (spell.effect === "damage" || !!resistOf(spell, rulesFor(me))) : !drink && !st.inventory.some((i) => i.kind === "consumable" && i.name === (a as { item: string }).item);
     if (hostile) a = { ...a, target: sole };
   }
   a = fitted(a);

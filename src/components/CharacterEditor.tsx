@@ -17,6 +17,7 @@ import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
 import { ResistSelect } from "./ResistSelect";
+import { TypeSelect } from "./ActionTypes";
 import { DeleteIcon, Field, GenerateButton, NumberInput, Section, TextArea, TextInput } from "./form";
 import { writeCharacterField, writeCharacterPicture, type CharacterField } from "../lib/fieldgen";
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
@@ -511,7 +512,8 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <button className="icon-btn col-span-1 self-center justify-self-end" title="Remove action" onClick={() => patch({ spells: c.spells.filter((x) => x.id !== s.id) })}>
                         <X size={14} />
                       </button>
-                      <input className="field col-span-9" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                      <input className="field col-span-6" value={s.description} onChange={(e) => updateSpell(s.id, { description: e.target.value })} placeholder="What it does" />
+                      <TypeSelect className="col-span-3" spell={s} rules={rules} onChange={(type) => updateSpell(s.id, { type })} />
                       <ResistSelect className="col-span-3" spell={s} rules={rules} onChange={(resist) => updateSpell(s.id, { resist })} />
                     </div>
                     <div className="mt-2 grid gap-2">

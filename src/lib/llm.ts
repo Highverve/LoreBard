@@ -30,11 +30,25 @@ export interface StreamOptions {
 
 const trimSlash = (url: string) => url.replace(/\/+$/, "");
 
+/** LM Studio can turn a request down in the middle of a stream, with the reason as one more line of it. */
+function refusal(error: unknown): string {
+  const said = typeof error === "string" ? error : ((error as { message?: string })?.message ?? JSON.stringify(error));
+  const over = said.match(/request \((\d+) tokens\) exceeds the available context size \((\d+)/);
+  return over ? `The story sent was too long for the model: ${over[1]} tokens, with room for ${over[2]}. Load it with a larger context, or lower Context size in Settings.` : `LM Studio error: ${said.slice(0, 300)}`;
+}
+
 export async function listModels(baseUrl: string): Promise<string[]> {
   const res = await doFetch(`${trimSlash(baseUrl)}/models`);
   if (!res.ok) throw new Error(`LM Studio returned ${res.status}`);
   const json = (await res.json()) as { data?: { id: string }[] };
   return (json.data ?? []).map((m) => m.id);
+}
+
+/** What a request cost, for the console: how long the prompt took to read, and the whole of it. */
+function noteCost(what: string, messages: ChatMessage[], start: number, first: number, chunks: number) {
+  const s = (ms: number) => (ms / 1000).toFixed(1);
+  const now = performance.now();
+  console.debug(`[model] ${what}: ${s(now - start)} s (${s((first || now) - start)} s to read about ${Math.round(messages.reduce((n, m) => n + m.content.length, 0) / 3.5)} tokens, then ${chunks} written)`);
 }
 
 /**
@@ -62,6 +76,7 @@ async function rawCompleteJSON<T>(opts: {
   /** Default 0.2 (decisions). Raise for creative output. */
   temperature?: number;
 }): Promise<T> {
+  const began = performance.now();
   const res = await doFetch(`${trimSlash(opts.profile.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -88,6 +103,7 @@ async function rawCompleteJSON<T>(opts: {
   let buffer = "";
   let content = "";
   let finish: string | undefined;
+  let failed = "";
   let chunks = 0;
   let first = 0;
   let before = 0;
@@ -103,7 +119,9 @@ async function rawCompleteJSON<T>(opts: {
       const data = line.slice(5).trim();
       if (data === "[DONE]") break read;
       try {
-        const choice = JSON.parse(data).choices?.[0];
+        const said = JSON.parse(data);
+        if (said.error) failed = refusal(said.error);
+        const choice = said.choices?.[0];
         const token: string | undefined = choice?.delta?.content;
         if (token) {
           if (!chunks++) [first, before] = [performance.now(), tokensSoFar()];
@@ -114,8 +132,10 @@ async function rawCompleteJSON<T>(opts: {
       } catch {
         /* keep-alives, partial lines */
       }
+      if (failed) throw new Error(failed);
     }
   }
+  noteCost(opts.schemaName, opts.messages, began, first, chunks);
   // Watch the speed (after the prompt was read): far below normal means the model spilled out of VRAM.
   // Requests running together share the speed, so it's judged on all of them together.
   const secs = (performance.now() - first) / 1000;
@@ -140,6 +160,7 @@ export function streamChat(opts: StreamOptions): Promise<string> {
 }
 
 async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {
+  const began = performance.now();
   const res = await doFetch(`${trimSlash(profile.baseUrl)}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -164,11 +185,13 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
   const decoder = new TextDecoder();
   let buffer = "";
   let full = "";
+  let failed = "";
   // Speed of this reply (one streamed chunk is about one token), shown in the sidebar.
   let chunks = 0;
   let first = 0;
   let before = 0;
   const measure = () => {
+    noteCost("reply", messages, began, first, chunks);
     const secs = (performance.now() - first) / 1000;
     if (chunks > 20 && secs > 0) {
       // Requests running at once (the DM's, other characters') share the speed: count them all, as for the DM's.
@@ -201,7 +224,9 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
           return full;
         }
         try {
-          const token: string | undefined = JSON.parse(data).choices?.[0]?.delta?.content;
+          const said = JSON.parse(data);
+          if (said.error) failed = refusal(said.error);
+          const token: string | undefined = said.choices?.[0]?.delta?.content;
           if (token) {
             if (!chunks++) [first, before] = [performance.now(), tokensSoFar()];
             countTokens(1);
@@ -211,6 +236,7 @@ async function rawStreamChat({ profile, messages, stop, signal, onToken }: Strea
         } catch {
           /* ignore keep-alives / partial JSON */
         }
+        if (failed) throw new Error(failed);
       }
     }
   } catch (err) {

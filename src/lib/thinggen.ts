@@ -53,6 +53,10 @@ export const THING_GUIDE = `- name: 1-4 plain words, capitalized: "Iron Chest", 
 
 const NOT_THINGS = /\b(floor|wall|walls|ceiling|roof|sky|air|street|road|path|room|crowd|people|smell|sound|shadow|shadows|view)$/i;
 
+/** Something one goes into rather than up to: a place on the map, not an object in one. */
+export const isBuilding = (name: string) =>
+  /\b(house|hall|guildhall|inn|tavern|temple|shrine|church|chapel|cathedral|tower|shop|store|smithy|forge|workshop|warehouse|library|archives?|academy|school|barracks|keep|castle|palace|manor|mansion|lodge|mill|bathhouse|theat(?:er|re)|museum|hospital|clinic|station|office|hotel|bar|factory|building)$/i.test(name.trim()) && !/\b(bird|dog|doll|model|toy|chicken|hen)\b/i.test(name);
+
 /** An object from what the model said, or null when it isn't one. */
 export function thingFrom(r: Partial<RawThing>): Thing | null {
   const name = (r.name ?? "").replace(/^(a|an|the)\s+/i, "").replace(/[.:;]+$/, "").trim();

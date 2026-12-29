@@ -6,9 +6,10 @@
 import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
-import { genderIn, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
+import { genderIn, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
 import type { Aim, Ability, GameEvent, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
-import { THREATS, isMonsterCharacter, monsterLine } from "./monsters";
+import { THREATS, isMonsterCharacter } from "./monsters";
+import { ASKS_TO_TRADE, HOURS, JOINS, MONEY as PAYS, RESTS, SUM } from "./cues";
 import { completeJSON } from "./llm";
 import { activeText, authorName, contentRules, playerOf, purpose, spellCost } from "./prompt";
 import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
@@ -20,7 +21,7 @@ import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMa
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
 import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed } from "./things";
-import { THING_GUIDE, THING_SCHEMA, thingFrom, type RawThing } from "./thinggen";
+import { THING_GUIDE, THING_SCHEMA, isBuilding, thingFrom, type RawThing } from "./thinggen";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
 import { isInterior } from "./climate";
@@ -224,6 +225,31 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   // What could be taught here: the world's own, and what someone present knows. Never by the player's own word.
   const pupils = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster).flatMap((p) => ctx.characters[p.characterId] ?? []);
   const lessons = msg.role === "user" ? [] : [...new Map([...lessonsOf(rules), ...pupils.flatMap((c) => c.spells)].filter((s) => pupils.some((c) => canLearn(c, states[c.id], s))).map((s) => [norm(s.name), s.name])).values()].slice(0, 40);
+  // What the words rule out isn't explained, and can't be answered: reading the rules is most of the wait.
+  const words = activeText(msg);
+  const parts = calendarOf(ctx.world).dayParts.some((p) => words.toLowerCase().includes(p.name.toLowerCase()));
+  const beasts = ctx.chat.participants.some((p) => p.monster && isPresent(p));
+  const worn = ctx.chat.participants.filter(isPresent).flatMap((p) => states[p.characterId]?.inventory ?? []);
+  const may = {
+    cast: !!msg.characterId || beasts,
+    contest: !!msg.characterId,
+    coins: msg.role === "user" || PAYS.test(words) || SUM.test(words),
+    equip: msg.role === "user" || msg.role === "character" && !!msg.characterId || worn.some((i) => namesSpell(words.toLowerCase(), i.name)),
+    rest: RESTS.test(words),
+    wait: HOURS.test(words) || parts,
+    trade: ctx.chat.messages.slice(Math.max(0, messageIndex - 4), messageIndex + 1).some((m) => m.role === "user" && ASKS_TO_TRADE.test(activeText(m))),
+    join: JOINS.test(words),
+  };
+  const ruledOut = new Set<string>([
+    ...(may.cast ? [] : ["cast"]),
+    ...(may.contest ? [] : ["contest"]),
+    ...(may.coins ? [] : ["coins"]),
+    ...(may.equip ? [] : ["equip_item", "unequip_item"]),
+    ...(may.rest ? [] : ["short_rest", "long_rest"]),
+    ...(may.wait ? [] : ["wait"]),
+    ...(may.trade ? [] : ["trade"]),
+    ...(may.join ? [] : ["join_group"]),
+  ]);
   const result = await completeJSON<{ actions: RawAction[]; feelings?: RawFeeling[] }>({
     profile: dmProfile(ctx.settings),
     signal,
@@ -238,7 +264,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
           items: {
             type: "object",
             properties: {
-              kind: { type: "string", enum: ACTION_KINDS.filter((k) => (k !== "consume" || kinds.length) && (k !== "learn" || lessons.length)) },
+              kind: { type: "string", enum: ACTION_KINDS.filter((k) => !ruledOut.has(k) && (k !== "consume" || kinds.length) && (k !== "learn" || lessons.length)) },
               actor: { type: "string", enum: names.length ? names : undefined },
               target: { type: "string" },
               name: { type: "string" },
@@ -272,33 +298,24 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
         content: `You track game mechanics for a D&D-style roleplay. Read the LATEST message and list the mechanical actions that actually happen in it. A game engine will roll the dice and apply the results.
 
 Action kinds:
-- cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions; for damaging ones, who it's aimed at (a monster, or for a monster, who it attacks).
-- use_item: the speaker uses/drinks/attacks with an item they hold. name = item name. target = who they attack or use it on (always name the monster they attack; the engine rolls to hit).
+${may.cast ? `- cast: the actor DELIBERATELY uses a spell or technique from THEIR actions list, and the text clearly shows it being used (named, or unmistakably described). A mood, a whisper, smoke or a glance is not a cast. Only the speaker of the latest message can cast. name = exact action name. target = party member for healing actions; for damaging ones, who it's aimed at (a monster, or for a monster, who it attacks).\n` : ""}- use_item: the speaker uses/drinks/attacks with an item they hold. name = item name. target = who they attack or use it on (always name the monster they attack; the engine rolls to hit).
 - check: an uncertain, risky attempt against the world (climbing, picking a lock, spotting, recalling lore). actor, ability (${attributes.map((a) => (a.key === a.short.toLowerCase() ? a.key : `${a.key}: ${a.text || a.as.map((x) => JOBS[x]).join(", ")}`)).join("/")}), name = short label like "Athletics", optional dc.
-- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Only the speaker of the latest message can start one, and only when the message shows them actually attempting it, with the outcome left open (both sides roll; the dice decide what happens next). Talking, arguing, shouting, insults, jokes, questions and denials are NOT contests. At most one contest per message. actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (${key("str")} to break a grip, ${key("dex")} to dodge, ${key("con")} against poison, ${key("int")} to see through a trick, ${key("wis")} against fear, charm or compulsion, ${key("cha")} against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.
-- enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
+${may.contest ? `- contest: someone in the scene TRIES to force something on another present character, who resists: grappling, shoving, pinning, intimidating, deceiving, charming, seducing, pickpocketing them, sneaking past them while they watch, or a creature's poison, fear or grab. Only the speaker of the latest message can start one, and only when the message shows them actually attempting it, with the outcome left open (both sides roll; the dice decide what happens next). Talking, arguing, shouting, insults, jokes, questions and denials are NOT contests. At most one contest per message. actor = who tries, target = who resists, ability = the actor's ability, resist = the target's ability (${key("str")} to break a grip, ${key("dex")} to dodge, ${key("con")} against poison, ${key("int")} to see through a trick, ${key("wis")} against fear, charm or compulsion, ${key("cha")} against intimidation), name = short label like "Grapple" or "Intimidate". Use contest instead of check when a person is on the other side. Not for a cast: the engine already rolls contests for resisted spells.\n` : ""}- enemy_attack: an NPC or monster attacks a PARTY MEMBER and the text does NOT already say whether it hits. The engine rolls to hit against armor. name = attacker (e.g. "goblin"), target = party member, amount = damage dice for the weapon (e.g. "1d6" knife, "1d8" sword, "2d6" greataxe, "1d4" punch).
 - damage / heal: the text EXPLICITLY says a party member is hit, wounded, burned etc. (or healed) by something other than their own spell/item. target, amount (dice or number), name = the cause, naming the injury (e.g. "sword cut", "burned by the torch", "punched in the jaw"). One entry per blow that lands, never the same blow twice.
   Only real bodily injury (cuts, burns, blows that land with force). Words, insults, torn clothing, fear, shame, a slap, being groped, shoved, tripped or falling over are NOT damage. amount must be dice or a number.
   A party member who attacks, parries, dodges or blocks is NOT damaged. Attacks that miss or are deflected deal no damage. If unsure whether an attack lands, use enemy_attack instead of damage.
 - gain_item: actor clearly receives, buys, takes or picks up an item. name = item (short noun, e.g. "Dagger"), quantity.
 - lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
-- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.
-- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
+${may.coins ? `- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.\n` : ""}${may.equip ? `- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
-  Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
-- add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
+  Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.\n` : ""}- add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
 ${lessons.length ? `- learn: someone present has now MASTERED an action new to them: a teacher's lesson that ends in success, a secret handed on and understood. Not for a lesson offered, begun, promised or only talked about, and never for watching someone use it. actor = who learned it, target = who taught it, name = the action, exactly one of: ${lessons.join(", ")}.\n` : ""}- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
-- trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
-- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
+${may.trade ? `- trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.\n` : ""}- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
 
-Time (only when the latest message makes it clear; talking and short actions need nothing):
-- short_rest: the group actually stops for a breather of about an hour (catching their breath, bandaging up, a meal). actor = one of them.
-- long_rest: the group actually beds down and sleeps the night (or a long sleep by day). actor = one of them.
-- wait: the latest message plainly skips time ahead beyond the moment: "an hour later", "they wait until dusk", "by morning", "three days on the road", "the afternoon wears on". amount = how long ("2 hours", "30 minutes", "3 days"), OR name = the part of the day it skips to (${dayPartNames}). detail = what fills the time ("waiting for the tide"). Never together with move, short_rest or long_rest (those already pass the time), and not for time that is only mentioned or planned.
-
+${may.rest || may.wait ? "Time (only when the latest message makes it clear; talking and short actions need nothing):\n" : ""}${may.rest ? `- short_rest: the group actually stops for a breather of about an hour (catching their breath, bandaging up, a meal). actor = one of them.\n` : ""}${may.rest ? `- long_rest: the group actually beds down and sleeps the night (or a long sleep by day). actor = one of them.\n` : ""}${may.wait ? `- wait: the latest message plainly skips time ahead beyond the moment: "an hour later", "they wait until dusk", "by morning", "three days on the road", "the afternoon wears on". amount = how long ("2 hours", "30 minutes", "3 days"), OR name = the part of the day it skips to (${dayPartNames}). detail = what fills the time ("waiting for the tide"). Never together with move, short_rest or long_rest (those already pass the time), and not for time that is only mentioned or planned.\n` : ""}
 Who is in the scene (only when the latest message makes it clear):
 - leave: a present non-player character leaves, e.g. says they are heading somewhere and goes. name = them, target = destination if known.
-- join_group / leave_group: a present character agrees to travel with the player, or parts ways while staying here. name = them.
+${may.join ? "- join_group / leave_group: a present character agrees to travel with the player, or parts ways while staying here." : "- leave_group: a present character traveling with the player parts ways while staying here."} name = them.
 - dies: a present non-player character is killed. name = them, detail = how.
 - crowd_leave: a background figure listed below walks out of the scene. name = them.
 
@@ -1293,7 +1310,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...near.map((c) => `${c.name} (${c.stats.className})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
-          `BESTIARY: ${bestiary.slice(0, 60).map(monsterLine).join("; ") || "empty"}`,
+          `BESTIARY: ${bestiary.slice(0, 60).map((m) => m.name).join(", ") || "empty"}`,
       },
       {
         role: "user",
@@ -1335,6 +1352,9 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
         actions.push({ kind: "enter", who: owner.name });
         continue;
       }
+      // The rest of the crowd is scenery: two new figures a message, and one group of people.
+      const fresh = actions.flatMap((a) => (a.kind === "crowd_add" ? [a.name] : []));
+      if (fresh.length >= 2 || (isGroup(name) && (fresh.some(isGroup) || crowd.filter((m) => isGroup(m.name)).length >= 2))) continue;
       actions.push({ kind: "crowd_add", name, detail: fact || undefined, tags: [p.gender, p.age, p.ancestry, p.role].filter((t) => t && t !== "unknown" && t !== "other") });
     }
   }
@@ -1434,6 +1454,12 @@ ${THING_GUIDE}`,
   const carried = ctx.chat.participants.filter(isPresent).flatMap((p) => ctx.characters[p.characterId]?.inventory ?? []);
   for (const r of result.new_objects ?? []) {
     const thing = thingFrom(r);
+    // "Try the guild house over there": somewhere to go. "A house" is only part of the view.
+    if (isBuilding(r.name ?? "")) {
+      const name = r.name.trim().replace(/^(the|an?)\s+/i, "");
+      if (/\s/.test(name) && text.toLowerCase().includes(name.toLowerCase())) actions.push({ kind: "place_add", name, detail: thing?.text ?? r.text });
+      continue;
+    }
     // It has to be in the words, and be told of for the first time.
     const last = thing?.name.toLowerCase().split(/\s+/).pop() ?? "";
     if (!thing || !text.toLowerCase().includes(last) || named(here, thing.name, (t) => t.thing.name) || named(carried, thing.name, (i) => i.name)) continue;

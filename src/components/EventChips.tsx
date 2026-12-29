@@ -47,6 +47,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   shop: { icon: Store, cls: "text-yellow-400" },
   trade: { icon: Store, cls: "text-yellow-400" },
   stunt: { icon: Mountain, cls: "text-amber-400" },
+  place: { icon: MapPin, cls: "text-emerald-400" },
   thing: { icon: Box, cls: "text-amber-400" },
 };
 

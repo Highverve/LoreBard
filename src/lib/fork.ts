@@ -13,7 +13,7 @@ import { applySceneEvents, chatPlaces, findCrowd, isGone, withGone, withoutGone 
 const textOf = (m: Message) => m.swipes[m.activeSwipe]?.content ?? "";
 const eventsOf = (m: Message): GameEvent[] => m.swipes[m.activeSwipe]?.events ?? [];
 /** Events that change the chat itself rather than being replayed (see applySceneEvents). */
-const changesScene = (e: GameEvent) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster";
+const changesScene = (e: GameEvent) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster" || e.type === "place";
 
 /** Game lines that record a change made to the chat directly. */
 const GONE = /^(.+) (?:is gone|slips away)\.$/;

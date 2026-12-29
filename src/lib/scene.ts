@@ -101,6 +101,8 @@ export function placeName(raw: string, from?: Location): string {
     rooftop: fromName ? `Roof of ${fromName}` : "Rooftop",
   };
   if (directions[bare]) s = directions[bare];
+  // "Guild House at the Eastern Edge of the Markets" is the Guild House.
+  s = s.replace(/^(\S+(?:\s+\S+)+?)\s+(?:at|on|near|by|along)\s+the\s+.+$/i, (all, head: string) => (/^(the|an?)\s+\S+$/i.test(head) ? all : head));
   s = titleCase(s);
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
@@ -269,6 +271,8 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       if ((c.monsters ?? []).some((i) => i.id === e.instance.id)) continue;
       c.monsters = [...(c.monsters ?? []), e.instance];
       c.participants.push({ ...participantFrom(monsterCharacter(e.instance), "always", "scene"), monster: true });
+    } else if (e.type === "place") {
+      if (!(c.places ?? []).some((l) => l.id === e.place.id)) c.places = [...(c.places ?? []), e.place];
     } else if (e.type === "crowd") {
       const near = c.crowd!.filter((m) => !m.locationId || m.locationId === c.currentLocationId);
       let member = e.comes === undefined ? findCrowd(c.crowd!, e.name) : (findCrowd(near, e.name) ?? (e.comes ? findCrowd(c.crowd!, e.name) : undefined));

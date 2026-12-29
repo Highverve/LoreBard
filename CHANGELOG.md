@@ -286,6 +286,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- The DM is only told the rules a message can call for: nothing about rest, shops, coins or contests when its words rule them out, and creatures by name only. Less to read before every answer.
+- After a reply, the DM's checks (what changed, who and what is here, quests) run side by side instead of one after another: about half the wait.
+- Long adventures send the latest part of the story in full and the days before it as the Chronicle tells them, instead of everything that fits. A long day is told while it goes on.
 - A character's **tags** are chips: a comma or Enter turns what you typed into one, and a pasted list becomes several.
 - Underwear has no slot and is no longer worn by itself: it stays in the pack.
 - **The Characters tab always shows one world**, the first one until you pick another. "All characters" is gone, and a character whose worlds were all deleted is under "No world".
@@ -353,6 +356,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Being told the way to a place no longer takes the group there, and something already paid for isn't paid again when the seller speaks.
+- A place found in play is named without where it stands: "Guild House", not "Guild House at the Eastern Edge of Markets".
+- Background figures no longer write out their own earlier reply again: they are given the latest part of the story, with their lines as part of it.
+- A building someone points out (a guild house, an inn) goes on the map inside the place it stands in, instead of among the objects.
+- Markets, bazaars and islands count as open air, so rain reaches them.
+- A reply that starts to repeat an earlier one word for word is stopped at once and written anew.
+- Long adventures no longer send the whole story to someone speaking for the first time, which was too much for the model and ended in "The model returned an empty reply". When LM Studio turns a request down, its reason is shown.
+- People in the background no longer become characters because someone like them was met long ago, and a whole group ("merchants", "divers") never turns into one person by itself.
+- The background speaks much less: when you address it, when nobody else is around, or now and then. At most two new figures come in with a message.
+- Arriving somewhere is told at the right time of day, instead of always turning to early morning.
+- The chat stays at the end when badges, cards or pictures come in under a message, not just while its text is being written. Scrolled up, it still leaves you where you are.
 - **A merchant's wares open only when you ask**, in your own words or with the Trade button. Someone showing or studying things in a scene could open their shop by itself.
 - The trading card is laid out under the story's event lines, at its full width, and its items no longer spill over their tiles.
 - **Memories carry the adventure's own date** ("9th of Autumn, 11:52 · yesterday") instead of how long ago you played it, older ones included. Characters are told how many days ago each one was, too.

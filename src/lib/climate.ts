@@ -307,7 +307,7 @@ export function feelOf(c: number): string {
 
 const ROOFED =
   /\b(inn|tavern|alehouse|taproom|pub|hall|halls|house|manor|room|chamber|cellar|basement|crypt|tomb|catacombs?|caves?|caverns?|caverna|mines?|tunnels?|dungeon|undercroft|vault|sewers?|library|archives?|temple|shrine|chapel|cathedral|church|sanctum|keep|castle|palace|prison|gaol|jail|shop|store|smithy|forge|workshop|cottage|hut|cabin|lodge|brothel|bathhouse|kitchen|barracks|theat(?:er|re)|guildhall|warehouse|tower|laboratory|observatory|study|bedroom|attic|underground|parlou?r|apothecary|bakery|emporium|infirmary|grotto|sanctuary|academy|foundr(?:y|ies)|galler(?:y|ies)|school|hospice)\b/i;
-const OPEN = /\b(outside|street|square|plaza|market|courtyard|yard|garden|roof|rooftop|gate|bridge|docks?|harbou?r|pier|road|path|trail|field|camp|forest|woods?|shore|beach|cliffs?|ruins|graveyard|cemetery|city|town|village|district|quarter)\b/i;
+const OPEN = /\b(outside|street|square|plaza|markets?|bazaars?|isles?|islands?|archipelago|courtyard|yard|garden|roof|rooftop|gate|bridge|docks?|harbou?r|pier|road|path|trail|field|camp|forest|woods?|shore|beach|cliffs?|ruins|graveyard|cemetery|city|town|village|district|quarter)\b/i;
 
 /**
  * Interior (under a roof or the ground) or exterior: as set on the place, as

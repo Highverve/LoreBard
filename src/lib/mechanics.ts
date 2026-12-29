@@ -9,7 +9,7 @@ import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn,
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
-import { skyText } from "./climate";
+import { isInterior, skyText } from "./climate";
 import { holidayText } from "./culture";
 import { childHere, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
@@ -313,7 +313,9 @@ export type Action =
   /** The story shows an object in another state. */
   | { kind: "thing_now"; thing: ID; now: ThingChange; state?: string }
   /** The story brings up an object that wasn't known to be here. */
-  | { kind: "thing_add"; thing: Thing };
+  | { kind: "thing_add"; thing: Thing }
+  /** A building near here, told of but not gone to. */
+  | { kind: "place_add"; name: string; detail?: string };
 
 /** What a story can make of an object without anyone rolling for it. */
 export type ThingChange = "open" | "closed" | "unlocked" | "lit" | "out" | "damaged" | "broken" | "gone" | "changed";
@@ -1398,6 +1400,20 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "place_add": {
+      const here = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
+      if (!ctx.world || !here) return;
+      const places = chatPlaces(ctx.chat, ctx.world);
+      const name = placeName(a.name, here);
+      if (norm(name) === norm(here.name) || knownPlace(ctx.chat, ctx.world, name)) return;
+      // In the open it stands in the place it was seen from; from indoors, next to the building one is in.
+      const inside = isInterior(places, here.id) ? guessInside(places, here.id, name) : here.id;
+      const place = foundPlace(places, here.id, { id: newId(), name, description: a.detail?.trim() ?? "", ...{ interior: true } }, inside);
+      push({ type: "place", place, inName: places.find((l) => l.id === inside)?.name });
+      ctx.chat = { ...ctx.chat, places: [...(ctx.chat.places ?? []), place] };
+      return;
+    }
+
     case "thing_add": {
       const place = ctx.chat.currentLocationId;
       const scene = sceneNow(ctx, events);
@@ -1890,6 +1906,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       }
       break;
     }
+    case "place":
+      return `${e.place.name} is on the map now${e.inName ? `, in ${e.inName}` : ""}`;
     case "monster":
       return `${e.instance.name} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
     case "crowd":

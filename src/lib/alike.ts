@@ -124,6 +124,13 @@ function labelsOf(m: CrowdMember) {
   return { names, labels: [m.name, ...before].map(readLabel) };
 }
 
+/** "Merchants", "divers in rain gear", "a crew of fishermen": several people, not someone. */
+export function isGroup(label: string): boolean {
+  const main = join(label).replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+(?:with|in|at|of|by|from|on|behind|near|wearing)\s+/)[0];
+  const last = main.split(/\s+/).pop() ?? "";
+  return /^(crowd|group|crew|gang|band|pair|couple|trio|family|folk|people|children|men|women|patrol|squad|audience|staff)$/.test(last) || /(men|women|folk|people|[^siu]s)$/.test(last) && !/(woman|as)$/.test(last);
+}
+
 /** Which of these background figures a text speaks of: by name, or by what they are when that fits only one. */
 export function calledOut(text: string, crowd: CrowdMember[]): CrowdMember[] {
   const words = join(text).match(/[\p{L}'-]+/gu)?.map((w) => w.replace(/'s$/, "")) ?? [];
@@ -149,8 +156,11 @@ export function calledOut(text: string, crowd: CrowdMember[]): CrowdMember[] {
 export function timesMet(chat: Chat, member: CrowdMember, people: string[] = []): number {
   const others = (chat.crowd ?? []).filter((m) => m.locationId === member.locationId);
   const words = (m: Chat["messages"][number]) => m.swipes[m.activeSwipe];
-  // They may have come into the story with the message that first spoke of them.
-  const added = chat.messages.findIndex((m) => words(m)?.events?.some((e) => e.type === "crowd" && e.change === "add" && labelsOf(member).labels.some((l) => l.head === readLabel(e.name).head)));
+  // They may have come into the story with the message that first spoke of them. Under their own label if there is
+  // one: the divers at the docks are not the diver met in a tavern long before.
+  const came = (fits: (name: string) => boolean) => chat.messages.map((m) => !!words(m)?.events?.some((e) => e.type === "crowd" && e.change === "add" && fits(e.name))).lastIndexOf(true);
+  const own = came((n) => [member.name, ...member.details.flatMap((d) => d.match(/known before as "(.+)"/)?.[1] ?? [])].some((l) => plain(l) === plain(n)));
+  const added = own >= 0 ? own : came((n) => labelsOf(member).labels.some((l) => l.head === readLabel(n).head));
   const from = added >= 0 ? added : chat.messages.findIndex((m) => m.createdAt >= member.createdAt);
   if (from < 0) return 0;
   const told = chat.messages.slice(from).filter((m) => m.role !== "system");

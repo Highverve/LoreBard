@@ -1144,6 +1144,8 @@ export type GameEvent =
   | { type: "equip"; actorId: ID; itemName: string; equipped: boolean; /** The slots it goes in. */ at?: string[]; /** Conditional effects that hold for them. */ yes?: ID[] }
   /** Someone enters, leaves, joins or parts from the group, or dies. Applied to the chat directly. */
   | { type: "scene"; change: "enter" | "leave" | "join" | "part" | "die"; characterId: ID; locationId?: ID; reason?: string; discovered?: Location }
+  /** A building or place near here is heard of or seen, and goes on the map unvisited. Applied to the chat directly. */
+  | { type: "place"; place: Location; inName?: string }
   /** A monster appears in the scene. Applied to the chat directly. */
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
@@ -1407,6 +1409,8 @@ export interface ChronicleDay {
   first: ID;
   last: ID;
   text: string;
+  /** What happened, in plain facts: this is what the model is reminded of. */
+  facts?: string[];
   createdAt: number;
 }
 

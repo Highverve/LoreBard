@@ -38,6 +38,8 @@ export function ChatView({ chatId }: { chatId: string }) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
+  const storyRef = useRef<HTMLDivElement>(null);
+  const lastTop = useRef(0);
   const look = useStore((s) => s.settings.appearance);
 
   // Only the latest messages are drawn. `from` is the first one drawn while reading further up; null = just the latest.
@@ -93,6 +95,24 @@ export function ChatView({ chatId }: { chatId: string }) {
     const el = scrollRef.current;
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
   }, [chat?.messages.length, lastText, first]);
+
+  // Badges, cards and pictures come in after the text, and the box below grows: follow those too.
+  // What you open or type in the story yourself stays under your pointer.
+  const touched = useRef(0);
+  const touch = () => {
+    touched.current = performance.now();
+  };
+  useEffect(() => {
+    const el = scrollRef.current;
+    const story = storyRef.current;
+    if (!el || !story) return;
+    const watch = new ResizeObserver(() => {
+      if (pinnedToBottom.current && performance.now() - touched.current > 600) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(story);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [chatId, !chat]);
 
   // Names to pick out in the text. Worked out again when someone or something new turns up, not for every word written.
   const catalog = useStore((s) => s.items);
@@ -205,9 +225,15 @@ export function ChatView({ chatId }: { chatId: string }) {
           ref={scrollRef}
           className={`relative flex-1 overflow-y-auto py-4 ${storyClass(look)}`}
           style={storyVars(look)}
+          onPointerDownCapture={touch}
+          onKeyDownCapture={touch}
           onScroll={(e) => {
             const el = e.currentTarget;
             const below = el.scrollHeight - el.scrollTop - el.clientHeight;
+            const up = el.scrollTop < lastTop.current;
+            lastTop.current = el.scrollTop;
+            // Something grew before this event came in: only scrolling up lets go of the end.
+            if (pinnedToBottom.current && below >= 80 && !up) return;
             pinnedToBottom.current = below < 80;
             setAway(below > 400);
             // Back at the end: older messages are let go again. On the way up: this stretch stays put, and more come in near the top.
@@ -218,7 +244,7 @@ export function ChatView({ chatId }: { chatId: string }) {
             }
           }}
         >
-          <div className="mx-auto" style={{ maxWidth: look.storyWidth }}>
+          <div ref={storyRef} className="mx-auto" style={{ maxWidth: look.storyWidth }}>
             {first > 0 && (
               <div className="py-2 text-center">
                 <button

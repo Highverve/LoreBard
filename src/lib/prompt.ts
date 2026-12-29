@@ -16,6 +16,7 @@ import { SNEAK, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
+import { storySoFar } from "./pages";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { typeNote, typeOf } from "./actiontypes";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
@@ -57,7 +58,7 @@ export function stripOOC(text: string): string {
 }
 
 /** Very rough token estimate (Mistral tokenizer averages ~3.5 chars/token on English prose). */
-const estimateTokens = (s: string) => Math.ceil(s.length / 3.5);
+export const estimateTokens = (s: string) => Math.ceil(s.length / 3.5);
 
 export type Speaker = { kind: "character"; character: Character } | { kind: "narrator" } | { kind: "crowd"; member: CrowdMember };
 
@@ -544,6 +545,24 @@ function narratorSystemPrompt(args: BuildArgs): string {
   return parts.join("\n\n");
 }
 
+/** How much of the latest story is sent word for word, in tokens, once the days before it are told in the Chronicle. */
+const RECENT = 4500;
+/** What a background figure is given: they know what goes on around them, not the whole adventure. */
+const RECENT_CROWD = 1800;
+
+/** Where the story starts that a speaker is given in full, and what came before in short. */
+function recentStory(chat: Chat, history: Message[], crowd: boolean): { from: number; before: string } {
+  let from = history.length;
+  for (let n = 0; from > 0; from--) {
+    n += estimateTokens(activeText(history[from - 1]));
+    if (n > (crowd ? RECENT_CROWD : RECENT) && from < history.length) break;
+  }
+  if (crowd) return { from, before: "" };
+  const told = storySoFar(chat, history);
+  // Nothing is left out that isn't told.
+  return told.upto && from ? { from: Math.min(from, told.upto), before: told.text } : { from: 0, before: "" };
+}
+
 /**
  * Chat templates for Mistral models in LM Studio require strictly alternating
  * user/assistant turns after the system message. The speaker's own messages
@@ -564,9 +583,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   const isMine = (m: Message) =>
     speaker.kind === "character"
       ? m.role === "character" && m.characterId === speaker.character.id
-      : speaker.kind === "crowd"
-        ? m.crowdId === speaker.member.id
-        : m.role === "narrator";
+      : // A background figure's earlier lines are part of the story like anyone's: given as their own, they get written out again.
+        speaker.kind === "narrator" && m.role === "narrator";
 
   /** A game line with its contest results: "Bram casts Coerce on Lyra… (Coerce: Bram (CHA 9) vs Lyra (WIS 17): Lyra resists)". */
   const gameLine = (m: Message) => {
@@ -591,8 +609,9 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     }
     return did.some((e) => e.type === "contest" || (m.action?.kind === "cast" && e.type === "roll" && / vs DC \d+: /.test(e.label))) ? `${text} (${did.map((e) => describeEvent(e, characters)).join("; ")})` : text;
   };
-  const turns: ChatMessage[] = [];
-  for (const m of history) {
+  const { from, before } = recentStory(args.chat, history, speaker.kind === "crowd");
+  const turns: ChatMessage[] = before ? [{ role: "user", content: `[The story so far, in short:\n${before}\nWhat follows is the latest part of it.]` }] : [];
+  for (const m of history.slice(from)) {
     const text = m.role === "system" ? gameLine(m) : activeText(m).trim();
     if (text) {
       if (isMine(m)) turns.push({ role: "assistant", content: text });
@@ -633,7 +652,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     if (to.length) crowdReminder = ` That was meant for ${to.join(" and ")}, not for ${speakerLabel}: ${speakerLabel} only looks on, and reacts as ${speakerLabel}.`;
     // Asked something, or silent for a while: they say it, instead of being told to be about to.
     const latestSaid = latest?.role === "user" && speaksIn(activeText(latest));
-    const mineLately = history.filter(isMine).slice(-2);
+    const mineLately = history.filter((m) => isMine(m) || (speaker.kind === "crowd" && m.crowdId === speaker.member.id)).slice(-2);
     const still = mineLately.length > 1 && !mineLately.some((m) => speaksIn(activeText(m)));
     // "The old woman" is the weathered woman, when she's the only woman among the figures here.
     const headOf = (name: string) => name.toLowerCase().split(/\s+(?:with|in|at|of|by|from|on|near)\s+/)[0].split(/\s+/).pop()!.replace(/[^\p{L}'-]/gu, "").replace(/s$/, "");
@@ -696,23 +715,22 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     turns.push({ role: "user", content: ask });
   }
 
+  // Trim oldest turns to fit the context budget. Before merging: to someone who hasn't spoken yet the whole story is one turn.
+  const budget = settings.chatModel.contextSize - replyLength(settings, speaker).maxTokens - estimateTokens(system) - 200;
+  let total = turns.reduce((n, m) => n + estimateTokens(m.content), 0);
+  // The story in short stays, whatever has to go.
+  const first = before ? 1 : 0;
+  let drop = first;
+  while (total > budget && drop < turns.length - 1) total -= estimateTokens(turns[drop++].content);
+
   // Merge consecutive same-role turns.
   const merged: ChatMessage[] = [];
-  for (const t of turns) {
+  for (const t of [...turns.slice(0, first), ...turns.slice(drop)]) {
     const last = merged[merged.length - 1];
     if (last && last.role === t.role) last.content += `\n\n${t.content}`;
     else merged.push({ ...t });
   }
-  if (merged[0]?.role === "assistant") merged.unshift({ role: "user", content: "[The scene begins.]" });
-
-  // Trim oldest turns to fit the context budget (in pairs, so roles still alternate).
-  const budget = settings.chatModel.contextSize - replyLength(settings, speaker).maxTokens - estimateTokens(system) - 200;
-  let total = merged.reduce((n, m) => n + estimateTokens(m.content), 0);
-  while (total > budget && merged.length > 2) {
-    const removed = merged.splice(0, 2);
-    total -= removed.reduce((n, m) => n + estimateTokens(m.content), 0);
-  }
-  if (merged[0]?.role === "assistant") merged.unshift({ role: "user", content: "[The story continues.]" });
+  if (merged[0]?.role === "assistant") merged.unshift({ role: "user", content: drop || from ? "[The story continues.]" : "[The scene begins.]" });
 
   // Stop the model from writing other people's lines.
   const names = new Set<string>([player.name, "Narrator", "[Game"]);
@@ -727,6 +745,25 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   const stop = [...names].map((n) => (n === "[Game" ? "\n[Game" : `\n${n}:`));
 
   return { messages: [{ role: "system", content: system }, ...merged], stop };
+}
+
+const plainWords = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/** The earlier reply this one is a copy of, as soon as that shows: models at times write out an old message again, word for word. */
+export function copyOf(text: string, history: Message[]): string | undefined {
+  const now = plainWords(text);
+  if (now.length < 90) return undefined;
+  const start = now.slice(0, 90);
+  return history.filter((m) => m.role !== "user" && m.role !== "system").slice(-30).map(activeText).find((old) => plainWords(old).startsWith(start));
+}
+
+/** The same request with that reply cut down to its opening, and word that it has been said. */
+export function withoutCopy(messages: ChatMessage[], old: string): ChatMessage[] {
+  const short = `${old.slice(0, 60).replace(/[*"]/g, "").trim()}… (said already)`;
+  return messages.map((m, i) => {
+    const content = m.content.replace(old, () => short);
+    return { ...m, content: i === messages.length - 1 ? `${content}\n[That has been said. Answer what was said or done last, with something new.]` : content };
+  });
 }
 
 /** Strips a leading "Name:" the model sometimes echoes, plus trailing whitespace. */

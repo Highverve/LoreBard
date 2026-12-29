@@ -3,12 +3,12 @@
  * UI components call these; they read/write state through the store.
  */
 import { callName } from "./callname";
-import { livesAt, sameLabel, timesMet, worksAs } from "./alike";
+import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
 import type { Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, World } from "../types";
 import { newId } from "./defaults";
-import { streamChat } from "./llm";
-import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
+import { streamChat, type ChatMessage } from "./llm";
+import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
@@ -20,7 +20,7 @@ import { coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named,
 import { generateThings } from "./thinggen";
 import { journeyOf, landmarkKind, nextStop } from "./travel";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
-import { calendarOf, chatTime, spanLabel, TALK_MINUTES, travelMinutes } from "./calendar";
+import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMinutes } from "./calendar";
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
@@ -41,7 +41,9 @@ import {
 } from "./questlog";
 import { tierInfo } from "./quests";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
-import { chronicleSoon } from "./chronicle";
+import { keepUp } from "./chronicle";
+import { ASKS_TO_TRADE, HOURS, JOINS, MONEY, RESTS } from "./cues";
+export { ASKS_TO_TRADE };
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork, resettle } from "./fork";
@@ -415,7 +417,7 @@ function withScene(chatId: ID, change: () => void) {
 }
 
 function applyMoves(chatId: ID, events: GameEvent[]) {
-  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster")) return;
+  if (!events.some((e) => e.type === "move" || e.type === "scene" || e.type === "crowd" || e.type === "monster" || e.type === "place")) return;
   update(chatId, (c) => assignPortraits(applySceneEvents(c, events, state().characters), Object.values(state().library)));
 }
 
@@ -489,11 +491,12 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   let ok = false;
   let crossed = false;
   // Stops the writing: you did, or a beat has said its piece.
-  const enough = new AbortController();
+  let enough = new AbortController();
   abort.signal.addEventListener("abort", () => enough.abort());
-  try {
-    if (!abort.signal.aborted)
-      await streamChat({
+  // An old reply written out again is stopped at its first lines and asked for anew, once.
+  let copied: string | undefined;
+  const write = (messages: ChatMessage[], again = false) =>
+      streamChat({
       profile: { ...settings.chatModel, maxTokens: beat ? beatOf({ ...chat, messages: history }).maxTokens : replyLength(settings, speaker).maxTokens },
       messages,
       stop,
@@ -506,6 +509,10 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
           text = "";
           enough.abort();
         }
+        if (!again && !beat && (copied = copyOf(cleanReply(text, name), history))) {
+          text = "";
+          enough.abort();
+        }
         const end = beat ? beatEnd(text) : undefined;
         if (end) {
           text = end;
@@ -514,6 +521,12 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
         patchSwipe(chatId, messageId, swipeIndex, { content: cleanReply(text, name) });
       },
     });
+  try {
+    if (!abort.signal.aborted) await write(messages);
+    if (copied && !abort.signal.aborted) {
+      enough = new AbortController();
+      await write(withoutCopy(messages, copied), true);
+    }
     const said = cleanReply(text, name).trim();
     const final = beat && !abort.signal.aborted ? wholeSentences(said) : !abort.signal.aborted && /[\p{L}\p{N},;][*_]*$/u.test(said) ? wholeSentences(said) : said;
     if (crossed) state().setError(`${LINE_CROSSED} The reply was stopped and thrown away.`);
@@ -662,12 +675,23 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const FEELINGS = /\b(warm(er|ed|s|ly)?|cool(er|ed)|feel\w*|trust\w*|fond\w*|affection\w*|grateful|gratitude|friendl\w*|relationship)\b/i;
-const MONEY = /\b(coins?|gold|silver|coppers?|money|pay\w*|paid|price|tips?|fee|wages?|reward|purse|cost\w*|bribe\w*|b(uys?|ought)|s(ells?|old)|loan\w*|debts?)\b/i;
 
 /** The words name the place, or show someone on their way. */
 export function goesTo(said: string, place: string): boolean {
   const words = (place.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(room|place|street|hall|house)$/.test(w));
   return words.some((w) => said.includes(w)) || /\b(step|walk|head|lead|follow|go|return|climb|descend|cross|pass|emerge|enter|arrive|reach|slip|duck|stride|hurry|push|file|make (your|their|the) way)(e?s|ing|ed)?\b[^.!?"]{0,40}\b(into|in|to|out|back|through|inside|outside|upstairs|downstairs|onto)\b/.test(said);
+}
+
+/** What the words tell, without what is said in them: directions to a place take nobody there. */
+export const unspoken = (said: string) => said.replace(/"[^"]*("|$)|“[^”]*(”|$)/g, " ");
+
+const COUNT = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** Coins change hands in these words: the sum is in them, or money is and what it was for. */
+export function paysIn(said: string, amount: string, reason: string): boolean {
+  const n = Math.abs(Number(amount.replace(/[^\d-]/g, ""))) || 0;
+  if (n && new RegExp(`\\b(${n}${COUNT[n] ? `|${COUNT[n]}` : ""})\\b`, "i").test(said)) return true;
+  const what = (reason.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(coins?|gold|paid|pays?|paying|bought|buys?|sold|sells?|from|with|piece|some|given|received|what)$/.test(w));
+  return MONEY.test(said) && (!what.length || what.some((w) => said.includes(w.slice(0, 5))));
 }
 
 /** Trying it takes a turn; being told it can't be done doesn't. */
@@ -733,8 +757,6 @@ function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters:
 }
 
 /** Asks the DM what mechanically happened in a message and attaches the resolved events. */
-/** You asking to buy or sell, in your own words. */
-export const ASKS_TO_TRADE = /\b(trad(e|ing)|barter|haggl\w*|buy(ing)?|purchas\w*|sell(ing)?|wares|for sale|shop(ping)?|brows(e|ing)|merchandise|goods|in stock|prices?|how much (is|are|for|do)|costs?)\b|\bwhat (do|have) you (have|got|offer|carry)\b|\bshow me what\b/i;
 
 async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, signal: AbortSignal) {
   const { chat, characters, world, settings } = context(chatId);
@@ -751,9 +773,18 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     // A beast's turn holds nothing else to find.
     const settled = !!turn && !!actor && !!chat.monsters?.some((m) => m.id === actor.id && !m.sheet.speaks);
     const dmCtx = { chat, characters, world, settings, bestiary: bestiaryFor(world?.id) };
-    // Mechanics first, then who is here (LM Studio runs one request at a time anyway).
+    // Everything is asked side by side: the model reads and writes several at once in little more time than one.
     // The player's own try is asked for on its own, at the same time: the broad pass tends to miss it.
     const mine = chat.messages[idx].role === "user" && actor && !isDown(actor, states[actor.id]) ? actor : undefined;
+    const early = settled || acted || !chat.worldId ? undefined : askQuests({ chat, characters, world, settings }, idx, questsAt(chat, characters, world, idx, deriveQuestLog(chat, idx)).args, signal);
+    const scenery = Promise.all(
+      settled || acted
+        ? []
+        : [
+            detectPeople(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("People pass failed", err), [])),
+            detectThings(dmCtx, idx, signal).catch((err): Action[] => (signal.aborted || console.warn("Objects pass failed", err), [])),
+          ],
+    );
     const [all, attempt] = await Promise.all([
       settled ? [] : detectActions(dmCtx, idx, states, signal),
       mine ? readAttempt(dmCtx, idx, mine, states, signal).catch((err) => (signal.aborted || console.warn("Reading the player's try failed", err), null)) : null,
@@ -774,10 +805,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
         if (own) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
       }
-    const [people, things] = signal.aborted || settled || acted ? [[], []] : await Promise.all([
-      detectPeople(dmCtx, idx, signal).catch((err) => (console.warn("People pass failed", err), [])),
-      detectThings(dmCtx, idx, signal).catch((err) => (signal.aborted || console.warn("Objects pass failed", err), [])),
-    ]);
+    const [people = [], things = []] = await scenery;
     const actions = turn && actor ? pastPlan([...mechanics, ...people, ...things], turn, actor, characters, chat) : [...mechanics, ...people, ...things];
     if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
@@ -867,6 +895,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (a.kind === "gain_item" && msg.role === "user" && thingsAt(lying, chat.currentLocationId).some((t) => sameName(t.thing.name, a.item)) && !carriesOff(said)) return false;
       // The way here was counted when you set out.
       if (a.kind === "wait" && movedLately && /\bway (to|there|back|here)\b/i.test(a.reason ?? "")) return false;
+      // What was paid a while ago isn't paid again.
+      if (a.kind === "coins" && msg.role !== "user" && !paysIn(said, String(a.amount), a.reason)) return false;
       // Warmer feelings aren't paid out in coins.
       if (a.kind === "coins" && FEELINGS.test(a.reason) && !MONEY.test(said)) return false;
       // What you try is yours to say: nobody else's words roll it for you.
@@ -886,8 +916,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       // You don't go shopping with yourself.
       if (a.kind === "trade" && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId) return false;
       // Someone who only talks of a place hasn't taken the group there.
-      if (a.kind === "move" && msg.role === "character" && !goesTo(said, a.location)) return false;
-      if (a.kind === "join_group" && !/\b(join|come with|coming with|come along|travel(?:ling|ing)? with|go with|with you|follow|accompany|tag along|count me in|i'?m in|lead the way)\b/.test(said)) return false;
+      if (a.kind === "move" && msg.role === "character" && !goesTo(unspoken(said), a.location)) return false;
+      if (a.kind === "join_group" && !JOINS.test(said)) return false;
       if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
         const c = findParticipant({ chat, characters }, a.actor);
         if (c && traded.includes(c.id)) return false;
@@ -931,7 +961,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const resolved = fresh.length ? resolveActions(fresh, rules, { ignoreOutsiders: true, speakerId }) : [];
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
     if (mine && attempt?.[0]) resolved.push(...(await spellTakesHold(mine, attempt[0], resolved, rules, settings, signal, msg.swipes[msg.activeSwipe]?.content)));
-    const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted);
+    const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted, early);
     const events = [...resolved, ...quests];
     // They tried something: in a fight, that was their turn.
     if (mine && mechanics.some(spends)) patchMessage(chatId, messageId, (m) => ({ ...m, turn: true }));
@@ -946,9 +976,6 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
 
 /** Putting something into someone else's hands. */
 const GIVES = /\b(giv(e|es|ing)|gave|hand(s|ed|ing)? (it|them|him|her|the|this|that|over|back|\p{Lu}\p{L}*)|pass(es|ed|ing)? (it|them|him|her|the)|deliver\w*|(put|place|lay|laid|press|drop|set)(s|es|ed|ting)?\b[^.!?]{0,80}\b(hands?|palms?|arms|lap|fingers))\b/iu;
-/** Words of rest, and of time going by. */
-const RESTS = /\b(sleep\w*|slept|asleep|doz(e|es|ed|ing)|nap(s|ped|ping)?|slumber\w*|bed(s|ded|ding|rolls?)?|camp(s|ed|ing|fire)?|rest(s|ed|ing)?|breather|break|bandag\w*|meal|eat(s|ing)?|ate|hours?|nights?|dream\w*)\b/i;
-const HOURS = /\b(minutes?|hours?|days?|nights?|weeks?|months?|later|until|till|dawn|daybreak|sunrise|morning|noon|midday|afternoon|dusk|sunset|sundown|evening|midnight|tomorrow|wait(s|ed|ing)?)\b/i;
 
 /** What the story (not the player) has said lately, and where it stands. */
 const toldLately = (chat: Chat, idx: number, place?: Location) =>
@@ -1086,6 +1113,8 @@ async function questStage(
   signal: AbortSignal,
   /** Ask the model about steps and offers too; else only what the rules can tell. */
   ask = true,
+  /** Asked already, while the rest of the message was read. */
+  early?: ReturnType<typeof askQuests>,
 ): Promise<GameEvent[]> {
   const { characters, world, settings } = c;
   if (!c.chat.worldId) return [];
@@ -1100,30 +1129,10 @@ async function questStage(
   };
   add(questChecks(log, chat, events, { world, catalog }));
 
-  const msg = chat.messages[idx];
-  const speaker = msg.role === "character" && msg.characterId ? characters[msg.characterId] : undefined;
-  const npc = !!speaker && speaker.id !== chat.playerCharacterId && !isMonsterCharacter(speaker);
-  const offerable = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (msg.role === "narrator" ? !q.giverId : npc && q.giverId === speaker!.id));
-  const names = questNames(chat, characters, world);
-  // What was asked of them lately counts too: saying yes, or just doing it, takes it on.
-  const open = Object.values(log).filter((q) => q.status === "offered" && idx - q.at <= 12 && msg.role === "user");
-  const active = [...activeQuests(log), ...open].filter((q) => currentStep(q));
-  const canInvent = npc || msg.role === "narrator" || !!msg.crowdId;
+  const { args, open, offerable, npc, speaker } = questsAt(chat, characters, world, idx, log);
   const extra: Action[] = [];
   try {
-    const found: Awaited<ReturnType<typeof detectQuests>> = !ask ? { offered: [], progress: [] } : await detectQuests(
-      { chat, characters, world, settings },
-      idx,
-      {
-        active: active.map((q) => {
-          const s = currentStep(q)!;
-          return { title: q.quest.title, now: stepLine(s, names), later: q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).map((x) => x.goal), notes: q.quest.notes, open: q.status === "offered" };
-        }),
-        offerable: offerable.map((q) => ({ title: q.title, hook: q.hook })),
-        canInvent,
-      },
-      signal,
-    );
+    const found: Awaited<ReturnType<typeof detectQuests>> = !ask ? { offered: [], progress: [] } : await questAnswer(early, { chat, characters, world, settings }, idx, args, signal);
     for (const title of found.offered) {
       const t = offerable.find((q) => q.title === title);
       if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t) }]);
@@ -1184,6 +1193,45 @@ async function questStage(
   if (!out.length) return [];
   // `out` is already folded into `log`; settle adds completions and rewards against the log before them.
   return settle(deriveQuestLog(chat, idx), chat, characters, world, idx, out, extra, states);
+}
+
+/** What there is to ask about quests in a message: those under way, those its speaker could offer, and a favour of their own. */
+function questsAt(chat: Chat, characters: Record<ID, Character>, world: World | undefined, idx: number, log: QuestLog) {
+  const msg = chat.messages[idx];
+  const speaker = msg.role === "character" && msg.characterId ? characters[msg.characterId] : undefined;
+  const npc = !!speaker && speaker.id !== chat.playerCharacterId && !isMonsterCharacter(speaker);
+  const offerable = offerableQuests(chat, questBook(chat.worldId), log, world).filter((q) => (msg.role === "narrator" ? !q.giverId : npc && q.giverId === speaker!.id));
+  const names = questNames(chat, characters, world);
+  // What was asked of them lately counts too: saying yes, or just doing it, takes it on.
+  const open = Object.values(log).filter((q) => q.status === "offered" && idx - q.at <= 12 && msg.role === "user");
+  const active = [...activeQuests(log), ...open].filter((q) => currentStep(q));
+  const args: Parameters<typeof detectQuests>[2] = {
+    active: active.map((q) => {
+      const s = currentStep(q)!;
+      return { title: q.quest.title, now: stepLine(s, names), later: q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).map((x) => x.goal), notes: q.quest.notes, open: q.status === "offered" };
+    }),
+    offerable: offerable.map((q) => ({ title: q.title, hook: q.hook })),
+    canInvent: npc || msg.role === "narrator" || !!msg.crowdId,
+  };
+  return { args, open, offerable, npc, speaker };
+}
+
+type QuestCtx = Parameters<typeof detectQuests>[0];
+type QuestArgs = Parameters<typeof detectQuests>[2];
+/** Asks about quests ahead of time; a failure waits until the answer is wanted. */
+const askQuests = (ctx: QuestCtx, idx: number, args: QuestArgs, signal: AbortSignal) => ({
+  key: JSON.stringify(args),
+  answer: detectQuests(ctx, idx, args, signal).then(
+    (found) => ({ found }),
+    (err: unknown) => ({ err }),
+  ),
+});
+/** That answer, or a new one when the message itself changed what there is to ask. */
+async function questAnswer(early: ReturnType<typeof askQuests> | undefined, ctx: QuestCtx, idx: number, args: QuestArgs, signal: AbortSignal) {
+  if (early?.key !== JSON.stringify(args)) return detectQuests(ctx, idx, args, signal);
+  const a = await early.answer;
+  if ("err" in a) throw a.err;
+  return a.found;
 }
 
 /** Someone the player is: their name for game-log lines. */
@@ -1322,7 +1370,8 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // So does someone the player speaks to or of by name.
   const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
-  const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name)).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
+  const spokenTo = last?.role === "user" ? calledOut(text, crowdHere(chat)) : [];
+  const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name) || spokenTo.includes(m)).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
   const sameRef = (a: SpeakerRef, b: SpeakerRef) => a.kind === b.kind && "id" in a && "id" in b && a.id === b.id;
   const order = (refs: SpeakerRef[]) => {
     const crowdFirst = [...addressed, ...refs.filter((r) => r.kind === "crowd")];
@@ -1338,7 +1387,12 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
       ...crowd,
     ];
     const chosen = await dmDecide(chatId, candidates);
-    if (chosen) return order([...targeted, ...chosen.map(keyToRef)]);
+    if (chosen) {
+      // The background stays there: unasked, one of them speaks only where nobody else is around to.
+      const refs = chosen.map(keyToRef);
+      const extras = npcs.length || addressed.length ? [] : refs.filter((r) => r.kind === "crowd").slice(0, 1);
+      return order([...targeted, ...refs.filter((r) => r.kind !== "crowd"), ...extras]);
+    }
   }
 
   // Heuristic: contextual characters reply when named in the last message.
@@ -1346,10 +1400,14 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   return order(named.map(charRef));
 }
 
-/** After characters talk among themselves, a background figure may chime in (at most one). */
+/** How many messages of the story go by before the background chimes in unasked again. */
+const CROWD_REST = 12;
+
+/** After characters talk among themselves, a background figure may chime in (at most one, and now and then). */
 async function crowdReaction(chatId: ID): Promise<SpeakerRef | null> {
   const { chat, settings } = context(chatId);
   if (!chat || !settings.dmDecideTurns) return null;
+  if (chat.messages.filter((m) => m.role !== "system").slice(-CROWD_REST).some((m) => m.crowdId)) return null;
   const crowd = crowdCandidates(chat);
   if (crowd.length === 0) return null;
   const chosen = await dmDecide(chatId, crowd, true);
@@ -2120,7 +2178,7 @@ const remembering = new Set<ID>();
 async function rememberSoon(chatId: ID) {
   const { chat, characters, world, settings } = context(chatId);
   if (!chat || stopRequested) return;
-  void chronicleSoon(chatId);
+  void keepUp(chatId);
   if (remembering.has(chatId)) return;
   const mark = chat.memoriesUpto ? chat.messages.findIndex((m) => m.id === chat.memoriesUpto) + 1 : 0;
   const upto = chat.messages.length;
@@ -2148,6 +2206,9 @@ async function rememberSoon(chatId: ID) {
   }
 }
 
+/** The hour, said again where the narrator is asked to set a new scene: from the world notes alone it gets lost, and every arrival turns to dawn. */
+const hourNow = (chat: Chat, world: World | undefined) => `It is now ${timeOfDayLabel(calendarOf(world), chatTime(chat, world))}: keep the light, and what people are busy with, true to that.`;
+
 /** What the narrator is asked at a stop on the way. */
 function tellStop(chatId: ID, fromId: ID | undefined, to: string): string {
   const { chat, world } = context(chatId);
@@ -2158,7 +2219,7 @@ function tellStop(chatId: ID, fromId: ID | undefined, to: string): string {
   const goal = journeyOf(chat)?.id;
   const left = goal && spanLabel(cal, travelMinutes(chatPlaces(chat, world), chat?.currentLocationId, goal, cal));
   return (
-    `The group is on the way ${from ? `from ${from.name} ` : ""}to ${to}, and has come as far as ${here?.name ?? "a stop on the road"}. They are NOT at ${to} yet${left ? `: it is still ${left} away` : ""}. In a few sentences, describe the stretch of road behind them and this place${kind ? `: ${kind.tell}` : ""}. ` +
+    `The group is on the way ${from ? `from ${from.name} ` : ""}to ${to}, and has come as far as ${here?.name ?? "a stop on the road"}. They are NOT at ${to} yet${left ? `: it is still ${left} away` : ""}. In a few sentences, describe the stretch of road behind them and this place${kind ? `: ${kind.tell}` : ""}. ${hourNow(chat, world)} ` +
     `Most stops on a journey are uneventful, and that's fine. Then stop, so the player can look around, rest or go on.`
   );
 }
@@ -2168,7 +2229,7 @@ function tellArrival(chatId: ID, fromId: ID | undefined): string {
   const from = placeOf(chat, world, fromId);
   return (
     `The group has just travelled ${from ? `from ${from.name} ` : ""}to ${placeOf(chat, world, chat.currentLocationId)?.name}. In a few sentences, describe the way there and the arrival: ` +
-    `what they see, hear and smell, and who is around. Then stop at a moment that invites the player to act.`
+    `what they see, hear and smell, and who is around. ${hourNow(chat, world)} Other places on the map are not part of this one. Then stop at a moment that invites the player to act.`
   );
 }
 
@@ -2459,6 +2520,8 @@ function queuePromotions(chatId: ID) {
   if (!settings.promoteCrowd || !chat?.worldId) return;
   const people = chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId).flatMap((p) => characters[p.characterId]?.name ?? []);
   for (const m of crowdHere(chat)) {
+    // A whole group doesn't turn into one person.
+    if (isGroup(m.name)) continue;
     if (timesMet(chat, m, people) >= (settings.promoteAfter || PROMOTE_AFTER) && !promotionQueue.has(m.id)) void promoteCrowd(chatId, m.id);
   }
 }

@@ -10,7 +10,10 @@ import { calendarOf, chatTime, dateLabel, dayMinutes } from "./calendar";
 import { newId } from "./defaults";
 import { completeJSON } from "./llm";
 import { withMonsters } from "./monsters";
-import { activeText, authorName, playerOf } from "./prompt";
+import { pagesOf, todayOf, untold } from "./pages";
+import { activeText, authorName, estimateTokens, playerOf } from "./prompt";
+
+export { pagesOf, todayOf };
 
 /** Story messages a day needs to be worth telling. Shorter ones are told with the day after. */
 const ENOUGH = 4;
@@ -30,27 +33,9 @@ export function chronicleDate(cal: Calendar, d: ChronicleDay): string {
   return d.from === d.to ? at(d.from) : `${at(d.from)} to ${at(d.to)}`;
 }
 
-/** Entries whose messages are all still there: deleting back into a day takes its page out. */
-export const pagesOf = (chat: Chat): ChronicleDay[] => {
-  const ids = new Set(chat.messages.map((m) => m.id));
-  return (chat.chronicle ?? []).filter((d) => ids.has(d.first) && ids.has(d.last));
-};
-
 /** Story messages needed to tell the day so far. */
 const STARTED = 2;
 const isStory = (m: Message) => m.role !== "system" && !!activeText(m).trim();
-/** Everything since the last page. */
-const untold = (chat: Chat): Message[] => {
-  const pages = pagesOf(chat);
-  return chat.messages.slice(pages.length ? chat.messages.findIndex((m) => m.id === pages[pages.length - 1].last) + 1 : 0);
-};
-/** The day still going on, as last told; undefined once it has its page, or was taken back. */
-export const todayOf = (chat: Chat): ChronicleDay | undefined => {
-  const t = chat.chronicleToday;
-  if (!t) return undefined;
-  const rest = untold(chat);
-  return rest[0]?.id === t.first && rest.some((m) => m.id === t.last) ? t : undefined;
-};
 
 /** The next day to tell: the first one over that has no page. Days with little in them are told with the one after. */
 export function dayToTell(chat: Chat, world: World | undefined): { from: number; to: number; messages: Message[] } | undefined {
@@ -75,7 +60,9 @@ export function dayToTell(chat: Chat, world: World | undefined): { from: number;
   return undefined;
 }
 
-async function tell(settings: Settings, chat: Chat, characters: Record<ID, Character>, messages: Message[], over = true): Promise<string> {
+type Told = Pick<ChronicleDay, "text" | "facts">;
+
+async function tell(settings: Settings, chat: Chat, characters: Record<ID, Character>, messages: Message[], over = true): Promise<Told> {
   const player = playerOf(chat, characters, settings).name;
   const lines = messages.filter((m) => activeText(m).trim()).map((m) => (m.role === "system" ? `[${activeText(m).trim()}]` : `${authorName(m, characters, settings)}: ${activeText(m).trim().slice(0, 1200)}`));
   let text = lines.join("\n\n");
@@ -107,7 +94,7 @@ async function tell(settings: Settings, chat: Chat, characters: Record<ID, Chara
       },
     ],
   });
-  return (res.day ?? "").trim().replace(/\s*\n+\s*/g, " ");
+  return { text: (res.day ?? "").trim().replace(/\s*\n+\s*/g, " "), facts: (res.happened ?? []).map((f) => f.trim()).filter(Boolean) };
 }
 
 /** Whose Chronicle lies over the story, the day it opens at (none: the latest), and whether something is being written for it. */
@@ -141,12 +128,12 @@ async function tellToday(chatId: ID): Promise<void> {
   if (known && !messages.slice(messages.findIndex((m) => m.id === known.last) + 1).some(isStory)) return;
   writing.add(chatId);
   try {
-    const text = await tell(st.settings, chat, withMonsters(chat, st.characters), messages, false);
+    const { text, facts } = await tell(st.settings, chat, withMonsters(chat, st.characters), messages, false);
     const last = messages[messages.length - 1].id;
     if (!text || !useStore.getState().chats[chatId]?.messages.some((m) => m.id === last)) return;
     const cal = calendarOf(chat.worldId ? st.worlds[chat.worldId] : undefined);
     const day = storyDay(cal, chatTime(chat, chat.worldId ? st.worlds[chat.worldId] : undefined));
-    st.updateChat(chatId, (c) => ({ ...c, chronicleToday: { id: known?.id ?? newId(), from: day, to: day, first: messages[0].id, last, text, createdAt: Date.now() } }));
+    st.updateChat(chatId, (c) => ({ ...c, chronicleToday: { id: known?.id ?? newId(), from: day, to: day, first: messages[0].id, last, text, facts, createdAt: Date.now() } }));
   } catch (err) {
     console.warn("Telling the day so far failed", err);
   } finally {
@@ -170,9 +157,9 @@ export async function chronicleSoon(chatId: ID, quiet = false): Promise<void> {
       const world = chat?.worldId ? st.worlds[chat.worldId] : undefined;
       const day = chat && dayToTell(chat, world);
       if (!day) break;
-      const text = await tell(st.settings, chat, withMonsters(chat, st.characters), day.messages);
+      const { text, facts } = await tell(st.settings, chat, withMonsters(chat, st.characters), day.messages);
       if (!text) break;
-      const page: ChronicleDay = { id: newId(), from: day.from, to: day.to, first: day.messages[0].id, last: day.messages[day.messages.length - 1].id, text, createdAt: Date.now() };
+      const page: ChronicleDay = { id: newId(), from: day.from, to: day.to, first: day.messages[0].id, last: day.messages[day.messages.length - 1].id, text, facts, createdAt: Date.now() };
       // Taken back while it was being written: that day didn't end after all.
       if (!useStore.getState().chats[chatId]?.messages.some((m) => m.id === page.last)) break;
       await st.updateChat(chatId, (c) => ({ ...c, chronicle: [...pagesOf(c), page] }));
@@ -185,4 +172,17 @@ export async function chronicleSoon(chatId: ID, quiet = false): Promise<void> {
   } finally {
     writing.delete(chatId);
   }
+}
+
+/** The part of a day under way that no page covers yet, in tokens, before it is told in short. */
+const LONG = 9000;
+/** After an exchange: a long day is told while it goes on, so replies needn't read all of it again. */
+export async function keepUp(chatId: ID): Promise<void> {
+  await chronicleSoon(chatId);
+  const chat = useStore.getState().chats[chatId];
+  if (!chat) return;
+  const rest = untold(chat);
+  const known = todayOf(chat);
+  const news = known ? rest.slice(rest.findIndex((m) => m.id === known.last) + 1) : rest;
+  if (news.reduce((n, m) => n + estimateTokens(activeText(m)), 0) > LONG) await tellToday(chatId);
 }

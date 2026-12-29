@@ -1858,7 +1858,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
         push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], worldLoot(ctx.world).wares) });
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], worldLoot(ctx.world)) });
       return;
     }
 

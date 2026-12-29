@@ -597,28 +597,31 @@ export interface Thing {
   state?: string;
 }
 
-/** What turns up in one sort of container. */
+/** So many items of one rarity, and how often in percent. */
+export interface LootRow {
+  rarity: Rarity;
+  items: [number, number];
+  chance: number;
+}
+
+/** What turns up in one sort of container, on one sort of creature or with one sort of merchant. */
 export interface LootTable {
   id: ID;
   name: string;
-  /** Names of containers it's for, with commas between. The first table that fits counts. */
-  words: string;
-  /** How many things, from and to. */
-  items: [number, number];
-  /** How many coins at level 1, from and to; more later. From 0, there are none about half the time. */
-  coins: [number, number];
-  /** Times the usual chance of something better than common. */
-  finer: number;
-  /** Mostly these kinds. Unset: a bit of everything. */
+  for: "container" | "creature" | "merchant";
+  /** Words in a container's name (or "locked"), a creature's name or type, or a merchant's trade. None: for whatever no other table fits. */
+  tags: string[];
+  /** Only creatures this dangerous. Unset: any. */
+  threats?: Threat[];
+  /** Only these kinds. Unset: any. */
   kinds?: ItemKind[];
+  rows: LootRow[];
+  /** How many coins at level 1, from and to; more later. Merchants have none. */
+  coins: [number, number];
 }
 
 export interface Loot {
   tables: LootTable[];
-  /** What a slain creature leaves on average, the coins at level 1. */
-  creatures: Record<Threat, { items: number; coins: number }>;
-  /** How many wares from the catalog a merchant has. */
-  wares: number;
   /** How often something found is newly made up, and joins the catalog. */
   fresh: "never" | "rarely" | "sometimes" | "often";
 }

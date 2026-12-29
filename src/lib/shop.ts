@@ -5,8 +5,9 @@
  * beyond their own inventory (picked from the world's catalog to suit their
  * trade). What's left, prices and haggling are worked out from the events.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Item, Ware } from "../types";
-import { copyFields, rarityOf } from "./items";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Item, Loot, Ware } from "../types";
+import { rarityOf } from "./items";
+import { asWare, between, rollItems, tableFor, worldLoot } from "./loot";
 import type { States } from "./mechanics";
 import { isPresent } from "./scene";
 
@@ -17,45 +18,16 @@ const traits = (c: Character) => `${c.tags.join(" ")} ${c.stats.className} ${c.d
 
 export const isMerchant = (c: Character) => TRADE.test(`${c.tags.join(" ")} ${c.stats.className}`.replace(/_/g, " ")) || /\b(merchant|shopkeep|trader|sells)\b/i.test(c.description);
 
-/** What kinds of goods their trade suggests (none = a bit of everything). */
-function kindsFor(c: Character): Item["kind"][] {
-  const t = traits(c).toLowerCase();
-  const kinds = new Set<Item["kind"]>();
-  if (/smith|armou?r|weapon|fletch|bow|blade|forge/.test(t)) kinds.add("weapon").add("armor");
-  if (/tailor|haberdash|outfit|cloth|garment|seamstress|leather/.test(t)) kinds.add("armor");
-  if (/alchem|apothec|herb|potion|healer|tavern|inn|barkeep|provision|chandler/.test(t)) kinds.add("consumable");
-  if (/jewel|curio|antiqu|fence|tinker/.test(t)) kinds.add("misc");
-  return [...kinds];
-}
-
-const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
-
 /**
- * Wares for a visit: catalog items that suit their trade and their world, by
- * rarity (common things often, rare ones now and then, nothing legendary).
- * Someone who doesn't sell for a living has only their own things.
+ * Wares for a visit, by the world's loot tables: what suits their trade, and
+ * more often what has to do with them. Someone who doesn't sell for a living
+ * has only their own things.
  */
-export function pickWares(merchant: Character, catalog: CatalogItem[], count = 10): Ware[] {
+export function pickWares(merchant: Character, catalog: CatalogItem[], loot: Loot = worldLoot(undefined)): Ware[] {
   if (!isMerchant(merchant)) return [];
-  const kinds = kindsFor(merchant);
-  const theirs = words(traits(merchant));
-  const pool = catalog
-    .filter((i) => i.kind !== "quest" && i.rarity !== "legendary" && i.rarity !== "artifact")
-    .map((i) => {
-      const fits = !kinds.length || kinds.includes(i.kind) ? 3 : 0.4;
-      const echo = [...words(`${i.name} ${i.description}`)].some((w) => theirs.has(w)) ? 2 : 1;
-      return { i, w: rarityOf(i.rarity).weight * fits * echo };
-    });
-  const out: Ware[] = [];
-  while (out.length < count && pool.length) {
-    const total = pool.reduce((s, p) => s + p.w, 0);
-    let r = Math.random() * total;
-    const k = pool.findIndex((p) => (r -= p.w) <= 0);
-    const { i } = pool.splice(k < 0 ? pool.length - 1 : k, 1)[0];
-    const many = i.kind === "consumable" ? 2 + Math.floor(Math.random() * 4) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1;
-    out.push({ ...copyFields(i), quantity: many });
-  }
-  return out;
+  const table = tableFor("merchant", traits(merchant), loot.tables);
+  if (!table) return [];
+  return rollItems(table, catalog, traits(merchant)).map((i) => asWare(i, i.kind === "consumable" ? between([2, 5]) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1));
 }
 
 /** What something is worth in coins: its own value, else its rarity's. */

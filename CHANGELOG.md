@@ -6,7 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- **Loot tables** (Items > Loot), for each world: how many items and coins turn up in which containers, how fine they are and what kinds they lean toward, what slain creatures leave, and how many wares merchants have. The items still come from the world's catalog, and until you change something it goes much as before.
+- **Loot tables** (Items > Loot), for each world: one list of tables for containers, creatures and merchants.
+  - Tags say where a table counts: words in a container's name (or "locked"), a creature's name or type, a merchant's trade. Creatures can also go by threat. The table with the most fitting tags is used, the higher one if two fit equally, and one without tags is for everything else.
+  - Each rarity has its own number of items and chance, and a table can be kept to some kinds of items. A rarity the world has no items of gives the next one below. Containers and creatures also have coins.
+  - Rarity goes by the table alone, no longer by the character's level. Harmless creatures can leave something too.
+  - Loot settings made before are carried over.
 - **New finds**: now and then something found in a container or by searching is newly made up, as fine as the item it stands in for, and joins the world's items. Never, Rarely, Sometimes (the start) or Often, on the same page.
 - **Replies per turn** (Settings > Dungeon Master, 1 to 8, normally 2): how many may answer before it is your turn again, the narrator included. Whoever you speak to always answers. The other turns go to those who have waited longest, so anyone left out comes up next. Fights aren't affected.
 - **Objects told of elsewhere wait there**: something you only hear about is listed as "Heard of" with its place, and lies there once you arrive. What is described as you arrive belongs to the new place, and only what is clearly left behind stays at the old one.

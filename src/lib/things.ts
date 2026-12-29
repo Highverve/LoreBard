@@ -14,6 +14,7 @@ import { copyFields, rarityOf } from "./items";
 import { between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
 import { rulesOf } from "./rules";
 import { chatPlaces } from "./scene";
+import { asLeft } from "./unknown";
 
 export type ThingEvent = Extract<GameEvent, { type: "thing" }>;
 
@@ -156,14 +157,14 @@ export const SEARCHES = /\b(search\w*|track\w* down|hunt\w* for|rummag\w*|look\w
  * for each place, so searching again brings nothing, unless a quest wants
  * something from here (`sought`).
  */
-export function turnsUp(a: { chat: Chat; place: Location | undefined; events: GameEvent[]; done: string; catalog: CatalogItem[]; level: number; sought: boolean }): GameEvent[] {
+export function turnsUp(a: { chat: Chat; place: Location | undefined; events: GameEvent[]; done: string; catalog: CatalogItem[]; level: number; sought: boolean; world?: World }): GameEvent[] {
   const { chat, place, events } = a;
   const you = chat.playerCharacterId;
   if (!place || !SEARCHES.test(a.done) || events.some((e) => e.type === "move" || (e.type === "item" && e.delta > 0) || (e.type === "thing" && e.change === "hold"))) return [];
   if (!events.some((e) => e.type === "roll" && e.actorId === you && /^(Perception|Investigation)\b.* vs DC \d+: success/.test(e.label))) return [];
   const ground = groundOf(place.id);
   if (!a.sought && chat.messages.some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "thing" && e.change === "hold" && e.holdId === ground && e.reason === FOUND))) return [];
-  const items = drawItems({ catalog: a.catalog, level: a.level, about: `${place.name} ${place.description} ${a.done}`, count: a.sought ? 2 : 1, luck: 1.2 });
+  const items = asLeft(drawItems({ catalog: a.catalog, level: a.level, about: `${place.name} ${place.description} ${a.done}`, count: a.sought ? 2 : 1, luck: 1.2 }), a.world);
   const coins = items.length ? 0 : 2 + Math.floor(Math.random() * 4) * a.level;
   return [{ type: "thing", change: "hold", holdId: ground, items, ...(coins && { coins }), reason: FOUND }];
 }
@@ -329,7 +330,7 @@ export function drawContents(thing: Thing, place: Location | undefined, catalog:
   const table = containerTable(thing, worldLoot(world).tables);
   if (!table) return { items: [], coins: 0 };
   const about = `${thing.name} ${thing.text} ${place?.name ?? ""} ${place?.description ?? ""}`;
-  return { items: rollItems(table, catalog, about, { rules: rulesOf(world), many: asFound }), coins: Math.round(between(table.coins) * richer(level)) };
+  return { items: asLeft(rollItems(table, catalog, about, { rules: rulesOf(world), many: asFound }), world), coins: Math.round(between(table.coins) * richer(level)) };
 }
 
 /** Kinds of creature that carry things and money. */
@@ -342,7 +343,7 @@ export function drawSpoils(m: MonsterInstance, place: Location | undefined, cata
   // An animal has no purse, and leaves only what's of itself.
   const carries = CARRIES.test(s.type);
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  return { items: rollItems(table, catalog, about, { suits: !carries, rules: rulesOf(world), many: asFound }), coins: carries ? Math.round(between(table.coins) * richer(s.level)) : 0 };
+  return { items: asLeft(rollItems(table, catalog, about, { suits: !carries, rules: rulesOf(world), many: asFound }), world), coins: carries ? Math.round(between(table.coins) * richer(s.level)) : 0 };
 }
 
 // ---------------------------------------------------------------------------

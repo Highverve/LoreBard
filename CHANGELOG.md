@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Unidentified items**: something found in a container, on a slain creature or by searching may be unknown, such as "Unknown cloak".
+  - Whether it's recognized goes by Intelligence against its rarity, and the best in the group counts. The Intelligence for each rarity is set per world on Items > Loot: Uncommon 12, Rare 17, Very Rare 20, Legendary and Artifact never.
+  - Name, description, effect, dice and value stay hidden; rarity shows. It still works as it really is. The story doesn't know the name either, so it can't give it away.
+  - Inspect, the small lens on an item, makes an Intelligence roll. Putting it on or using it gives an easier one. After a failure, try again after a long rest. You can also write that you look it over.
+  - Items from merchants are always known.
+- **Defects**: what can be wrong with an item, mostly a cost with a benefit. They work while it's worn or held, before you know of them.
+  - Each world has its own list under Rules > Effects, with eight to begin with (Unequippable, Bloodthirst, Leaden limbs, Cold heart, Whispers, Wasting, Recklessness, Fogged mind). Change them, delete them or add your own. Existing worlds get them too.
+  - + Defect in the item editor gives an item one, from the list or its own.
+  - 5 in 100 Rare or finer finds have one, set on Items > Loot. Merchants never sell them.
+  - A defect shows when an Inspect roll succeeds, or after the item has been worn for 24 hours, also set there.
+  - An item with Unequippable can't be taken off, dropped or sold.
+  - The new effect Defects removed, for an item or action, takes the defects off one item whose defect is known. With several, pick one under Defect in the party panel, or name it in your message. Nothing is used up while there is none, or none picked.
+  - Set to Everything carried, it takes every defect off all they carry, known or not.
+  - Someone in the story can do it too, for the item you bring or the one they pick out.
 - **Loot tables** (Items > Loot), for each world: one list of tables for containers, creatures and merchants.
   - Tags say where a table counts: words in a container's name (or "locked"), a creature's name or type, a merchant's trade. Creatures can also go by threat. The table with the most fitting tags is used, the higher one if two fit equally, and one without tags is for everything else.
   - Each rarity has its own number of items and chance, and a rarity nothing fitting has gives the next one below. Containers and creatures also have coins.

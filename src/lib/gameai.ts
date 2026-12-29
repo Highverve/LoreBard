@@ -297,7 +297,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   // --- Healing: themselves first, then the others on their side --------------
   const cures: { name: string; potion: boolean; cost: number; use: (target: ID) => Action; on: (c: Character) => boolean }[] = [];
   for (const i of st.inventory as Item[])
-    if (i.kind === "consumable" && i.quantity > 0) cures.push({ name: i.name, potion: true, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }), on: (c) => healsHp(i, c) });
+    if (i.kind === "consumable" && i.quantity > 0 && i.veiled !== "all") cures.push({ name: i.name, potion: true, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }), on: (c) => healsHp(i, c) });
   for (const s of me.spells.map(asMeant)) {
     const cost = price(s);
     if (s.effect === "healing" && s.dice && cost !== null) cures.push({ name: s.name, potion: false, cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }), on: (c) => !!resourceDef(c, HP) });

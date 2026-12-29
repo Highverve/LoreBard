@@ -4,6 +4,7 @@ import { AlertCircle, Backpack, Hourglass, Mountain, Coins, Dices, ScrollText, S
 import { useChatCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
+import { useVeil } from "./useVeil";
 import { effectDoes, effectLasts, quiet, rulesFor } from "../lib/rules";
 import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mechanics";
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
@@ -14,7 +15,7 @@ import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
-import { GraduationCap, Lock, TrendingUp } from "lucide-react";
+import { GraduationCap, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -46,6 +47,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   sky: { icon: CloudSun, cls: "text-sky-400" },
   holiday: { icon: PartyPopper, cls: "text-amber-400" },
   shop: { icon: Store, cls: "text-yellow-400" },
+  identify: { icon: Search, cls: "text-amber-400" },
+  lift: { icon: Sparkles, cls: "text-emerald-400" },
   trade: { icon: Store, cls: "text-yellow-400" },
   stunt: { icon: Mountain, cls: "text-amber-400" },
   place: { icon: MapPin, cls: "text-emerald-400" },
@@ -123,6 +126,7 @@ export function EventChips({
   messageId?: ID;
 }) {
   const characters = useChatCharacters(chatId);
+  const veil = useVeil(chatId);
   const before = useScoresBefore(chatId, messageId, events);
   if (!events.length) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
@@ -141,7 +145,7 @@ export function EventChips({
         // The shop card shows the visit; a trade's coins and items have their own chips.
         if ((e.type === "shop" && e.change === "open" && chatId && messageId) || e.type === "trade") return null;
         const { icon: Icon, cls } = STYLE[e.type];
-        const text = describeEvent(e, characters);
+        const text = veil.hide(describeEvent(e, characters));
         // Custom bars use their own color.
         const bar = e.type === "resource" || e.type === "mana" ? characters[e.actorId] && resourceDef(characters[e.actorId], e.type === "mana" ? "mana" : e.key) : undefined;
         const tint = bar ? { color: bar.color } : undefined;

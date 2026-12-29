@@ -4,6 +4,8 @@
  * it from the scene once, when the fight begins, along with who among the
  * bystanders picks a side; feelings and the rules here keep it honest.
  */
+import { boundTo } from "./unknown";
+import { rulesOf } from "./rules";
 import type { Ability, Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, Message, ParticipantState } from "../types";
 import { BARE_HANDS, HP, barMax, isDown, resourceDef, type States } from "./mechanics";
 import { scoreOf } from "./relations";
@@ -130,7 +132,7 @@ export const isThief = (c: Character) => /\b(thief|bandit|robber|brigand|cutpurs
 export function lootOf(st: ParticipantState, detail = ""): { item?: Item; coins?: number } | null {
   const words = (s: string) => (s.toLowerCase().match(/\p{L}{4,}/gu) ?? []);
   const wanted = new Set(words(detail));
-  const free = st.inventory.filter((i) => i.kind !== "quest" && i.quantity > 0);
+  const free = st.inventory.filter((i) => i.kind !== "quest" && i.quantity > 0 && !boundTo(i, rulesOf(undefined)));
   const named = free.find((i) => words(i.name).some((w) => wanted.has(w)));
   if (named) return { item: named };
   if (st.coins) return { coins: Math.ceil(st.coins / 2) };

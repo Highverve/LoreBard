@@ -579,7 +579,54 @@ export function EffectsPage({ world }: { world: World }) {
           <RotateCcw size={12} /> Bring back {missing.length === 1 ? `the built-in ${missing[0].name}` : `${missing.length} built-in effects`}
         </button>
       )}
+      <DefectList world={world} />
     </>
+  );
+}
+
+/** What can be wrong with an item. Finds draw from these, and items can be given them. */
+function DefectList({ world }: { world: World }) {
+  const rules = rulesOf(world);
+  const [open, setOpen] = useState<ID | null>(null);
+  const defects = rules.defects ?? [];
+  const missing = DEFAULT_RULES.defects!.filter((e) => !defects.some((x) => x.id === e.id));
+  const change = (fn: (l: Effect[]) => Effect[]) => changeRules(world.id, (r) => ({ ...r, defects: fn(r.defects ?? []) }));
+  return (
+    <div className="space-y-2 pt-4">
+      <div className="flex items-center">
+        <h2 className="label" title="What can be wrong with an item, while it's worn or held. Hidden until it's found out.">
+          Defects
+        </h2>
+        <button
+          className="btn-ghost ml-auto"
+          onClick={() => {
+            const e: Effect = { id: newId(), name: "New defect", text: "", lasts: "cured" };
+            change((l) => [e, ...l]);
+            setOpen(e.id);
+          }}
+        >
+          <Plus size={14} /> Defect
+        </button>
+      </div>
+      {defects.map((e) => (
+        <RuleCard
+          key={e.id}
+          open={open === e.id}
+          onToggle={() => setOpen(open === e.id ? null : e.id)}
+          icon={<Activity size={15} className="text-rose-300" />}
+          name={e.name}
+          line={effectDoes(e, rules)}
+          onDelete={() => change((l) => l.filter((x) => x.id !== e.id))}
+        >
+          <EffectForm worn effect={e} rules={rules} onChange={(next) => change((l) => l.map((x) => (x.id === e.id ? next : x)))} />
+        </RuleCard>
+      ))}
+      {missing.length > 0 && (
+        <button className="btn-ghost text-xs" onClick={() => change((l) => [...l, ...missing])}>
+          <RotateCcw size={12} /> Bring back {missing.length === 1 ? `the built-in ${missing[0].name}` : `${missing.length} built-in defects`}
+        </button>
+      )}
+    </div>
   );
 }
 

@@ -10,6 +10,7 @@ import { playerOf } from "../lib/prompt";
 import { swapWith, useThing as actOn } from "../lib/engine";
 import { ItemTile, type TileItem } from "./ItemTile";
 import { Modal } from "./PortraitGrid";
+import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -27,6 +28,9 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
   const characters = useChatCharacters(chatId);
   const ground = isGround(holdId);
   const body = bodyIn(holdId);
+  const veil = useVeil(chatId);
+  /** As it may be shown; it stays itself underneath. */
+  const shown = <T extends TileItem>(i: T): T => (veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : i);
   const [picked, setTab] = useState<"there" | "pack" | null>(null);
   const [take, setTake] = useState<Record<string, number>>({});
   const [put, setPut] = useState<Record<string, number>>({});
@@ -49,8 +53,8 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
   if (!from) return null;
   // Nothing lies there: you came to leave something.
   const tab = picked ?? (onClose && !from.items.length && !from.coins ? "pack" : "there");
-  const there: TileItem[] = from.items;
-  const mine: TileItem[] = pack.map((i) => ({ ...i, note: i.equipped ? "In use: it comes off if you leave it" : undefined }));
+  const there: TileItem[] = from.items.map(shown);
+  const mine: TileItem[] = pack.map((i) => ({ ...shown(i), note: i.equipped ? "In use: it comes off if you leave it" : undefined }));
   const list = tab === "there" ? there : mine;
   const cart = tab === "there" ? take : put;
   const setCart = tab === "there" ? setTake : setPut;

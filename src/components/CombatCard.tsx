@@ -10,6 +10,7 @@ import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics"
 import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
 import { MonsterPortrait } from "./MonsterDialog";
+import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
 const ICON = { free: Medal, attack: Swords, hinder: Sparkles, heal: Heart, other: Hourglass };
@@ -50,6 +51,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const chat = useStore((s) => s.chats[chatId]);
   const characters = useChatCharacters(chatId);
   const generating = useStore((s) => s.generating);
+  const veil = useVeil(chatId);
   const [folded, setFolded] = useState(false);
   const [choosing, setChoosing] = useState(false);
   // An attack that would make more of a match or a brawl: the first click only warns.
@@ -240,11 +242,11 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
                 <button
                   key={m.key}
                   disabled={busy || !!m.blocked}
-                  title={[m.blocked, m.raises && `Real harm: it makes this ${RAISED[m.raises]}`, `On ${target?.id === me?.id ? "yourself" : target?.name}`, m.about].filter(Boolean).join(" · ")}
+                  title={veil.hide([m.blocked, m.raises && `Real harm: it makes this ${RAISED[m.raises]}`, `On ${target?.id === me?.id ? "yourself" : target?.name}`, m.about].filter(Boolean).join(" · "))}
                   onClick={() => act(m)}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition disabled:pointer-events-none disabled:opacity-40 ${TINT[m.kind]} ${m.raises ? "border-dashed" : ""} ${warned?.key === m.key ? "ring-1 ring-rose-300/70" : ""}`}
                 >
-                  {m.raises ? <TriangleAlert size={12} /> : <Icon size={12} />} {m.name}
+                  {m.raises ? <TriangleAlert size={12} /> : <Icon size={12} />} {veil.hide(m.name)}
                   {(m.dice || m.cost) && <span className="font-mono text-[10px] opacity-60">{[m.dice, m.cost].filter(Boolean).join(" · ")}</span>}
                 </button>
               );

@@ -3,6 +3,7 @@
  * their rarity's, places in one of their own. Only names the game knows, so
  * nothing the model writes can color itself.
  */
+import { veilOf } from "./unknown";
 import type { CatalogItem, Character, Chat, ID, World } from "../types";
 import { callName } from "./callname";
 import { isPresent, chatPlaces } from "./scene";
@@ -44,10 +45,12 @@ export function marksFor(chat: Chat, characters: Record<ID, Character>, world: W
   for (const l of chatPlaces(chat, world)) add(l.name.replace(/^the\s+/i, ""), { color: PLACE, kind: "place" });
   // What people here carry, and the world's own things. One plain word ("dagger") would color half the page.
   const states = deriveStates(chat, characters);
-  const carried: { name: string; rarity?: string }[] = chat.participants.filter((p) => past || isPresent(p)).flatMap((p) => states[p.characterId]?.inventory ?? []);
+  // (What nobody knows goes by its plain name.)
+  const veil = veilOf(chat, characters, world);
+  const carried: { name: string; rarity?: string }[] = chat.participants.filter((p) => past || isPresent(p)).flatMap((p) => (states[p.characterId]?.inventory ?? []).map((i) => veil.item(i)));
   if (past)
     for (const m of chat.messages)
-      for (const e of m.swipes[m.activeSwipe]?.events ?? []) if (e.type === "item") carried.push({ name: e.itemName, rarity: e.item?.rarity });
+      for (const e of m.swipes[m.activeSwipe]?.events ?? []) if (e.type === "item") carried.push({ name: veil.hide(e.itemName), rarity: e.item?.rarity });
   for (const i of past ? [...catalog, ...carried] : [...carried, ...catalog]) if (/\s/.test(i.name.trim())) add(i.name, { color: RARITY[i.rarity ?? "common"] ?? RARITY.common, kind: "item" });
   if (!by.size) return NO_MARKS;
   const names = [...by.keys()].sort((a, b) => b.length - a.length);

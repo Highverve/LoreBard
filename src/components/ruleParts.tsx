@@ -88,6 +88,12 @@ export const blankEffect = (name: string): Effect => ({ id: newId(), name, text:
 export function EffectUses({ value, onChange, rules, action = false, carried = false, name }: { /** On a thing nobody puts on: having it is enough. */ carried?: boolean; value: EffectUse[]; onChange: (v: EffectUse[]) => void; rules: Rules; /** On an action, which has no "worn" or "blow lands". */ action?: boolean; /** The thing's name, for an effect of its own. */ name: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const set = (i: number, p: Partial<EffectUse>) => onChange(value.map((u, n) => (n === i ? { ...u, ...p } : u)));
+  /** What it can be, and what it already is. */
+  const listed = (u: EffectUse) => {
+    const l = u.curse ? (rules.defects ?? []) : rules.effects;
+    const now = u.is ? undefined : effectOf(u, rules);
+    return now && !l.some((x) => x.id === now.id) ? [now, ...l] : l;
+  };
   const pick = (id: string, u?: EffectUse): Partial<EffectUse> => (id === OWN ? { effect: OWN, lasts: undefined, is: u?.is ?? { ...blankEffect(name || "Its effect"), lasts: action ? { n: 3, unit: "rounds" } : "cured" } } : { effect: id, is: undefined });
   return (
     <div className="space-y-2">
@@ -99,14 +105,15 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
             <div className="flex flex-wrap items-center gap-2">
               <select className="field w-40 px-2 py-1" value={u.is ? OWN : u.effect} onChange={(ev) => { set(i, pick(ev.target.value, u)); if (ev.target.value === OWN) setOpen(i); }}>
                 {!e && <option value={u.effect}>(an effect that's gone)</option>}
-                {rules.effects.map((x) => (
+                {listed(u).map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.name || "Unnamed"}
                   </option>
                 ))}
                 <option value={OWN}>Its own…</option>
               </select>
-              {!action && (
+              {u.curse && <span className="text-xs text-rose-300" title="Holds while worn or held. Hidden until it's found out.">Defect</span>}
+              {!action && !u.curse && (
                 <select className="field w-40 px-2 py-1" value={u.when} onChange={(ev) => set(i, { when: ev.target.value as EffectUse["when"] })}>
                   {Object.entries(WHEN).map(([k, label]) => (
                     <option key={k} value={k}>
@@ -121,7 +128,7 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
                   <option value="self">On the user</option>
                 </select>
               )}
-              <input className="field min-w-40 flex-1 px-2 py-1" value={u.only ?? ""} placeholder="Always, or only if: the wearer is Celestine" title="Left empty, it always works. Written in, the model answers yes or no to it in play." onChange={(ev) => set(i, { only: ev.target.value || undefined })} />
+              <input className="field min-w-24 flex-1 px-2 py-1" value={u.only ?? ""} placeholder="Always, or only if: the wearer is Celestine" title="Left empty, it always works. Written in, the model answers yes or no to it in play." onChange={(ev) => set(i, { only: ev.target.value || undefined })} />
               <button className="icon-btn size-7" title="Remove" onClick={() => onChange(value.filter((_, n) => n !== i))}>
                 <X size={13} />
               </button>
@@ -153,6 +160,11 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
       <button className={addBtn} onClick={() => onChange([...value, { when: action ? "use" : "use", ...(rules.effects[0] ? { effect: rules.effects[0].id } : { effect: OWN, ...pick(OWN) }) }])}>
         <Plus size={11} /> Effect
       </button>
+      {!action && (
+        <button className={`${addBtn} ml-2`} title="Something wrong with it, hidden until it's found out" onClick={() => onChange([...value, { when: "worn", curse: true, ...(rules.defects?.[0] ? { effect: rules.defects[0].id } : { effect: OWN, ...pick(OWN) }) }])}>
+          <Plus size={11} /> Defect
+        </button>
+      )}
     </div>
   );
 }
@@ -255,6 +267,14 @@ export function EffectForm({ effect: e, onChange, rules, worn = false, shared = 
         </Field>
       )}
 
+      {!worn && <Tick on={!!e.lifts} onChange={(v) => patch({ lifts: v || undefined })} label="Removes defects" />}
+      {!worn && e.lifts && (
+        <select className="field w-44 px-2 py-1" aria-label="Whose defects" title="One item: only one whose defect is known" value={e.liftsAll ? "all" : ""} onChange={(ev) => patch({ liftsAll: ev.target.value === "all" || undefined })}>
+          <option value="">One item</option>
+          <option value="all">Everything carried</option>
+        </select>
+      )}
+
       <Field label="Changes bars">
         <div className="flex flex-wrap items-center gap-2">
           <BarChanges value={e.bars ?? []} onChange={(bars) => patch({ bars: bars.length ? bars : undefined, ...(!bars.length && { every: undefined }) })} options={barOptions(rules)} start={e.good ? "+1d4" : "-1d4"} />
@@ -298,6 +318,7 @@ export function EffectForm({ effect: e, onChange, rules, worn = false, shared = 
           <div className="flex flex-wrap gap-4">
             <Tick on={!!e.held} onChange={(v) => patch({ held: v || undefined })} label="Can't act in a fight" />
             <Tick on={!!e.calm} onChange={(v) => patch({ calm: v || undefined })} label="Won't strike whoever did it" />
+            {worn && <Tick on={!!e.stuck} onChange={(v) => patch({ stuck: v || undefined })} label="Can't be taken off" />}
           </div>
         </>
       )}

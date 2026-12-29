@@ -6,9 +6,10 @@ import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
 import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
-import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
+import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, ParticipantState, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
 import { newId } from "./defaults";
-import { streamChat, type ChatMessage } from "./llm";
+import { coverWith, streamChat, type ChatMessage } from "./llm";
+import { asLeft, knownDefects, toldPlainly, veilOf, type Veil } from "./unknown";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
@@ -106,6 +107,7 @@ function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Pa
     }
   }
   const { world } = context(chatId);
+  if (role === "system") content = veilFor(chatId).hide(content);
   // The message's own time (talk, a look around), at the world's time scale as it is now.
   const minutes = Math.round((TALK_MINUTES[role] ?? 0) * calendarOf(world).timeScale * 10) / 10;
   const message: Message = {
@@ -451,7 +453,17 @@ function context(chatId: ID) {
   const { chats, characters, worlds, settings } = state();
   const chat = chats[chatId];
   const world = chat?.worldId ? worlds[chat.worldId] : undefined;
+  // Whatever is asked of the model from here on is about this story.
+  coverWith(() => veilFor(chatId));
   return { chat, characters: inPlay(chat, characters, world), settings, world };
+}
+
+/** What nobody in this story knows yet, as it stands now. */
+export function veilFor(chatId: ID): Veil {
+  const { chats, characters, worlds } = state();
+  const chat = chats[chatId];
+  const world = chat?.worldId ? worlds[chat.worldId] : undefined;
+  return veilOf(chat, inPlay(chat, characters, world), world);
 }
 
 // ---------------------------------------------------------------------------
@@ -816,7 +828,9 @@ function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters:
 /** Asks the DM what mechanically happened in a message and attaches the resolved events. */
 
 async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, signal: AbortSignal) {
-  const { chat, characters, world, settings } = context(chatId);
+  const { chat: written, characters, world, settings } = context(chatId);
+  // Read with the real names in it, so its words can be matched to things.
+  const chat = written && toldPlainly(written, veilFor(chatId));
   if (!chat || chat.participants.length === 0) return;
   const idx = chat.messages.findIndex((m) => m.id === messageId);
   if (idx < 0) return;
@@ -1055,7 +1069,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const active = Object.values(deriveQuestLog(chat, idx)).filter((q) => q.status === "active");
       const step = active.some((q) => { const s = currentStep(q); return !!s && seeksGoods(q, s, chat, world); });
       // A search that finds what an errand asks for has found enough.
-      if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step }));
+      if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step, world }));
     }
     resolved.splice(0, resolved.length, ...(await withFresh(chatId, resolved, signal)));
     const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted, early);
@@ -1749,7 +1763,7 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   } else if (name === "action") {
     const spell = findByName(c.spells, what);
     if (!spell) return state().setError(what ? `${c.name} has no action called "${what}".` : "Usage: /action <action>. Type /action and a space to see the list.");
-    const cast: Action = { kind: "cast", actor: c.id, spell: spell.name, target: target!.id, detail };
+    const cast: Action = { kind: "cast", actor: c.id, spell: spell.name, target: target!.id, detail, on: flawNamed(detail, states[target!.id]) };
     logAction(chatId, cast, castText(c, spell, target, detail), await askFirst(chatId, cast));
     // Aimed at someone else: if it took hold, its effect comes first.
     if (target && target.id !== c.id) await applySpellEffect(chatId, detail);
@@ -1760,7 +1774,7 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
       const wear: Action = { kind: "equip", actor: c.id, item: item.name, equipped: !item.equipped };
       logAction(chatId, wear, `${c.name} ${item.equipped ? "takes off" : "puts on"} the ${item.name}.`, await askFirst(chatId, wear));
     } else {
-      const use: Action = { kind: "use_item", actor: c.id, item: item.name, target: target!.id };
+      const use: Action = { kind: "use_item", actor: c.id, item: item.name, target: target!.id, on: flawNamed(detail, states[target!.id]) };
       logAction(
         chatId,
         use,
@@ -1771,6 +1785,9 @@ async function characterCommand(chatId: ID, name: "action" | "item" | "check", r
   }
   await letSceneAnswer(chatId);
 }
+
+/** Which of their things with a known defect the details speak of. */
+const flawNamed = (detail: string | undefined, st?: ParticipantState) => (detail ? knownDefects(st).find((i) => detail.toLowerCase().includes(i.name.toLowerCase()))?.name : undefined);
 
 /** Let the scene answer, as after anything else you do. */
 async function letSceneAnswer(chatId: ID) {
@@ -2203,7 +2220,7 @@ async function withFresh(chatId: ID, events: GameEvent[], signal: AbortSignal, s
     if (!made || signal.aborted || (table && !fits(made, table, rulesOf(world)))) return events;
     const fresh: CatalogItem = { ...blankItem([world.id]), ...made };
     useStore.getState().saveItem(fresh);
-    return events.map((x, i) => (i === at ? { ...e, items: e.items.map((w) => (w === item ? { ...copyFields(fresh), quantity: 1 } : w)) } : x));
+    return events.map((x, i) => (i === at ? { ...e, items: e.items.map((w) => (w === item ? asLeft([{ ...copyFields(fresh), quantity: 1 }], world)[0] : w)) } : x));
   } catch (err) {
     if (!signal.aborted) console.warn("Nothing new was made up", err);
     return events;
@@ -2214,7 +2231,8 @@ async function withFresh(chatId: ID, events: GameEvent[], signal: AbortSignal, s
 export function canReroll(chat: Chat, messageId: ID): boolean {
   const k = chat.messages.findIndex((m) => m.id === messageId);
   const m = chat.messages[k];
-  if (!m?.action) return false;
+  // (A close look is had once, for better or worse.)
+  if (!m?.action || m.action.kind === "inspect") return false;
   const ev = m.swipes[m.activeSwipe]?.events ?? [];
   if (!ev.some((e) => e.type === "roll" || e.type === "contest")) return false;
   return chat.messages.slice(k + 1).every((x) => x.role !== "user" && !x.action);
@@ -2370,9 +2388,10 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
     const it = mine.find((x) => same(x.name, s.name));
     if (!it || s.quantity < 1 || s.quantity > it.quantity) return state().setError(`${buyer.name} doesn't have ${s.quantity} ${s.name}.`);
     if (it.kind === "quest") return state().setError(`${merchant.name} won't buy ${it.name}.`);
+    if (it.equipped && s.quantity >= it.quantity) return state().setError(`Take it off first: ${veilFor(chatId).hide(it.name)}.`);
     sold.push({ name: it.name, quantity: s.quantity, price: sellPrice(it, v.haggled) });
     events.push({ type: "item", actorId: buyer.id, itemName: it.name, delta: -s.quantity, reason: `sold to ${merchant.name}` });
-    events.push({ type: "item", actorId: merchant.id, itemName: it.name, delta: s.quantity, reason: `bought from ${buyer.name}`, item: fields(it) });
+    events.push({ type: "item", actorId: merchant.id, itemName: it.name, delta: s.quantity, reason: `bought from ${buyer.name}`, item: { ...fields(it), veiled: undefined } });
   }
   if (!bought.length && !sold.length) return;
   const net = sold.reduce((n, l) => n + l.price * l.quantity, 0) - bought.reduce((n, l) => n + l.price * l.quantity, 0);

@@ -4,7 +4,7 @@ import type { Item } from "../types";
 import { rarityOf } from "../lib/items";
 import { ItemIconBox } from "./ItemDialog";
 
-export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string };
+export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string; /** What to call it, when that isn't its name: nobody knows what it is. */ as?: string };
 
 /** One item in a grid to pick from: click for one more, the small minus for one less. Used for trading, chests and the ground. */
 export function ItemTile({ item: t, icon, n, price, blocked, onAdd }: { item: TileItem; icon?: string; /** How many are picked. */ n: number; /** Worth in coins; left out where nothing is paid. */ price?: number; blocked?: boolean; onAdd: (d: 1 | -1) => void }) {
@@ -14,11 +14,11 @@ export function ItemTile({ item: t, icon, n, price, blocked, onAdd }: { item: Ti
       <button
         disabled={blocked || n >= t.quantity}
         onClick={() => onAdd(1)}
-        title={[t.name, `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.description, t.note].filter(Boolean).join("\n")}
+        title={[t.as ?? t.name, `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.description, t.note].filter(Boolean).join("\n")}
         className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${n ? "border-yellow-300/70 bg-yellow-300/10" : `${r.border} bg-ink-900/60 hover:bg-white/5`} ${blocked ? "opacity-40" : ""} disabled:cursor-default`}
       >
         <ItemIconBox icon={icon} size={52} />
-        <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.name}</span>
+        <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.as ?? t.name}</span>
         {price !== undefined && (
           <span className="flex items-center gap-1 text-[11px] tabular-nums text-yellow-100">
             <Coins size={10} className="text-yellow-300/80" />

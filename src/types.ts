@@ -171,6 +171,8 @@ export interface Item {
   teaches?: ID;
   /** A weapon's kind, by key. Unset: read from its name. */
   weapon?: string;
+  /** Found, and not known for sure. "all": what it is; "curse": only whether something is wrong with it. */
+  veiled?: "all" | "curse";
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
   /** The catalog item this is a copy of. */
@@ -284,6 +286,8 @@ export interface EffectUse {
   is?: Effect;
   /** Items: when used, when a blow with it lands, or for as long as it's worn or held. Actions: always "use". */
   when: "use" | "hit" | "worn";
+  /** One of the item's defects: out of sight until it's found out, and gone once it's lifted. */
+  curse?: boolean;
   /** On the one using it, not on the target. */
   self?: boolean;
   /** Only if the model says yes to this: "the wearer is Celestine". */
@@ -314,6 +318,12 @@ export interface Effect {
   helps?: { with: string; amount: number };
   /** They can't act in a fight. */
   held?: boolean;
+  /** From something worn or held: it can't be taken off or put away. */
+  stuck?: boolean;
+  /** It removes the defects of one thing they carry, of those they know about. */
+  lifts?: boolean;
+  /** Of everything they carry instead, known or not. */
+  liftsAll?: boolean;
   /** They won't strike whoever did this to them. */
   calm?: boolean;
   /** Being hurt ends it. */
@@ -399,6 +409,8 @@ export interface Rules {
   /** Unset: the ones built in. */
   actionTypes?: ActionType[];
   effects: Effect[];
+  /** What can be wrong with an item, while it's worn or held. Unset in worlds saved before there were any: the built-in ones. */
+  defects?: Effect[];
 }
 
 /** An effect holding someone now, as it was when it began. */
@@ -642,6 +654,12 @@ export interface Loot {
   tables: LootTable[];
   /** How often something found is newly made up, and joins the catalog. */
   fresh: "never" | "rarely" | "sometimes" | "often";
+  /** Rare and finer things found that have a defect, in percent. Unset: 5. */
+  curses?: number;
+  /** Hours a thing with a defect is worn before it shows. Unset: 24. */
+  curseHours?: number;
+  /** The Intelligence that recognizes a rarity on sight; null: nobody. Unset: lib/unknown.ts. */
+  sight?: Partial<Record<Rarity, number | null>>;
 }
 
 /** landmark: something ordinary by the road. stopover: people and rest. dungeon: a way in to danger. */
@@ -1224,6 +1242,10 @@ export type GameEvent =
   /** Quest progress in this adventure (see lib/questlog.ts). */
   | QuestEvent
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
+  /** Someone tried to find out what an item is. `as`: what it went by until then. `curse`: what turned out to be wrong with it. */
+  | { type: "identify"; actorId: ID; itemName: string; how: "inspect" | "use" | "sight" | "held"; won: boolean; as?: string; curse?: string }
+  /** The curse on something is over. */
+  | { type: "lift"; actorId: ID; itemName: string }
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
   | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }

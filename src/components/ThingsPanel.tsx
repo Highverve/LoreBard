@@ -13,6 +13,7 @@ import { HoldDialog } from "./HoldCard";
 import { ItemIconBox } from "./ItemDialog";
 import { Avatar } from "./Avatar";
 import { useChatCharacters } from "./useChatCharacters";
+import { useVeil } from "./useVeil";
 
 const DEED: Record<Deed, { label: string; icon: typeof Box }> = {
   open: { label: "Open", icon: DoorOpen },
@@ -30,6 +31,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   const chat = useStore((s) => s.chats[chatId]);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const furnish = useStore((s) => s.settings.furnish);
+  const veil = useVeil(chatId);
   const busy = useStore((s) => s.generating !== null);
   const characters = useChatCharacters(chatId);
   const [open, setOpen] = useState<ID | null>(null);
@@ -56,7 +58,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
               {here.map((t) => (
-                <ThingRow key={t.thing.id} t={t} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -90,9 +92,9 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
               </button>
             ))}
             {items.map((i) => (
-              <button key={i.name} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" title={[i.effect, i.description].filter(Boolean).join(" — ") || undefined} onClick={() => setHold(groundOf(place))}>
+              <button key={i.name} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" title={[veil.item(i).effect, veil.item(i).description].filter(Boolean).join(" — ") || undefined} onClick={() => setHold(groundOf(place))}>
                 <ItemIconBox icon={i.icon ?? chat.itemIcons?.[iconKey(i.name)]} size={28} />
-                <span className={`min-w-0 flex-1 truncate ${rarityOf(i.rarity).text}`}>{i.name}</span>
+                <span className={`min-w-0 flex-1 truncate ${rarityOf(i.rarity).text}`}>{veil.item(i).name}</span>
                 {i.quantity > 1 && <span className="tabular-nums text-muted">×{i.quantity}</span>}
               </button>
             ))}
@@ -112,7 +114,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   );
 }
 
-function ThingRow({ t, picture, open, onOpen, disabled, onDeed }: { t: ThingNow; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed }: { t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
   const url = useImage(picture);
   const Icon = t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
@@ -127,7 +129,7 @@ function ThingRow({ t, picture, open, onOpen, disabled, onDeed }: { t: ThingNow;
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{x.name}</span>
+          <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{name}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1">
             {stateWords(t).map((w) => (
               <span key={w} className={`rounded-full px-1.5 py-px text-[10px] ${w === "Lit" ? "bg-amber-300/15 text-amber-200" : w === "Broken" || w === "Lock jammed" ? "bg-rose-500/15 text-rose-200" : w === "Locked" ? "bg-sky-400/10 text-sky-200" : "bg-white/6 text-muted"}`}>

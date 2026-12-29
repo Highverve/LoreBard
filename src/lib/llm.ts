@@ -20,6 +20,20 @@ export interface ChatMessage {
   content: string;
 }
 
+/** Keeps what nobody in the story knows from the model: names go out plain, and come back as what they stand for. */
+interface Cover {
+  any: boolean;
+  hide: (text: string) => string;
+  real: (name: string) => string;
+}
+let cover: () => Cover | undefined = () => undefined;
+export const coverWith = (fn: typeof cover) => void (cover = fn);
+
+const covered = (messages: ChatMessage[], c: Cover) => messages.map((m) => ({ ...m, content: c.hide(m.content) }));
+type Json = string | number | boolean | null | undefined | Json[] | { [key: string]: Json };
+const eachText = (x: Json, fn: (s: string) => string): Json =>
+  typeof x === "string" ? fn(x) : Array.isArray(x) ? x.map((y) => eachText(y, fn)) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, eachText(y, fn)])) : x;
+
 export interface StreamOptions {
   profile: ModelProfile;
   messages: ChatMessage[];
@@ -56,6 +70,19 @@ function noteCost(what: string, messages: ChatMessage[], start: number, first: n
  * grammar, so the output always parses). Used by the DM for decisions.
  */
 export function completeJSON<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
+  const c = cover();
+  if (!c?.any) return completed<T>(opts);
+  // Choices come back as they went out, so each is told by its plain wording.
+  const choices = new Map<string, string>();
+  const schema = eachText(opts.schema as Json, (s) => {
+    const plain = c.hide(s);
+    if (plain !== s) choices.set(plain, s);
+    return plain;
+  }) as object;
+  return completed<Json>({ ...opts, schema, messages: covered(opts.messages, c) }).then((x) => eachText(x, (s) => choices.get(s) ?? c.real(s)) as T);
+}
+
+function completed<T>(opts: Parameters<typeof rawCompleteJSON>[0]): Promise<T> {
   return withChatModel(
     () => {
       const done = reportDoing(opts.schemaName);
@@ -163,7 +190,8 @@ export function ownScript(answer: string, prompt: ChatMessage[]): string {
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */
 export function streamChat(opts: StreamOptions): Promise<string> {
-  return withChatModel(() => rawStreamChat(opts), opts.profile, opts.signal);
+  const c = cover();
+  return withChatModel(() => rawStreamChat(c?.any ? { ...opts, messages: covered(opts.messages, c) } : opts), opts.profile, opts.signal);
 }
 
 async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {

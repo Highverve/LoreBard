@@ -11,6 +11,7 @@ import { haggle, leaveShop, tradeGoods } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { ItemTile, type TileItem } from "./ItemTile";
 import { iconKey } from "../lib/items";
+import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
 type Tile = TileItem & { price: number };
@@ -25,6 +26,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const busy = useStore((s) => s.generating !== null);
   const characters = useChatCharacters(chatId);
   const merchant = characters[event.merchantId];
+  const veil = useVeil(chatId);
   const [tab, setTab] = useState<"buy" | "sell">("buy");
   const [buy, setBuy] = useState<Record<string, number>>({});
   const [sell, setSell] = useState<Record<string, number>>({});
@@ -40,7 +42,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const h = visit.haggled;
   const wares: Tile[] = visit.wares.map((w) => ({ ...w, price: buyPrice(w, h) }));
   const pack: Tile[] = (buyer ? states[buyer.id]?.inventory ?? [] : []).map((i) => ({
-    ...i,
+    ...(veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : i),
     price: sellPrice(i, h),
     note: i.kind === "quest" ? "Not for sale" : i.equipped ? "Take it off first" : undefined,
   }));

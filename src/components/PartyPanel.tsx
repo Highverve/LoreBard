@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus, Box, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
-import type { Character, CrowdMember, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
+import type { Character, CrowdMember, EffectUse, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, movePlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
@@ -17,7 +17,7 @@ import { fightOf } from "../lib/combat";
 import { iconOf } from "./ActionTypes";
 import { XP_RATES, atCap, xpToNext } from "../lib/levels";
 import { PointsButton } from "./LevelUp";
-import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
+import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, itemRules, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -34,6 +34,7 @@ import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
 import { fitOf } from "../lib/body";
 import { Gear } from "./Gear";
+import { knownDefects, liftsOne, toLift } from "../lib/unknown";
 import { ambienceFor, SILENT } from "../lib/ambience";
 import { ambiencesOf } from "../lib/audio";
 import { setPlaceAmbience } from "../lib/pictures";
@@ -93,6 +94,7 @@ export function PartyPanel({ chatId }: { chatId: string }) {
           chatId={chatId}
           character={c}
           state={states[p.characterId]}
+          states={states}
           turnMode={p.turnMode}
           status={p.status}
           party={everyoneHere}
@@ -383,6 +385,7 @@ function MemberCard({
   chatId,
   character: c,
   state: st,
+  states,
   turnMode,
   status,
   party,
@@ -392,6 +395,8 @@ function MemberCard({
   chatId: string;
   character: Character;
   state: ParticipantState;
+  /** Everyone's. */
+  states: Record<ID, ParticipantState>;
   turnMode: TurnMode;
   status: SceneStatus;
   party: Character[];
@@ -405,16 +410,31 @@ function MemberCard({
   const [detail, setDetail] = useState("");
   const how = detail.trim() || undefined;
   const fighting = useStore((s) => tab === "spells" && !!s.chats[chatId] && !!fightOf(s.chats[chatId]));
-  const used = () => setDetail("");
+  /** Which of the target's things something that removes defects is for. */
+  const [mend, setMend] = useState("");
+  const used = () => (setDetail(""), setMend(""));
   const down = isDown(c, st);
   // With every effect on them counted in.
   const now = asTheyAre(c, st);
-  const on = effectsOn(c, st);
+  const on = effectsOn(c, st).filter((h) => !h.hidden);
   const rules = rulesFor(c);
   const plain = st.conditions.filter((x) => !on.some((h) => h.effect.name.toLowerCase() === x.toLowerCase()));
   const bars = resourceDefs(c);
 
   const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
+  const flawed = knownDefects(states[target.id]);
+  const mends = flawed.length > 1 && (tab === "spells" ? c.spells.some((s) => liftsOne(s.effects, rules)) : tab === "items" && st.inventory.some((i) => liftsOne(itemRules(i).effects, rules)));
+  /** The item it's for, or false when that isn't settled yet. */
+  const aimed = (uses: EffectUse[] | undefined): string | undefined | false => {
+    if (!liftsOne(uses, rules)) return undefined;
+    const { item, problem } = toLift(target, states[target.id], flawed.some((i) => i.name === mend) ? mend : undefined);
+    if (item || (!flawed.length && uses!.length > 1)) {
+      if (/^Pick which item/.test(useStore.getState().error ?? "")) useStore.getState().setError(null);
+      return item;
+    }
+    useStore.getState().setError(`${problem}.`);
+    return false;
+  };
   // Only you and your group act on command; others act on their own turns.
   const canAct = isPlayer || status === "group";
   const playAnyone = useStore((s) => s.settings.playAnyone);
@@ -571,6 +591,19 @@ function MemberCard({
                   </select>
                 </label>
               )}
+              {mends && canAct && (
+                <label className="mb-1 flex items-center gap-2 text-[11px] text-muted">
+                  Defect
+                  <select className="field py-1 text-xs" title="Which item to remove defects from" value={flawed.some((i) => i.name === mend) ? mend : ""} onChange={(e) => setMend(e.target.value)}>
+                    <option value="">Pick an item…</option>
+                    {flawed.map((i) => (
+                      <option key={i.id} value={i.name}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {(tab === "spells" || tab === "items") && canAct && (
                 <input
                   className="field mb-1 py-1 text-xs"
@@ -600,12 +633,15 @@ function MemberCard({
                       <button
                         disabled={busy || !!short || slow || down || !canAct}
                         title={slow ? "Takes too long in a fight" : short ? `Needs ${short.cost} ${barName(short.key, c)}` : [type.name, s.description, costText(s, c)].join(" — ")}
-                        onClick={() =>
-                          (used(),
-                          target.id !== c.id
-                            ? void castOnSomeone(chatId, { kind: "cast", actor: c.id, spell: s.name, target: target.id, detail: how }, castText(c, s, target, how))
-                            : act({ kind: "cast", actor: c.id, spell: s.name, target: target.id, detail: how }, castText(c, s, target, how)))
-                        }
+                        onClick={() => {
+                          const on = aimed(s.effects);
+                          if (on === false) return;
+                          used();
+                          const cast = { kind: "cast" as const, actor: c.id, spell: s.name, target: target.id, detail: how, on };
+                          const said = castText(c, s, target, how ?? (on && `for the ${on}`));
+                          if (target.id !== c.id) void castOnSomeone(chatId, cast, said);
+                          else act(cast, said);
+                        }}
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
                       >
                         <Icon size={12} className={s.effect === "healing" ? "text-emerald-400" : "text-ember"} />
@@ -633,9 +669,12 @@ function MemberCard({
                     const held = i.kind === "weapon" || fitOf(i) === "hand";
                     act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
                   }}
+                  onInspect={(i) => act({ kind: "inspect", actor: c.id, item: i.name }, `${c.name} looks the ${i.name} over closely.`)}
                   onUse={(i) => {
+                    const on = i.kind === "weapon" ? undefined : aimed(itemRules(i).effects);
+                    if (on === false) return;
                     used();
-                    act({ kind: "use_item", actor: c.id, item: i.name, target: target.id }, `${c.name} uses ${i.name}${target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."));
+                    act({ kind: "use_item", actor: c.id, item: i.name, target: target.id, on }, `${c.name} uses ${i.name}${on ? ` on ${target.id !== c.id ? `${target.name}'s` : "the"} ${on}` : target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."));
                   }}
                 />
               )}

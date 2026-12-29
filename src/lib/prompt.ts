@@ -133,7 +133,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => ["condition", "effect", "item", "equip", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => ["condition", "effect", "item", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -325,7 +325,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   const inv = items.filter((i) => i.kind !== "armor" && !(i.equipped && !isHeld(i))).map((i) => `${label(i)}${i.equipped ? " (in hand/ready)" : ""}`);
   // What things do, in their own words, so the story can make use of it. What is on or in hand comes first.
   const does = items
-    .filter((i) => i.effect?.trim())
+    .filter((i) => i.effect?.trim() && i.veiled !== "all")
     .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
     .slice(0, 8)
     .map((i) => `${i.name}: ${clip(i.effect!.trim().replace(/[.;]+$/, ""), 120)}`);
@@ -334,7 +334,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}${(r as { text?: string }).text && r.tags?.length ? ` (${(r as { text?: string }).text!.charAt(0).toLowerCase()}${(r as { text?: string }).text!.slice(1)})` : ""}`);
   const coins = st?.coins ?? c.coins ?? 0;
   // What holds them, each with what it's like: the words follow it.
-  const on = effectsOn(c, st);
+  const on = effectsOn(c, st).filter((h) => !h.hidden);
   const states_ = [
     ...new Set([
       ...(st?.conditions ?? []).filter((x) => !on.some((h) => h.effect.name.toLowerCase() === x.toLowerCase())),
@@ -629,8 +629,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     // What came of trying something on an object: the roll, the lock, or why it couldn't be done.
-    if (m.action?.kind === "thing") {
-      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
+    if (m.action?.kind === "thing" || m.action?.kind === "inspect") {
+      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }
     // What sort of thing they did, while it's fresh: a social skill isn't told like a spell.

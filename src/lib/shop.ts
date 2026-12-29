@@ -11,6 +11,7 @@ import { between, rollItems, tableFor, worldLoot } from "./loot";
 import type { States } from "./mechanics";
 import { rulesOf } from "./rules";
 import { isPresent } from "./scene";
+import { cursesOf } from "./unknown";
 
 /** Words that mark someone who sells for a living. */
 const TRADE = /\b(merchant|trader|shop|shopkeep|vendor|peddler|pedlar|hawker|smith|blacksmith|armou?rer|weaponsmith|fletcher|bowyer|alchemist|apothecary|herbalist|innkeeper|tavern ?keeper|barkeep|fence|quartermaster|tinker|tailor|clothier|seamstress|hatter|milliner|cobbler|shoemaker|bootmaker|goldsmith|silversmith|wandmaker|baker|brewer|haberdasher|jeweler|jeweller|outfitter|provisioner|chandler|stall|market|wares|sells?)/i;
@@ -32,7 +33,7 @@ export function pickWares(merchant: Character, catalog: CatalogItem[], world?: P
   if (!isMerchant(merchant)) return [];
   const table = waresTable(merchant, worldLoot(world).tables);
   if (!table) return [];
-  return rollItems(table, catalog, traits(merchant), { rules: rulesOf(world), many: (i) => (i.kind === "consumable" ? between([2, 5]) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1) });
+  return rollItems(table, catalog.filter((i) => !i.effects?.some((u) => u.curse)), traits(merchant), { rules: rulesOf(world), many: (i) => (i.kind === "consumable" ? between([2, 5]) : i.rarity === "common" && Math.random() < 0.4 ? 2 : 1) });
 }
 
 /** What something is worth in coins: its own value, else its rarity's. */
@@ -104,8 +105,8 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
   // their own things that were bought left their inventory with the trade.
   const st = states[merchantId];
   const own = (st?.inventory ?? [])
-    .filter((i) => !i.equipped && i.kind !== "quest" && !left.some((w) => w.quantity > 0 && same(w.name, i.name)))
-    .map(({ id: _id, ...rest }) => ({ ...rest, own: true }));
+    .filter((i) => !i.equipped && i.kind !== "quest" && !cursesOf(i).length && !left.some((w) => w.quantity > 0 && same(w.name, i.name)))
+    .map(({ id: _id, veiled: _v, ...rest }) => ({ ...rest, own: true }));
   return { at, merchantId, open, closedBy, haggled, wares: [...left.filter((w) => w.quantity > 0), ...own], trades };
 }
 

@@ -7,7 +7,8 @@ import { FITS, fitLabel, racesOf } from "../lib/body";
 import { itemsForWorld, RARITIES, rarityOf } from "../lib/items";
 import { fits, FRESH, KINDS_LOOTED, newTable, wants, worldLoot } from "../lib/loot";
 import { THREATS, threatOf } from "../lib/monsters";
-import { rulesOf } from "../lib/rules";
+import { attributesOf, rulesOf } from "../lib/rules";
+import { CURSE_CHANCE, curseHours, sightOf } from "../lib/unknown";
 import { weaponKindsOf } from "../lib/weapons";
 import { ConfirmButton, DeleteIcon } from "./form";
 import { GenerateItemsDialog } from "./GenerateItemsDialog";
@@ -23,6 +24,32 @@ const FORS: Record<For, { label: string; all: string; any: string; tags: string;
   merchant: { label: "Merchant", all: "Merchants", any: "Any other merchant", tags: "Sold by", hint: "Trades, e.g. smith, tavern" },
 };
 const FRESH_LABELS: Record<Loot["fresh"], string> = { never: "Never", rarely: "Rarely", sometimes: "Sometimes", often: "Often" };
+
+const SIGHTS = [8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 30];
+/** What Intelligence recognizes each rarity on sight. */
+function Sight({ world, onChange }: { world: World; onChange: (v: NonNullable<Loot["sight"]>) => void }) {
+  const now = sightOf(world);
+  const name = attributesOf(rulesOf(world)).find((a) => a.as.includes("int"))?.name ?? "Intelligence";
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <span title="Someone in the group with this much knows what a found item is at once. Anyone else can inspect it.">Recognized with {name}</span>
+      {RARITIES.map((r) => (
+        <label key={r.key} className="flex items-center gap-1.5 text-xs">
+          <span className={r.text}>{r.label}</span>
+          <select className="field w-24 px-2 py-1" value={now[r.key] ?? "never"} onChange={(e) => onChange({ ...world.loot?.sight, [r.key]: e.target.value === "never" ? null : Number(e.target.value) })}>
+            <option value={0}>Always</option>
+            {SIGHTS.map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+            <option value="never">Never</option>
+          </select>
+        </label>
+      ))}
+    </div>
+  );
+}
 
 /** From and to. The other end gives way, so the first never passes the second. */
 function Range({ label, value, max, onChange }: { label: string; value: [number, number]; max: number; onChange: (v: [number, number]) => void }) {
@@ -357,7 +384,8 @@ export function LootPage({ world }: { world: World }) {
           ))}
       </div>
       <GenerateItemsDialog open={making.on} onClose={() => setMaking((m) => ({ ...m, on: false }))} defaultWorldId={world.id} start={start} fits={(d) => !making.table || fits(d, making.table, rules)} />
-      <div className="flex items-center gap-2 text-sm">
+      <Sight world={world} onChange={(sight) => change(() => ({ sight }))} />
+      <div className="flex flex-wrap items-center gap-2 text-sm">
         New items
         <select className="field w-32 px-2 py-1" title="How often something found is newly made up. It joins this world's items." value={loot.fresh} onChange={(e) => change(() => ({ fresh: e.target.value as Loot["fresh"] }))}>
           {(Object.keys(FRESH) as Loot["fresh"][]).map((k) => (
@@ -366,6 +394,15 @@ export function LootPage({ world }: { world: World }) {
             </option>
           ))}
         </select>
+        <span className="ml-4" title="How many Rare or finer finds have one of the defects in Rules > Effects. Shops never sell them.">
+          Finds with a defect
+        </span>
+        <NumberField min={0} max={100} className="field w-16 px-2 py-1 text-center" aria-label="Finds with a defect" value={loot.curses ?? CURSE_CHANCE} onChange={(curses) => change(() => ({ curses }))} />%
+        <span className="ml-4" title="Hours the item is worn or held before its defect shows by itself">
+          Defect shows after
+        </span>
+        <NumberField integer min={1} max={9999} className="field w-20 px-2 py-1 text-center" aria-label="Defect shows after" value={curseHours(world)} onChange={(h) => change(() => ({ curseHours: h }))} />
+        hours
         {world.loot && (
           <span className="ml-auto">
             <ConfirmButton onConfirm={() => change(undefined)} confirmLabel="Click again to reset">

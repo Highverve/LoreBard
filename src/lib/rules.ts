@@ -67,7 +67,20 @@ export const BUILT_IN_EFFECTS: Effect[] = [
   fx("blessed", "Blessed", "Sure of hand, as if something watched over them", { n: 10, unit: "minutes" }, { good: true, hit: 2 }),
   fx("shielded", "Shielded", "Guarded by something blows glance off", { n: 10, unit: "minutes" }, { good: true, armor: 3 }),
   fx("mending", "Mending", "Wounds closing as you watch", rounds(3), { good: true, bars: [{ key: "hp", amount: "+1d4" }], every: "round" }),
+  fx("curse-lifted", "Defects removed", "What was wrong with it is gone", "once", { good: true, lifts: true }),
   fx("inspired", "Inspired", "Heartened, and carrying it in their bearing", { n: 1, unit: "hours" }, { good: true, hit: 1, abilities: { cha: 2 } }),
+];
+
+/** What can be wrong with an item: a cost, and mostly something in return. They hold while it's worn or held. */
+export const BUILT_IN_DEFECTS: Effect[] = [
+  fx("unequippable", "Unequippable", "Won't come off, whatever they try", "cured", { stuck: true }),
+  fx("bloodthirst", "Bloodthirst", "It takes a little of its bearer with every day", "cured", { damage: 4, bars: [{ key: "hp", amount: "-2d4" }], every: "day" }),
+  fx("leaden-limbs", "Leaden limbs", "Every movement drags", "cured", { armor: 3, abilities: { dex: -4 } }),
+  fx("cold-heart", "Cold heart", "Warmth has gone out of their voice and eyes", "cured", { hit: 1, damage: 3, abilities: { cha: -4 } }),
+  fx("whispers", "Whispers", "Something mutters at the edge of hearing", "cured", { hit: 3, abilities: { wis: -4 } }),
+  fx("wasting", "Wasting", "Thinner and paler by the day", "cured", { abilities: { str: 4, con: -4 } }),
+  fx("recklessness", "Recklessness", "They no longer flinch from a blow", "cured", { damage: 4, armor: -2 }),
+  fx("fogged-mind", "Fogged mind", "Names and thoughts slip away", "cured", { abilities: { dex: 4, int: -4 } }),
 ];
 
 /** Bars to start from: they come set up, and everything on them can be changed. */
@@ -81,9 +94,17 @@ export const BAR_PRESETS: BarRule[] = [
   { key: "mana", name: "Mana", max: 20, color: "#8b5cf6", who: "people", text: "Power to spend on magic" },
 ];
 
-export const DEFAULT_RULES: Rules = { bars: [], attributes: [], actions: [], effects: BUILT_IN_EFFECTS };
+export const DEFAULT_RULES: Rules = { bars: [], attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
 
-export const rulesOf = (world?: Pick<World, "rules">): Rules => world?.rules ?? DEFAULT_RULES;
+const whole = new WeakMap<Rules, Rules>();
+/** Rules saved before there were defects get the built-in ones, and what removes them. Once saved again they keep their own lists. */
+function completed(r: Rules): Rules {
+  if (r.defects) return r;
+  let out = whole.get(r);
+  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => e.lifts && !r.effects.some((x) => x.id === e.id))], defects: BUILT_IN_DEFECTS }));
+  return out;
+}
+export const rulesOf = (world?: Pick<World, "rules">): Rules => (world?.rules ? completed(world.rules) : DEFAULT_RULES);
 /** The rules a character in play is under. */
 export const rulesFor = (c?: Character): Rules => c?.stats.rules ?? DEFAULT_RULES;
 export const attributesOf = (rules: Rules): AttributeDef[] => (rules.attributes.length ? rules.attributes : CLASSIC);
@@ -184,6 +205,8 @@ export function effectDoes(e: Effect, rules: Rules): string {
     e.helps?.with.trim() && e.helps.amount && `${n0(e.helps.amount)} on rolls ${/^to /i.test(e.helps.with.trim()) ? "" : "about "}${e.helps.with.trim()}`,
     e.held && "can't act",
     e.calm && "won't strike whoever did it",
+    e.stuck && "can't be taken off",
+    e.lifts && (e.liftsAll ? "removes every defect" : "removes one item's defects"),
   ].filter(Boolean);
   return out.length ? out.join(", ") : e.text.trim() ? "a note the story follows" : "nothing yet";
 }
@@ -201,7 +224,7 @@ export const effectLasts = (e: Effect, rules: Rules): string =>
 /** An effect of an item's own goes by its own id. */
 export const idOfUse = (u: EffectUse): ID => u.is?.id ?? u.effect;
 export const effectOf = (u: EffectUse, rules: Rules): Effect | undefined => {
-  const e = u.is ?? rules.effects.find((x) => x.id === u.effect);
+  const e = u.is ?? rules.effects.find((x) => x.id === u.effect) ?? rules.defects?.find((x) => x.id === u.effect);
   return e && u.lasts && u.when !== "worn" ? { ...e, lasts: u.lasts } : e;
 };
 /** The effect of this name, as a story or a model would write it ("charm", "is poisoned"). */
@@ -248,7 +271,7 @@ function underRules(c: Character, rules: Rules, me: boolean, lessons?: Lessons):
 /** Everyone a chat may need, its creatures included, under its world's rules. The same objects until something changes. Never save these. */
 export function inPlay(chat: Chat | undefined, characters: Record<ID, Character>, world?: Pick<World, "rules">): Record<ID, Character> {
   const all = withMonsters(chat, characters);
-  const rules = world?.rules;
+  const rules = world?.rules && rulesOf(world);
   if (!chat || !rules) return all;
   const lessons = lessonsIn(chat);
   const hit = tables.get(all);
@@ -258,9 +281,14 @@ export function inPlay(chat: Chat | undefined, characters: Record<ID, Character>
   return out;
 }
 
+/** What's to blame when nobody knows. */
+export const UNSEEN = "something unseen";
+
 export interface Holding extends Omit<ActiveEffect, "at" | "round"> {
   /** Where it comes from: laid on them, a bar's level, or something worn. */
   from: "effect" | "bar" | "item";
+  /** It works, but nobody knows where it comes from. */
+  hidden?: boolean;
   at?: number;
   round?: number;
 }
@@ -297,7 +325,7 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
     if (!i.equipped && ((i.kind !== "misc" && i.kind !== "quest") || fitOf(i))) continue;
     for (const u of itemRules(i).effects ?? []) {
       const effect = u.when === "worn" && suits(u, i, c) ? effectOf(u, rules) : undefined;
-      if (effect) out.push({ effect, from: "item" });
+      if (effect) out.push({ effect, from: "item", ...((i.veiled === "all" || (i.veiled && u.curse)) && { hidden: true }) });
     }
   }
   return out;
@@ -305,7 +333,7 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
 
 /** What may help or hinder them on a roll, each once. Whether it bears on this one is for the model to say. */
 export const helpsOn = (c: Character, st: ParticipantState | undefined): { name: string; with: string; amount: number }[] => {
-  const out = effectsOn(c, st).flatMap(({ effect: e }) => (e.helps?.with.trim() && e.helps.amount ? [{ name: e.name, with: e.helps.with.trim(), amount: e.helps.amount }] : []));
+  const out = effectsOn(c, st).flatMap(({ effect: e, hidden }) => (e.helps?.with.trim() && e.helps.amount ? [{ name: hidden ? UNSEEN : e.name, with: e.helps.with.trim(), amount: e.helps.amount }] : []));
   return out.filter((h, i) => out.findIndex((x) => x.name === h.name && x.with === h.with) === i);
 };
 /** The question a help hangs on, as the answers are kept by it. */
@@ -450,7 +478,7 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
           const sign = b.amount.startsWith("-") ? -1 : 1;
           let sum = 0;
           for (let i = 0; i < Math.min(times, 200); i++) sum += roll(b.amount.replace(/^[+-]/, "")).total;
-          change(b.key, sign * sum, e.name);
+          change(b.key, sign * sum, h.hidden ? UNSEEN : e.name);
         }
       if (h.from !== "effect") continue;
       const end = (reason: string) => push({ type: "effect", change: "end", actorId: c.id, effect: e, at: now.at, round: now.round, reason });

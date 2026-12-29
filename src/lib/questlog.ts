@@ -9,7 +9,7 @@ import type { Action } from "./mechanics";
 import { chatPlaces, isPresent, toldBy } from "./scene";
 import { tierInfo } from "./quests";
 import { oneOf } from "./monsters";
-import { FOUND } from "./things";
+import { FOUND, SEARCHES } from "./things";
 
 export type QuestStatus = "offered" | "active" | "declined" | "completed" | "failed" | "abandoned";
 
@@ -182,7 +182,7 @@ const sameItem = (a: string, b: string) => norm(a) === norm(b) || norm(a).includ
  * step's place, getting or handing over its item, its creature falling. The
  * DM's quest pass catches everything else (talking, any other way through).
  */
-export function questChecks(log: QuestLog, chat: Chat, events: GameEvent[], ctx: { world?: World; catalog: CatalogItem[] }): QuestEvent[] {
+export function questChecks(log: QuestLog, chat: Chat, events: GameEvent[], ctx: { world?: World; catalog: CatalogItem[]; done?: string }): QuestEvent[] {
   const out: QuestEvent[] = [];
   const group = new Set(chat.participants.filter((p) => p.status === "group" && !p.monster).map((p) => p.characterId));
   const places = chatPlaces(chat, ctx.world);
@@ -203,6 +203,7 @@ export function questChecks(log: QuestLog, chat: Chat, events: GameEvent[], ctx:
     )
       how = "defeated";
     else if (seeksGoods(q, s, chat, ctx.world) && events.some((e) => e.type === "thing" && e.change === "hold" && e.reason === FOUND)) how = "found them";
+    else if (ctx.done && searchedOut(q, s, chat, events, ctx.done, ctx.world)) how = "found";
     // A small job to be rid of something is done when the last of them falls.
     else if (q.quest.tier === "errand" && !REPORTS.test(s.goal) && !standing(s, chat, events)) {
       const them = new Set(wanted(s, chat).map((m) => m.id));
@@ -257,6 +258,46 @@ export function seeksGoods(q: ChatQuest, s: QuestStep, chat: Chat, world?: World
   const target = s.locationId ?? places.filter((l) => l.name.length > 3 && s.goal.toLowerCase().includes(l.name.toLowerCase())).pop()?.id ?? places.filter((l) => l.name.length > 3 && said.includes(l.name.toLowerCase())).pop()?.id ?? q.quest.locationId;
   return within(places, chat.currentLocationId, target);
 }
+/** What shows a step done tells of one that was done already ("found the merchant", for handing him the cloth). */
+export function oldNews(q: ChatQuest, s: QuestStep, how: string | undefined): boolean {
+  const told = how?.trim();
+  if (!told) return false;
+  // Having found them is not having dealt with them.
+  if (/^\W*(?:\p{Lu}\S+ )?(?:has |have )?(locat|found|spot|notic|identif|saw|sight|discover)\w*\b/iu.test(told) && !FINDS.test(s.goal) && !/\b(and|then)\b/i.test(told)) return true;
+  const done = q.quest.steps.filter((x) => x.id !== s.id && q.steps[x.id]).map((x) => toldBy(told, x.goal));
+  return done.some((n) => n >= 0.5 && n > toldBy(told, s.goal));
+}
+
+const CHANGES_HANDS = /\b(exchang|swap|trad|hand|gave|giv|return|deliver|brought|bring|took|tak|receiv|accept|pass|switch|replac|got|get|back)\w*\b/i;
+/** A step of handing something over or swapping it needs words of that; talking someone round is not it yet. */
+export function noHandover(s: QuestStep, how: string | undefined, text: string, events: GameEvent[]): boolean {
+  if (isReport(s) || !/^\W*(exchange|swap|trade|deliver|hand|give|return|bring|pass)\b/i.test(s.goal) || events.some((e) => e.type === "item")) return false;
+  return !CHANGES_HANDS.test(how?.trim() || text);
+}
+
+/** Whether this message is from someone who can take a report: whoever asked, or the narrator telling of them. */
+export function heardReport(q: ChatQuest, s: QuestStep, m: Chat["messages"][number], chat: Chat): boolean {
+  if (!isReport(s) || m.role === "user" || m.role === "system") return true;
+  const giver = q.quest.giverId;
+  if (m.role === "narrator") return !giver || presentIn(chat, giver);
+  if (m.crowdId) return !giver && s.goal.toLowerCase().includes((m.speakerName ?? chat.crowd?.find((c) => c.id === m.crowdId)?.name ?? "").toLowerCase().replace(/^(the|an?)\s+/, ""));
+  return !giver || m.characterId === giver;
+}
+
+/** Someone or something an errand has you look for, close by: a good search with that in mind finds it. */
+export function searchedOut(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[], done: string, world?: World): boolean {
+  if (q.quest.tier !== "errand" || !/^\W*(find|locate|look for|search|track down|seek|hunt down|spot|recover|retrieve)\b/i.test(s.goal) || !SEARCHES.test(done)) return false;
+  if (!events.some((e) => e.type === "roll" && e.actorId === chat.playerCharacterId && /^(Perception|Investigation|Survival)\b.* vs DC \d+: success/.test(e.label))) return false;
+  const near = s.locationId ?? q.quest.locationId;
+  if (near && !within(chatPlaces(chat, world), chat.currentLocationId, near)) return false;
+  const words = (t: string) => new Set((t.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter((w) => !SMALL.test(w)).map((w) => w.replace(/s$/, "")));
+  // Naming only where you look isn't looking for them.
+  const where = words(chatPlaces(chat, world).find((l) => l.id === chat.currentLocationId)?.name ?? "");
+  const asked = words(s.goal);
+  return [...words(done)].some((w) => asked.has(w) && !where.has(w));
+}
+const SMALL = /^(find|look\w*|search\w*|the|and|for|who|that|this|with|from|into|near|around|along|someone|somewhere|here|there|they|them|their|his|her|him|she|you|your|are|was|has|have|not|any|all|where|what|place|area|back)$/;
+
 const BRINGS = /\b(deliver\w*|bring\w*|give\w*|hand\w*|take\w* .+ to|return\w*)\b/i;
 
 /**

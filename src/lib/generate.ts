@@ -3,6 +3,7 @@
  * inventory) grounded in a world's lore, from a short direction. One
  * JSON-schema-constrained call; numbers are clamped by code afterwards.
  */
+import { shortPlace } from "./scene";
 import { POPULATIONS, isPopulation } from "./population";
 import type { Population } from "../types";
 import { BUILDS, FITS, guessFit, racesOf } from "./body";
@@ -1103,7 +1104,7 @@ The world's description and lore are background only: use them lightly and only 
           role: "system",
           content: `You invent places for a fantasy roleplay world. Make ${n} distinct ${where}${direction.trim() ? ", matching the request" : ""}.
 ${focus}
-- name: a proper place name, 1-4 words, Title Case, original to this world. Vary the naming: not every name "The X Y".
+- name: a proper place name, 1-4 words, Title Case, original to this world. Only its own name: never with the place it lies in before or after it ("Textile Quarter", not "Eastern Island - Textile Quarter"). Vary the naming: not every name "The X Y".
 - description: 1-2 sentences: what it looks like and what happens there. Concrete and evocative.
 - interior: true if it is under a roof or underground, where weather can't reach (a tavern, a hall, a cave); false if it is open to the sky (a region, a town, a street, a courtyard).
 - population: how many people are usually about at one spot of it: ${POPULATIONS.map((p) => `${p.key} = ${p.about}`).join("; ")}.${parent ? `
@@ -1123,7 +1124,7 @@ Do not reuse these names: ${[...taken].join(", ") || "none"}.${
       ],
     });
     for (const l of res.locations ?? []) {
-      const name = l.name?.trim() ?? "";
+      const name = shortPlace(l.name ?? "", parent?.name);
       if (!name || taken.has(name.toLowerCase())) continue;
       taken.add(name.toLowerCase());
       out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true, ...(isPopulation(l.population) && { population: l.population }), ...(parent && l.restricted === true && { restricted: true }) });

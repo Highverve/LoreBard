@@ -5,7 +5,7 @@
  * until they talk to the right person or look at the right thing.
  */
 import type { Character, Chat, CrowdMember, GameEvent, ID, Quest, QuestEvent, Thing, World } from "../types";
-import { formerLabels, sameLabel } from "./alike";
+import { formerLabels, isGroup, sameLabel } from "./alike";
 import { newId } from "./defaults";
 import { xpRules } from "./levels";
 import { deriveQuestLog, givenBy, withReport, type QuestLog } from "./questlog";
@@ -29,7 +29,8 @@ export function plantedIn(chat: Chat, upto = chat.messages.length): Planted[] {
 const waiting = (chat: Chat, log: QuestLog, upto?: number) => plantedIn(chat, upto).filter((p) => p.placeId === chat.currentLocationId && !log[p.questId]);
 
 /** Is this figure the one an errand was written for? They may have given their name since. */
-const isThem = (m: CrowdMember, name: string) => sameName(m.name, name) || sameLabel(m.name, name) || m.details.some((d) => d === `known before as "${name}"`);
+const isThem = (m: CrowdMember, name: string) =>
+  sameName(m.name, name) || m.details.some((d) => d === `known before as "${name}"`) || (!isGroup(m.name) && sameLabel(m.name, name));
 
 /** The errands someone could bring up now: a figure or character their own, the narrator what's there to be seen. */
 export function errandsOf(chat: Chat, log: QuestLog, who: "narrator" | CrowdMember | Character, upto?: number): Quest[] {
@@ -89,7 +90,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function plant(e: RawErrand, a: { world: World; placeId: ID; box?: Thing }): GameEvent[] {
   const now = Date.now();
   const plain = e.name.trim().replace(/^(a|an|the)\s+/i, "").replace(/[.:;]+$/, "");
-  const name = plain === plain.toUpperCase() ? plain.toLowerCase().replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase()) : plain;
+  const shown = e.found === "notice" && !/\b(notice|poster|bill|sign|note|message|board|plaque|parchment|letter|list|flyer|placard|scrawl|carving|inscription|screen|display)\b/i.test(plain) ? `${plain.replace(/^\p{Lu}+:\s*/u, "")} Notice` : plain;
+  const name = shown === shown.toUpperCase() ? shown.toLowerCase().replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase()) : shown;
   const person = e.found === "person";
   const steps = e.steps.map((s) => s.trim()).filter(Boolean);
   const quest: Quest = {
@@ -100,15 +102,23 @@ export function plant(e: RawErrand, a: { world: World; placeId: ID; box?: Thing 
     hook: e.hook.trim(),
     notes: "",
     locationId: a.placeId,
-    steps: (person ? withReport(steps, `the ${name.toLowerCase()}`) : steps).map((goal) => ({ id: newId(), kind: "other" as const, goal: cap(goal), approaches: [] })),
+    steps: (person ? withReport(steps, `the ${name.toLowerCase()}`) : steps).map((goal) => ({ id: newId(), kind: "other" as const, goal: cap(whole(goal)), approaches: [] })),
     reward: { coins: Math.max(0, Math.min(25, Math.round(e.coins) || 0)), xp: xpRules(a.world.rules).errand, itemIds: [] },
     requires: [],
     createdAt: now,
     updatedAt: now,
   };
   const base = { type: "quest", change: "plant", questId: quest.id, title: quest.title, quest, placeId: a.placeId } as const;
-  if (person) return [{ type: "crowd", change: "add", name: cap(name), detail: e.looks.trim() || undefined, comes: false }, { ...base, by: "person", name: cap(name) }];
+  if (person) return [{ type: "crowd", change: "add", name: cap(name), detail: e.looks.trim() || undefined, comes: false, own: true }, { ...base, by: "person", name: cap(name) }];
   if (e.found === "item" && a.box) return [{ ...base, by: "inside", name: cap(name), thingId: a.box.id }];
   const thing: Thing = { id: newId(), name: cap(name), text: e.looks.trim(), durability: 1, takes: true };
   return [{ type: "thing", change: "add", placeId: a.placeId, things: [thing] }, { ...base, by: "notice", name: thing.name, thingId: thing.id }];
+}
+
+/** A goal cut off at its length limit, back to its last whole thought ("Find the merchant, who is somewhere wearing"). */
+export function whole(goal: string): string {
+  const g = goal.trim();
+  if (g.length < 85 || /[.!?)"\u201d]$/.test(g)) return g.replace(/\.$/, "");
+  const at = Math.max(...[", ", "\u2014", " - ", "; ", ". ", " ("].map((c) => g.lastIndexOf(c)));
+  return at > 20 ? g.slice(0, at).trim() : g;
 }

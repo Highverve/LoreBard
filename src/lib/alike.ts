@@ -91,6 +91,8 @@ export function sameLabel(a: string, b: string, genders: [string | undefined, st
   const [x, y] = [readLabel(a), readLabel(b)];
   if (x.other || y.other || !x.head || x.head !== y.head) return false;
   if (genders[0] && genders[1] && genders[0] !== genders[1]) return false;
+  // One of a crowd told apart from it isn't the crowd.
+  if (isGroup(a) !== isGroup(b) && (x.marks.length || y.marks.length)) return false;
   return !x.marks.length || !y.marks.length || x.marks.some((m) => y.marks.includes(m));
 }
 
@@ -120,7 +122,7 @@ export function worksAs(c: Character, label: string): boolean {
 function labelsOf(m: CrowdMember) {
   const before = m.details.flatMap((d) => d.match(/known before as "(.+)"/)?.[1] ?? []);
   const told = m.details.flatMap((d) => d.match(/\b(?:named|name is|called|goes by)\s+(\p{Lu}[\p{L}'-]+)/u)?.[1] ?? []);
-  const names = [...told, ...[m.name, ...before].filter((l) => /^\p{Lu}/u.test(l) && !/^(the|a|an)\s/i.test(l)).map(callName)];
+  const names = [...told, ...[m.name, ...before].filter((l) => /^\p{Lu}\S*(\s+\p{Lu}\S*)*$/u.test(l) && !/^(the|a|an)\s/i.test(l) && !isGroup(l)).map(callName)];
   return { names, labels: [m.name, ...before].map(readLabel) };
 }
 
@@ -133,18 +135,32 @@ export function isGroup(label: string): boolean {
 
 /** Which of these background figures a text speaks of: by name, or by what they are when that fits only one. */
 export function calledOut(text: string, crowd: CrowdMember[]): CrowdMember[] {
-  const words = join(text).match(/[\p{L}'-]+/gu)?.map((w) => w.replace(/'s$/, "")) ?? [];
+  // Called just what they're called here: that's who it is, and those words don't also mean "the vendors" beside them.
+  let left = join(text);
+  const plainly = [...crowd]
+    .map((m) => ({ m, label: join(m.name).replace(/^(the|a|an)\s+/, "").trim() }))
+    .sort((a, b) => b.label.length - a.label.length)
+    .filter(({ label }) => {
+      if (label.length < 3) return false;
+      const found = new RegExp(`(?<!\\p{L})${label.replace(/[^\p{L}\p{N} ]/gu, ".")}(?!\\p{L})`, "gu");
+      if (!found.test(left)) return false;
+      left = left.replace(found, " ");
+      return true;
+    })
+    .map(({ m }) => m);
+  crowd = crowd.filter((m) => !plainly.includes(m));
+  const words = left.match(/[\p{L}'-]+/gu)?.map((w) => w.replace(/'s$/, "")) ?? [];
   const has = new Set(words);
   const trades = new Set(words.map(trade));
   const byName = crowd.filter((m) => labelsOf(m).names.some((n) => has.has(n.toLowerCase())));
   const byWork = crowd.filter((m) => !byName.includes(m) && labelsOf(m).labels.some((l) => l.head && trades.has(l.head)));
   const lone = byWork.filter((m) => {
     const heads = labelsOf(m).labels.map((l) => l.head);
-    const rivals = byWork.filter((x) => x !== m && labelsOf(x).labels.some((l) => heads.includes(l.head)));
+    const rivals = [...byName, ...byWork].filter((x) => x !== m && labelsOf(x).labels.some((l) => heads.includes(l.head)));
     // Two guards here: "the tall guard" is one of them, "the guard" could be either.
     return !rivals.length || labelsOf(m).labels.some((l) => l.marks.some((w) => has.has(w)));
   });
-  return [...byName, ...lone];
+  return [...plainly, ...byName, ...lone];
 }
 
 /**

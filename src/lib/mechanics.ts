@@ -2,6 +2,7 @@
  * The rules engine. Everything numeric happens here, in code:
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
+import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
 import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { beastName, bestiaryMatch, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
@@ -15,7 +16,7 @@ import { childHere, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { peopleHere } from "./population";
 import { neededHere } from "./errands";
-import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, worldCast } from "./scene";
+import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
@@ -300,7 +301,7 @@ export type Action =
   | { kind: "leave_group"; who: string }
   | { kind: "dies"; who: string; reason?: string }
   // Background figures
-  | { kind: "crowd_add"; name: string; detail?: string; tags?: string[] }
+  | { kind: "crowd_add"; name: string; detail?: string; tags?: string[]; behind?: boolean }
   | { kind: "crowd_note"; name: string; detail: string }
   | { kind: "crowd_leave"; name: string }
   /** Monsters appear: one from the world's bestiary by name, else an improvised one of that threat. */
@@ -317,7 +318,8 @@ export type Action =
   /** The story shows an object in another state. */
   | { kind: "thing_now"; thing: ID; now: ThingChange; state?: string }
   /** The story brings up an object that wasn't known to be here. */
-  | { kind: "thing_add"; thing: Thing }
+  /** `at`: where it stands, if that is somewhere else. `behind`: passed before the group moved on in the same message. */
+  | { kind: "thing_add"; thing: Thing; at?: string; behind?: boolean }
   /** A building near here, told of but not gone to. */
   | { kind: "place_add"; name: string; detail?: string };
 
@@ -682,7 +684,7 @@ export const conditionWord = (c: string) => {
 };
 
 /** "a rusty dagger" -> "Rusty Dagger". */
-const itemName = (s: string) => placeName(s.replace(/^(a|an|the|some|her|his|their|my|your)\s+/i, ""));
+const itemName = (s: string) => tidyName(s.replace(/^(a|an|the|some|her|his|their|my|your)\s+/i, ""));
 
 /** Guesses what a found item is, so a picked-up dagger can be fought with. */
 const WEAPON_DICE: [RegExp, string][] = [
@@ -756,7 +758,11 @@ export function resolveActions(
   // Someone who steps into the scene isn't an object as well.
   const figures = actions.flatMap((a) => (a.kind === "crowd_add" || a.kind === "monster_add" ? [a.name] : []));
   actions = actions.filter((a) => a.kind !== "thing_add" || !figures.some((n) => sameName(n, a.thing.name)));
-  const opens = (a: Action) => a.kind === "thing" || a.kind === "thing_add" || a.kind === "thing_now";
+  // What is told of on arriving stands at the new place: it comes after the move. What was passed before setting out stays behind.
+  const moves = actions.some((a) => a.kind === "move");
+  const behind = (a: Action) => (a.kind === "thing_add" || a.kind === "crowd_add") && !!a.behind;
+  const there = (a: Action) => moves && a.kind === "thing_add" && !a.behind;
+  const opens = (a: Action) => a.kind === "thing" || (a.kind === "thing_add" && !there(a)) || a.kind === "thing_now" || (moves && behind(a));
   // What the player tries comes before what they write comes of it.
   const tries = (a: Action) => ctx.told !== undefined && a.kind === "check";
   actions = [
@@ -767,10 +773,12 @@ export function resolveActions(
     ...actions.filter(
       (a) =>
         !opens(a) &&
+        !there(a) &&
         !tries(a) &&
         a.kind !== "gain_item" &&
         !(a.kind === "lose_item" && gained.some((g) => norm(g.actor) === norm(a.actor) && (norm(g.item).includes(norm(a.item)) || norm(a.item).includes(norm(g.item))))),
     ),
+    ...actions.filter(there),
   ];
   if (opts.speakerId !== undefined) {
     actions = actions.filter((a) => {
@@ -1458,8 +1466,19 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     }
 
     case "thing_add": {
-      const place = ctx.chat.currentLocationId;
+      const came = events.flatMap((e) => (e.type === "move" ? [e.locationId] : [])).pop();
+      const here = came ?? ctx.chat.currentLocationId;
       const scene = sceneNow(ctx, events);
+      if (a.at) {
+        const at = shortPlace(a.at, ctx.world?.name);
+        const place = meantPlace(chatPlaces(applySceneEvents(ctx.chat, events.filter((e) => e.type === "move"), ctx.characters), ctx.world), at);
+        if (place?.id !== here) {
+          const told = [...ctx.chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []), ...events].some((e) => e.type === "thing" && e.change === "add" && !!e.where && e.things.some((t) => sameName(t.name, a.thing.name)));
+          if (told || (place && named(thingsAt(scene, place.id), a.thing.name, (t) => t.thing.name))) return;
+          return push({ type: "thing", change: "add", placeId: place?.id ?? "", things: [a.thing], where: place?.name ?? at });
+        }
+      }
+      const place = here;
       if (!place || named(thingsAt(scene, place), a.thing.name, (t) => t.thing.name)) return;
       // Someone, or something alive, isn't an object too.
       const alive = [...(ctx.chat.monsters ?? []), ...events.flatMap((e) => (e.type === "monster" ? [e.instance] : []))];
@@ -1547,6 +1566,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     }
 
     case "gain_item": {
+      // What the game counts by itself is no item.
+      if (/^(\d+\s*)?(xp|exp|experience|experience points?|levels?)(\s*[x×]?\s*\d+)?$/i.test(a.item.trim())) return;
       const actor = who(a.actor)!;
       // Something lying here, or in something open: it's that one, and it's gone from there.
       const place = ctx.chat.currentLocationId;
@@ -1647,7 +1668,15 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
       // Your own words don't get you past a closed door: someone has to let you in.
       const bar = ctx.told !== undefined ? barredBy(ctx.chat, ctx.world, loc?.id) : undefined;
-      if (bar) throw new Error(offLimits(bar.name));
+      if (bar) {
+        // As far as its door, if that is somewhere else: into the house, not down to its cellar.
+        const door = places.find((l) => l.id === bar.parentId);
+        const inside = (id: ID | undefined): boolean => !!id && (id === door?.id || inside(places.find((l) => l.id === id)?.parentId));
+        if (!door || inside(ctx.chat.currentLocationId)) throw new Error(offLimits(bar.name));
+        push({ type: "move", locationId: door.id, locationName: door.name });
+        push(travelTime(ctx.world, places, ctx.chat.currentLocationId, door.id, door.name));
+        return push({ type: "note", text: offLimits(bar.name) });
+      }
       if (loc && a.stop) {
         const { place, isNew } = a.stop;
         const all = isNew ? [...places, place] : places;

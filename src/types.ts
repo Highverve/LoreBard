@@ -1167,7 +1167,7 @@ export type GameEvent =
   | { type: "monster"; change: "spawn"; instance: MonsterInstance }
   /** A background figure appears, is described further, or leaves. */
   /** comes: (for "add") a figure from the place just left came along. False: someone new, even if a figure elsewhere is called the same. */
-  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean }
+  | { type: "crowd"; change: "add" | "note" | "leave"; name: string; detail?: string; tags?: string[]; comes?: boolean; /** Someone of their own: not one of a group with a name like theirs. */ own?: boolean }
   /** The group is back at a place at another time than before: its figures of `was` give way to those of `now`, but for `keep`. */
   | { type: "hours"; placeId: ID; was: "day" | "night"; now: "day" | "night"; keep: string[] }
   /** How the actor feels about someone changes (targetId "player" = the player's persona). See lib/relations.ts. */
@@ -1217,7 +1217,8 @@ export type GameEvent =
   /** Something of the surroundings used against someone (see lib/stunts.ts). When it worked, `what` is used up in that place. `result`: what comes of it, in words. */
   | { type: "stunt"; actorId: ID; what: string; thingId?: ID; placeId?: ID; targetIds: ID[]; won: boolean; weak?: boolean; result: string }
   /** Objects are found in a place: on arriving there, or because the story brings them up (see lib/things.ts). */
-  | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean }
+  /** `where`: spoken of as standing elsewhere. Without a `placeId` that place isn't on the map yet, and they wait there until it is. */
+  | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean; where?: string }
   /** What became of an object. `left`: the durability it has after `hurt`. `look`: it was looked into, which shows what's in it. */
   | {
       type: "thing";
@@ -1544,6 +1545,8 @@ export interface Settings {
   furnish: boolean;
   /** A small quest or two waits, unseen, at each place a story newly comes to. */
   placeErrands: boolean;
+  /** How many messages may follow one of the player's, the narrator's included. Whoever is called on answers anyway; fights go by rounds. */
+  repliesPerTurn: number;
   /** Crowd members the player keeps dealing with become saved characters of the world. */
   promoteCrowd: boolean;
   /** How many of the player's messages have to do with someone before that. */

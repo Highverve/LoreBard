@@ -7,6 +7,7 @@
  * Characters of a world (its "cast") each have whereabouts in the chat, set once
  * at creation from their usual haunts and then moved by the story.
  */
+import { isGroup } from "./alike";
 import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, Road, SceneStatus, World } from "../types";
 import { layout, nearestRoads, placesOn } from "./map";
 import { newId, participantFrom } from "./defaults";
@@ -78,11 +79,54 @@ export const isDiscovered = (chat: Chat, id?: ID) => !!id && (chat.places ?? [])
 
 const titleCase = (s: string) => s.replace(/\b([a-z])([a-z']*)/g, (w, a: string, b: string) => (/^(of|the|a|an|in|on|at|to|and)$/.test(w) ? w : a.toUpperCase() + b));
 
+/** Which part of something it is, no name of its own: "Level 3", "North Wing", "Eastern Island". */
+const PART = /^(the\s+)?((level|deck|floor|sector|district|zone|section|block|room|unit|bay|area)\s+\S+|(north|south|east|west|upper|lower|inner|outer|central|middle)(ern)?\s+\S+)$/i;
+
+/**
+ * A place's own name, without what it lies in: "Eastern Island - Textile
+ * Quarter" and "Textile Quarter, Eastern Island" are both the Textile Quarter.
+ */
+export function shortPlace(raw: string, around?: string): string {
+  const bare = (s: string) => s.toLowerCase().replace(/^(the|an?)\s+/, "").trim();
+  let s = raw.trim().replace(/\s*\([^)]*\)\s*$/, "");
+  const cut = (sep: RegExp, last: boolean) => {
+    const parts = s.split(sep).map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2) return;
+    const own = parts.filter((p) => !PART.test(p) && (!around || bare(p) !== bare(around)));
+    const from = own.length ? own : parts;
+    s = last ? from[from.length - 1] : from[0];
+  };
+  cut(/\s+[-\u2013\u2014|>/]+\s+|\s*[\u2013\u2014]\s*|:\s+/, true);
+  // "Lock, Stock and Barrel" is all one name.
+  if (!/\b(and|or)\b|&/i.test(s)) cut(/,\s+/, false);
+  if (around) {
+    const holder = bare(around).replace(/[^\p{L}\p{N} ]/gu, ".");
+    s = s.replace(new RegExp(`\\s+(in|at|within|inside)\\s+(the\\s+)?${holder}$`, "iu"), "");
+  }
+  return s || raw.trim();
+}
+
+/** The place some words mean: by its name, whole or in part ("the quarter", for the Textile Quarter), or by what a newly found place was told to be. */
+export function meantPlace(places: Location[], words: string): Location | undefined {
+  const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\b(the|an?|of|at|in|on)\b/g, " ").replace(/\s+/g, " ").trim();
+  const mine = bare(shortPlace(words));
+  if (mine.length < 3) return undefined;
+  const whole = places.find((l) => bare(l.name) === mine);
+  if (whole) return whole;
+  const part = places.filter((l) => ` ${bare(l.name)} `.includes(` ${mine} `) || (bare(l.name).length > 5 && ` ${mine} `.includes(` ${bare(l.name)} `)));
+  return part.length === 1 ? part[0] : undefined;
+}
+
 /**
  * A readable name for a newly discovered place. Bare directions become places
  * ("upstairs" -> "Upstairs Room", "outside" -> "Outside the Gilded Wyrm").
  */
 export function placeName(raw: string, from?: Location): string {
+  return tidyName(shortPlace(raw, from?.name), from);
+}
+
+/** The same for anything with a name: capitals, no "to the" before it, no "by the docks" after it. */
+export function tidyName(raw: string, from?: Location): string {
   let s = raw.trim().replace(/^(to|into|towards?|inside|onto)\s+/i, "").replace(/[.!]+$/, "");
   const bare = s.toLowerCase().replace(/^the\s+/, "");
   const fromName = from?.name.replace(/^the\s+/i, "the ") ?? "";
@@ -189,10 +233,11 @@ const norm = (s: string) =>
     .trim();
 /** The same name for a figure, whatever its article, case or number. */
 export const sameName = (a: string, b: string) => !!norm(a) && norm(a) === norm(b);
+/** "The well-dressed merchant" is someone of their own, not the "Merchants" around them; a bare "merchant" may be any of those. */
 export const findCrowd = (crowd: CrowdMember[], name: string) => {
   const q = norm(name);
   if (!q) return undefined;
-  return crowd.find((m) => norm(m.name) === q) ?? crowd.find((m) => norm(m.name).includes(q) || q.includes(norm(m.name)));
+  return crowd.find((m) => norm(m.name) === q) ?? crowd.find((m) => isGroup(m.name) === isGroup(name) && (norm(m.name).includes(q) || q.includes(norm(m.name))));
 };
 
 const factWords = (s: string) => new Set((s.toLowerCase().match(/\p{L}{4,}/gu) ?? []).map((w) => w.slice(0, 5)));
@@ -283,7 +328,7 @@ export function applySceneEvents(chat: Chat, events: GameEvent[], characters: Re
       });
     } else if (e.type === "crowd") {
       const near = c.crowd!.filter((m) => !m.locationId || m.locationId === c.currentLocationId);
-      let member = e.comes === undefined ? findCrowd(c.crowd!, e.name) : (findCrowd(near, e.name) ?? (e.comes ? findCrowd(c.crowd!, e.name) : undefined));
+      let member = e.own ? near.find((m) => sameName(m.name, e.name)) : e.comes === undefined ? findCrowd(c.crowd!, e.name) : (findCrowd(near, e.name) ?? (e.comes ? findCrowd(c.crowd!, e.name) : undefined));
       if (member && e.comes && member.locationId !== c.currentLocationId) {
         const moved = { ...member, locationId: c.currentLocationId };
         c.crowd = c.crowd!.map((m) => (m === member ? moved : m));

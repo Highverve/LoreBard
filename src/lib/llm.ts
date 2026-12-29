@@ -151,7 +151,14 @@ async function rawCompleteJSON<T>(opts: {
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");
   if (start < 0 || end < start) throw new Error("DM returned no JSON");
-  return JSON.parse(content.slice(start, end + 1)) as T;
+  return JSON.parse(ownScript(content.slice(start, end + 1), opts.messages)) as T;
+}
+
+/** Models slip into another script for a word now and then. What the prompt doesn't use has no place in the answer. */
+const SCRIPTS = [/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu, /\p{Script=Hangul}+/gu, /\p{Script=Cyrillic}+/gu, /\p{Script=Arabic}+/gu, /\p{Script=Thai}+/gu];
+export function ownScript(answer: string, prompt: ChatMessage[]): string {
+  const given = JSON.stringify(prompt);
+  return SCRIPTS.reduce((s, script) => (given.search(script) >= 0 ? s : s.replace(script, "")), answer);
 }
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */

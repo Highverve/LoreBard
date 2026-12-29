@@ -9,7 +9,7 @@ import { nameGuide } from "./names";
 import { loreOf } from "./lore";
 import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
-import { questBriefing, type QuestLog, type QuestNames } from "./questlog";
+import { activeQuests, currentStep, isReport, questBriefing, type ChatQuest, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
 import { isMonsterCharacter } from "./monsters";
 import { SNEAK, fightOf, sidesOf } from "./combat";
@@ -230,13 +230,24 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
   return { messages: [{ role: "system", content: system }, { role: "user", content: user }], stop: ["\n\n"] };
 }
 
+/** What this speaker asked for and was promised help with: what is done of it, what isn't, and what they said they'd pay. */
+function promisedSection(args: Pick<BuildArgs, "quests" | "chat">, mine: (q: ChatQuest) => boolean, player: string): string[] {
+  const lines = activeQuests(args.quests?.log ?? {})
+    .filter((q) => q.quest.tier === "errand" && mine(q))
+    .map((q) => {
+      const step = currentStep(q);
+      return `- ${q.quest.title}: ${q.quest.hook}${step ? ` ${isReport(step) ? "It is done, all but telling you" : `Still to be done: ${step.goal}`}.` : ""} ${q.quest.reward.coins ? `You pay ${q.quest.reward.coins} coins for it once it's done, that sum and nothing on top.` : "You have no coins to give for it."}`;
+    });
+  return lines.length ? [`## What ${player} is doing for you\n${lines.join("\n")}`] : [];
+}
+
 /** A favour this speaker could ask: steers them toward offering it, once, when it fits. */
 function offerSection(args: Pick<BuildArgs, "quests">, asker: string, player: string): string[] {
   const offers = args.quests?.offers ?? [];
   if (!offers.length) return [];
   const lines = offers.map((q) => {
     const before = args.quests!.log[q.id]?.status === "declined";
-    return `- ${q.title}: ${q.hook}${q.reward.coins ? ` (it pays about ${q.reward.coins} coins)` : ""}${before ? ` ${player} turned this down before; raise it again only if things have changed.` : ""}`;
+    return `- ${q.title}: ${q.hook}${q.reward.coins ? ` (it pays about ${q.reward.coins} coins)` : ""}${q.tier === "errand" && q.steps.length ? ` What it takes: ${q.steps.map((x) => x.goal).join("; then ")}. All of it can be settled here or close by, today.` : ""}${before ? ` ${player} turned this down before; raise it again only if things have changed.` : ""}`;
   });
   return [
     asker === "narrator"
@@ -493,6 +504,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
   if (args.quests) {
     const known = questBriefing(args.quests.log, args.quests.names, { secrets: false, only: (q) => traveling || q.quest.giverId === speaker.id });
     if (known) parts.push(`## What ${player.name}'s group is working on\n${known}`);
+    parts.push(...promisedSection(args, (q) => q.quest.giverId === speaker.id, player.name));
     parts.push(...offerSection(args, speaker.name, player.name));
   }
   return parts.join("\n\n");
@@ -525,7 +537,12 @@ function crowdSystemPrompt(args: BuildArgs, member: CrowdMember): string {
   ];
   for (const c of all) parts.push(`## Present: ${c.name}\n${c.description}`);
   parts.push(...playerSection(player, settings, states, clockOf(args)));
-  if (args.quests) parts.push(...offerSection(args, name, player.name));
+  if (args.quests) {
+    // Whoever has no name yet is the giver by what the report calls them.
+    const label = member.name.toLowerCase().replace(/^(the|an?)\s+/, "");
+    parts.push(...promisedSection(args, (q) => !q.quest.giverId && q.quest.steps.some((s) => isReport(s) && s.goal.toLowerCase().includes(label)), player.name));
+    parts.push(...offerSection(args, name, player.name));
+  }
   return parts.join("\n\n");
 }
 
@@ -785,5 +802,6 @@ export function withoutCopy(messages: ChatMessage[], old: string): ChatMessage[]
 
 /** Strips a leading "Name:" the model sometimes echoes, plus trailing whitespace. */
 export function cleanReply(text: string, speakerName: string): string {
-  return stripOOC(text.replace(new RegExp(`^[ \\t]*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:[ \\t]*`, "gm"), "").trimStart()).trimEnd();
+  const names = [...new Set([speakerName, callName(speakerName)])].filter(Boolean).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return stripOOC(text.replace(new RegExp(`^[ \\t]*(?:${names.join("|")}):[ \\t]*`, "gm"), "").trimStart()).trimEnd();
 }

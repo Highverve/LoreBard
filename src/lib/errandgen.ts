@@ -36,13 +36,13 @@ export async function writeErrands(a: { settings: Settings; world: World; places
     messages: [
       {
         role: "system",
-        content: `You write small errands for a roleplay world: little troubles of ordinary people that a passer-by could settle within the hour, not the fate of the land. Write ${a.count === 1 ? "one" : `${a.count}, found in different ways,`} for the place given.
+        content: `You write small errands for a roleplay world: little troubles of ordinary people that a passer-by could settle within the hour, not the fate of the land. Write ${a.count === 1 ? "one" : `${a.count} (${a.people ? "the first with a person, the others on a notice or an item" : "found in different ways"})`} for the place given.
 - found: how someone comes across it. ${a.people ? `person: someone there has a worry and may speak of it. ` : ""}notice: something in plain sight that says it (a posted bill, a scratched message, a sign). item: something tucked away that hints at it (a letter, a labelled key, a torn page).
 - name: ${a.people ? `for a person, what a stranger would call them, by work or looks, never a proper name ("anxious ferryman"); else ` : ""}the thing in 1-3 plain words, capitalized ("Bounty Notice", "Suspicious Letter").
 - looks: one short phrase on how ${a.people ? "they or it" : "it"} looks, 4-12 words, without giving the errand away.
 - title: 2-5 words.
 - hook: one or two sentences: what is wrong and what is wanted, by whom.
-- steps: 1 or 2 goals in order, each a plain thing to do ("Find the missing cat in the loft"). Never "talk to" whoever asks or "report back". They happen here or at a place listed as near; no far journeys, nothing that needs an army.
+- steps: 1 or 2 goals in order, each a plain thing to do in at most 12 words ("Find the missing cat in the loft"). Never "talk to" whoever asks or "report back". They happen here or at a place listed as near; no far journeys, nothing that needs an army.
 - coins: a small reward, 3 to 20; 0 when nobody would pay.
 Fit the place as it is described, and vary the trouble: something lost, broken, owed, hidden, misheard, stuck or feuded over. Not another missing shipment, and nothing already going on in the story.`,
       },

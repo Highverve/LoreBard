@@ -261,6 +261,12 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "dm-replies",
+      section: "dm",
+      words: "replies per turn maximum follow-up messages answers limit narrator characters speak",
+      render: () => <SliderRow title="Replies per turn" hint="How many messages can follow yours, the narrator's too. Whoever you speak to always answers." min={1} max={8} step={1} value={draft.repliesPerTurn} shown={`${draft.repliesPerTurn}`} onChange={(v) => setDraft((d) => ({ ...d, repliesPerTurn: v }))} />,
+    },
+    {
       id: "dm-furnish",
       section: "dm",
       words: "objects furnish places arrival chests doors torches environment things",

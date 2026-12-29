@@ -8,6 +8,7 @@
  * and the characters') make objects. The player's never do: what they add to a
  * scene comes out of their pack.
  */
+import { meantPlace } from "./scene";
 import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
 import { copyFields, rarityOf } from "./items";
 import { chatPlaces } from "./scene";
@@ -85,7 +86,7 @@ export function applyThing(scene: SceneThings, e: GameEvent) {
   if (e.type !== "thing") return;
   if (e.change === "add") {
     if (e.arrival) scene.furnished.add(e.placeId);
-    for (const t of e.things) start(scene, t, e.placeId);
+    if (e.placeId) for (const t of e.things) start(scene, t, e.placeId);
     return;
   }
   if (e.change === "hold") {
@@ -124,17 +125,29 @@ function spillOut(scene: SceneThings, t: ThingNow) {
   applyThing(scene, { type: "thing", change: "hold", holdId: groundOf(t.placeId), items: h.items, coins: h.coins });
 }
 
+/** A place found after this message that its words already named ("Try the textile quarter over there"). */
+function foundSince(chat: Chat, m: Chat["messages"][number]): Location | undefined {
+  const text = m.swipes[m.activeSwipe]?.content.toLowerCase() ?? "";
+  const later = chat.messages.slice(chat.messages.indexOf(m) + 1).flatMap((x) => x.swipes[x.activeSwipe]?.events ?? []);
+  return later.flatMap((e) => (e.type === "move" && e.discovered ? [e.discovered] : [])).find((l) => l.name.length > 3 && text.includes(l.name.toLowerCase().replace(/^the\s+/, "")));
+}
+
 /** Every object of the adventure as it stands before message `upto` (default: now), and what lies where. */
 export function deriveThings(chat: Chat, world: World | undefined, upto = chat.messages.length): SceneThings {
   const scene: SceneThings = { things: [], holds: {}, furnished: new Set() };
-  for (const l of chatPlaces(chat, world)) for (const t of l.things ?? []) start(scene, t, l.id);
-  for (const m of chat.messages.slice(0, upto)) for (const e of m.swipes[m.activeSwipe]?.events ?? []) applyThing(scene, e);
+  const places = chatPlaces(chat, world);
+  for (const l of places) for (const t of l.things ?? []) start(scene, t, l.id);
+  for (const m of chat.messages.slice(0, upto)) for (const e of m.swipes[m.activeSwipe]?.events ?? []) {
+    // Heard of before its place was on the map: it stands there now.
+    const place = e.type === "thing" && e.change === "add" && !e.placeId && e.where ? (meantPlace(places, e.where) ?? foundSince(chat, m)) : undefined;
+    applyThing(scene, place ? { ...e, placeId: place.id } as GameEvent : e);
+  }
   return scene;
 }
 
 /** What a good search turned up, in the game log. */
 export const FOUND = "Found";
-const SEARCHES = /\b(search\w*|rummag\w*|look\w* (?:for|through|under|behind|around|among|inside)|comb\w* through|sift\w*|scour\w*|dig\w* (?:through|around)|feel\w* (?:for|around|along)|check\w* (?:for|behind|under|the))\b/i;
+export const SEARCHES = /\b(search\w*|track\w* down|hunt\w* for|rummag\w*|look\w* (?:for|through|under|behind|around|among|inside)|comb\w* through|sift\w*|scour\w*|dig\w* (?:through|around)|feel\w* (?:for|around|along)|check\w* (?:for|behind|under|the))\b/i;
 
 /**
  * What a successful search of a place turns up, lying there to be taken. Once
@@ -350,6 +363,7 @@ export function holdText(h: { items: { name: string; quantity: number }[]; coins
 }
 
 export function describeThing(e: ThingEvent): string {
+  if (e.change === "add" && e.where) return `Heard of: ${e.things.map((t) => t.name).join(", ")} (${e.where})`;
   if (e.change === "add") return e.arrival ? "" : `${e.things.map((t) => t.name).join(", ")} ${e.things.length === 1 ? "is" : "are"} here`;
   if (e.change === "hold") return e.reason ? `${e.reason}: ${holdText(e)}` : "";
   const it = e.name;

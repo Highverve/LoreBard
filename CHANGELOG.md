@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Replies per turn** (Settings > Dungeon Master, 1 to 8, normally 2): how many may answer before it is your turn again, the narrator included. Whoever you speak to always answers. The other turns go to those who have waited longest, so anyone left out comes up next. Fights aren't affected.
+- **Objects told of elsewhere wait there**: something you only hear about is listed as "Heard of" with its place, and lies there once you arrive. What is described as you arrive belongs to the new place, and only what is clearly left behind stays at the old one.
+- A search can settle an errand: a successful one finds who or what the errand is after, and the narrator tells it first.
 - **Population** for each place: None, Sparse, Some, Busy or Dense, in the Places tab. It caps how many people are about at once; when a place is full, someone new takes the place of whoever the story has left alone the longest. Left on Auto, it's guessed from the name and description. Generated places come with one, in Generate a world too.
 - **Errands at new places**: each place a story newly comes to has a small quest or two waiting, unseen: a worried face, a notice on a wall, a letter in a crate. You hear of it by talking to the right person or looking at the right thing. Can be turned off in Settings.
 - Quests asked by a background figure stay theirs when they become a character: the character is the giver from then on, by name.
@@ -302,6 +305,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Generated places have short names, without the area around them: "Ancient Fountain", not "Eastern Island - Ancient Fountain".
+- The narrator tells the arrival at a place, unless you speak to someone there as you come in. Before, a character present there could end up describing it.
+- On the way to a closed place, the group gets as far as its door: into the house, but not down to its cellar.
+- Whoever asked for an errand knows what is still to be done and what they promised to pay.
 - The DM is only told the rules a message can call for: nothing about rest, shops, coins or contests when its words rule them out, and creatures by name only. Less to read before every answer.
 - After a reply, the DM's checks (what changed, who and what is here, quests) run side by side instead of one after another: about half the wait.
 - Long adventures send the latest part of the story in full and the days before it as the Chronicle tells them, instead of everything that fits. A long day is told while it goes on.
@@ -372,6 +379,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Reporting back only counts with whoever asked, not in the reply of someone else nearby, and handing over or swapping something isn't done by talking about it.
+- A quest step is no longer ticked for something that happened in an earlier step.
+- The person an errand is about stands apart from the crowd's groups, and turning them into a character no longer removes a group with a similar name.
+- The background figure you speak to is the one who answers, also when others have similar names.
+- Pointing or looking at a place no longer moves the group there.
+- Stray words in another script no longer turn up in replies, nor a character's first name in front of them.
+- XP is no longer listed as an item gained.
 - Adding a place to the world also adds the places it lies in, if they aren't there yet.
 - Something the story told of is picked up along with an object taken in the same breath, instead of being forgotten.
 - What you set down on a desk, a table or the floor leaves your pack and lies there.

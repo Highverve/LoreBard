@@ -2,6 +2,7 @@
  * Chat engine: turn-taking, streaming generation, DM resolution and message operations.
  * UI components call these; they read/write state through the store.
  */
+import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
 import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
@@ -36,7 +37,7 @@ import {
   offerableQuests,
   questChecks,
   rewardActions,
-  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, stepDone, seeksGoods, stillToDo, onlySaid, withReport,
+  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, oldNews, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
   stepLine,
   withEvents,
   type QuestLog,
@@ -67,7 +68,6 @@ const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getSta
 /** The monsters a world uses. */
 const bestiaryFor = (worldId?: ID) => monstersForWorld(Object.values(useStore.getState().monsters), worldId);
 
-type SpeakerRef = { kind: "character"; id: ID } | { kind: "narrator" } | { kind: "crowd"; id: ID };
 
 const state = () => useStore.getState();
 const isBusy = () => state().generating !== null;
@@ -705,8 +705,21 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const FEELINGS = /\b(warm(er|ed|s|ly)?|cool(er|ed)|feel\w*|trust\w*|fond\w*|affection\w*|grateful|gratitude|friendl\w*|relationship)\b/i;
 
+const POINTS = /\b(point|gestur|nod|motion|indicat|direct|glanc|look|star|gaz|wav|jerk|tilt|incline)\w*\b(?:(?!\band\b)[^.!?;,"]){0,40}?\b(to|toward|towards|at|over|across|down|up|out)\b(?:(?!\band\b)[^.!?;,"])*/g;
+
+/** On a move told in the same words: they came past this before setting out, so it isn't at the new place. */
+export function passedBy(said: string, to: string, name: string): boolean {
+  const told = said.toLowerCase().split(/(?<=[.!?]["*”]?)\s+|\n+/);
+  const last = name.toLowerCase().split(/\s+/).pop() ?? "";
+  const went = told.findIndex((s) => goesTo(unspoken(s), to));
+  const met = told.findIndex((s) => s.includes(last));
+  return met >= 0 && met < went;
+}
+
 /** The words name the place, or show someone on their way. */
 export function goesTo(said: string, place: string): boolean {
+  // "He gestures toward the old quarter" points the way; it takes nobody there.
+  said = said.replace(POINTS, " ");
   const words = (place.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(room|place|street|hall|house)$/.test(w));
   return words.some((w) => said.includes(w)) || /\b(step|walk|head|lead|follow|go|return|climb|descend|cross|pass|emerge|enter|arrive|reach|slip|duck|stride|hurry|push|file|make (your|their|the) way)(e?s|ing|ed)?\b[^.!?"]{0,40}\b(into|in|to|out|back|through|inside|outside|upstairs|downstairs|onto)\b/.test(said);
 }
@@ -874,6 +887,9 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       return !bar || access.some((x) => x.kind === "access" && x.open && (x.place === bar.id || x.place === to.id));
     };
     const read = [...access, ...mechanics.filter(through), ...people, ...things];
+    // On a move, whoever and whatever they came past first is left behind.
+    const goes = read.find((a) => a.kind === "move");
+    if (goes?.kind === "move") for (const a of read) if (a.kind === "crowd_add" || a.kind === "thing_add") a.behind = passedBy(activeText(chat.messages[idx]), goes.location, a.kind === "crowd_add" ? a.name : a.thing.name);
     const actions = turn && actor ? pastPlan(read, turn, actor, characters, chat) : read;
     if (signal.aborted) return;
     // Characters use their own spells and items on their own turns only.
@@ -1035,8 +1051,10 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
     if (mine && attempt?.[0]) resolved.push(...(await spellTakesHold(mine, attempt[0], resolved, rules, settings, signal, msg.swipes[msg.activeSwipe]?.content)));
     if (mine && !inFight) {
-      const step = Object.values(deriveQuestLog(chat, idx)).filter((q) => q.status === "active").some((q) => { const s = currentStep(q); return !!s && seeksGoods(q, s, chat, world); });
-      resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step }));
+      const active = Object.values(deriveQuestLog(chat, idx)).filter((q) => q.status === "active");
+      const step = active.some((q) => { const s = currentStep(q); return !!s && seeksGoods(q, s, chat, world); });
+      // A search that finds what an errand asks for has found enough.
+      if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step }));
     }
     const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted, early);
     // The reward told of and the reward the quest pays are the same coins.
@@ -1253,7 +1271,7 @@ async function questStage(
     out.push(...es);
     log = withEvents(log, es, idx);
   };
-  add(questChecks(log, chat, events, { world, catalog }));
+  add(questChecks(log, chat, events, { world, catalog, done: chat.messages[idx].role === "user" ? activeText(chat.messages[idx]) : undefined }));
   if (chat.messages[idx].role === "user") add(spotted(log, chat, events, world));
   // What was looked at or into may have an errand to it.
   const lying: GameEvent[] = [];
@@ -1278,8 +1296,8 @@ async function questStage(
       // A report is made once it's heard: whoever asked has the say. Paying for it says it all.
       const telling = chat.messages[idx].role === "user";
       const paid = !telling && events.some((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
-      if (s && isReport(s) && paid && p.step !== "failed") p.step = "done";
-      if (s && p.step === "done" && !said && !(telling && isReport(s)) && !stillToDo(q, s, chat, events)) add([stepDone(q, s, p.how?.trim() || undefined)]);
+      if (s && isReport(s) && paid && heardReport(q, s, chat.messages[idx], chat) && p.step !== "failed") p.step = "done";
+      if (s && p.step === "done" && !said && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events)) add([stepDone(q, s, p.how?.trim() || undefined)]);
       else if (s && p.step === "failed")
         add([
           {
@@ -1307,7 +1325,7 @@ async function questStage(
       }
       if (log[q.quest.id]?.status !== "active") continue;
       if (p.ended === "failed") add([{ type: "quest", change: "fail", questId: q.quest.id, title: q.quest.title, reason: p.why?.trim() || "it can't be done now" }]);
-      else if (p.ended === "completed" && !said && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || stillToDo(log[q.quest.id], x, chat, events)))) {
+      else if (p.ended === "completed" && !said && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events)))) {
         add([{ type: "quest", change: "complete", questId: q.quest.id, title: q.quest.title }]);
         extra.push(...rewardActions(q.quest, chat, characters, catalog));
       }
@@ -1528,8 +1546,7 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
   const spokenTo = last?.role === "user" ? calledOut(text, crowdHere(chat)) : [];
-  const addressed = crowdHere(chat).filter((m) => namedIn(text, m.name) || spokenTo.includes(m)).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
-  const sameRef = (a: SpeakerRef, b: SpeakerRef) => a.kind === b.kind && "id" in a && "id" in b && a.id === b.id;
+  const addressed = (last?.role === "user" ? spokenTo : crowdHere(chat).filter((m) => namedIn(text, m.name))).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
   const order = (refs: SpeakerRef[]) => {
     const crowdFirst = [...addressed, ...refs.filter((r) => r.kind === "crowd")];
     const monster = new Set(npcs.filter((p) => p.monster).map((p) => p.characterId));
@@ -1555,6 +1572,14 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // Heuristic: contextual characters reply when named in the last message.
   const named = contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!));
   return order(named.map(charRef));
+}
+
+/** Of those who would answer, the ones there is room for, counting what was told since `from`. */
+function withinRoom(chatId: ID, responders: SpeakerRef[], from: number): SpeakerRef[] {
+  const { chat, characters, settings } = context(chatId);
+  if (!chat) return [];
+  const able = responders.filter((r) => canAct(chatId, r));
+  return inTurn(chat, able, calledOn(chat, characters, crowdHere(chat), from), Math.max(0, settings.repliesPerTurn - toldSince(chat, from)));
 }
 
 /** How many messages of the story go by before the background chimes in unasked again. */
@@ -1635,6 +1660,7 @@ async function exchange(chatId: ID, text: string) {
     }
   }
 
+  const since = context(chatId).chat?.messages.length ?? 0;
   // The message took the group somewhere: a stop on the way is told by the narrator, before anyone speaks.
   const moved = trimmed && context(chatId).chat?.currentLocationId !== from;
   const going = moved ? journeyOf(context(chatId).chat) : undefined;
@@ -1658,19 +1684,30 @@ async function exchange(chatId: ID, text: string) {
     return;
   }
 
-  const responders = await pickResponders(chatId);
+  // A search that paid off is told first: nobody else may know of it. Then only those called on have something to say.
+  const find = trimmed && !moved ? tellFind(chatId) : undefined;
+  if (find) await newTurn(chatId, { kind: "narrator" }, find);
+  if (stopRequested) return;
+
+  const { chat: now, characters: all } = context(chatId);
+  // Arrived: the narrator shows the place, unless you spoke to someone there or a closed door stopped you.
+  const words = now?.messages[since - 1];
+  const arrived = !!moved && !going && !!now && !keptOut(words?.swipes[words.activeSwipe]?.events ?? []);
+  const called = (find || arrived) && now ? calledOn(now, all, crowdHere(now), since) : undefined;
+  const responders = called ? called.filter((r) => canAct(chatId, r)) : await pickResponders(chatId);
   const unseen = wentUnseen(chatId);
   await tellMove(chatId);
   if (stopRequested || unseen) return;
-  // Arrived, with nobody there to say anything: the narrator shows the place.
   if (moved && !going && !responders.length) return newTurn(chatId, { kind: "narrator" }, tellArrival(chatId, from));
   // Nobody here to answer, and nothing told yet: the narrator says what comes of it.
-  if (!responders.length && !answered(context(chatId).chat)) return newTurn(chatId, { kind: "narrator" }, tellAlone(chatId));
-  for (const ref of responders) {
+  if (!find && !responders.length && !answered(context(chatId).chat)) return newTurn(chatId, { kind: "narrator" }, tellAlone(chatId));
+  for (const ref of withinRoom(chatId, responders, since)) {
     if (stopRequested) break;
     if (canAct(chatId, ref)) await newTurn(chatId, ref);
     if (await brokeOut(chatId)) return;
   }
+  const { chat: after, settings } = context(chatId);
+  if (!after || toldSince(after, since) >= settings.repliesPerTurn) return;
   // Characters talked; someone in the background may react to what they said.
   if (!stopRequested && responders.some((r) => r.kind === "character") && !responders.some((r) => r.kind === "crowd")) {
     const ref = await crowdReaction(chatId);
@@ -1730,11 +1767,12 @@ async function letSceneAnswer(chatId: ID) {
   const { chat } = context(chatId);
   // In a fight, everyone else takes their turn once you've used yours.
   if (chat && fightOf(chat)) return chat.messages[chat.messages.length - 1]?.turn ? fightRound(chatId) : undefined;
+  const since = chat?.messages.length ?? 0;
   const responders = await pickResponders(chatId);
   const unseen = wentUnseen(chatId);
   await tellMove(chatId);
   if (unseen) return;
-  for (const ref of responders) {
+  for (const ref of withinRoom(chatId, responders, since)) {
     if (stopRequested) break;
     if (canAct(chatId, ref)) await newTurn(chatId, ref);
     if (await brokeOut(chatId)) return;
@@ -2385,6 +2423,23 @@ function tellStop(chatId: ID, fromId: ID | undefined, to: string): string {
 /** Whether the latest thing in the story is already an answer. */
 const answered = (chat: Chat | undefined) => ["narrator", "character"].includes(chat?.messages[chat.messages.length - 1]?.role ?? "");
 
+/** What the narrator is asked when the player's search found something: what an errand is after, or what lay there. */
+function tellFind(chatId: ID): string | undefined {
+  const { chat, characters, settings } = context(chatId);
+  const last = [...(chat?.messages ?? [])].reverse().find((m) => m.role !== "system");
+  if (!chat || last?.role !== "user") return undefined;
+  const events = last.swipes[last.activeSwipe]?.events ?? [];
+  const goal = events.flatMap((e) => (e.type === "quest" && e.change === "step" && e.how === "found" ? [e.goal] : []))[0];
+  const lay = events.flatMap((e) => (e.type === "thing" && e.change === "hold" && e.reason === FOUND ? [e] : []))[0];
+  if (!goal && !lay) return undefined;
+  const name = callName(playerOf(chat, characters, settings).name);
+  return (
+    `The dice decided: ${name}'s search WORKED. In 2 to 4 sentences, tell how it pays off. ` +
+    (goal ? `This is what they set out to do, and it is done: "${goal}". Show who or what they were looking for, right here, close enough to deal with. ` : `It turns up exactly this, lying there: ${holdText(lay)}. Nobody has picked it up yet. `) +
+    `Go no further than the find: nobody has spoken to anyone about it yet, and nothing has changed hands. Leave ${name}'s words, thoughts and next move to the player.`
+  );
+}
+
 /** What the narrator is asked when the player does something with nobody around to answer. */
 function tellAlone(chatId: ID): string {
   const { chat, characters, settings } = context(chatId);
@@ -2406,6 +2461,10 @@ function tellAlone(chatId: ID): string {
 function tellArrival(chatId: ID, fromId: ID | undefined): string {
   const { chat, world } = context(chatId);
   const from = placeOf(chat, world, fromId);
+  const last = [...(chat?.messages ?? [])].reverse().find((m) => m.role === "user");
+  const kept = keptOut(last?.swipes[last.activeSwipe]?.events ?? []);
+  if (kept)
+    return `The group came to ${placeOf(chat, world, chat?.currentLocationId)?.name} to go on into ${kept}, but it is closed to them, and nobody has let them in. In 2 to 4 sentences, show how they get as far as that and what keeps them out (a lock, a guard, a sign, whatever suits the place); they are still outside it. Then stop at a moment that invites the player to act.`;
   if (justBack(chat, world) !== undefined)
     return `The group is back at ${placeOf(chat, world, chat.currentLocationId)?.name}, which it left only a short while ago. Say so in one or two sentences: all is as they left it. Don't describe the place again or bring in anyone new. Then stop at a moment that invites the player to act.`;
   return (

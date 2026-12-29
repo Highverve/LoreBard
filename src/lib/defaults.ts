@@ -51,6 +51,7 @@ export const defaultSettings = (): Settings => ({
   dmDecideTurns: true,
   furnish: true,
   placeErrands: true,
+  repliesPerTurn: 2,
   promoteCrowd: true,
   promoteAfter: 3,
   playAnyone: false,

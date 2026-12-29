@@ -44,8 +44,6 @@ export function Gear({ chatId, c, st, locked, onWear, onUse }: { chatId: string;
   const bad = ruined(c, st);
   const fast = tied(st);
   const inSlot = (s: BodySlot) => st.inventory.find((i) => i.equipped && i.at?.includes(s.key));
-  // Worn without a slot of its own: what's under the clothes.
-  const under = st.inventory.filter((i) => i.equipped && !i.at?.length);
   // One of three daggers in hand leaves two in the pack.
   const pack = st.inventory.map((i) => ({ i, n: i.quantity - (i.equipped ? 1 : 0) })).filter((x) => x.n > 0);
   const open = slots.find((s) => s.key === picking && !bad.has(s.key));
@@ -86,17 +84,6 @@ export function Gear({ chatId, c, st, locked, onWear, onUse }: { chatId: string;
             <button key={i.id} type="button" title={about(i)} className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left text-xs text-parchment hover:bg-white/5" onClick={() => (setPicking(null), onWear(i, true, open.key))}>
               <span className="min-w-0 flex-1 truncate">{i.name}</span>
               {i.dice && <span className="font-mono text-muted">{i.dice}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {under.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted">
-          Underneath:
-          {under.map((i) => (
-            <button key={i.id} type="button" disabled={locked} title={about(i, locked ? undefined : "Click to take it off.")} className="max-w-full truncate rounded-full border border-white/8 px-2 py-0.5 hover:text-parchment" onClick={() => onWear(i, false)}>
-              {i.name}
             </button>
           ))}
         </div>

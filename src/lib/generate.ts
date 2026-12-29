@@ -132,6 +132,8 @@ export interface CharacterIdea {
   summary: string;
   /** Where they're found, one of the places picked (or none). */
   locationId?: ID;
+  /** The race asked for, if one was. */
+  race?: ID;
 }
 
 const IDEA_CHARS = 6;
@@ -143,6 +145,8 @@ export interface CharacterIdeasArgs {
   locationIds: ID[];
   /** Kinds of people allowed ("Merchants", "Guards"); each one made is one of these. None: anyone. */
   roles?: string[];
+  /** All of them of this race. None: whatever fits. */
+  race?: ID;
   direction: string;
   count: number;
   existingNames: string[];
@@ -175,6 +179,7 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
   const { settings, world, direction, count, signal } = args;
   const places = args.locationIds.map((id) => world.locations.find((l) => l.id === id)).filter(Boolean) as Location[];
   const roles = (args.roles ?? []).map((r) => r.trim()).filter(Boolean);
+  const race = racesOf(rulesOf(world)).find((r) => r.id === args.race);
   const parentOf = (l: Location) => (l.parentId ? world.locations.find((p) => p.id === l.parentId) : undefined);
   const placeLine = (l: Location) => `${l.name}${parentOf(l) ? ` (in ${parentOf(l)!.name})` : ""}`;
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
@@ -238,7 +243,7 @@ export async function generateCharacterIdeas(args: CharacterIdeasArgs): Promise<
             content: `You create characters for a tabletop-style roleplay game. List ${n} distinct, original people who belong in the world below${direction.trim() ? " and match the request" : ""}.
 ${fields ? `- Their name, in parts. Each has the kind of name given below; vary the initials.\n${fields.guide}` : "- name: a full name that fits the world's cultures. Vary the naming styles and initials."}
 ${roles.length ? `- kind: what sort of person they are. Every one MUST be one of: ${roles.join(", ")}. No one outside these kinds.${roles.length > 1 ? " Mix the kinds." : ""}\n` : ""}- title: their role or occupation in this world, 1-3 words ("Hedge-mage", "Gate Warden", "Ash Smuggler")${roles.length ? ", a job of their kind" : ""}. A merchant's title says what they sell.
-- summary: ONE short sentence: who they are and what makes them interesting.
+${race ? `- Every one of them is of this race: ${race.name}${race.text ? ` (${race.text.replace(/\.$/, "")})` : ""}. No one of another.\n` : ""}- summary: ONE short sentence: who they are and what makes them interesting.
 ${slots.length ? `Write them in this order; place = the place given, and each one has a reason to live there:\n${slots.map((l, i) => `${i + 1}. lives in ${placeLine(l)}${kinds[i] ? `; name: ${typeBrief(kinds[i]!)}` : ""}`).join("\n")}` : `They can be from anywhere in the world.${dealt.length ? ` Their kinds of names, in order: ${kinds.map((k, i) => `${i + 1}. ${typeBrief(k!)}`).join("; ")}.` : ""}`}${
               dealt.length ? `\nThe kinds of names:\n${dealt.map(typeLine).join("\n")}` : ""
             }
@@ -278,7 +283,7 @@ ${taken.size ? `Do not reuse these names: ${[...taken].slice(-80).join(", ")}.` 
       if (failures < 2 && nameClash(name, [...(args.cast ?? []), ...out, ...fresh].map((x) => x.name))) return void refused.add(name);
       if (roles.length && !roles.includes(r.kind ?? "")) return;
       taken.add(name.toLowerCase());
-      fresh.push({ name, ...(named && { named }), title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[j]?.id });
+      fresh.push({ name, ...(named && { named }), title: r.title?.trim() || "Wanderer", gender: r.gender, age: r.age, summary: r.summary?.trim() ?? "", locationId: slots[j]?.id, ...(race && { race: race.id }) });
     });
     if (!fresh.length && ++failures >= 3) break;
     const keep = fresh.slice(0, count - out.length);
@@ -420,9 +425,12 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
   // Measured by the world's own attributes.
   const keys = attributesOf(rules).map((a) => a.key);
   const SHEET = { ...SCHEMA, properties: { ...SCHEMA.properties, abilities: { type: "object", properties: Object.fromEntries(keys.map((k) => [k, int])), required: keys } } };
-  const races = racesOf(rules);
-  // Only where there's a choice.
-  if (races.length > 1) Object.assign(SHEET, { properties: { race: { type: "string", enum: races.map((r) => r.name) }, ...SHEET.properties }, required: ["race", ...SHEET.required] });
+  const all = racesOf(rules);
+  const asked = all.find((r) => r.id === idea?.race);
+  const races = asked ? [asked] : all;
+  // Only where there's a choice, or one was made.
+  const hasRace = all.length > 1;
+  if (hasRace) Object.assign(SHEET, { properties: { race: { type: "string", enum: races.map((r) => r.name) }, ...SHEET.properties }, required: ["race", ...SHEET.required] });
   const { name: _, ...sheet } = SHEET.properties;
   // An idea already says who this is: the sheet can only carry that name.
   const base = idea
@@ -442,7 +450,7 @@ async function writeCharacter({ world, locationId, idea, direction, settings, ex
 
 Field guide:${nameLine}${idea ? "" : '\n- firstName, lastName: their given name and their family name as they stand in name, without titles ("" if they have none).'}
 - name is a person's: never the name of the world or of a place in it.
-${races.length > 1 ? `\n- race: theirs, and their looks show it: ${races.map((r) => `${r.name}${r.text ? ` (${r.text.replace(/\.$/, "")})` : ""}`).join("; ")}. Mostly the ones usual where they live. Leave what a race adds out of their scores: the game adds it.` : ""}
+${hasRace ? `\n- race: theirs, and their looks show it: ${races.map((r) => `${r.name}${r.text ? ` (${r.text.replace(/\.$/, "")})` : ""}`).join("; ")}.${asked ? "" : " Mostly the ones usual where they live."} Leave what a race adds out of their scores: the game adds it.` : ""}
 - description: 2-4 sentences: appearance (including what they wear), background, rooted in the world.
 - ${PORTRAIT_PICTURE_RULE}
 - personality: 2-3 sentences on how they think, talk and behave.
@@ -478,7 +486,7 @@ ${existingNames.length && !idea ? `Do not reuse these existing names: ${existing
   }
 
   const c = toCharacter(draft, world, locationId);
-  const race = races.length > 1 ? races.find((r) => r.name === draft.race) : undefined;
+  const race = asked ?? (hasRace ? races.find((r) => r.name === draft.race) : undefined);
   if (race) c.race = race.id;
   const named = idea ? idea.named : partsOf(c.name, draft.firstName, draft.lastName);
   if (named?.full === c.name) c.named = named;
@@ -685,7 +693,7 @@ Field guide:
 - name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
 - kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
-- worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; under = underwear; none = not worn or held (potions, food, goods).
+- worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; none = not worn or held (potions, food, goods), and underwear.
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.

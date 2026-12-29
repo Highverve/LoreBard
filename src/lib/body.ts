@@ -17,7 +17,6 @@ export const FITS: { key: string; label: string }[] = [
   { key: "hand", label: "In one hand" },
   { key: "two-handed", label: "In both hands" },
   { key: "accessory", label: "Accessory" },
-  { key: "under", label: "Under clothes (no slot)" },
 ];
 
 const slot = (key: string, name: string, fits = key, more: Partial<BodySlot> = {}): BodySlot => ({ key, name, fits, ...more });
@@ -76,7 +75,8 @@ export const slotsOf = (c: Character): BodySlot[] => (c.body ? BUILDS[c.body].sl
 const word = (list: string) => new RegExp(`\\b(?:${list})s?\\b`, "i");
 /** Read in this order: "a belt pouch" is worn at the belt, "a cloak pin" is jewelry. */
 const PLACES: [string, RegExp][] = [
-  ["under", word("underwear|undergarment|underclothe|underclothing|smallclothe|lingerie|chemise|brassiere|bra|briefs|panties|knickers|loincloth|stocking|undershirt|sock|garter|lace set")],
+  // Has no slot: it stays in the pack.
+  ["none", word("underwear|undergarment|underclothe|underclothing|smallclothe|lingerie|chemise|brassiere|bra|briefs|panties|knickers|loincloth|stocking|undershirt|sock|garter|lace set")],
   ["two-handed", word("greatsword|great sword|greataxe|great axe|maul|halberd|pike|glaive|longbow|shortbow|bow|crossbow|rifle|shotgun|musket|quarterstaff|two-handed [a-z]+")],
   ["accessory", word("ring|amulet|necklace|pendant|locket|brooch|pin|earring|bracelet|bangle|charm|talisman|medallion|medal|badge|belt|sash|girdle|watch|glasses|spectacle|goggle|monocle|signet|scarf|tie|cufflink|bandolier|holster|beads|anklet|collar")],
   ["hands", word("glove|gauntlet|mitten|bracer|vambrace|wristguard")],
@@ -90,13 +90,15 @@ const PLACES: [string, RegExp][] = [
 /** Where an item is worn or held; undefined for things that only lie in a pack. */
 export function fitOf(i: Pick<Item, "name" | "kind" | "slot" | "catalogId">): string | undefined {
   const said = i.slot ?? catalogOf(i)?.slot;
-  return said ? (said === "none" ? undefined : said) : guessFit(i.name, i.kind);
+  // "under" was a kind of its own once.
+  return said ? (said === "none" || said === "under" ? undefined : said) : guessFit(i.name, i.kind);
 }
 export function guessFit(name: string, kind: ItemKind): string | undefined {
   if (kind === "consumable" || kind === "quest") return undefined;
   // The last word names the thing: a "ring box" is no ring.
   const found = PLACES.filter(([, re]) => re.test(name)).map(([key, re]) => ({ key, at: name.search(new RegExp(`${re.source}(?!.*${re.source})`, "i")) }));
   const best = found.sort((a, b) => b.at - a.at)[0]?.key;
+  if (best === "none" && kind !== "weapon") return undefined;
   if (kind === "weapon") return best === "two-handed" ? best : "hand";
   if (kind === "armor") return best ?? "chest";
   return best && !/\b(box|case|bag|pouch|stand|polish|kit|oil|pattern|key|chart|map|book|repair|scrap|token|coin|deed|ticket|recipe|blueprint)s?$/i.test(name.trim()) ? best : undefined;
@@ -123,7 +125,6 @@ export const tied = (st: Pick<ParticipantState, "effects"> | undefined): Set<str
 export function placeFor(c: Character, st: Pick<ParticipantState, "effects" | "inventory">, item: Item, want?: string): string[] | undefined {
   const fit = fitOf(item);
   if (!fit) return undefined;
-  if (fit === "under") return c.body && c.body !== "person" ? undefined : [];
   const bad = ruined(c, st);
   const all = slotsOf(c).filter((s) => s.fits === (fit === "two-handed" ? "hand" : fit) && !bad.has(s.key));
   if (fit === "two-handed") return all.length >= 2 ? all.slice(0, 2).map((s) => s.key) : undefined;

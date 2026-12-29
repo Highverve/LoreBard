@@ -154,7 +154,7 @@ export function RaceList({ world, open, setOpen }: { world: World; open: ID | nu
 function Slots({ slots, onChange }: { slots: BodySlot[]; onChange: (s: BodySlot[]) => void }) {
   const patch = (key: string, p: Partial<BodySlot>) => onChange(slots.map((s) => (s.key === key ? { ...s, ...p } : s)));
   const drag = useSortable(slots.length, (from, to) => onChange(moved(slots, from, to)));
-  const known = FITS.filter((f) => f.key !== "two-handed" && f.key !== "under");
+  const known = FITS.filter((f) => f.key !== "two-handed");
   return (
     <div className="space-y-1.5">
       {slots.map((s, i) => (

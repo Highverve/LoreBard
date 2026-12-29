@@ -308,8 +308,8 @@ export function TagInput({
 }) {
   const [text, setText] = useState("");
   const add = (raw: string) => {
-    const t = raw.trim().toLowerCase();
-    if (t && !tags.includes(t)) onChange([...tags, t]);
+    const now = [...new Set([...tags, ...raw.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)])];
+    if (now.length > tags.length) onChange(now);
     setText("");
   };
   const left = suggestions.filter((s) => !tags.includes(s) && (!text || s.startsWith(text.trim().toLowerCase())));
@@ -328,7 +328,7 @@ export function TagInput({
           className="min-w-24 flex-1 bg-transparent text-sm outline-none"
           value={text}
           placeholder={tags.length ? "" : placeholder}
-          onChange={(e) => (e.target.value.endsWith(",") ? add(e.target.value.slice(0, -1)) : setText(e.target.value))}
+          onChange={(e) => (e.target.value.includes(",") ? add(e.target.value) : setText(e.target.value))}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();

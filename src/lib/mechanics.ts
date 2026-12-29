@@ -125,7 +125,7 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
       if (!it) break;
       // Each slot holds one thing: what was there goes into the pack.
-      const at = e.equipped ? (placeFor(c, s, it, e.at?.[0]) ?? (fitOf(it) ? undefined : [])) : undefined;
+      const at = e.equipped ? placeFor(c, s, it, e.at?.[0]) : undefined;
       if (e.equipped && !at) break;
       const off = at ? inTheWay(s, it, at) : [];
       s.inventory = s.inventory.map((i) => (i === it ? { ...i, equipped: e.equipped, at, yes: e.yes } : off.includes(i) ? { ...i, equipped: false, at: undefined } : i));
@@ -902,6 +902,8 @@ function wear(actor: Character, item: Item, on: boolean, ctx: ResolveContext, pu
   const st = ctx.states[actor.id];
   const at = on ? placeFor(actor, st, item, want) : undefined;
   const fit = fitOf(item);
+  // Nothing to wear or hold: it stays in the pack.
+  if (on && !fit) return;
   // What's under the ropes stays there.
   const fast = !on && item.at?.find((k) => tied(st).has(k));
   if (fast) throw new Error(`${actor.name} can't take the ${item.name} off: it's held fast there`);

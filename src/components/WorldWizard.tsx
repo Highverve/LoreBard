@@ -23,6 +23,7 @@ import {
 } from "../lib/worldgen";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { Modal } from "./PortraitGrid";
+import { RaceSelect } from "./RaceSelect";
 import { Field, TextArea } from "./form";
 import { CardButtons, Chips, Count, Empty, FeelFields, FoldSection, Range, RunDetail, Split, Tick, splitRunning } from "./wizardParts";
 import { WizardThings } from "./ThingEditor";
@@ -983,7 +984,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         settings,
                         world: withFeel(world),
                         locationIds: where,
-                        roles: charOpts.roles,
+                        roles: charOpts.roles, race: charOpts.race,
                         direction: charDirection(charOpts),
                         count: charOpts.count[0] + Math.floor(Math.random() * (charOpts.count[1] - charOpts.count[0] + 1)),
                         existingNames: [...Object.values(st.characters).map((c) => c.name), ...ideas.map((i) => i.name)],
@@ -1004,7 +1005,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         settings,
                         world: withFeel(world),
                         locationIds: idea.locationId ? [idea.locationId] : world.locations.map((l) => l.id),
-                        roles: charOpts.roles,
+                        roles: charOpts.roles, race: charOpts.race,
                         // The old one's name is in the names to avoid; naming it here gets it written into the new one.
                         direction: charDirection(charOpts),
                         count: 1,
@@ -1611,6 +1612,8 @@ function ItemsPage(p: {
 // ---------------------------------------------------------------------------
 
 interface CharOptions {
+  /** Everyone made is of this race. */
+  race?: ID;
   /** How many ideas: a number in this range. */
   count: [number, number];
   roles: string[];
@@ -1673,6 +1676,7 @@ function CharactersPage(p: {
           <Field label="Who" hint={opts.roles.length ? "Everyone made is one of the picked kinds." : "None picked: anyone who fits."}>
             <Chips options={ROLES} value={opts.roles} onChange={(v) => set({ roles: v })} placeholder="pirates…" />
           </Field>
+          <RaceSelect world={world} value={opts.race} onChange={(race) => set({ race })} any disabled={busy} />
           <Field label="Where" hint={opts.places.length ? "They're spread over the picked places." : "None picked: spread over the whole world."}>
             <LocationTreePicker locations={world.locations} selected={opts.places} onChange={(v) => set({ places: v })} counts={livingIn} note={(n) => `${n} character${n === 1 ? "" : "s"}`} />
           </Field>

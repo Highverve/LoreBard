@@ -1,6 +1,7 @@
 import { Birthday } from "./Birthday";
 import { SlotSelect } from "./SlotSelect";
-import { raceOf, racesOf } from "../lib/body";
+import { RaceSelect } from "./RaceSelect";
+import { TagInput } from "./LibraryEntryDialog";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin, Package, Plus, Search, Swords, X } from "lucide-react";
@@ -267,6 +268,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
           {tab === "identity" && (
             <>
               <Section title="Identity">
+                <RaceSelect className="max-w-sm" world={world} value={c.race} onChange={(race) => patch({ race })} />
                 <Field
                   label="Description"
                   hint="Appearance, background, history. Who they are."
@@ -325,11 +327,8 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                 <Field label="Example dialogue" hint={`A few lines in their voice, e.g. ${c.name || "Name"}: "..." — this strongly shapes the model's tone.`}>
                   <TextArea serif minRows={2} value={c.exampleDialogue} onChange={(v) => patch({ exampleDialogue: v })} />
                 </Field>
-                <Field label="Tags" hint="Comma-separated.">
-                  <TextInput
-                    value={c.tags.join(", ")}
-                    onChange={(v) => patch({ tags: v.split(",").map((t) => t.trim()).filter(Boolean) })}
-                  />
+                <Field label="Tags" hint="Press comma or Enter after each one.">
+                  <TagInput tags={c.tags} onChange={(tags) => patch({ tags })} suggestions={[]} placeholder="scholar, guard, suspicious…" />
                 </Field>
               </Section>
 
@@ -360,17 +359,6 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <Birthday born={c.born} world={world} onChange={(born) => patch({ born })} />
-                  {(racesOf(rules).length > 1 || c.race) && (
-                    <Field label="Race" className="w-48" hint={raceOf(c, rules).text || undefined}>
-                      <select className="field" value={raceOf(c, rules).id} onChange={(e) => patch({ race: e.target.value })}>
-                        {racesOf(rules).map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                  )}
                 </div>
                 <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(6, attributesOf(rules).length)}, minmax(0, 1fr))` }}>
                   {attributesOf(rules).map((a) => (

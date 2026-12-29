@@ -7,6 +7,8 @@ import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
 import { generateCharacter, generateCharacterIdeas, type CharacterIdea } from "../lib/generate";
 import { itemsForWorld } from "../lib/items";
+import { RaceSelect } from "./RaceSelect";
+import { rulesOf } from "../lib/rules";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { batchEstimate, duration, tally } from "../lib/pace";
 import { AT_ONCE, inParallel } from "../lib/pool";
@@ -42,6 +44,7 @@ export function GenerateCharacterDialog({
   const worldList = Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name));
   const [worldId, setWorldId] = useState("");
   const [places, setPlaces] = useState<ID[]>([]);
+  const [race, setRace] = useState<ID | undefined>();
   const [direction, setDirection] = useState("");
   const [count, setCount] = useState(4);
   const [drafts, setDrafts] = useState<CharacterIdea[]>([]);
@@ -58,6 +61,7 @@ export function GenerateCharacterDialog({
     const pick = [defaultWorldId, activeWorldId, worldList[0]?.id].find((id) => id && worlds[id]) ?? "";
     setWorldId(pick);
     setPlaces([]);
+    setRace(undefined);
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -95,6 +99,7 @@ export function GenerateCharacterDialog({
         settings,
         world,
         locationIds: places,
+        race,
         direction,
         count: Math.max(1, Math.min(MAX, count)),
         existingNames: [...Object.values(characters).map((c) => c.name), ...drafts.map((d) => d.name)],
@@ -229,7 +234,7 @@ export function GenerateCharacterDialog({
                   </div>
                 )}
               </Field>
-              <div className="grid grid-cols-[7rem_1fr] gap-2">
+              <div className="grid grid-cols-[7rem_1fr_1fr] gap-2">
                 <Field label="How many">
                   <input
                     type="number"
@@ -249,6 +254,7 @@ export function GenerateCharacterDialog({
                     onChange={(e) => {
                       setWorldId(e.target.value);
                       setPlaces([]);
+                      setRace(undefined);
                     }}
                   >
                     {worldList.map((w) => (
@@ -258,6 +264,7 @@ export function GenerateCharacterDialog({
                     ))}
                   </select>
                 </Field>
+                <RaceSelect world={world} value={race} onChange={setRace} any disabled={running} />
               </div>
               {world && world.locations.length > 0 && (
                 <Field label="Found in" hint={places.length ? "They're spread over the picked places, each fitting theirs." : "None picked: anywhere in the world."}>
@@ -292,7 +299,7 @@ export function GenerateCharacterDialog({
                       <span className="font-semibold text-parchment">{d.name}</span>
                       <span className="text-xs text-ember/90">{d.title}</span>
                       <span className="text-xs text-muted capitalize">
-                        {d.age} {d.gender}
+                        {d.age} {d.gender} {rulesOf(world).races?.find((r) => r.id === d.race)?.name}
                       </span>
                       {placeName(d.locationId) && (
                         <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-muted">

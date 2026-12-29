@@ -119,7 +119,7 @@ export interface CatalogItem {
   name: string;
   description: string;
   kind: ItemKind;
-  /** Where it's worn or held: a kind of slot, "two-handed", "under" or "none" (see lib/body.ts). Unset: read from its name. */
+  /** Where it's worn or held: a kind of slot, "two-handed" or "none" (see lib/body.ts). Unset: read from its name. */
   slot?: string;
   rarity: Rarity;
   /** Worth in coins. */

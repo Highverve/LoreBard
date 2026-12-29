@@ -250,7 +250,12 @@ export interface LevelRules {
   /** Skill points to learn an action. */
   learnCost: number;
   hp: BarGrowth;
+  /** What brings XP, and how much; what isn't set here is the usual. */
+  xp?: Partial<XpRules>;
 }
+
+/** XP per level of whoever gets it, by what it's for. */
+export type XpRules = Record<Threat | QuestTier | "step" | "place" | "hard" | "found", number>;
 
 export interface BarRule extends Resource {
   /** Unset: a tenth of its size each level. */
@@ -507,6 +512,10 @@ export interface QuestStep {
   itemId?: ID;
   /** A bestiary creature to defeat. */
   monsterId?: ID;
+  /** Worth a little more when done, never needed to finish the quest. Written with the quest, or added by the story. */
+  bonus?: boolean;
+  /** A bonus step of an adventure's copy that nobody has come across yet: the player doesn't see it. */
+  hidden?: boolean;
 }
 
 export interface Quest {
@@ -1122,7 +1131,7 @@ export type GameEvent =
   /** Coins gained (delta > 0) or spent. */
   | { type: "coins"; actorId: ID; delta: number; reason: string }
   /** Experience gained; levelTo is set when it takes them up a level (or more). */
-  | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number; /** What it did by the rules of the time. Without it (older adventures): the first rules there were. */ up?: { levels: number; cost: number; bars?: Record<string, number> } }
+  | { type: "xp"; actorId: ID; amount: number; reason: string; /** The creatures it was for, and what each paid (per level). */ foes?: { id: ID; xp: number }[]; levelTo?: number; /** What it was for besides, so nothing pays twice (lib/earned.ts). */ source?: string[]; /** What it did by the rules of the time. Without it (older adventures): the first rules there were. */ up?: { levels: number; cost: number; bars?: Record<string, number> } }
   /** Attribute points put in, and what that did to their bars. */
   | { type: "grow"; actorId: ID; ability: Ability; amount: number; bars?: Record<string, number> }
   /** Skill points into an action of theirs. */
@@ -1236,6 +1245,8 @@ export type QuestEvent =
   /** A step that can't be done any more; the quest goes on by `fallback` (a soft failure). */
   | { type: "quest"; change: "step_failed"; questId: ID; title: string; stepId: ID; goal: string; reason: string; fallback?: QuestStep }
   /** The story changed what a step asks. */
+  /** The story adds something to do: a bonus step, after the one it came up in, or a hidden one that comes to light. */
+  | { type: "quest"; change: "more"; questId: ID; title: string; after: ID; step: QuestStep }
   | { type: "quest"; change: "revise"; questId: ID; title: string; stepId: ID; goal: string; reason: string }
   | { type: "quest"; change: "complete"; questId: ID; title: string }
   /** Failed outright. */
@@ -1374,6 +1385,8 @@ export interface Chat {
   crowd?: CrowdMember[];
   /** The opening situation the player described. */
   scenario?: string;
+  /** What all XP in this adventure is multiplied by. Unset: 1. */
+  xpRate?: number;
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
   /** What its weather is rolled from (see lib/climate.ts). Unset = its id; a fork keeps the weather of the adventure it came from. */

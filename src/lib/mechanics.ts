@@ -4,7 +4,7 @@
  */
 import { callName } from "./callname";
 import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
-import { beastName, bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
+import { beastName, bestiaryMatch, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { catalogMatch, copyFields } from "./items";
 import { isDiceExpression, realDice, roll } from "./dice";
@@ -19,7 +19,7 @@ import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
-import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn } from "./levels";
+import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
@@ -287,7 +287,7 @@ export type Action =
   | { kind: "grow"; actor: string; add: Record<Ability, number>; /** Skill points: ranks by action id, and actions of the world to learn. */ train?: Record<ID, number>; learn?: ID[] }
   /** Someone is taught an action by someone who knows it, or by the world. */
   | { kind: "learn"; actor: string; action: string; from?: string }
-  | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean }
+  | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean; source?: string[] }
   // Who is in the scene
   | { kind: "enter"; who: string }
   /** inside: as for move, when the destination is new. */
@@ -378,8 +378,11 @@ export const failedTry = (e: GameEvent) => e.type === "roll" && / vs DC \d+: fai
 
 /** Whether the story has spoken of such a thing lately. */
 function spokenOf(item: string, told: string): boolean {
-  const last = item.toLowerCase().match(/[a-z']{3,}/g)?.pop()?.replace(/s$/, "");
-  return !!last && told.toLowerCase().includes(last);
+  const words = item.toLowerCase().match(/[a-z']{3,}/g) ?? [];
+  const last = words.pop()?.replace(/s$/, "");
+  const text = told.toLowerCase();
+  // "The oilcloth bundle" is the thing wrapped in oilcloth: a word for any package goes by what it's of.
+  return !!last && (text.includes(last) || (/^(bundle|parcel|package|packet|object|thing|item|piece|wrapping|pack)$/.test(last) && words.some((w) => w.length > 3 && text.includes(w))));
 }
 
 /** A d20 with an ability against a difficulty, and what helps or hinders them counted in. */
@@ -997,10 +1000,13 @@ function hurtPart(c: Character, part: BodySlot, bad: boolean, ctx: ResolveContex
   layOn(partEffect(part, worse ?? (bad ? "maimed" : "hurt")), c, undefined, ctx, push, events);
 }
 
+/** A thief's way out: getting off with it is no win of yours. */
+export const WITH_LOOT = "Get away with the loot";
+
 /** What a defeated monster is worth: XP, and what it leaves on the ground. In a fight that waits for the end, and comes with the card that says how it went. */
 function victory(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Character) {
   if (fightOf(ctx.chat)) return;
-  shareXp(ctx, push, [monster]);
+  shareXp(ctx, push, [monster], []);
   dropSpoils(ctx, push, [monster]);
 }
 
@@ -1016,27 +1022,55 @@ function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog">, pus
 }
 
 /** Everyone in the group shares in the victory, per their level: once for all of the slain. */
-function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
-  const xp = slain.reduce((n, c) => n + threatOf(ctx.chat.monsters?.find((m) => m.id === c.id)?.sheet.threat).xp, 0);
+function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, slain: Character[], fled: Character[]) {
+  const foes = [...slain.map((c) => ({ id: c.id, xp: worthOf(ctx.chat, c) })), ...fled.map((c) => ({ id: c.id, xp: fleeWorth(ctx.chat, c) }))]
+    // Each one pays its worth once: what it brought when it ran off comes off the rest.
+    .map((f) => ({ ...f, xp: f.xp - paidFor(ctx.chat, f.id) }))
+    .filter((f) => f.xp > 0);
+  const xp = foes.reduce((n, f) => n + f.xp, 0);
+  if (!xp) return;
+  const list = (verb: string, of: Character[]) => (of.length ? [`${verb} ${of.map((c) => c.name).join(", ")}`] : []);
+  const paying = (c: Character) => foes.some((f) => f.id === c.id);
+  const reason = [...list("defeated", slain.filter(paying)), ...list("drove off", fled.filter(paying))].join(", ");
   for (const p of ctx.chat.participants)
     if (p.status === "group" && !p.monster && ctx.states[p.characterId] && !isDead(ctx.states[p.characterId]))
-      giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), `defeated ${slain.map((c) => c.name).join(", ")}`);
+      giveXp(ctx, push, p.characterId, xp * levelOf(ctx, p.characterId), reason, foes);
 }
 
-/** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet, and what they leave behind. */
+/** What a creature is worth in all, per level of whoever beats it. */
+const worthOf = (chat: Chat, c: Character) => xpRules(rulesFor(c))[threatOf(chat.monsters?.find((m) => m.id === c.id)?.sheet.threat).key];
+
+/** One that ran: up to half of its worth, by how much it was hurt, and never nothing. */
+export function fleeWorth(chat: Chat, c: Character): number {
+  const max = chat.monsters?.find((m) => m.id === c.id)?.sheet.hp ?? 1;
+  const lost = chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).reduce((n, e) => (e.type === "hp" && e.actorId === c.id && e.delta < 0 ? n - e.delta : n), 0);
+  return Math.max(1, Math.round((worthOf(chat, c) / 2) * Math.min(1, lost / Math.max(1, max))));
+}
+
+/** What a creature has paid so far. The whole group is paid at once, so one share per message counts. */
+const paidFor = (chat: Chat, id: ID) =>
+  chat.messages.reduce((n, m) => n + Math.max(0, ...(m.swipes[m.activeSwipe]?.events ?? []).map((e) => (e.type === "xp" ? (e.foes?.find((f) => f.id === id)?.xp ?? 0) : 0))), 0);
+
+/** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet, some for those driven off, and what the slain leave behind. */
 export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number, world?: World, catalog?: CatalogItem[]): GameEvent[] {
   const slain = chat.messages.slice(from).flatMap((m) => {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     return events.flatMap((e) => (e.type === "scene" && e.change === "die" && isMonsterCharacter(characters[e.characterId]) && !events.some((x) => x.type === "xp" && x.reason === `defeated ${characters[e.characterId].name}`) ? [characters[e.characterId]] : []));
   });
+  // Ran from you, that is: not left behind by you, not off with what they came for, and no friend of yours.
+  const fled = chat.messages.slice(from).flatMap((m) => {
+    const s = m.swipes[m.activeSwipe];
+    const plan = s?.plan;
+    return plan?.kind === "flee" && plan.was !== "group" && plan.label !== WITH_LOOT ? (s.events ?? []).flatMap((e) => (e.type === "scene" && e.change === "leave" && isMonsterCharacter(characters[e.characterId]) ? [characters[e.characterId]] : [])) : [];
+  }).filter((c, i, all) => all.indexOf(c) === i && !slain.includes(c));
   const events: GameEvent[] = [];
-  if (slain.length) {
+  if (slain.length || fled.length) {
     const states = deriveStates(chat, characters);
     const push = (e: GameEvent) => {
       events.push(e);
       applyEvent(states, e, characters);
     };
-    shareXp({ chat, characters, states }, push, slain);
+    shareXp({ chat, characters, states }, push, slain, fled);
     dropSpoils({ chat, world, catalog }, (e) => events.push(e), slain);
   }
   return events;
@@ -1046,12 +1080,14 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
 const levelOf = (ctx: Pick<ResolveContext, "characters" | "states">, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
 
 /** Experience for someone, marking the event when it takes them up a level. */
-function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
+function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string, foes?: { id: ID; xp: number }[], source?: string[]) {
   const c = ctx.characters[id];
   const st = ctx.states[id];
   if (!c || !st || amount <= 0) return;
+  // The adventure's own pace, on everything.
+  amount = Math.max(1, Math.round(amount * (ctx.chat.xpRate ?? 1)));
   const up = riseBy(c, st, amount);
-  push({ type: "xp", actorId: id, amount, reason, ...(up.levels && { levelTo: (st.level ?? c.stats.level) + up.levels }), up });
+  push({ type: "xp", actorId: id, amount, reason, ...(foes && { foes }), ...(source && { source }), ...(up.levels && { levelTo: (st.level ?? c.stats.level) + up.levels }), up });
   // You choose for yourself; anyone else does as suits them. Pushing it has already played it out on `st`.
   if (id !== ctx.chat.playerCharacterId && !isMonsterCharacter(c)) {
     putPoints(c, st, choosePoints(c, st), push);
@@ -1420,7 +1456,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (!place || named(thingsAt(scene, place), a.thing.name, (t) => t.thing.name)) return;
       // Someone, or something alive, isn't an object too.
       const alive = [...(ctx.chat.monsters ?? []), ...events.flatMap((e) => (e.type === "monster" ? [e.instance] : []))];
-      if ([...crowdHere(ctx.chat).map((m) => m.name), ...events.flatMap((e) => (e.type === "crowd" ? [e.name] : []))].some((n) => sameName(n, a.thing.name)) || alive.some((i) => sameBeast(a.thing.name, a.thing.text, i))) return;
+      if ([...crowdHere(ctx.chat).map((m) => m.name), ...events.flatMap((e) => (e.type === "crowd" ? [e.name] : []))].some((n) => sameName(n, a.thing.name)) || alive.some((i) => sameBeast(a.thing.name, a.thing.text, i) || kindOf(a.thing.name) === kindOf(i.sheet.name))) return;
       // "The scarred bar top" is the bar.
       const part = /^(.*\S)\s+(?:top|surface|edge|rim|side)$/i.exec(a.thing.name)?.[1].split(/\s+/).pop()?.toLowerCase();
       if (part && thingsAt(scene, place).some((t) => t.thing.name.toLowerCase().split(/\s+/).pop() === part)) return;
@@ -1667,6 +1703,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (a.kind === "leave_group") return p.status !== "group" ? undefined : push({ type: "scene", change: "part", characterId: c.id });
       // A monster the story kills outright counts as defeated too.
       const wasDead = isDead(ctx.states[c.id]);
+      // Nobody dies twice: a later message may only be telling of it.
+      if (wasDead) return;
       push({ type: "scene", change: "die", characterId: c.id, reason: a.reason, locationId: ctx.chat.currentLocationId });
       if (isMonsterCharacter(c) && !wasDead) victory(ctx, push, c);
       return;
@@ -1693,14 +1731,18 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "monster_add": {
       // Sent away by the player: it doesn't come back on the DM's say.
       if (isGone(ctx.chat, a.name)) return;
-      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? (ctx.chat.monsters ?? []).find((i) => sameBeast(a.name, a.detail ?? "", i))?.sheet ?? improvisedMonster(a.name, a.threat, a.detail);
+      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? (ctx.chat.monsters ?? []).find((i) => sameBeast(a.name, a.detail ?? "", i))?.sheet ?? improvisedMonster(oneOf(a.name), a.threat && swarmThreat(a.threat, a.count ?? 1), a.detail);
       // Only the ones not already here: "three goblins" with two in the scene brings one more.
       const spawned = events.flatMap((e) => (e.type === "monster" ? [e.instance] : []));
       const alive = (ctx.chat.monsters ?? []).filter((i) => {
         const p = ctx.chat.participants.find((x) => x.characterId === i.id);
         return i.sheet.name === sheet.name && p && isPresent(p) && !ctx.states[i.id]?.conditions.includes(DEAD);
       }).length + spawned.filter((i) => i.sheet.name === sheet.name).length;
-      let n = Math.min(8, Math.max(1, Math.round(a.count ?? 1))) - alive;
+      const group = ctx.chat.participants.filter((p) => p.characterId === ctx.chat.playerCharacterId || p.status === "group").flatMap((p) => {
+        const st = ctx.states[p.characterId];
+        return st ? [{ hp: st.resources[HP] ?? 0, level: levelOf(ctx, p.characterId) }] : [];
+      });
+      let n = fairNumber(sheet, Math.min(8, Math.max(1, Math.round(a.count ?? 1))), group) - alive;
       // One that was left behind or slipped away comes back as itself, wounds and all.
       for (const i of ctx.chat.monsters ?? []) {
         if (n <= 0) break;
@@ -1807,7 +1849,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "xp": {
       const actor = who(a.actor)!;
-      giveXp(ctx, push, actor.id, Math.round(a.amount * (a.perLevel ? levelOf(ctx, actor.id) : 1)), a.reason);
+      giveXp(ctx, push, actor.id, Math.round(a.amount * (a.perLevel ? levelOf(ctx, actor.id) : 1)), a.reason, undefined, a.source);
       return;
     }
   }
@@ -1847,7 +1889,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "contest": {
       const t = characters[e.targetId]?.name ?? "Someone";
       const side = (s: ContestSide) => `${attributeShort(s.ability, rulesFor(characters[e.actorId]))} ${s.total}`;
-      return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.won ? `${name} wins, it succeeds against ${t}` : `${t} resists`}`;
+      return `${e.label}: ${name} (${side(e.actor)}) vs ${t} (${side(e.target)}): ${e.label === "Get away" ? (e.won ? `${name} gets away` : `${t} cuts them off`) : e.won ? `${name} wins, it succeeds against ${t}` : `${t} resists`}`;
     }
     case "hp":
       return `${name} ${e.delta >= 0 ? "regains" : "loses"} ${Math.abs(e.delta)} HP (${e.reason})`;
@@ -1969,6 +2011,8 @@ function describeQuestEvent(e: QuestEvent): string {
       return `${e.title}: done, ${lower(e.goal)}${e.how ? ` (${e.how})` : ""}`;
     case "step_failed":
       return `${e.title}: failed, ${lower(e.goal)} (${e.reason})${e.fallback ? `. Instead: ${lower(e.fallback.goal)}` : ""}`;
+    case "more":
+      return `${e.title}: bonus step, ${lower(e.step.goal)}`;
     case "revise":
       return `${e.title}: now ${lower(e.goal)} (${e.reason})`;
     case "complete":

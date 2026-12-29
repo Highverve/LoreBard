@@ -319,7 +319,7 @@ export async function writeQuestStep(settings: Settings, q: Quest, index: number
       {
         role: "system",
         content: `You write quests for a tabletop-style fantasy roleplay game. Write step ${index + 1} of the quest below, a "${k.label.toLowerCase()}" step (kinds: ${STEP_KINDS.map((x) => x.label.toLowerCase()).join(", ")}).
-- goal: what has to happen, not how, in a few words ("Get into the Vault", "Learn who forged the seal", "Bring the ledger to Mira"). It follows from the steps before it and leads to the ones after.${points.length ? ` It's about the ${points.join(", ")}.` : ""}
+${s.bonus ? "This one is a bonus step: a side matter the heroes may come across on the way, which the quest never needs.\n" : ""}- goal: what has to happen, not how, in a few words ("Get into the Vault", "Learn who forged the seal", "Bring the ledger to Mira"). It follows from the steps before it and leads to the ones after.${points.length ? ` It's about the ${points.join(", ")}.` : ""}
 - approaches: when there's more than one way through (getting in, getting past someone, finding something out, winning someone over), 2-4 different ways, each 2-8 words ("bribe a junior clerk", "search her quarters at night"). Empty when there's one obvious way.${
           draft ? "\nThere is a draft: keep its ideas." : ""
         }`,

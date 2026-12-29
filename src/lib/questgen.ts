@@ -5,6 +5,7 @@
  * item catalog and the bestiary.
  */
 import { loreOf } from "./lore";
+import { xpRules } from "./levels";
 import type { CatalogItem, Character, ID, Location, Monster, Quest, QuestStep, QuestTier, Rarity, Settings, StepKind, World } from "../types";
 import { completeJSON } from "./llm";
 import { newId } from "./defaults";
@@ -315,6 +316,7 @@ export interface WriteQuestOptions {
 export async function writeQuest(settings: Settings, idea: QuestIdea, all: QuestMaterials, opts: WriteQuestOptions = {}): Promise<QuestBody> {
   const { before = [], after = [], signal } = opts;
   const t = tierInfo(idea.tier);
+  const xp = xpRules(all.world.rules)[idea.tier];
   const range = stepRange(idea.tier, opts.length);
   // Ask for an exact count, picked in the range: given a range, the model always wrote the fewest.
   const count = range[0] + Math.floor(Math.random() * (range[1] - range[0] + 1));
@@ -343,15 +345,18 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
     .sort((x, y) => x[0] - y[0])
     .map(([, i]) => i)
     .slice(0, 59);
+  // Side matters to come across on the way: none for an errand of a step or two.
+  const extras = idea.tier === "main" ? 1 + Math.floor(Math.random() * 2) : idea.tier === "side" ? 1 : 0;
   const r = await completeJSON<{
     notes: string;
+    bonus?: { goal: string; after: number; place: string }[];
     steps: { kind: StepKind; goal: string; approaches: string[]; place: string; person: string; item: string; creature: string }[];
     reward: { coins: number; xp: number; items: string[] };
   }>({
     profile: settings.chatModel,
     signal,
     schemaName: "quest",
-    maxTokens: 400 + 250 * count,
+    maxTokens: 400 + 250 * count + 90 * extras,
     temperature: 0.8,
     schema: {
       type: "object",
@@ -375,13 +380,21 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
             required: ["kind", "goal", "approaches", "place", "person", "item", "creature"],
           },
         },
+        ...(extras && {
+          bonus: {
+            type: "array",
+            minItems: extras,
+            maxItems: extras,
+            items: { type: "object", properties: { goal: str, after: int, place: { type: "string", enum: choices(m.places.map((l) => l.name)) } }, required: ["goal", "after", "place"] },
+          },
+        }),
         reward: {
           type: "object",
           properties: { coins: int, xp: int, items: { type: "array", maxItems: 2, items: { type: "string", enum: choices(rewardPool.map((i) => i.name)) } } },
           required: ["coins", "xp", "items"],
         },
       },
-      required: ["notes", "steps", "reward"],
+      required: ["notes", "steps", ...(extras ? ["bonus"] : []), "reward"],
     },
     messages: [
       {
@@ -397,8 +410,10 @@ export async function writeQuest(settings: Settings, idea: QuestIdea, all: Quest
   person, item, creature: who or what the step points at, from the lists below when one fits; "" when none fits or it's something new (then name it in the goal).
   item and creature: ONLY when the step is about that very thing (the item is what's fetched or delivered, the creature is what's fought). Never to decorate a step.
 ${within ? `  Keep every step in or near ${within.name}: the places listed are the only ones in reach.\n` : ""}  Use the world's people and places; the giver's own place and people near them make good first steps. Never a step that only repeats the one before.
-- notes: 2-4 sentences for the DM only: what's really going on, a twist or complication, how it can fail softly (it goes on another way) and what would make it fail outright.
-- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${t.xp} XP (XP is per level of each hero, so keep it near that); scale them to the danger. items: 0-2 from the reward items below, only if they fit; leave it empty rather than repeat what other quests give.`,
+${
+          extras ? `- bonus: exactly ${extras}, a side matter the heroes aren't told of but may come across on the way: another end to things, someone to spare or help, a truth behind the job ("Learn who paid the thieves", "Free the caged birds"). The quest finishes without it, and it's never one of the steps, nor a part of one. after: the number of the step it can come up in. place: where, "" when anywhere.\n` : ""
+        }- notes: 2-4 sentences for the DM only: what's really going on, a twist or complication, how it can fail softly (it goes on another way) and what would make it fail outright.
+- reward: ${t.label.toLowerCase()} rewards are usually about ${t.coins} coins and ${xp} XP (XP is per level of each hero, so keep it near that); scale them to the danger. items: 0-2 from the reward items below, only if they fit; leave it empty rather than repeat what other quests give.`,
       },
       {
         role: "user",
@@ -423,13 +438,21 @@ ${within ? `  Keep every step in or near ${within.name}: the places listed are t
       itemId: mentions(s, s.item) ? byName(m.catalog, s.item) : undefined,
       monsterId: mentions(s, s.creature) ? byName(m.bestiary, s.creature) : undefined,
     }));
+  // Each side matter goes behind the step it can come up in, and never last: by then the quest is over.
+  const main = [...steps];
+  for (const b of (r.bonus ?? []).slice(0, extras)) {
+    if (!b.goal?.trim() || !main.length || main.some((s) => s.goal.toLowerCase() === b.goal.trim().toLowerCase())) continue;
+    const at = main[Math.max(0, Math.min(main.length - 1, Math.round(b.after || 1) - 1))];
+    const i = steps.indexOf(at);
+    steps.splice(at === main[main.length - 1] ? i : i + 1, 0, { id: newId(), kind: "other", goal: b.goal.trim(), approaches: [], locationId: byName(m.world.locations, b.place), bonus: true });
+  }
   const clampN = (n: number, hi: number, fallback: number) => (Number.isFinite(n) && n >= 0 ? Math.min(hi, Math.round(n)) : fallback);
   return {
     notes: r.notes?.trim() ?? "",
     steps,
     reward: {
       coins: clampN(r.reward?.coins, t.coins * 5, t.coins),
-      xp: clampN(r.reward?.xp, t.xp * 5, t.xp),
+      xp: clampN(r.reward?.xp, xp * 5, xp),
       itemIds: (r.reward?.items ?? []).map((n) => byName(m.catalog, n)).filter(Boolean) as ID[],
     },
   };

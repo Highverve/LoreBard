@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Coins, Link2, Package, Plus, ScrollText, Star, Trash2, X } from "lucide-react";
+import { xpRules } from "../lib/levels";
 import type { ID, Location, Quest, QuestStep, QuestTier, StepKind } from "../types";
 import { playedCharacters, useStore } from "../store";
 import { Modal } from "./PortraitGrid";
@@ -54,6 +55,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
   const canRequire = useMemo(() => possiblePrerequisites(allQuests, d).filter((q) => !d.requires.includes(q.id)), [allQuests, d]);
   const arcs = useMemo(() => [...new Set(Object.values(quests).filter((q) => q.worldId === d.worldId && q.arc).map((q) => q.arc!))].sort(), [quests, d.worldId]);
   const t = tierInfo(d.tier);
+  const usual = xpRules(world?.rules);
   const names: QuestNamesLookup = {
     place: (id) => world?.locations.find((l) => l.id === id)?.name,
     person: (id) => (id ? characters[id] : undefined),
@@ -105,10 +107,10 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
   };
   const setTier = (tier: QuestTier) => {
     // Errands stand alone; a new quest's reward follows its tier until it's changed by hand.
-    const fresh = isNew && d.reward.coins === t.coins && d.reward.xp === t.xp;
+    const fresh = isNew && d.reward.coins === t.coins && d.reward.xp === usual[d.tier];
     const p: Partial<Quest> = { tier };
     if (tier === "errand") p.requires = [];
-    if (fresh) p.reward = { ...d.reward, coins: tierInfo(tier).coins, xp: tierInfo(tier).xp };
+    if (fresh) p.reward = { ...d.reward, coins: tierInfo(tier).coins, xp: usual[tier] };
     patch(p);
   };
   const setGiver = (giverId?: ID) => {
@@ -206,6 +208,14 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
                       ))}
                     </select>
                     <input className="field py-1.5 text-sm" value={s.goal} placeholder="Get into the Vault" onChange={(e) => setStep(s.id, { goal: e.target.value })} />
+                    <button
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${s.bonus ? "bg-amber-300/15 text-amber-200" : "text-muted hover:text-parchment"}`}
+                      title={s.bonus ? "Hidden until it's come across, and never needed. Click to make it a normal step" : "Make this a hidden bonus step"}
+                      disabled={!s.bonus && d.steps.filter((x) => !x.bonus).length === 1}
+                      onClick={() => setStep(s.id, { bonus: s.bonus ? undefined : true })}
+                    >
+                      Bonus
+                    </button>
                     <GenerateButton label="" run={writeStep(i)} disabled={!hasSomething} title="Write this step's goal and ways through, following the steps before it" />
                     <button className="icon-btn shrink-0" title="Move up" disabled={i === 0} onClick={() => moveStep(i, -1)}>
                       <ArrowUp size={13} />
@@ -218,7 +228,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
                       size={13}
                       title="Remove step"
                       confirmTitle="Click again to remove this step"
-                      disabled={d.steps.length === 1}
+                      disabled={!s.bonus && d.steps.filter((x) => !x.bonus).length === 1}
                       onConfirm={() => patch({ steps: d.steps.filter((x) => x.id !== s.id) })}
                     />
                   </div>
@@ -271,7 +281,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
           </div>
         </Field>
 
-        <Field label="Reward" hint={`${t.label}s usually give about ${t.coins} coins and ${t.xp} XP. XP is per level: everyone in the group gets it times their level, so it's about the same share of a level at any level. How much a level takes is under Rules > Levels.`}>
+        <Field label="Reward" hint={`${t.label}s usually give about ${t.coins} coins and ${usual[d.tier]} XP. XP is per level: everyone in the group gets it times their level, so it's about the same share of a level at any level. How much a level takes is under Rules > Levels.`}>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-sm text-yellow-200/90">
               <Coins size={14} />

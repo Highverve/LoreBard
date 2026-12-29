@@ -7,7 +7,7 @@
 import { placeFor, slotsOf } from "./body";
 import { deriveThings, groundOf } from "./things";
 import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
-import { BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import { WITH_LOOT, BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
 import { costsOf, roundsOf, rulesFor, shortOf } from "./rules";
 import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
@@ -201,7 +201,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   if (sides && isIn(sides.foes, actorId) && aim === "steal") {
     const thefts = theftsIn(then, characters, fight!.from);
     if (thefts.length && !st.conditions.some((x) => HELD.test(x))) {
-      const away: Option = { kind: "flee", label: "Get away with the loot", score: 100, why: "they have what they came for", action: { kind: "leave", who: me.id } };
+      const away: Option = { kind: "flee", label: WITH_LOOT, score: 100, why: "they have what they came for", action: { kind: "leave", who: me.id } };
       if (!all) return [away];
       out.push(away);
     }

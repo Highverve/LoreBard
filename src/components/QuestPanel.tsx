@@ -139,7 +139,9 @@ function ActiveQuest({ chatId, q, busy, kept }: { chatId: ID; q: ChatQuest; busy
   const chat = useStore((s) => s.chats[chatId]);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const where = (id?: ID) => (chat && id ? placeOf(chat, world, id)?.name : undefined);
-  const done = q.quest.steps.filter((s) => q.steps[s.id]?.state === "done").length;
+  // A bonus step counts once it's done; one missed isn't brought up again.
+  const steps = q.quest.steps.filter((s) => !s.hidden && (!s.bonus || q.steps[s.id] || q.status === "active"));
+  const done = steps.filter((s) => !s.bonus && q.steps[s.id]?.state === "done").length;
   return (
     <div className={`rounded-xl border bg-ink-950/40 p-2 ${t.border}`}>
       <button className="flex w-full items-start gap-1.5 text-left" onClick={() => setOpen(!open)}>
@@ -149,7 +151,7 @@ function ActiveQuest({ chatId, q, busy, kept }: { chatId: ID; q: ChatQuest; busy
           <div className="flex items-center gap-2 text-[11px]">
             <span className={t.text}>{q.invented ? "Errand (found in play)" : t.label}</span>
             <span className="text-muted">
-              {done}/{q.quest.steps.length}
+              {done}/{steps.filter((s) => !s.bonus).length}
             </span>
           </div>
         </div>
@@ -158,7 +160,7 @@ function ActiveQuest({ chatId, q, busy, kept }: { chatId: ID; q: ChatQuest; busy
         {open && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
             <ol className="mt-1.5 space-y-1">
-              {q.quest.steps.map((s) => {
+              {steps.map((s) => {
                 const st = q.steps[s.id]?.state;
                 const isNow = s === now;
                 return (
@@ -173,6 +175,7 @@ function ActiveQuest({ chatId, q, busy, kept }: { chatId: ID; q: ChatQuest; busy
                       <Circle size={9} className="mt-1 shrink-0" />
                     )}
                     <div className="min-w-0">
+                      {s.bonus && <span className="mr-1 inline-block rounded-full bg-amber-300/15 px-1.5 text-[10px] text-amber-200 no-underline">Bonus</span>}
                       {s.goal}
                       {isNow && where(s.locationId) && (
                         <span className="ml-1 inline-flex items-center gap-0.5 text-[11px] text-muted no-underline">
@@ -246,7 +249,7 @@ export function QuestOfferCard({ chatId, messageId, event, fresh }: { chatId: ID
           <div className="mt-2 flex items-center gap-3">
             <Reward quest={event.quest} />
             <span className="text-[11px] text-muted">
-              {event.quest.steps.length} step{event.quest.steps.length === 1 ? "" : "s"}
+              {event.quest.steps.filter((s) => !s.bonus).length} step{event.quest.steps.filter((s) => !s.bonus).length === 1 ? "" : "s"}
             </span>
           </div>
         </div>

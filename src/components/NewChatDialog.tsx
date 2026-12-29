@@ -1,3 +1,4 @@
+import { XP_RATES } from "../lib/levels";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookOpen, Check, Crown, Dices, Loader2, Plus, Sparkles, Wand2, X } from "lucide-react";
@@ -32,6 +33,7 @@ export function NewChatDialog() {
   const [playerId, setPlayerId] = useState<string>("");
   const [companions, setCompanions] = useState<string[]>([]);
   const [scenario, setScenario] = useState("");
+  const [xpRate, setXpRate] = useState(1);
   /** When it starts; null = the world's present. */
   const [startTime, setStartTime] = useState<number | null>(null);
   /** A birthday picked here for who you play; saved to them once it begins. */
@@ -75,7 +77,7 @@ export function NewChatDialog() {
     setStarting(true);
     setError(null);
     try {
-      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario, startTime: startTime ?? undefined });
+      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario, startTime: startTime ?? undefined, xpRate });
       close();
       await run;
     } catch (err) {
@@ -251,6 +253,17 @@ export function NewChatDialog() {
                     onChange={(e) => setScenario(e.target.value)}
                   />
                 </div>
+
+                <label className="flex items-center gap-2 text-sm text-muted">
+                  XP multiplier
+                  <select className="field w-20 py-1.5" value={xpRate} onChange={(e) => setXpRate(Number(e.target.value))}>
+                    {XP_RATES.map((n) => (
+                      <option key={n} value={n}>
+                        ×{n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
                 {error && <p className="rounded-xl border border-blood/30 bg-blood/10 p-3 text-xs text-rose-200">{error}</p>}
               </div>

@@ -132,6 +132,27 @@ export function deriveThings(chat: Chat, world: World | undefined, upto = chat.m
   return scene;
 }
 
+/** What a good search turned up, in the game log. */
+export const FOUND = "Found";
+const SEARCHES = /\b(search\w*|rummag\w*|look\w* (?:for|through|under|behind|around|among|inside)|comb\w* through|sift\w*|scour\w*|dig\w* (?:through|around)|feel\w* (?:for|around|along)|check\w* (?:for|behind|under|the))\b/i;
+
+/**
+ * What a successful search of a place turns up, lying there to be taken. Once
+ * for each place, so searching again brings nothing, unless a quest wants
+ * something from here (`sought`).
+ */
+export function turnsUp(a: { chat: Chat; place: Location | undefined; events: GameEvent[]; done: string; catalog: CatalogItem[]; level: number; sought: boolean }): GameEvent[] {
+  const { chat, place, events } = a;
+  const you = chat.playerCharacterId;
+  if (!place || !SEARCHES.test(a.done) || events.some((e) => e.type === "move" || (e.type === "item" && e.delta > 0) || (e.type === "thing" && e.change === "hold"))) return [];
+  if (!events.some((e) => e.type === "roll" && e.actorId === you && /^(Perception|Investigation)\b.* vs DC \d+: success/.test(e.label))) return [];
+  const ground = groundOf(place.id);
+  if (!a.sought && chat.messages.some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "thing" && e.change === "hold" && e.holdId === ground && e.reason === FOUND))) return [];
+  const items = drawItems({ catalog: a.catalog, level: a.level, about: `${place.name} ${place.description} ${a.done}`, count: a.sought ? 2 : 1, luck: 1.2 });
+  const coins = items.length ? 0 : 2 + Math.floor(Math.random() * 4) * a.level;
+  return [{ type: "thing", change: "hold", holdId: ground, items, ...(coins && { coins }), reason: FOUND }];
+}
+
 /** The objects still in a place. */
 export const thingsAt = (scene: SceneThings, placeId: ID | undefined) => scene.things.filter((t) => t.placeId === placeId && !t.gone);
 

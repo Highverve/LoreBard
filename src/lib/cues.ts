@@ -11,4 +11,4 @@ export const MONEY = /\b(coins?|gold|silver|coppers?|money|pay\w*|paid|price|tip
 /** Agreeing to come along. */
 export const JOINS = /\b(join|come with|coming with|come along|travel(?:ling|ing)? with|go with|with you|follow|accompany|tag along|count me in|i'?m in|lead the way)\b/i;
 /** A sum, in digits or in words. */
-export const SUM = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/i;
+export const SUM = /\d|\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twen|thir|for|fif|six|seven|eigh|nine)ty|hundred)\b/i;

@@ -108,7 +108,7 @@ export function ContestCard({ event: e, characters, fresh, delay = 0, onRemove }
         animate={{ opacity: done ? 1 : 0, y: done ? 0 : 4 }}
         className={`mt-2 text-center text-sm ${e.won ? "text-amber-200" : "text-sky-200"}`}
       >
-        {e.won ? `${a?.name ?? "They"} wins: it succeeds against ${t?.name ?? "them"}.` : `${t?.name ?? "They"} resists.`}
+        {e.label === "Get away" ? (e.won ? `${a?.name ?? "They"} gets away.` : `${t?.name ?? "They"} cuts them off.`) : e.won ? `${a?.name ?? "They"} wins: it succeeds against ${t?.name ?? "them"}.` : `${t?.name ?? "They"} resists.`}
       </motion.div>
     </motion.div>
   );

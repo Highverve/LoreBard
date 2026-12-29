@@ -3,7 +3,8 @@
  * and a starting place, ordered steps (each a goal that may have several ways
  * through), a reward, and quests that must be finished first.
  */
-import type { ID, Location, Quest, QuestStep, QuestTier, StepKind } from "../types";
+import { xpRules } from "./levels";
+import type { ID, Location, Quest, QuestStep, QuestTier, Rules, StepKind } from "../types";
 import { newId } from "./defaults";
 
 export interface TierInfo {
@@ -15,7 +16,6 @@ export interface TierInfo {
   steps: [number, number];
   /** Usual reward. */
   coins: number;
-  xp: number;
   text: string;
   border: string;
   bg: string;
@@ -28,7 +28,6 @@ export const QUEST_TIERS: TierInfo[] = [
     about: "The world's big story: several steps, the largest rewards.",
     steps: [4, 7],
     coins: 300,
-    xp: 150,
     text: "text-amber-300",
     border: "border-amber-400/45",
     bg: "bg-amber-400/10",
@@ -39,7 +38,6 @@ export const QUEST_TIERS: TierInfo[] = [
     about: "A story of its own, a few steps long.",
     steps: [2, 5],
     coins: 80,
-    xp: 40,
     text: "text-sky-300",
     border: "border-sky-400/35",
     bg: "bg-sky-400/10",
@@ -50,7 +48,6 @@ export const QUEST_TIERS: TierInfo[] = [
     about: "A small favour, one or two steps. Errands stand alone: no prerequisites.",
     steps: [1, 2],
     coins: 15,
-    xp: 10,
     text: "text-teal-200",
     border: "border-teal-300/25",
     bg: "bg-teal-300/10",
@@ -123,7 +120,7 @@ export function blankStep(kind: StepKind = "go"): QuestStep {
   return { id: newId(), kind, goal: "", approaches: [] };
 }
 
-export function blankQuest(worldId: ID, tier: QuestTier = "side"): Quest {
+export function blankQuest(worldId: ID, tier: QuestTier = "side", rules?: Rules): Quest {
   const now = Date.now();
   const t = tierInfo(tier);
   return {
@@ -134,7 +131,7 @@ export function blankQuest(worldId: ID, tier: QuestTier = "side"): Quest {
     hook: "",
     notes: "",
     steps: [blankStep()],
-    reward: { coins: t.coins, xp: t.xp, itemIds: [] },
+    reward: { coins: t.coins, xp: xpRules(rules)[tier], itemIds: [] },
     requires: [],
     createdAt: now,
     updatedAt: now,

@@ -62,7 +62,7 @@ export function startIdleDrawing(): () => void {
     const world = activeWorlds().find(lacks);
     const chat = s.activeChatId ? s.chats[s.activeChatId] : undefined;
     const own = chat && missingInAdventure(chat);
-    const chatId = own && own.places.length + own.items.length > 0 ? chat.id : undefined;
+    const chatId = own && own.places.length + own.items.length + own.creatures.length > 0 ? chat.id : undefined;
     if (!world && !chatId) return;
     const key = `${world?.id}:${chatId}`;
 

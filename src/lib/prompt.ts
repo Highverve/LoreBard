@@ -91,6 +91,7 @@ function planNote({ plan, chat }: BuildArgs, name: string, characters: Record<st
   const mind = p.intent ? ` On ${name}'s mind: ${p.intent}` : "";
   if (p.kind === "talk") return ` This turn ${name} doesn't attack, cast or use anything: words, looks and small movements only.${mind}`;
   if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
+  if (p.kind === "flee" && !events.some((e) => e.type === "scene" && e.change === "leave")) return ` This turn is settled. Write one or two sentences: ${name} bolts for a way out, finds it blocked, and backs up, alive, unhurt by it and cornered. Nobody strikes, catches or kills ${name} in this reply, and ${name} strikes nobody.${mind}`;
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
   if (p.kind === "truce") return ` This turn ${name} ${events.some((e) => e.type === "combat") ? "holds back and offers a truce, in words. No attack, spell or item, and nobody has answered yet" : "falters, torn between fighting on and giving way. No attack, spell or item"}.${mind}`;
   const outcome = outcomeNote(chat, p.action, events, characters, states);
@@ -768,5 +769,5 @@ export function withoutCopy(messages: ChatMessage[], old: string): ChatMessage[]
 
 /** Strips a leading "Name:" the model sometimes echoes, plus trailing whitespace. */
 export function cleanReply(text: string, speakerName: string): string {
-  return stripOOC(text.replace(new RegExp(`^\\s*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`), "")).trimEnd();
+  return stripOOC(text.replace(new RegExp(`^[ \\t]*${speakerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:[ \\t]*`, "gm"), "").trimStart()).trimEnd();
 }

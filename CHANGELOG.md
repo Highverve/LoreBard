@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **XP rewards are up to each world** (Rules > Levels, and the Rules step of Generate a world): for each kind of foe and each kind of quest.
+- **XP for exploring**: each quest step and the first visit to a place bring 2, something hard pulled off (against 16 or more) 2, something found or learned 1. Each pays once.
+- **XP multiplier** for an adventure, from ×0.5 to ×5: in New adventure, or next to your XP in the Cast panel at any time.
+- **Bonus steps**: what comes up on the way can add up to two bonus steps to a quest, marked Bonus. The quest finishes without them; doing one brings a quarter of the quest's XP extra. The quest's own goals are no longer rewritten by the story.
+- **Hidden bonus steps in quests**: generated main quests carry one or two, side quests one (in the world wizard too), and any step can be made one in the quest editor. Players don't see them until the story, a good search of the right place or the right question brings them to light.
+- **Searching finds things**: a successful search turns up an item or some coins, once in each place, lying there to be picked up. When a quest wants goods from that place, it turns up those.
+- **XP for creatures you drive off**: up to half of what they are worth, by how badly they were hurt, and at least 1. Each creature pays its worth only once, so killing it later brings the rest.
+- Drawing while idle also draws creatures met in play (one picture for each kind) and the objects where you are, which show in the Environment tab.
 - **Weapon types** (Rules > Weapons, and the Rules step of Generate a world): blades, heavy weapons, polearms, bows, firearms, throwing, magical focuses and unarmed. Each is wielded with the best of its attributes, for hitting and for damage. Rename them, change their attributes, or add your own.
   - A weapon's type is read from its name, or set on the item. Before, every weapon went by Strength or Dexterity, whichever was better.
 - **Weapon skill**: skill points can go into the types of weapons you carry, and into fighting unarmed. Each rank adds 1 to hit and about a fifth to the damage. Companions do so too.
@@ -356,7 +364,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
-- Being told the way to a place no longer takes the group there, and something already paid for isn't paid again when the seller speaks.
+- Adding a place to the world also adds the places it lies in, if they aren't there yet.
+- Something the story told of is picked up along with an object taken in the same breath, instead of being forgotten.
+- What you set down on a desk, a table or the floor leaves your pack and lies there.
+- A quest that ends with reporting back pays once whoever asked has answered, not on your own words, and the same coins are no longer paid twice.
+- A background figure who became a character ("the quartermaster" who is Elara Voss) no longer turns up a second time in the crowd while they're out of sight, and they can be met in the places next to theirs.
+- Writing that you walk to a place next door, by its name, always takes the group there, and climbing back up to it is no longer rolled as a feat.
+- With nobody else around, the narrator answers what you do.
+- A failed try no longer finishes a quest step, nor does only saying that you look for something. Errands end with going back to whoever asked, and are paid there.
+- A creature or character that flees a fight has to roll for it, against the quickest on the other side; the roll shows under its message.
+- An attack no longer lands on a creature that is already dead while another still lives.
+- A creature told of in other words ("a healthy rat") no longer becomes an object as well, and a reply no longer has its speaker's name in the middle.
+- A quest to clear out creatures stays open until the last one here is down, and one that asks you to report back waits until you do. Errands come in separate steps.
+- Nobody dies twice when a later message tells of it.
+- Creatures that come in numbers fit the group: a beginner alone in a cellar meets a few rats, not eight at once, and each is "Rat" instead of "Rats".
+- Naming your price in your own message no longer pays you.
+- The narrator no longer starts a scene by copying out the place's description.
+- The Chronicle reads a long day in parts instead of skipping its middle, and who went where, who stayed behind and which quests ended come from the game itself.
+- A job someone gives you because you offered to take it is an errand too, with its reward.
+- A desk or chest someone else opens no longer lets you look through it, and it takes words of opening to open one.
+- Being told the way to a place no longer takes the group there, something already paid for isn't paid again, and a promised reward isn't paid until it's earned.
 - A place found in play is named without where it stands: "Guild House", not "Guild House at the Eastern Edge of Markets".
 - Background figures no longer write out their own earlier reply again: they are given the latest part of the story, with their lines as part of it.
 - A building someone points out (a guild house, an inn) goes on the map inside the place it stands in, instead of among the objects.

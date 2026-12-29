@@ -9,6 +9,8 @@ import { chatHolds, useStore } from "../store";
 import { calendarOf, chatTime, dateLabel, dayMinutes } from "./calendar";
 import { newId } from "./defaults";
 import { completeJSON } from "./llm";
+import { describeEvent } from "./mechanics";
+import { placeOf } from "./scene";
 import { withMonsters } from "./monsters";
 import { pagesOf, todayOf, untold } from "./pages";
 import { activeText, authorName, estimateTokens, playerOf } from "./prompt";
@@ -17,8 +19,8 @@ export { pagesOf, todayOf };
 
 /** Story messages a day needs to be worth telling. Shorter ones are told with the day after. */
 const ENOUGH = 4;
-/** How much of a day is read, in characters: its beginning and, mostly, its end. */
-const READ = 14000;
+/** How much of a day is read at a time, in characters. A longer one is noted down in parts first. */
+const READ = 11000;
 
 /** The minute of the day a new one begins: the first part of the day, if that comes in the morning. */
 const dawn = (cal: Calendar) => {
@@ -62,11 +64,82 @@ export function dayToTell(chat: Chat, world: World | undefined): { from: number;
 
 type Told = Pick<ChronicleDay, "text" | "facts">;
 
-async function tell(settings: Settings, chat: Chat, characters: Record<ID, Character>, messages: Message[], over = true): Promise<Told> {
+/**
+ * What the game itself knows happened, message by message, in words nobody can
+ * misread: where they went and with whom, who stayed behind, what was finished.
+ */
+function ledger(chat: Chat, characters: Record<ID, Character>, world: World | undefined): Map<ID, string[]> {
+  const nameOf = (id: ID) => characters[id]?.name ?? "someone";
+  const list = (ids: ID[]) => ids.map(nameOf).join(" and ");
+  const with_ = new Set((chat.start?.group ?? []).filter((id) => id !== chat.playerCharacterId));
+  let at = placeOf(chat, world, chat.start?.locationId)?.name ?? "";
+  const out = new Map<ID, string[]>();
+  for (const m of chat.messages) {
+    const lines: string[] = [];
+    for (const e of m.swipes[m.activeSwipe]?.events ?? []) {
+      if (e.type === "scene" && e.characterId !== chat.playerCharacterId) {
+        const was = with_.has(e.characterId);
+        if (e.change === "join") with_.add(e.characterId);
+        else if (e.change !== "enter") with_.delete(e.characterId);
+        if (e.change === "join") lines.push(`${nameOf(e.characterId)} came along with you`);
+        else if (e.change === "part" || (e.change === "leave" && was)) lines.push(`${nameOf(e.characterId)} stopped traveling with you${e.change === "part" && at ? ` and stayed at ${at}` : ""}`);
+        else if (e.change === "die") lines.push(`${nameOf(e.characterId)} died`);
+      } else if (e.type === "move") {
+        at = e.locationName;
+        lines.push(`You went to ${at}, ${with_.size ? `with ${list([...with_])}` : "alone"}`);
+      } else if (e.type === "quest" && (e.change === "complete" || e.change === "fail")) lines.push(`You ${e.change === "complete" ? "finished" : "failed"} the quest "${e.title}"`);
+      else if (e.type === "combat" && e.change === "end") lines.push(describeEvent(e, characters));
+    }
+    if (lines.length) out.set(m.id, lines);
+  }
+  return out;
+}
+
+/** The plain facts of one part of a long day. */
+async function note(settings: Settings, player: string, text: string, sofar: string[]): Promise<string[]> {
+  const res = await completeJSON<{ happened: string[] }>({
+    profile: settings.dmModel ?? settings.chatModel,
+    schemaName: "chronicle_part",
+    maxTokens: 400,
+    temperature: 0.2,
+    schema: { type: "object", properties: { happened: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", maxLength: 140 } } }, required: ["happened"] },
+    messages: [
+      { role: "system", content: "You read part of a day of someone's adventure and note what happened. You answer in JSON." },
+      {
+        role: "user",
+        content:
+          `${sofar.length ? `Noted already:\n${sofar.map((f) => `- ${f}`).join("\n")}\n\n` : ""}What came next:\n\n${text}\n\n---\n` +
+          `- happened: the 1 to 5 things in it that matter most for later, in order. Plain short facts, ${player} is "you", everyone else goes by name. What was planned or offered but not done is no fact. ` +
+          `Lines in [brackets] are noted by themselves and certain: leave them out, and write nothing that goes against them. Nothing noted already, in other words either.`,
+      },
+    ],
+  });
+  return (res.happened ?? []).map((f) => f.trim()).filter(Boolean);
+}
+
+async function tell(settings: Settings, chat: Chat, characters: Record<ID, Character>, all: Message[], over = true): Promise<Told> {
   const player = playerOf(chat, characters, settings).name;
-  const lines = messages.filter((m) => activeText(m).trim()).map((m) => (m.role === "system" ? `[${activeText(m).trim()}]` : `${authorName(m, characters, settings)}: ${activeText(m).trim().slice(0, 1200)}`));
-  let text = lines.join("\n\n");
-  if (text.length > READ) text = `${text.slice(0, READ * 0.35)}\n\n[…]\n\n${text.slice(-READ * 0.65)}`;
+  // Told before, up to a point: only what came after is read.
+  const known = todayOf(chat);
+  const start = known?.facts?.length && known.first === all[0].id ? all.findIndex((m) => m.id === known.last) + 1 : 0;
+  const facts = start ? [...known!.facts!] : [];
+  const world = chat.worldId ? useStore.getState().worlds[chat.worldId] : undefined;
+  const sure = ledger(chat, characters, world);
+  const parts: string[] = [];
+  /** The certain part of each stretch. */
+  const certain: string[][] = [];
+  for (const m of all.slice(start).filter((m) => activeText(m).trim())) {
+    const told = sure.get(m.id) ?? [];
+    const line = [...(m.role === "system" ? (told.length ? [] : [`[${activeText(m).trim()}]`]) : [`${authorName(m, characters, settings)}: ${activeText(m).trim().slice(0, 1200)}`]), ...told.map((r) => `[${r}]`)].join("\n");
+    if (parts.length && parts[parts.length - 1].length + line.length < READ) parts[parts.length - 1] += `\n\n${line}`;
+    else {
+      parts.push(line);
+      certain.push([]);
+    }
+    certain[certain.length - 1].push(...told);
+  }
+  for (const [i, p] of parts.slice(0, -1).entries()) facts.push(...(await note(settings, player, p, facts)), ...certain[i]);
+  const text = `${facts.length ? `Earlier that day:\n${facts.map((f) => `- ${f}`).join("\n")}\n\nThen:\n\n` : ""}${parts[parts.length - 1] ?? ""}`;
   const res = await completeJSON<{ happened: string[]; day: string }>({
     profile: settings.dmModel ?? settings.chatModel,
     schemaName: "chronicle",
@@ -76,7 +149,7 @@ async function tell(settings: Settings, chat: Chat, characters: Record<ID, Chara
       type: "object",
       properties: {
         // What happened first, so the paragraph covers the whole day and not only its last scene.
-        happened: { type: "array", minItems: over ? 3 : 1, maxItems: 6, items: { type: "string", maxLength: 140 } },
+        happened: { type: "array", minItems: over && !facts.length ? 3 : 1, maxItems: 6, items: { type: "string", maxLength: 140 } },
         day: { type: "string", maxLength: 800 },
       },
       required: ["happened", "day"],
@@ -87,14 +160,14 @@ async function tell(settings: Settings, chat: Chat, characters: Record<ID, Chara
         role: "user",
         content:
           `The day, from its start to its end:\n\n${text}\n\n---\n${over ? "The day is over." : "The day isn't over yet; this is how far it has come."} Don't go on with the story: look back on it.\n` +
-          `- happened: the ${over ? "3 to 6" : "1 to 6"} things that mattered most, in order, from the morning to the end. Plain short facts. A try that failed, failed.\n` +
-          `- day: those as one paragraph of ${over ? "3 to 5" : "2 to 5"} sentences, as ${player} might remember them in a dream that night. Past tense throughout; ${player} is "you", everyone else goes by name. ` +
+          `- happened: the ${over && !facts.length ? "3 to 6" : "1 to 6"} things that mattered most, in order${facts.length ? ", in what is told under \"Then\"" : ", from the morning to the end"}. Plain short facts. A try that failed, failed. Lines in [brackets] are certain: nothing you write goes against them.\n` +
+          `- day: ${facts.length ? "the whole day" : "those"} as one paragraph of ${over ? "3 to 5" : "2 to 5"} sentences, as ${player} might remember them in a dream that night. Past tense throughout; ${player} is "you", everyone else goes by name. ` +
           `Where the day led, what was won, lost, promised or found out, and what is left hanging. Lyrical but plain, no quotes, no scene description that nothing came of. ` +
           `Nothing that didn't happen above, no advice, no question, no numbers or game terms. Anything intimate in a few discreet words.`,
       },
     ],
   });
-  return { text: (res.day ?? "").trim().replace(/\s*\n+\s*/g, " "), facts: (res.happened ?? []).map((f) => f.trim()).filter(Boolean) };
+  return { text: (res.day ?? "").trim().replace(/\s*\n+\s*/g, " "), facts: [...facts, ...(res.happened ?? []).map((f) => f.trim()).filter(Boolean), ...(certain[certain.length - 1] ?? [])] };
 }
 
 /** Whose Chronicle lies over the story, the day it opens at (none: the latest), and whether something is being written for it. */

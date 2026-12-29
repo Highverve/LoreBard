@@ -1,18 +1,33 @@
 import { RotateCcw } from "lucide-react";
-import type { BarGrowth, LevelRules, Rules, World } from "../types";
-import { DEFAULT_LEVELS, growthText, levelRules, xpToNext } from "../lib/levels";
+import type { BarGrowth, LevelRules, Rules, World, XpRules } from "../types";
+import { DEFAULT_LEVELS, DEFAULT_XP, growthText, levelRules, xpRules, xpToNext } from "../lib/levels";
 import { attributeOf, attributesOf, rulesOf } from "../lib/rules";
+import { THREATS } from "../lib/monsters";
+import { QUEST_TIERS } from "../lib/quests";
 import { NumberField } from "./NumberField";
 import { ConfirmButton, Field } from "./form";
 import { changeRules } from "./RulesView";
 
 const PACES: Record<LevelRules["pace"], string> = { fast: "Faster", even: "Same", slow: "Slower" };
 
+const XP_PARTS: { title: string; of: [keyof XpRules, string][] }[] = [
+  { title: "Foes", of: THREATS.map((t) => [t.key, t.label]) },
+  { title: "Quests", of: [...QUEST_TIERS.map((t): [keyof XpRules, string] => [t.key, t.label]), ["step", "Each step"]] },
+  { title: "Exploring", of: [["place", "New place"], ["hard", "Hard try"], ["found", "Find or lore"]] },
+];
+
 /** How levels work in a world: how far and how fast, the points they bring, and how bars grow. */
 export function LevelsPage({ world }: { world: World }) {
   const rules = rulesOf(world);
   const l = levelRules(rules);
   const set = (p: Partial<LevelRules>) => changeRules(world.id, (r) => ({ ...r, levels: { ...r.levels, ...p } }));
+  const xp = xpRules(rules);
+  // Only what differs from the usual is kept.
+  const setXp = (k: keyof XpRules, n: number) => {
+    const { [k]: _, ...rest } = l.xp ?? {};
+    const next: Partial<XpRules> = n === DEFAULT_XP[k] ? rest : { ...rest, [k]: n };
+    set({ xp: Object.keys(next).length ? next : undefined });
+  };
   const setBar = (key: string, grows: BarGrowth | undefined) => changeRules(world.id, (r) => ({ ...r, bars: r.bars.map((b) => (b.key === key ? { ...b, grows } : b)) }));
   const own = JSON.stringify(l) !== JSON.stringify(DEFAULT_LEVELS);
   const total = Array.from({ length: l.cap - 1 }, (_, i) => xpToNext(i + 1, rules)).reduce((n, x) => n + x, 0);
@@ -53,6 +68,20 @@ export function LevelsPage({ world }: { world: World }) {
             <span>{total.toLocaleString()} in all</span>
           </div>
         )}
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
+        <h4 className="font-display text-lg text-parchment">XP rewards</h4>
+        {XP_PARTS.map((p) => (
+          <div key={p.title} className="flex flex-wrap items-end gap-3">
+            <span className="w-20 pb-2.5 text-sm text-muted">{p.title}</span>
+            {p.of.map(([k, label]) => (
+              <Field key={k} label={label} className="w-24">
+                <NumberField className="field" integer min={0} max={100000} value={xp[k]} onChange={(n) => setXp(k, n)} />
+              </Field>
+            ))}
+          </div>
+        ))}
       </section>
 
       <section className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">

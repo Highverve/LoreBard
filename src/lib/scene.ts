@@ -131,6 +131,7 @@ export interface NewStory {
   scenario?: string;
   /** When it begins (minutes since year 1 on the world's calendar). Unset = the world's present. */
   startTime?: number;
+  xpRate?: number;
 }
 
 /**
@@ -168,6 +169,7 @@ export function buildChat(opts: NewStory, characters: Record<ID, Character>): Ch
     crowd: [],
     scenario: opts.scenario?.trim() || undefined,
     startTime: opts.startTime,
+    ...(opts.xpRate && opts.xpRate !== 1 && { xpRate: opts.xpRate }),
     start: { locationId, whereabouts: { ...whereabouts }, group: together.map((c) => c.id) },
     messages: [],
     notes: "",

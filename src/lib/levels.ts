@@ -4,12 +4,18 @@
  * What a level gave is kept on the event that gave it, so changing the rules
  * later never takes a level or a bar away from an adventure under way.
  */
-import type { Ability, BarGrowth, BarRule, Character, LevelRules, ParticipantState, Resource, Rules } from "../types";
+import type { Ability, BarGrowth, BarRule, Character, LevelRules, ParticipantState, Resource, Rules, XpRules } from "../types";
 import { bestFor, typeOf } from "./actiontypes";
 import { CLASSIC, attributeName, attributeOf, attributesOf, rulesFor } from "./rules";
 
 export const DEFAULT_LEVELS: LevelRules = { cap: 20, first: 100, pace: "even", points: 1, every: 2, top: 20, skills: 1, skillEvery: 1, ranks: 5, learnCost: 2, hp: { add: 4, by: "con" } };
 export const levelRules = (rules?: Rules): LevelRules => ({ ...DEFAULT_LEVELS, ...rules?.levels });
+
+/** What brings XP where the world doesn't say otherwise. */
+export const DEFAULT_XP: XpRules = { harmless: 2, minion: 5, standard: 10, elite: 30, boss: 100, legendary: 300, main: 150, side: 40, errand: 10, step: 2, place: 2, hard: 2, found: 1 };
+export const xpRules = (rules?: Rules): XpRules => ({ ...DEFAULT_XP, ...rules?.levels?.xp });
+/** The least and most, and what the adventure's own pace is chosen from. */
+export const XP_RATES = [0.5, 1, 1.5, 2, 3, 5];
 
 const PACE: Record<LevelRules["pace"], number> = { fast: 0.5, even: 1, slow: 1.5 };
 /** Experience needed to go from this level to the next. */

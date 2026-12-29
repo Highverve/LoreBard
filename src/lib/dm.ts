@@ -7,7 +7,7 @@ import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
 import { genderIn, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
-import type { Aim, Ability, GameEvent, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
+import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter } from "./monsters";
 import { ASKS_TO_TRADE, HOURS, JOINS, MONEY as PAYS, RESTS, SUM } from "./cues";
 import { completeJSON } from "./llm";
@@ -17,7 +17,7 @@ import { PLAYER, scoreOf, tierOf } from "./relations";
 import { isSlow, typeNote, typeOf } from "./actiontypes";
 import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { canLearn, knowsAction, lessonsOf } from "./skills";
-import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
+import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
 import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed } from "./things";
@@ -919,6 +919,58 @@ const BLOWS = /\b(attack\w*|punch\w*|hit(s|ting)?|str(ike|ikes|iking|uck)|kick\w
 const EASY_WAY = /\b(ladders?|stairs?|stairway|staircase|ramp|gangplank)\b/i;
 const HARD_WAY = /\b(?:(?:no|without|instead of|rather than|before (?:anybody|anyone|somebody|someone)\b.*?)\s+(?:an?y?\s+|the\s+)?(?:[\p{L}-]+\s+)?(?:ladders?|stair\p{L}*|ramp|gangplank)|run\w*|rac(e|es|ing)|sprint\w*|jump\w*|leap\w*|swing\w*|dash\w*|hurr\w*|chas\w*|broken|rotten|rickety|crumbl\w*|collaps\w*|slick|slippery|icy|burning|storm\w*|missing rungs?|carry\w*|dodg\w*|sway\w*)\b/iu;
 export const easyClimb = (words: string) => EASY_WAY.test(words) && !HARD_WAY.test(words);
+const WALKS = /\b(?:go(?:es)?|walks?|heads?|steps?|climbs?|returns?|leaves?|makes? (?:my|his|her|their|your|our) way|descends?|hurr(?:y|ies)|strolls?|wanders?|slips?|enters?|comes?|follows?|leads?)\b/i;
+const NOT_NOW = /\b(?:if|when|before|unless|until|want\w*|would|could|will|won't|wonder\w*|think\w*|plan\w*|hop(?:e|es|ing)|tr(?:y|ies) to|look\w* (?:back|up|down|toward\w*|to)|don't|doesn't|not|never)\b/i;
+/**
+ * The neighbouring place (around this one, inside it or beside it) the player
+ * plainly walks to in their own words, by its name.
+ */
+export function walksTo(done: string, places: Location[], currentId?: ID): Location | undefined {
+  const here = places.find((l) => l.id === currentId);
+  if (!here) return undefined;
+  const near = places.filter((l) => l.id !== here.id && (l.id === here.parentId || l.parentId === here.id || (here.parentId && l.parentId === here.parentId)));
+  let to: Location | undefined;
+  for (const part of done.split(/[.!?;]+\s*|,\s*(?:and |then )?/)) {
+    const verb = WALKS.exec(part);
+    if (!verb || NOT_NOW.test(part)) continue;
+    const after = part.slice(verb.index).toLowerCase();
+    for (const l of near) {
+      const name = l.name.toLowerCase().replace(/^the /, "");
+      const at = name.length > 3 ? after.indexOf(name) : -1;
+      if (at > 0 && at < 60 && /\b(?:to|into|in|inside|enters?|leaves? for|for|down|up)\s+(?:the )?$/.test(after.slice(0, at))) to = l;
+    }
+  }
+  return to;
+}
+const PUTS = /\b(?:sets?|puts?|la(?:y|ys|id)|plac(?:e|es|ed)|leav(?:e|es)|deposits?|drops?)\b(?!\s+(?:off|out|up|about|to|for)\b)/i;
+const SURFACE = /\b(?:desk|table|counter|bench|shelf|shelves|floor|ground|bar|altar|bed|chair|stool|crate|chest|barrel|sill|steps?|tray|cart|rug|deck)\b/i;
+/** What the player's words put down here, and on what. In someone's hand, or worn, is something else. */
+export function setsDown<T extends { name: string; quantity: number }>(done: string, pack: T[], things: string[]): { item: T; quantity: number; where: string }[] {
+  const out: { item: T; quantity: number; where: string }[] = [];
+  for (const part of done.split(/[.!?;]+\s*|,\s*(?:and |then )|\s+then\s+/)) {
+    const verb = PUTS.exec(part);
+    if (!verb || NOT_NOW.test(part)) continue;
+    const after = part.slice(verb.index + verb[0].length).toLowerCase();
+    const on = /\b(?:down|aside|on|onto|upon|in|into|inside|at)\b/.exec(after);
+    if (!on && !/^drops?$/i.test(verb[0])) continue;
+    // "I set down the seal on the desk" names it after the "down".
+    const down = !!on && /^\s*$/.test(after.slice(0, on.index));
+    const rest = on ? after.slice(on.index + on[0].length) : "";
+    const spot = down ? (/\b(?:on|onto|upon|in|into|inside|at)\b(.*)$/.exec(rest)?.[1] ?? "") : rest;
+    const what = down ? rest.slice(0, rest.length - spot.length) : on ? after.slice(0, on.index) : after;
+    const thing = things.find((n) => new RegExp(`\\b${n.toLowerCase().split(/\s+/).pop()!.replace(/[^\p{L}]/gu, ".")}\\b`, "u").test(spot));
+    const surface = SURFACE.exec(spot)?.[0];
+    if (/\b(?:hands?|palms?|arms|lap|fingers?|shoulders?|head|neck|belt|pocket|pack|bag|backpack|satchel|pouch)\b/.test(spot)) continue;
+    // "I put on the robe" is dressing.
+    if (down && on![0] === "on") continue;
+    if (!thing && !surface && !/^(?:down|aside)$/.test(on?.[0] ?? "") && on) continue;
+    for (const item of pack) {
+      const last = item.name.toLowerCase().replace(/\s*\([^)]*\)/g, "").match(/[\p{L}'-]+/gu)?.pop();
+      if (last && last.length > 2 && new RegExp(`(?<![\\p{L}])${last}(?![\\p{L}])`, "u").test(what) && !out.some((x) => x.item === item)) out.push({ item, quantity: new RegExp(`\\b(?:a|an|one)\\s+(?:[\\p{L}'-]+\\s+){0,2}${last}(?![\\p{L}])`, "u").test(what) ? 1 : item.quantity, where: thing ? `the ${thing.toLowerCase()}` : surface ? `the ${surface.toLowerCase()}` : "the ground" });
+    }
+  }
+  return out;
+}
 const FORCE = /\b(shov\w*|push\w*|grab\w*|grappl\w*|wrestl\w*|tackl\w*|trip(s|ped|ping)?|pin(s|ned|ning)?|restrain\w*|drag\w*|yank\w*|haul\w*|seiz\w*|throw\w*|threw|hurl\w*|slam\w*|forc\w*|wrench\w*|tear\w*|rip(s|ped|ping)?|overpower\w*|twist\w*|knock\w*|block\w*|chok\w*|strangl\w*|jerk\w*|pull\w*|catch\w*|tie(s|d)?|bind\w*|bound|kick\w*|shoulder(s|ed|ing)|ram(s|med|ming)?|charg\w*|bowl(s|ed|ing)? over|sweep\w*|lung\w*|hold(s|ing)? \S+( \S+)? (down|back|still|fast)|struggl\w*|against (his|her|their) will)\b/i;
 /** Taking someone's hand, or drawing them close, is no wrestling hold. */
 const HANDS = /\b(grab|catch|seiz|pull|tak|hold|clasp|squeez)\w*\s+(?:gently |softly |quickly )?(?:(?:his|her|their|your|both|the|\p{Lu}[\p{L}'’]*['’]s?)\s+)+(?:\p{L}+\s+)?hands?\b/giu;
@@ -938,7 +990,8 @@ export async function readAttempt(ctx: Ctx, messageIndex: number, me: Character,
   const st = states[me.id];
   if (!msg || !st) return [];
   const { said, done } = saidAndDone(activeText(msg));
-  const others = ctx.chat.participants.filter((p) => isPresent(p) && p.characterId !== me.id).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
+  // A slain creature is no target any more.
+  const others = ctx.chat.participants.filter((p) => isPresent(p) && p.characterId !== me.id && !(p.monster && isDead(states[p.characterId]))).map((p) => ctx.characters[p.characterId]).filter(Boolean) as Character[];
   const creatures = others.filter((o) => ctx.chat.participants.some((p) => p.characterId === o.id && p.monster));
   // Left out by the model: the only one it could be.
   const sole = creatures.length === 1 ? creatures[0].id : others.length === 1 ? others[0].id : undefined;
@@ -1099,7 +1152,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
     if (PLAYFUL.test(done) && !free.length) a = null;
     else if (a.item === BARE_HANDS && !BLOWS.test(done)) a = /\b(slap|smack|pat|poke|nudge|pinch|tickl|hug|kiss|tap|spank|strok|caress)\w*/i.test(done) ? null : (menu.get(BOUTS[0][0])?.(a.target, "moderate") ?? null);
   }
-  if (a?.kind === "check" && /^(Athletics|Acrobatics)$/.test(a.label) && easyClimb(done)) a = null;
+  if (a?.kind === "check" && /^(Athletics|Acrobatics)$/.test(a.label) && (easyClimb(done) || (!HARD_WAY.test(done) && walksTo(done, chatPlaces(ctx.chat, ctx.world), place)))) a = null;
   // Neither does a hand held out and taken: a hold takes force.
   if (!fight && a?.kind === "contest" && a.label === OVERPOWER && !byForce(done)) a = null;
   // Horseplay between friends takes no dice.
@@ -1245,8 +1298,16 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   // Only those the story names, or who are about here, can be the one it means: from a list of the whole
   // world, "the archivist" turns into an archivist who lives a day's journey away.
   const lately = ctx.chat.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1).map(activeText).join("\n").toLowerCase();
+  // Someone met here as "the quartermaster" keeps to the rooms around, too: the cellar is theirs as much as the hall.
+  const places = chatPlaces(ctx.chat, ctx.world);
+  const here = places.find((l) => l.id === ctx.chat.currentLocationId);
+  const about = (c: Character) => {
+    const at = places.find((l) => l.id === ctx.chat.whereabouts?.[c.id]);
+    return !!here && !!at && (at.id === here.id || at.id === here.parentId || at.parentId === here.id);
+  };
   const near = cast.filter(
     (c) =>
+      (wasCalled(c).length > 0 && about(c)) ||
       (c.name.toLowerCase().match(/\p{L}[\p{L}'’-]{2,}/gu) ?? []).some((w) => !/^(the|of|von|van|der)$/.test(w) && new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "u").test(lately)) ||
       ctx.chat.whereabouts?.[c.id] === ctx.chat.currentLocationId ||
       livesAt(c, chatPlaces(ctx.chat, ctx.world), ctx.chat.currentLocationId),
@@ -1309,7 +1370,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`).join(", ") || "nobody"}\n` +
-          `KNOWN: ${[...near.map((c) => `${c.name} (${c.stats.className})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
+          `KNOWN: ${[...near.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
           `BESTIARY: ${bestiary.slice(0, 60).map((m) => m.name).join(", ") || "empty"}`,
       },
       {
@@ -1330,6 +1391,12 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     if (isGone(ctx.chat, name) || isBeast(name) || ON_THEM.test(name)) continue;
     // "The weathered woman" who is Marina by now is no one new.
     if (!findCrowd(crowd, name) && present.some((c) => wasCalled(c).some((l) => sameLabel(l, name)))) continue;
+    // Nor is one who is only out of sight.
+    const back = !findCrowd(crowd, name) && near.find((c) => about(c) && wasCalled(c).some((l) => sameLabel(l, name)));
+    if (back) {
+      if (p.present) actions.push({ kind: "enter", who: back.name });
+      continue;
+    }
     const fact = p.new_fact?.trim();
     // The same figure under another label is no one new.
     const member = findCrowd(crowd, name) ?? crowd.find((m) => sameLabel(m.name, name, [genderIn(m.tags), genderIn([p.gender])]));
@@ -1372,6 +1439,9 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
 // ---------------------------------------------------------------------------
 
 const CHANGES: ThingChange[] = ["open", "closed", "unlocked", "lit", "out", "damaged", "broken", "gone", "changed"];
+
+/** Words that show something being opened, or standing open. */
+const OPENS = /\b(open\w*|unlatch\w*|unlock\w*|unseal\w*|lids?|ajar|swings?|swung|pr(y|ies|ied|ying)|drawers?|creaks?|creaked|lift\w*|raise[sd]?|forc(es|ed|ing)|broke|breaks?)\b/i;
 
 /** Worn or carried by someone, even when it can hold things. */
 const ON_THEM = /\b(hat|cap|hood|cloak|coat|boots?|gloves?|belt|ring|robe|bag|satchel|pouch|purse|backpack|pack|case|quiver|scabbard)s?$/i;
@@ -1447,6 +1517,8 @@ ${THING_GUIDE}`,
     const t = here.find((x) => x.thing.name === c.object);
     // The object has to be in the words, and a new state too.
     if (!sharesWord(text, c.object)) continue;
+    // Taking something from an apron opens no desk.
+    if (c.now === "open" && !OPENS.test(text)) continue;
     if (c.now === "changed" && !sharesWord(text, c.how ?? "")) continue;
     if (t) actions.push({ kind: "thing_now", thing: t.thing.id, now: c.now, state: c.how });
   }
@@ -1537,9 +1609,9 @@ export async function extractMemories(
 export interface QuestFindings {
   /** Titles of quests the speaker offered. */
   offered: string[];
-  progress: { quest: string; accepts?: string; step: "done" | "failed" | "none"; how: string; change: string; instead: string; ended: "no" | "completed" | "failed"; why: string }[];
+  progress: { quest: string; accepts?: string; step: "done" | "failed" | "none"; how: string; /** What the step still needs. */ left?: string; /** Something new came up that the quest doesn't need. */ aside?: boolean; change: string; instead: string; ended: "no" | "completed" | "failed"; why: string; /** A bonus step that got done. */ bonus?: string; /** A hidden one that came to light. */ found?: string }[];
   /** A small task someone asked of the player that isn't a known quest. */
-  errand?: { title: string; hook: string; goal: string; coins: number };
+  errand?: { title: string; hook: string; steps: string[]; coins: number };
 }
 
 /**
@@ -1551,7 +1623,7 @@ export interface QuestFindings {
 export async function detectQuests(
   ctx: Ctx,
   messageIndex: number,
-  args: { active: { title: string; now: string; later: string[]; notes: string; /** Asked of them, but not taken on yet. */ open?: boolean }[]; offerable: { title: string; hook: string }[]; canInvent: boolean },
+  args: { active: { title: string; now: string; later: string[]; bonus?: string[]; hidden?: string[]; notes: string; /** Asked of them, but not taken on yet. */ open?: boolean }[]; offerable: { title: string; hook: string }[]; canInvent: boolean },
   signal?: AbortSignal,
 ): Promise<QuestFindings> {
   const msg = ctx.chat.messages[messageIndex];
@@ -1567,6 +1639,8 @@ export async function detectQuests(
     required.push("offered");
   }
   const open = args.active.some((q) => q.open);
+  const hidden = args.active.flatMap((q) => q.hidden ?? []);
+  const bonus = args.active.flatMap((q) => [...(q.bonus ?? []), ...(q.hidden ?? [])]);
   if (args.active.length) {
     props.progress = {
       type: "array",
@@ -1576,14 +1650,18 @@ export async function detectQuests(
         properties: {
           quest: { type: "string", enum: args.active.map((q) => q.title) },
           ...(open && { accepts: { type: "string", enum: ["yes", "no"] } }),
+          left: str,
           step: { type: "string", enum: ["done", "failed", "none"] },
           how: str,
+          ...(hidden.length && { found: { type: "string", enum: ["none", ...hidden] } }),
+          ...(bonus.length && { bonus: { type: "string", enum: ["none", ...bonus] } }),
+          aside: { type: "boolean" },
           change: str,
           instead: str,
           ended: { type: "string", enum: ["no", "completed", "failed"] },
           why: str,
         },
-        required: ["quest", ...(open ? ["accepts"] : []), "step", "how", "change", "instead", "ended", "why"],
+        required: ["quest", ...(open ? ["accepts"] : []), "left", "step", "how", ...(hidden.length ? ["found"] : []), ...(bonus.length ? ["bonus"] : []), "aside", "change", "instead", "ended", "why"],
       },
     };
     required.push("progress");
@@ -1591,16 +1669,16 @@ export async function detectQuests(
   if (args.canInvent) {
     props.errand = {
       type: "object",
-      properties: { asked: { type: "boolean" }, takes_time: { type: "boolean" }, title: str, hook: str, goal: str, coins: { type: "integer" } },
-      required: ["asked", "takes_time", "title", "hook", "goal", "coins"],
+      properties: { asked: { type: "boolean" }, takes_time: { type: "boolean" }, title: str, hook: str, steps: { type: "array", maxItems: 3, items: str }, coins: { type: "integer" } },
+      required: ["asked", "takes_time", "title", "hook", "steps", "coins"],
     };
     required.push("errand");
   }
-  const result = await completeJSON<{ offered?: string[]; progress?: QuestFindings["progress"]; errand?: { asked: boolean; takes_time: boolean; title: string; hook: string; goal: string; coins: number } }>({
+  const result = await completeJSON<{ offered?: string[]; progress?: QuestFindings["progress"]; errand?: { asked: boolean; takes_time: boolean; title: string; hook: string; steps: string[]; coins: number } }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "quest_progress",
-    maxTokens: 160 + 140 * args.active.length + (args.canInvent ? 120 : 0),
+    maxTokens: 160 + 170 * args.active.length + (args.canInvent ? 120 : 0),
     temperature: 0.1,
     schema: { type: "object", properties: props, required },
     messages: [
@@ -1620,19 +1698,24 @@ ${args.offerable.map((q) => `- ${q.title}: ${q.hook}`).join("\n")}
     ? `
 progress: one entry per quest below.${open ? `
 - accepts: for a quest marked (NOT ACCEPTED YET), "yes" when ${player.name} agrees to do it in the latest message ("I'll fetch them", "leave it to me") or sets about doing it; "no" when they only ask about it, put it off or refuse. For the others: "no".` : ""}
+
+- left: what the CURRENT step still needs after the latest message, in a few words ("the ledger is still missing"); "nothing" when its goal is reached. Learning a clue, a culprit or where to look is not reaching it, unless that is the goal.
 - step: "done" when the latest message shows the CURRENT step's goal achieved, by ANY means (the known ways are only examples; any way the story finds counts); "failed" when it became impossible (the person died, the thing was destroyed, the chance is gone for good); else "none". Most messages: "none".
-- how: a few words on how it was done or why it failed ("bribed the guard", "the ledger burned"), else "".
-- change: when the story changed what the current step needs (not done or failed, just different now), the new goal in a few words ("Find the copyist instead"), else "".
+- how: a few words on how it was done or why it failed ("bribed the guard", "the ledger burned"), else "".${hidden.length ? `
+- found: the hidden matter the latest message brings to light, even if only in part, else "none".` : ""}${bonus.length ? `
+- bonus: the bonus or hidden matter the latest message settles for good (learned, done), else "none". It stands apart: settling it never completes the quest.` : ""}
+- aside: true only when the latest message brings up a NEW matter that the quest does not need and that someone could take on besides it (a stranger in trouble, a second culprit, something stolen). A clue, a direction, a place to look or another way to do the quest is false. Usually false.
+- change: when aside is true, what could be done about it, in a few words ("Free the caged birds"), else "".
 - instead: when the step failed but the quest can go on another way, that new goal in a few words, else "".
 - ended: "completed" when the quest's whole aim is achieved in the latest message (even skipping steps), "failed" when it can never be achieved now (failure is rare: prefer a failed step with "instead"), else "no". why: a few words when it ended, else "".
 Quests under way:
-${args.active.map((q) => `- ${q.title}${q.open ? " (NOT ACCEPTED YET)" : ""}. CURRENT step: ${q.now}${q.later.length ? `. Later: ${q.later.join("; ")}` : ""}${q.notes ? `. DM notes: ${q.notes}` : ""}`).join("\n")}
+${args.active.map((q) => `- ${q.title}${q.open ? " (NOT ACCEPTED YET)" : ""}. CURRENT step: ${q.now}${q.later.length ? `. Later: ${q.later.join("; ")}` : ""}${q.bonus?.length ? `. Bonus, not needed: ${q.bonus.join("; ")}` : ""}${q.hidden?.length ? `. Hidden, not known to them: ${q.hidden.join("; ")}` : ""}${q.notes ? `. DM notes: ${q.notes}` : ""}`).join("\n")}
 `
     : ""
 }${
   args.canInvent
     ? `
-errand: asked = true only when ${speaker} directly asks ${player.name} for a specific favour or small job in the LATEST message that is NOT one of the quests above (deliver this, find that, deal with someone). takes_time = true only when it can't be done right here and now: it needs going somewhere, finding something, or time. Orders and requests carried out on the spot (follow me, come along, wait, sit, leave, clean up, hand me that, answer a question) are never errands: asked = false. title: 2-5 words; hook: one sentence in ${speaker}'s terms; goal: what must be done, a few words; coins: a fair payment (0 if none was mentioned or implied, usually 5-50). Usually asked = false, with the other fields "" and 0.
+errand: asked = true only when ${speaker} directly asks ${player.name} for a specific favour or small job in the LATEST message that is NOT one of the quests above (deliver this, find that, deal with someone), or gives them one they offered to take (tells them the trouble, hands over a key, settles the pay). takes_time = true only when it can't be done right here and now: it needs going somewhere, finding something, or time. Orders and requests carried out on the spot (follow me, come along, wait, sit, leave, clean up, hand me that, answer a question) are never errands: asked = false. title: 2-5 words; hook: one sentence in ${speaker}'s terms; steps: what must be done, 1 to 3 separate parts in order, each one thing in a few words ("Clear the bandits from the mill", "Report back to the miller"); going back is a part of its own only if they have to; coins: a fair payment (0 if none was mentioned or implied, usually 5-50). Usually asked = false, with the other fields empty and 0.
 `
     : ""
 }`,
@@ -1640,8 +1723,13 @@ errand: asked = true only when ${speaker} directly asks ${player.name} for a spe
       { role: "user", content: `Earlier context:\n${transcript(ctx, messageIndex, 3) || "(none)"}\n\nLATEST MESSAGE (${speaker}):\n${activeText(msg)}\n\nReport.` },
     ],
   });
-  const errand = result.errand?.asked && result.errand.takes_time && result.errand.title?.trim() && result.errand.goal?.trim() ? { ...result.errand, coins: Math.max(0, Math.min(200, Math.round(result.errand.coins || 0))) } : undefined;
-  return { offered: result.offered ?? [], progress: result.progress ?? [], errand };
+  const errand = result.errand?.asked && result.errand.takes_time && result.errand.title?.trim() && result.errand.steps?.some((x) => x.trim()) ? { ...result.errand, steps: result.errand.steps.map((x) => x.trim()).filter(Boolean), coins: Math.max(0, Math.min(200, Math.round(result.errand.coins || 0))) } : undefined;
+  const progress = (result.progress ?? []).map((p) => {
+    // One deed settles the side matter or the step, not both: read as the side matter, it leaves the quest where it was.
+    const side = !!p.bonus && bonus.includes(p.bonus);
+    return { ...p, change: p.aside ? p.change : "", ...(side && { step: "none" as const, ended: p.ended === "completed" ? ("no" as const) : p.ended }) };
+  });
+  return { offered: result.offered ?? [], progress, errand };
 }
 
 /** One reading of the scene as a fight begins: what it's for, and what the bystanders do. */

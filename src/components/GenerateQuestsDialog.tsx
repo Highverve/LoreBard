@@ -131,7 +131,7 @@ export function GenerateQuestsDialog({ open, onClose, defaultWorldId }: { open: 
         if (signal.aborted) return;
         done++;
         const q = {
-          ...blankQuest(worldId, idea.tier),
+          ...blankQuest(worldId, idea.tier, m.world.rules),
           title: idea.title,
           hook: idea.hook,
           giverId: idea.giverId,

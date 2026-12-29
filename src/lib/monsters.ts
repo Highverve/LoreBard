@@ -9,8 +9,6 @@ import { PALETTE, newId, preset } from "./defaults";
 import { isGone } from "./scene";
 
 export interface ThreatInfo {
-  /** Experience each group member gets for defeating one. */
-  xp: number;
   key: Threat;
   label: string;
   /** Typical numbers, used for new and improvised monsters and to keep generated ones sane. */
@@ -28,12 +26,12 @@ export interface ThreatInfo {
 
 export const THREATS: ThreatInfo[] = [
   // Animals and critters that aren't a threat: a deer, a cat, a farm horse. They flee rather than fight.
-  { key: "harmless", xp: 2, label: "Harmless", level: [1, 1], hp: [1, 4], ac: [8, 11], dice: "1d2", text: "text-teal-200", border: "border-teal-300/20", bg: "bg-teal-300/10", look: "small, timid, ordinary" },
-  { key: "minion", xp: 5, label: "Minion", level: [1, 2], hp: [4, 12], ac: [10, 12], dice: "1d6", text: "text-zinc-300", border: "border-zinc-400/25", bg: "bg-zinc-400/10", look: "scrawny, ragged" },
-  { key: "standard", xp: 10, label: "Standard", level: [2, 5], hp: [15, 45], ac: [12, 14], dice: "1d8+2", text: "text-sky-300", border: "border-sky-400/35", bg: "bg-sky-400/10", look: "dangerous" },
-  { key: "elite", xp: 30, label: "Elite", level: [5, 9], hp: [50, 110], ac: [14, 16], dice: "2d8+3", text: "text-violet-300", border: "border-violet-400/45", bg: "bg-violet-400/10", look: "powerful, battle-scarred, menacing" },
-  { key: "boss", xp: 100, label: "Boss", level: [9, 14], hp: [120, 220], ac: [16, 18], dice: "3d10+5", text: "text-orange-300", border: "border-orange-400/50", bg: "bg-orange-400/10", look: "huge, terrifying, imposing" },
-  { key: "legendary", xp: 300, label: "Legendary", level: [15, 20], hp: [250, 450], ac: [18, 21], dice: "4d12+8", text: "text-rose-300", border: "border-rose-400/60", bg: "bg-rose-400/10", look: "colossal, ancient, awe-inspiring, wreathed in power" },
+  { key: "harmless", label: "Harmless", level: [1, 1], hp: [1, 4], ac: [8, 11], dice: "1d2", text: "text-teal-200", border: "border-teal-300/20", bg: "bg-teal-300/10", look: "small, timid, ordinary" },
+  { key: "minion", label: "Minion", level: [1, 2], hp: [4, 12], ac: [10, 12], dice: "1d6", text: "text-zinc-300", border: "border-zinc-400/25", bg: "bg-zinc-400/10", look: "scrawny, ragged" },
+  { key: "standard", label: "Standard", level: [2, 5], hp: [15, 45], ac: [12, 14], dice: "1d8+2", text: "text-sky-300", border: "border-sky-400/35", bg: "bg-sky-400/10", look: "dangerous" },
+  { key: "elite", label: "Elite", level: [5, 9], hp: [50, 110], ac: [14, 16], dice: "2d8+3", text: "text-violet-300", border: "border-violet-400/45", bg: "bg-violet-400/10", look: "powerful, battle-scarred, menacing" },
+  { key: "boss", label: "Boss", level: [9, 14], hp: [120, 220], ac: [16, 18], dice: "3d10+5", text: "text-orange-300", border: "border-orange-400/50", bg: "bg-orange-400/10", look: "huge, terrifying, imposing" },
+  { key: "legendary", label: "Legendary", level: [15, 20], hp: [250, 450], ac: [18, 21], dice: "4d12+8", text: "text-rose-300", border: "border-rose-400/60", bg: "bg-rose-400/10", look: "colossal, ancient, awe-inspiring, wreathed in power" },
 ];
 
 export const threatOf = (t?: Threat): ThreatInfo => THREATS.find((x) => x.key === t) ?? THREATS.find((x) => x.key === "standard")!;
@@ -177,6 +175,47 @@ export function newInstances(chat: Chat, sheet: Monster, count: number, already:
     createdAt: Date.now(),
   }));
 }
+
+/** "Rats" is a rat, "wolves" a wolf: each of them has a card of its own. */
+export function oneOf(name: string): string {
+  if (/(us|is|os|ss|as|ops)$/i.test(name) || !/s$/i.test(name)) return name;
+  if (/(zomb|magp|gen|eer|pix|fair|bog)ies$/i.test(name)) return name.replace(/s$/i, "").replace(/(fair)ie$/i, "$1y");
+  if (/[^aeiou]ies$/i.test(name)) return name.replace(/ies$/i, "y");
+  if (/(wol|el|dwar|thie|cal)ves$/i.test(name)) return name.replace(/ves$/i, "f");
+  if (/(ch|sh|x|ss|zz)es$/i.test(name)) return name.replace(/es$/i, "");
+  return name.replace(/s$/i, "");
+}
+
+/** "Healthy Rat" and "Rats" are both of the rat kind. */
+export const kindOf = (name: string) => oneOf(name.trim().split(/\s+/).pop() ?? "").toLowerCase();
+
+const meanOf = (dice: string) => {
+  const m = /(\d+)d(\d+)\s*([+-]\s*\d+)?/.exec(dice);
+  return m ? (Number(m[1]) * (Number(m[2]) + 1)) / 2 + Number((m[3] ?? "0").replace(/\s/g, "")) : 3;
+};
+
+/**
+ * How many of a kind the group can take on at once: they fall one after
+ * another while the rest keep biting, and that shouldn't cost much more than
+ * half of the group's health. Always one; a single foe can be too much, and is
+ * there to be feared or avoided.
+ */
+export function fairNumber(sheet: Monster, wanted: number, group: { hp: number; level: number }[]): number {
+  if (wanted <= 1 || !group.length) return Math.max(1, wanted);
+  const health = group.reduce((n, g) => n + g.hp, 0);
+  const dealt = group.reduce((n, g) => n + (4 + g.level) * 0.65, 0);
+  const bite = Math.max(...sheet.attacks.map((a) => meanOf(a.dice ?? "1d4")), 1) * 0.45;
+  const each = Math.max(1, sheet.hp / dealt);
+  let n = 1;
+  while (n < wanted && ((n + 1) * (n + 2)) / 2 * each * bite <= health * 0.7) n++;
+  return n;
+}
+
+/** Many at once are each less than one alone would be: a cellar full of rats is no pack of wolves. */
+export const swarmThreat = (threat: Threat, count: number): Threat => {
+  const at = THREATS.findIndex((t) => t.key === threat);
+  return count >= 4 && at > 0 ? THREATS[at - 1].key : threat;
+};
 
 const sheets = new WeakMap<MonsterInstance, Character>();
 

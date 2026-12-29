@@ -494,7 +494,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         const body = await writeQuest(settings, idea, m, { before: chain?.ideas ?? [], length: idea.length, reach: idea.reach ?? questOpts.reach, takenRewards: rewardsTaken(useStore.getState().quests, w!.id), signal });
         if (signal.aborted) return;
         const q = {
-          ...blankQuest(w!.id, idea.tier),
+          ...blankQuest(w!.id, idea.tier, w!.rules),
           title: idea.title,
           hook: idea.hook,
           giverId: idea.giverId,

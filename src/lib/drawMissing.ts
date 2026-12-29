@@ -1,11 +1,12 @@
 /** Finds what a world has no pictures for yet, and draws it (the world generator, and lib/idleDraw). */
-import type { Chat, ID, Item, World } from "../types";
+import type { Chat, ID, Item, Monster, World } from "../types";
 import { releaseImages, useStore } from "../store";
 import { loreOf } from "./lore";
 import { monsterAvoid, monsterPrompt, monstersForWorld, withMonsters } from "./monsters";
 import { deriveStates } from "./mechanics";
 import { chatPlaces, isPresent, placeOf } from "./scene";
 import { iconKey, iconPrompt, itemsForWorld } from "./items";
+import { deriveThings, thingsAt } from "./things";
 import { characterLooks, drawCharacterPortrait, drawLocation, drawWorld, locationLooks, worldLooks } from "./imagegen";
 import { generateImage, holdGpu } from "./comfy";
 import { deleteImage, saveImage } from "./images";
@@ -30,9 +31,10 @@ const namedPlace = (l: { name: string }) => !!l.name.trim() && !/^(new|unnamed) 
 /**
  * What an adventure itself has no pictures for: places found while playing
  * that aren't on the world's map, and what the people here carry that has no
- * icon (gained in play, or theirs from the start). One icon for each item name.
+ * icon (gained in play, or theirs from the start), and objects where they
+ * are, and creatures here that aren't in the Creatures tab. One picture for each item name, and for each kind.
  */
-export function missingInAdventure(chat: Chat): { places: ID[]; items: Item[] } {
+export function missingInAdventure(chat: Chat): { places: ID[]; items: Item[]; creatures: Monster[] } {
   const s = useStore.getState();
   const world = chat.worldId ? s.worlds[chat.worldId] : undefined;
   const states = deriveStates(chat, withMonsters(chat, s.characters));
@@ -48,7 +50,17 @@ export function missingInAdventure(chat: Chat): { places: ID[]; items: Item[] } 
       items.set(key, i);
     }
   }
-  return { places: (chat.places ?? []).filter((l) => !l.image && namedPlace(l)).map((l) => l.id), items: [...items.values()] };
+  // An object taken along becomes an item of that name, and keeps its picture.
+  for (const { thing, broken } of thingsAt(deriveThings(chat, world), chat.currentLocationId)) {
+    const key = iconKey(thing.name);
+    if (key && !broken && !chat.itemIcons?.[key] && !items.has(key)) items.set(key, { id: thing.id, name: thing.name, description: thing.text, kind: "misc", quantity: 1 });
+  }
+  const kinds = new Map<string, Monster>();
+  for (const m of chat.monsters ?? []) {
+    const p = chat.participants.find((x) => x.characterId === m.id);
+    if (p && isPresent(p) && !m.sheet.image && !(m.monsterId && s.monsters[m.monsterId]) && !kinds.has(m.sheet.name)) kinds.set(m.sheet.name, m.sheet);
+  }
+  return { creatures: [...kinds.values()], places: (chat.places ?? []).filter((l) => !l.image && namedPlace(l)).map((l) => l.id), items: [...items.values()] };
 }
 
 /** What in this world still has no picture, by kind. `ready` leaves out what has no description yet to draw from. */
@@ -133,6 +145,21 @@ export async function drawPictures(args: {
         },
       });
     }
+    for (const beast of lacks.creatures)
+      jobs.push({
+        key: `met:${beast.name}`,
+        label: beast.name,
+        timed: "pictureCreature",
+        run: async () => {
+          const home = chat()?.worldId;
+          const { image } = await generateImage(styled(st().settings, home ? st().worlds[home] : undefined, "creatures"), { kind: "portrait", prompt: monsterPrompt(beast), signal, creature: { avoid: monsterAvoid(beast) } });
+          const ref = await saveImage(image);
+          const c = chat();
+          if (!c) return void releaseImages(ref);
+          await st().updateChat(c.id, (x) => ({ ...x, monsters: x.monsters?.map((m) => (m.sheet.name === beast.name && !m.sheet.image ? { ...m, sheet: { ...m.sheet, image: ref } } : m)) }));
+          return ref;
+        },
+      });
     for (const item of lacks.items) {
       const key = iconKey(item.name);
       jobs.push({

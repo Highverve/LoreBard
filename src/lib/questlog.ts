@@ -4,10 +4,12 @@
  * message's active swipe, like HP and coins: deleting or regenerating a
  * message undoes whatever it did to a quest.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Location, Quest, QuestEvent, QuestStep, World } from "../types";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Location, MonsterInstance, Quest, QuestEvent, QuestStep, World } from "../types";
 import type { Action } from "./mechanics";
-import { chatPlaces, isPresent } from "./scene";
+import { chatPlaces, isPresent, toldBy } from "./scene";
 import { tierInfo } from "./quests";
+import { oneOf } from "./monsters";
+import { FOUND } from "./things";
 
 export type QuestStatus = "offered" | "active" | "declined" | "completed" | "failed" | "abandoned";
 
@@ -35,15 +37,17 @@ export const isQuestEvent = (e: GameEvent): e is QuestEvent => e.type === "quest
 /** Applies one quest event to a log in place. `at` = the message index it's on. */
 export function applyQuestEvent(log: QuestLog, e: QuestEvent, at: number) {
   const q = log[e.questId];
+  // The bonus steps a quest was written with stay out of sight until they're come across.
+  const copy = (t: Quest): Quest => ({ ...structuredClone(t), steps: t.steps.map((s) => ({ ...structuredClone(s), ...(s.bonus && { hidden: true }) })) });
   switch (e.change) {
     case "offer":
       // A quest already under way or finished isn't offered again.
       if (q && q.status !== "declined" && q.status !== "offered") return;
-      log[e.questId] = { quest: structuredClone(e.quest), status: "offered", steps: q?.steps ?? {}, invented: e.invented, at };
+      log[e.questId] = { quest: copy(e.quest), status: "offered", steps: q?.steps ?? {}, invented: e.invented, at };
       return;
     case "accept":
       if (q && (q.status === "offered" || q.status === "declined")) log[e.questId] = { ...q, status: "active", at };
-      else if (!q && e.quest) log[e.questId] = { quest: structuredClone(e.quest), status: "active", steps: {}, at };
+      else if (!q && e.quest) log[e.questId] = { quest: copy(e.quest), status: "active", steps: {}, at };
       return;
     case "decline":
       if (q?.status === "offered") log[e.questId] = { ...q, status: "declined", at };
@@ -73,6 +77,18 @@ export function applyQuestEvent(log: QuestLog, e: QuestEvent, at: number) {
       }
       return;
     }
+    case "more": {
+      if (q.quest.steps.some((s) => s.id === e.step.id)) {
+        q.quest = { ...q.quest, steps: q.quest.steps.map((s) => (s.id === e.step.id ? { ...s, hidden: undefined } : s)) };
+        return;
+      }
+      const at = q.quest.steps.findIndex((s) => s.id === e.after);
+      const steps = [...q.quest.steps];
+      // Going back to whoever asked stays the last thing to do.
+      steps.splice(at < 0 ? steps.length : REPORTS.test(steps[at].goal) ? at : at + 1, 0, { ...structuredClone(e.step), bonus: true });
+      q.quest = { ...q.quest, steps };
+      return;
+    }
     case "revise":
       q.quest = { ...q.quest, steps: q.quest.steps.map((s) => (s.id === e.stepId ? { ...s, goal: e.goal } : s)) };
       return;
@@ -88,8 +104,29 @@ export function deriveQuestLog(chat: Chat, upto = chat.messages.length): QuestLo
   return log;
 }
 
-/** The step to do now: the first one neither done nor failed. */
-export const currentStep = (q: ChatQuest): QuestStep | undefined => q.quest.steps.find((s) => !q.steps[s.id]);
+/** The step to do now: the first one neither done nor failed. Bonus steps are never in the way. */
+export const currentStep = (q: ChatQuest): QuestStep | undefined => q.quest.steps.find((s) => !s.bonus && !q.steps[s.id]);
+
+/** Bonus steps the player knows of, still open. */
+export const bonusSteps = (q: ChatQuest): QuestStep[] => q.quest.steps.filter((s) => s.bonus && !s.hidden && !q.steps[s.id]);
+
+/** Bonus steps nobody has come across yet. */
+export const hiddenSteps = (q: ChatQuest): QuestStep[] => q.quest.steps.filter((s) => s.hidden && !q.steps[s.id]);
+
+/** A hidden bonus step comes to light. */
+export const comesToLight = (q: ChatQuest, s: QuestStep): QuestEvent => ({ type: "quest", change: "more", questId: q.quest.id, title: q.quest.title, after: s.id, step: { ...s, hidden: undefined } });
+
+/** What a good look around brings to light: the hidden steps of this very place. */
+export function spotted(log: QuestLog, chat: Chat, events: GameEvent[], world?: World): QuestEvent[] {
+  const looked = events.some((e) => e.type === "roll" && e.actorId === chat.playerCharacterId && /^(Perception|Investigation)\b.* vs DC \d+: success/.test(e.label));
+  if (!looked || !chat.currentLocationId || events.some((e) => e.type === "move")) return [];
+  const places = chatPlaces(chat, world);
+  return activeQuests(log).flatMap((q) => hiddenSteps(q).filter((s) => s.locationId && within(places, chat.currentLocationId, s.locationId)).slice(0, 1).map((s) => comesToLight(q, s)));
+}
+
+/** What a bonus step brings, right when it's done: a quarter of the quest's XP, for everyone in the group. */
+export const bonusReward = (q: ChatQuest, s: QuestStep, chat: Chat, characters: Record<ID, Character>, catalog: CatalogItem[]): Action[] =>
+  rewardActions({ ...q.quest, reward: { coins: 0, itemIds: [], xp: Math.max(3, Math.round(q.quest.reward.xp / 4)) } }, chat, characters, catalog).map((a) => ({ ...a, reason: `bonus: ${s.goal}` }) as Action);
 
 export const activeQuests = (log: QuestLog) => Object.values(log).filter((q) => q.status === "active");
 
@@ -147,12 +184,97 @@ export function questChecks(log: QuestLog, chat: Chat, events: GameEvent[], ctx:
     else if (
       s.kind === "defeat" &&
       s.monsterId &&
-      events.some((e) => e.type === "scene" && e.change === "die" && chat.monsters?.some((m) => m.id === e.characterId && m.monsterId === s.monsterId))
+      events.some((e) => e.type === "scene" && e.change === "die" && chat.monsters?.some((m) => m.id === e.characterId && m.monsterId === s.monsterId)) &&
+      !standing(s, chat, events)
     )
       how = "defeated";
+    else if (seeksGoods(q, s, chat, ctx.world) && events.some((e) => e.type === "thing" && e.change === "hold" && e.reason === FOUND)) how = "found them";
+    // A small job to be rid of something is done when the last of them falls.
+    else if (q.quest.tier === "errand" && !REPORTS.test(s.goal) && !standing(s, chat, events)) {
+      const them = new Set(wanted(s, chat).map((m) => m.id));
+      if (events.some((e) => e.type === "scene" && e.change === "die" && them.has(e.characterId))) how = "all of them dealt with";
+    }
     if (how) out.push(stepDone(q, s, how));
   }
   return out;
+}
+
+/** Words for being rid of creatures, and for going back to whoever asked. */
+const CLEARS = /\b(clear\w*|kill\w*|slay\w*|eliminat\w*|exterminat\w*|destroy\w*|defeat\w*|rid|hunt\w*|cull\w*|purg\w*|wip\w+ out|driv\w+ (?:out|off|away)|chas\w+ (?:out|off|away)|deal\w* with|put down)\b/i;
+const REPORTS = /\b(report(?:s|ing)? (?:back|to|completion|success)|return(?:s|ing)? to|(?:go|come|get) back to|let \S+(?: \S+)? know|tell (?:the|them|her|him))\b/i;
+/** Going back to tell whoever asked. */
+export const isReport = (s: QuestStep) => REPORTS.test(s.goal);
+const ANY_CREATURE = /\b(creatures?|monsters?|beasts?|vermin|pests?|infestation)\b/i;
+
+/** The creatures a step wants gone, of those this adventure has met. */
+function wanted(s: QuestStep, chat: Chat): MonsterInstance[] {
+  if (s.monsterId) return (chat.monsters ?? []).filter((m) => m.monsterId === s.monsterId);
+  if (!CLEARS.test(s.goal)) return [];
+  if (ANY_CREATURE.test(s.goal)) return chat.monsters ?? [];
+  const words = new Set((s.goal.match(/\p{L}+/gu) ?? []).map((w) => oneOf(w).toLowerCase()));
+  return (chat.monsters ?? []).filter((m) => words.has(oneOf(m.sheet.name.split(/\s+/).pop() ?? "").toLowerCase()));
+}
+
+const FINDS = /\b(recover\w*|retriev\w*|find\w*|locat\w*|fetch\w*|collect\w*|gather\w*|search\w*|discover\w*|uncover\w*|learn\w*|investigat\w*)\b/i;
+/** How many steps the story may add to a quest. */
+const EXTRAS = 2;
+
+/** What the story made of the current step: something more to do. Nothing when the quest asks for it already, or has had its share of extras. */
+export function moreToDo(q: ChatQuest, now: QuestStep, change: string, id: ID): QuestEvent[] {
+  // A note of the game's own, read back as part of the goal.
+  const goal = change.replace(/\s*\((?:the )?story changed\)/gi, "").replace(/\s+instead of .*$/i, "").trim();
+  if (!goal) return [];
+  const known = hiddenSteps(q).find((s) => Math.max(toldBy(goal, s.goal), toldBy(s.goal, goal)) >= 0.5);
+  if (known) return [comesToLight(q, known)];
+  // A quest written with side matters of its own keeps to those.
+  if (hiddenSteps(q).length) return [];
+  if (q.quest.steps.filter((s) => s.bonus && !s.hidden).length >= EXTRAS) return [];
+  if (q.quest.steps.some((s) => Math.max(toldBy(goal, s.goal), toldBy(s.goal, goal)) >= 0.5)) return [];
+  return [{ type: "quest", change: "more", questId: q.quest.id, title: q.quest.title, after: now.id, step: { id, kind: "other", goal: goal[0].toUpperCase() + goal.slice(1), approaches: [] } }];
+}
+
+/** Goods nobody named one by one: whatever turns up is some of them. */
+const GOODS = /\b(artifacts?|artefacts?|relics?|goods|supplies|valuables|belongings|things|items|salvage|treasures?|loot|wares|heirlooms?|anything|whatever)\b/i;
+/** A step a good search of this place settles: finding goods of no particular name, in the place the job is about (the one it names, or where it was asked). */
+export function seeksGoods(q: ChatQuest, s: QuestStep, chat: Chat, world?: World): boolean {
+  if (!FINDS.test(s.goal) || !GOODS.test(s.goal)) return false;
+  const places = chatPlaces(chat, world);
+  const said = `${s.goal} ${q.quest.title} ${q.quest.hook}`.toLowerCase();
+  const target = s.locationId ?? places.filter((l) => l.name.length > 3 && s.goal.toLowerCase().includes(l.name.toLowerCase())).pop()?.id ?? places.filter((l) => l.name.length > 3 && said.includes(l.name.toLowerCase())).pop()?.id ?? q.quest.locationId;
+  return within(places, chat.currentLocationId, target);
+}
+const BRINGS = /\b(deliver\w*|bring\w*|give\w*|hand\w*|take\w* .+ to|return\w*)\b/i;
+
+/**
+ * Whether the player only says so: their try failed, or they say they look for
+ * something and nothing shows that they found it. What comes of it is for the
+ * dice, and for whoever answers.
+ */
+export function onlySaid(s: QuestStep, events: GameEvent[], you: ID | undefined): boolean {
+  const mine = events.flatMap((e) => (e.type === "roll" && e.actorId === you && /: (success|failure|hit|miss)/.test(e.label) ? [/: (success|hit)/.test(e.label)] : e.type === "contest" && e.actorId === you ? [e.won] : []));
+  if (mine.length) return !mine.some(Boolean) && !events.some((e) => e.type === "item" && e.delta > 0);
+  return FINDS.test(s.goal) && !events.some((e) => e.type === "item" && e.delta > 0);
+}
+
+/** An errand is paid where it was given: unless it ends in handing something over, they go back and say it's done. */
+export const withReport = (steps: string[], giver: string): string[] => (steps.some((s) => REPORTS.test(s)) || BRINGS.test(steps[steps.length - 1] ?? "") ? steps : [...steps, `Report back to ${giver}`]);
+
+/** Any of them alive here. The dead stay in the scene: that they fell is in the messages, and in the events of the one being read. */
+const standing = (s: QuestStep, chat: Chat, events: GameEvent[]) => {
+  const fell = new Set([...chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []), ...events].flatMap((e) => (e.type === "scene" && e.change === "die" ? [e.characterId] : [])));
+  return wanted(s, chat).some((m) => presentIn(chat, m.id) && !fell.has(m.id));
+};
+
+/**
+ * What the scene itself says is still to do, whatever the telling makes of it:
+ * one rat down isn't the cellar cleared, and nobody has reported back while
+ * they're still in the cellar. `chat` is the scene after the message, `events` what the message brought.
+ */
+export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[]): boolean {
+  if (standing(s, chat, events)) return true;
+  if (!REPORTS.test(s.goal)) return false;
+  const giver = q.quest.giverId;
+  return !!q.quest.locationId && chat.currentLocationId !== q.quest.locationId && !(giver && presentIn(chat, giver));
 }
 
 const presentIn = (chat: Chat, id: ID) => chat.participants.some((p) => p.characterId === id && isPresent(p));
@@ -225,11 +347,15 @@ export function questBriefing(log: QuestLog, n: QuestNames, opts: { secrets: boo
   return active
     .map((q) => {
       const s = currentStep(q);
-      const later = s ? q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).filter((x) => !q.steps[x.id]) : [];
+      const later = s ? q.quest.steps.slice(q.quest.steps.indexOf(s) + 1).filter((x) => !x.bonus && !q.steps[x.id]) : [];
+      const bonus = bonusSteps(q);
+      const hidden = opts.secrets ? hiddenSteps(q) : [];
       return [
         `- ${q.quest.title} (${tierInfo(q.quest.tier).label.toLowerCase()}${n.person(q.quest.giverId) ? `, for ${n.person(q.quest.giverId)}` : ""}): ${q.quest.hook}`,
         s ? `  Now: ${stepLine(s, n)}` : "",
         opts.secrets && later.length ? `  After that: ${later.map((x) => x.goal).join("; then ")}` : "",
+        bonus.length ? `  On the side, if they like: ${bonus.map((x) => x.goal).join("; ")}` : "",
+        hidden.length ? `  Not known to them yet; hint at it where it fits, and let it show when a try of theirs succeeds or they ask the right question: ${hidden.map((x) => stepLine(x, n)).join("; ")}` : "",
         opts.secrets && q.quest.notes.trim() ? `  Secret (for you only; let it come out through the story, never state it outright): ${q.quest.notes.trim()}` : "",
       ]
         .filter(Boolean)

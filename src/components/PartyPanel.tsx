@@ -15,7 +15,7 @@ import { calendarOf, chatTime } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
 import { fightOf } from "../lib/combat";
 import { iconOf } from "./ActionTypes";
-import { atCap, xpToNext } from "../lib/levels";
+import { XP_RATES, atCap, xpToNext } from "../lib/levels";
 import { PointsButton } from "./LevelUp";
 import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
@@ -481,7 +481,7 @@ function MemberCard({
       <AnimatePresence initial={false}>
       {open && (
       <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} rules={rules} />
+      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} rules={rules} chatId={isPlayer ? chatId : undefined} />
       {isPlayer && <PointsButton chatId={chatId} c={c} st={st} />}
       {(plain.length > 0 || on.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">
@@ -740,7 +740,9 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
 }
 
 /** Coins carried, and progress toward the next level. */
-function PurseLine({ coins, level, xp, rules }: { coins: number; level: number; xp: number; rules: Rules }) {
+function PurseLine({ coins, level, xp, rules, chatId }: { coins: number; level: number; xp: number; rules: Rules; chatId?: ID }) {
+  const rate = useStore((s) => (chatId ? s.chats[chatId]?.xpRate : undefined) ?? 1);
+  const updateChat = useStore((s) => s.updateChat);
   const need = xpToNext(level, rules);
   const done = atCap(level, rules);
   return (
@@ -759,6 +761,21 @@ function PurseLine({ coins, level, xp, rules }: { coins: number; level: number; 
         <span className="shrink-0 tabular-nums">
           {done ? "highest" : `${xp}/${need}`}
         </span>
+        {chatId && !done && (
+          <select
+            className={`shrink-0 cursor-pointer appearance-none bg-transparent text-right tabular-nums outline-none hover:text-parchment ${rate === 1 ? "" : "text-amber-200"}`}
+            title="XP multiplier"
+            aria-label="XP multiplier"
+            value={rate}
+            onChange={(e) => updateChat(chatId, (c) => ({ ...c, xpRate: Number(e.target.value) === 1 ? undefined : Number(e.target.value) }))}
+          >
+            {XP_RATES.map((n) => (
+              <option key={n} value={n} className="bg-ink-900 text-parchment">
+                ×{n}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
     </div>
   );

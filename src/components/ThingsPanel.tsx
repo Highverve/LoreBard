@@ -6,6 +6,7 @@ import { useStore } from "../store";
 import { useThing } from "../lib/engine";
 import { deriveStates, isDead } from "../lib/mechanics";
 import { bodiesAt, bodyOf, deedRoll, deedsFor, deriveThings, groundOf, stateWords, thingsAt, type Deed, type ThingNow } from "../lib/things";
+import { useImage } from "../lib/images";
 import { iconKey, rarityOf } from "../lib/items";
 import { PanelSection } from "./PanelSection";
 import { HoldDialog } from "./HoldCard";
@@ -55,7 +56,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
               {here.map((t) => (
-                <ThingRow key={t.thing.id} t={t} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+                <ThingRow key={t.thing.id} t={t} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -111,13 +112,20 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   );
 }
 
-function ThingRow({ t, open, onOpen, disabled, onDeed }: { t: ThingNow; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+function ThingRow({ t, picture, open, onOpen, disabled, onDeed }: { t: ThingNow; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
+  const url = useImage(picture);
   const Icon = t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
   return (
     <motion.div layout="position" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/30" : "border-white/5"}`}>
       <button className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left" onClick={onOpen}>
-        <Icon size={15} className={`shrink-0 ${t.broken ? "text-muted/50" : t.lit ? "text-amber-300" : "text-muted"}`} />
+        <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-white/4">
+          {url ? (
+            <img src={url} alt="" className={`size-full object-cover ${t.broken ? "opacity-40 grayscale" : ""}`} />
+          ) : (
+            <Icon size={15} className={t.broken ? "text-muted/50" : t.lit ? "text-amber-300" : "text-muted"} />
+          )}
+        </span>
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{x.name}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1">

@@ -72,7 +72,7 @@ export function QuestsView() {
           <button className="btn-ghost border border-ember/25 text-ember" disabled={!worldList.length} onClick={() => setGenerating(true)}>
             <Wand2 size={14} /> Generate quests
           </button>
-          <button className="btn-primary" disabled={!defaultWorld} onClick={() => defaultWorld && setEditing(blankQuest(defaultWorld, tier || "side"))}>
+          <button className="btn-primary" disabled={!defaultWorld} onClick={() => defaultWorld && setEditing(blankQuest(defaultWorld, tier || "side", worldList.find((w) => w.id === defaultWorld)?.rules))}>
             <Plus size={14} /> Create a quest
           </button>
         </div>
@@ -166,7 +166,7 @@ function QuestCard({ quest: x, part, showWorld, onOpen }: { quest: Quest; part?:
             {part && <span className="text-muted">Part {part}</span>}
             <span className={t.text}>{t.label}</span>
             <span className="text-muted">
-              {x.steps.length} step{x.steps.length === 1 ? "" : "s"}
+              {x.steps.filter((s) => !s.bonus).length} step{x.steps.filter((s) => !s.bonus).length === 1 ? "" : "s"}{x.steps.some((s) => s.bonus) && ` + ${x.steps.filter((s) => s.bonus).length} bonus`}
             </span>
           </div>
           <div className="truncate font-semibold text-parchment" title={x.title}>

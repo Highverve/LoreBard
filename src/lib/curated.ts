@@ -428,7 +428,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
           const ok = await retried(async () => {
             const body = await writeQuest(settings, idea, m, { before: idea.line ? [...before] : [], reach: "region", takenRewards: rewardsTaken(st().quests, w.id), signal });
             if (signal.aborted) return;
-            const q = { ...blankQuest(w.id, idea.tier), title: idea.title, hook: idea.hook, giverId: idea.giverId, locationId: idea.locationId, ...body, requires: idea.line && lastId ? [lastId] : [], arc: idea.line ? line.arc : undefined };
+            const q = { ...blankQuest(w.id, idea.tier, w.rules), title: idea.title, hook: idea.hook, giverId: idea.giverId, locationId: idea.locationId, ...body, requires: idea.line && lastId ? [lastId] : [], arc: idea.line ? line.arc : undefined };
             st().saveQuest(q);
             if (idea.line) {
               before.push({ title: idea.title, tier: idea.tier, hook: idea.hook, giverId: idea.giverId, locationId: idea.locationId });

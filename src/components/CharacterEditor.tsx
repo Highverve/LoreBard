@@ -8,7 +8,7 @@ import { Check, ChevronDown, Gauge, Images, Loader2, Paintbrush, Globe2, MapPin,
 import type { Ability, BarRule, Character, Home, Item, ItemKind, Resource, Spell } from "../types";
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
-import { HP, abilityMod, barStart, fmtMod, toKey, xpToNext } from "../lib/mechanics";
+import { HP, abilityMod, barStart, fmtMod, toKey } from "../lib/mechanics";
 import { attributesOf, barsOf, costsOf, hasRules, itemRules, rulesOf, scoreIn, withBars } from "../lib/rules";
 import { draftText } from "../lib/rulesgen";
 import { BarChanges, EffectUses, barOptions } from "./ruleParts";
@@ -18,6 +18,7 @@ import { characterPortrait } from "../lib/imagegen";
 import { SelectPortraitDialog } from "./SelectPortraitDialog";
 import { ResistSelect } from "./ResistSelect";
 import { TypeSelect } from "./ActionTypes";
+import { levelRules, xpToNext } from "../lib/levels";
 import { DeleteIcon, Field, GenerateButton, NumberInput, Section, TextArea, TextInput } from "./form";
 import { writeCharacterField, writeCharacterPicture, type CharacterField } from "../lib/fieldgen";
 import { sensitivityOf, sensitivityWord } from "../lib/relations";
@@ -346,10 +347,10 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                     <TextInput value={c.stats.className} onChange={(v) => patchStats({ className: v })} />
                   </Field>
                   <Field label="Level">
-                    <NumberInput min={1} max={20} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
+                    <NumberInput min={1} max={Math.max(c.stats.level, levelRules(rules).cap)} value={c.stats.level} onChange={(v) => patchStats({ level: v })} />
                   </Field>
-                  <Field label={`XP (of ${xpToNext(c.stats.level)})`}>
-                    <NumberInput min={0} max={xpToNext(c.stats.level) - 1} value={c.xp ?? 0} onChange={(v) => patch({ xp: v || undefined })} />
+                  <Field label={`XP (of ${xpToNext(c.stats.level, rules)})`}>
+                    <NumberInput min={0} max={xpToNext(c.stats.level, rules) - 1} value={c.xp ?? 0} onChange={(v) => patch({ xp: v || undefined })} />
                   </Field>
                   <Field label="Armor class">
                     <NumberInput min={0} value={c.stats.armorClass} onChange={(v) => patchStats({ armorClass: v })} />

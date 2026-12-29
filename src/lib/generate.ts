@@ -16,6 +16,7 @@ import { buildName, dealName, nameGuide, namesAt, namesFor, partFields, partsOf,
 import { PALETTE, RESOURCE_PRESETS, newId } from "./defaults";
 import { ABILITIES, HP, toKey } from "./mechanics";
 import { typeGuide, typeKey, typesOf } from "./actiontypes";
+import { levelRules } from "./levels";
 import { attributesOf, effectNamed, rulesOf } from "./rules";
 import { readItem } from "./rulesgen";
 import { isDiceExpression } from "./dice";
@@ -463,7 +464,7 @@ ${hasRace ? `\n- race: theirs, and their looks show it: ${races.map((r) => `${r.
 - age: their age in whole years${idea ? ` (they are ${idea.age})` : ""}.
 - className: their role or archetype in this world (it need not be a D&D class).
 - coins: what they carry, fitting their station: a beggar 0-5, a commoner or labourer 5-40, a guard or craftsman 20-100, a merchant 50-500, a noble 200-2000 (an ale costs 1, a dagger 10, a sword 40, a horse 400).
-- level 1-10; abilities 3-18 (10 is average)${rules.attributes.length ? `: ${rules.attributes.map((a) => `${a.key} = ${a.name}, ${a.text ?? ""}`).join("; ")}` : ""}; armorClass 10-18; maxHp roughly 6-12 per level.
+- level 1-${Math.min(10, levelRules(rules).cap)}; abilities 3-18 (10 is average)${rules.attributes.length ? `: ${rules.attributes.map((a) => `${a.key} = ${a.name}, ${a.text ?? ""}`).join("; ")}` : ""}; armorClass 10-18; maxHp roughly 6-12 per level.
 - extraBars: resource bars besides HP that suit this character and world, e.g. Mana for spellcasters, Stamina for warriors, Faith, Focus, Resistance. A mundane person may have none.${rules.bars.length ? ` Everyone here already has these; don't list them, but actions may cost them: ${rules.bars.map((b) => b.name).join(", ")}.` : ""}
 - actions: 0-5 signature spells, techniques or abilities. group = a short heading such as "Spellbook", "Martial", "Prayers", "Tricks". cost = amount spent from costBar (0 for free); costBar must be one of the extraBars names${rules.bars.length ? ", or one everyone has" : ""} (or "" when cost is 0). ${ABILITY_RULE} leaves: the effect it leaves on whoever it takes hold of, one of: ${rules.effects.map((e) => e.name).join(", ")}; or "" (most leave none). type: what sort of action it is: ${typeGuide(rules)}. Someone talking, sneaking or fixing things needs no magic.
 - inventory: 3-8 items. Include what they wear: clothing or armor (kind "armor") and accessories such as jewelry, belts, hats or charms (kind "misc"), plus tools, weapons or keepsakes that fit them. dice for weapons/potions or "". effect like "Restores 10 Mana", "+1 AC" or "" if none.${gearLine}
@@ -523,9 +524,9 @@ const dice = (d?: string) => (d && isDiceExpression(d.trim()) ? d.trim() : undef
 
 function toCharacter(d: Draft, world: World, locationId?: string): Character {
   const now = Date.now();
-  const level = clamp(d.level, 1, 20, 1);
-
   const rules = rulesOf(world);
+  const level = clamp(d.level, 1, levelRules(rules).cap, 1);
+
   const resources: Resource[] = [{ ...RESOURCE_PRESETS.find((r) => r.key === HP)!, max: clamp(d.maxHp, 1, 999, 8 * level) }];
   for (const b of d.extraBars ?? []) {
     const name = b.name?.trim();

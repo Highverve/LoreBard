@@ -91,7 +91,7 @@ interface Judged {
 }
 
 /** What the model made of it, held to what is here and what is fair. Null: it isn't a move with the surroundings after all. */
-export function settleStunt(r: Judged, a: { chat: Chat; world?: World; upto: number; me: Character; done: string; others: Character[]; seen: string; foes: Set<ID>; rules: Rules }): Stunt | null {
+export function settleStunt(r: Judged, a: { chat: Chat; world?: World; upto: number; me: Character; done: string; others: Character[]; seen: string; foes: Set<ID>; rules: Rules; /** Theirs in this adventure. */ level?: number }): Stunt | null {
   let what = r.thing.trim().replace(/^(a|an|the)\s+/i, "").replace(/[.]$/, "");
   // "Into the altar" is the altar, however handy the pillar beside it looked.
   const aimed = shares(a.done, what) ? undefined : /\b(?:into|onto|off|over|through|against|down)\s+(?:the|a|an|that|those|some)\s+((?:\p{L}+\s+){0,2}?\p{L}+)(?=\s*(?:[.,!?;]|$|\b(?:and|so|with|until|behind|beside|near|as|to|then|while)\b))/iu.exec(a.done)?.[1];
@@ -150,7 +150,7 @@ export function settleStunt(r: Judged, a: { chat: Chat; world?: World; upto: num
     ability: stat,
     dc: Math.min(24, Math.max(f.dc, HARD[r.difficulty]) + (known ? 0 : 2) + (r.could_work === "a stretch" ? 3 : 0) + quick),
     need: Math.max(takes, stat === strength ? f.need : 0),
-    dice: forceDice(force, a.me.stats.level),
+    dice: forceDice(force, a.level ?? a.me.stats.level),
     effect: leaves?.id,
     // What came down, spilled or broke isn't there any more; a wall still is.
     spent: (!!t?.thing.takes && (t.thing.durability ?? 9) <= 2) || force === "heavy" || force === "crushing" || /\b(collaps|topple|fall|crash|shatter|smash|break|spill|burst|splinter|tip|overturn|drop)/i.test(r.result),
@@ -213,5 +213,5 @@ export async function judgeStunt(a: { chat: Chat; world?: World; me: Character; 
       },
     ],
   });
-  return settleStunt(r, { ...a, seen, rules, foes: fightOf(chat)?.foes ?? new Set() });
+  return settleStunt(r, { ...a, seen, rules, level: a.states[a.me.id]?.level, foes: fightOf(chat)?.foes ?? new Set() });
 }

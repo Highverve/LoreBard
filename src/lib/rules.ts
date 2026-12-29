@@ -7,6 +7,7 @@
  * through their world's rules (`inPlay`), so the same character can live in
  * several worlds, and editing the rules reaches adventures already running.
  */
+import { grownAbilities } from "./levels";
 import { fitOf, raceOf } from "./body";
 import { describeThing } from "./things";
 import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
@@ -70,11 +71,11 @@ export const BUILT_IN_EFFECTS: Effect[] = [
 
 /** Bars to start from: they come set up, and everything on them can be changed. */
 export const BAR_PRESETS: BarRule[] = [
-  { key: "hunger", name: "Hunger", max: 100, color: "#f59e0b", who: "people", text: "How well fed they are", drift: { amount: -4, hours: 1 }, keep: true, tags: [{ tag: "food", amount: "+30" }], marks: [{ at: 25, side: "below", effect: "fx:hungry" }, { at: 0, side: "below", effect: "fx:starving" }] },
-  { key: "thirst", name: "Thirst", max: 100, color: "#38bdf8", who: "people", text: "How well watered they are", drift: { amount: -6, hours: 1 }, keep: true, tags: [{ tag: "drink", amount: "+40" }], marks: [{ at: 25, side: "below", effect: "fx:thirsty" }] },
-  { key: "energy", name: "Energy", max: 100, color: "#a3e635", who: "people", text: "How rested they are", drift: { amount: -5, hours: 1 }, marks: [{ at: 20, side: "below", effect: "fx:tired" }, { at: 0, side: "below", effect: "fx:exhausted" }] },
-  { key: "drunkenness", name: "Drunkenness", max: 100, start: 0, color: "#fb7185", who: "people", text: "How much they have had to drink", drift: { amount: -10, hours: 1 }, keep: true, tags: [{ tag: "alcohol", amount: "+20" }], marks: [{ at: 40, side: "above", effect: "fx:drunk" }] },
-  { key: "sanity", name: "Sanity", max: 100, color: "#e879f9", who: "people", text: "How firm their grip on what is real", marks: [{ at: 20, side: "below", effect: "fx:frightened" }] },
+  { key: "hunger", grows: { add: 0 }, name: "Hunger", max: 100, color: "#f59e0b", who: "people", text: "How well fed they are", drift: { amount: -4, hours: 1 }, keep: true, tags: [{ tag: "food", amount: "+30" }], marks: [{ at: 25, side: "below", effect: "fx:hungry" }, { at: 0, side: "below", effect: "fx:starving" }] },
+  { key: "thirst", grows: { add: 0 }, name: "Thirst", max: 100, color: "#38bdf8", who: "people", text: "How well watered they are", drift: { amount: -6, hours: 1 }, keep: true, tags: [{ tag: "drink", amount: "+40" }], marks: [{ at: 25, side: "below", effect: "fx:thirsty" }] },
+  { key: "energy", grows: { add: 0 }, name: "Energy", max: 100, color: "#a3e635", who: "people", text: "How rested they are", drift: { amount: -5, hours: 1 }, marks: [{ at: 20, side: "below", effect: "fx:tired" }, { at: 0, side: "below", effect: "fx:exhausted" }] },
+  { key: "drunkenness", grows: { add: 0 }, name: "Drunkenness", max: 100, start: 0, color: "#fb7185", who: "people", text: "How much they have had to drink", drift: { amount: -10, hours: 1 }, keep: true, tags: [{ tag: "alcohol", amount: "+20" }], marks: [{ at: 40, side: "above", effect: "fx:drunk" }] },
+  { key: "sanity", grows: { add: 0 }, name: "Sanity", max: 100, color: "#e879f9", who: "people", text: "How firm their grip on what is real", marks: [{ at: 20, side: "below", effect: "fx:frightened" }] },
   { key: "stamina", name: "Stamina", max: 20, color: "#22c55e", who: "people", text: "Breath and strength for hard effort" },
   { key: "mana", name: "Mana", max: 20, color: "#8b5cf6", who: "people", text: "Power to spend on magic" },
 ];
@@ -319,10 +320,12 @@ export const heldBy = (c: Character, st: ParticipantState | undefined) => effect
 /** Someone as they are right now: attributes, armor and blows with every effect on them counted in. */
 export function asTheyAre(c: Character, st: ParticipantState | undefined): Character {
   const on = effectsOn(c, st);
-  if (!on.length) return c;
+  const sheet = c.stats.own ?? c.stats.abilities;
+  const grown = grownAbilities(c, st);
+  if (!on.length) return st?.raised ? { ...c, stats: { ...c.stats, abilities: grown, own: sheet } } : c;
   const rules = rulesFor(c);
   const sum = (pick: (e: Effect) => number | undefined) => on.reduce((n, h) => n + (pick(h.effect) ?? 0), 0);
-  const abilities = { ...c.stats.abilities };
+  const abilities = { ...grown };
   for (const { effect } of on) {
     // Two of the six that one attribute stands in for count once: the stronger.
     const by = new Map<string, number>();
@@ -338,7 +341,7 @@ export function asTheyAre(c: Character, st: ParticipantState | undefined): Chara
   }
   return {
     ...c,
-    stats: { ...c.stats, abilities, armorClass: c.stats.armorClass + sum((e) => e.armor), bonus: { hit: sum((e) => e.hit), damage: sum((e) => e.damage) } },
+    stats: { ...c.stats, abilities, own: sheet, armorClass: c.stats.armorClass + sum((e) => e.armor), bonus: { hit: sum((e) => e.hit), damage: sum((e) => e.damage) } },
   };
 }
 

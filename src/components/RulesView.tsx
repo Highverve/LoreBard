@@ -12,16 +12,18 @@ import { NumberField } from "./NumberField";
 import { ResistSelect } from "./ResistSelect";
 import { ActionTypesPage, TypeSelect, iconOf } from "./ActionTypes";
 import { typeOf } from "../lib/actiontypes";
+import { LevelsPage } from "./LevelsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "attributes" | "actions" | "types" | "effects";
+type Page = "bars" | "attributes" | "actions" | "types" | "effects" | "levels";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "attributes", label: "Attributes" },
   { key: "actions", label: "Actions" },
   { key: "types", label: "Action types" },
   { key: "effects", label: "Effects" },
+  { key: "levels", label: "Levels" },
 ];
 
 /** The Rules tab: what each world measures, what people there can do, and what can take hold of them. */
@@ -50,7 +52,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : <EffectsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>

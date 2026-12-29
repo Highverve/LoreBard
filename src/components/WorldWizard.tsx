@@ -50,6 +50,7 @@ import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
 import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
 import { RaceList } from "./RacesPage";
 import { ActionTypeList } from "./ActionTypes";
+import { LevelsPage } from "./LevelsPage";
 import { ActionList, AttributeList, BarList, EffectList } from "./RulesView";
 import { Tick as TickBox } from "./ruleParts";
 import { generateRules } from "../lib/rulesgen";
@@ -914,6 +915,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       <div className="space-y-2">
                         <h4 className="label">Effects</h4>
                         <EffectList world={world} open={openRule} setOpen={setOpenRule} />
+                      </div>
+                      <div className="space-y-2">
+                        <h4 className="label">Levels</h4>
+                        <LevelsPage world={world} />
                       </div>
                     </>
                   )}

@@ -271,7 +271,7 @@ function Editor({ original, onClose }: { original: Quest; onClose: () => void })
           </div>
         </Field>
 
-        <Field label="Reward" hint={`${t.label}s usually give about ${t.coins} coins and ${t.xp} XP. XP is per level: everyone in the group gets it times their level, so it's the same share of a level (100 XP per level needed) at any level.`}>
+        <Field label="Reward" hint={`${t.label}s usually give about ${t.coins} coins and ${t.xp} XP. XP is per level: everyone in the group gets it times their level, so it's about the same share of a level at any level. How much a level takes is under Rules > Levels.`}>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-sm text-yellow-200/90">
               <Coins size={14} />

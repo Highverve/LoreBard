@@ -17,8 +17,9 @@ import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeShort, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
+import { barsWith, choosePoints, pointsLeft, riseBy, roomIn } from "./levels";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
@@ -38,10 +39,9 @@ export const barMin = (r: Resource) => Math.min(r.min ?? 0, r.max);
 /** A bar's maximum in an adventure: the character's, plus what levelling up there added. */
 export const barMax = (r: Resource, st?: ParticipantState) => r.max + (st?.barBonus?.[r.key] ?? 0);
 
-/** Experience needed to go from this level to the next. */
-export const xpToNext = (level: number) => Math.max(1, level) * 100;
-/** How much a level-up raises a bar's maximum: HP by 4 + CON, others by a tenth (at least 1). */
-export const levelGain = (c: Character, r: Resource) => (r.key === HP ? Math.max(1, 4 + abilityMod(c.stats.abilities.con)) : Math.max(1, Math.round(r.max / 10)));
+/** Levels as they were before worlds had rules for them: only for XP from that time. */
+const oldNeed = (level: number) => Math.max(1, level) * 100;
+const oldGain = (c: Character, r: Resource) => (r.key === HP ? Math.max(1, 4 + abilityMod(c.stats.abilities.con)) : Math.max(1, Math.round(r.max / 10)));
 /** Where a bar sits when a character joins a chat, and where rest returns it. */
 export const barStart = (r: Resource) => Math.max(barMin(r), Math.min(r.max, r.start ?? r.max));
 /** The resource a spell spends. */
@@ -77,6 +77,16 @@ export type States = Record<ID, ParticipantState>;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
 /** Applies one event to a states map in place. */
+/** A bar's most goes up, and what is in it now goes up with it. */
+function growBars(s: ParticipantState, c: Character, bars: Record<string, number> = {}) {
+  for (const [key, gain] of Object.entries(bars)) {
+    const r = resourceDef(c, key);
+    if (!r) continue;
+    s.barBonus = { ...s.barBonus, [key]: (s.barBonus?.[key] ?? 0) + gain };
+    s.resources[key] = (s.resources[key] ?? barStart(r)) + gain;
+  }
+}
+
 export function applyEvent(states: States, e: GameEvent, characters: Record<ID, Character>) {
   // A death is replayed like any other event: they stay in the story at their lowest HP, marked dead,
   // so deleting or regenerating the message that killed them brings them back.
@@ -138,18 +148,24 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     case "xp": {
       s.xp = (s.xp ?? 0) + e.amount;
       s.level = s.level ?? c.stats.level;
+      if (e.up) {
+        s.xp = Math.max(0, s.xp - e.up.cost);
+        s.level += e.up.levels;
+        growBars(s, c, e.up.bars);
+        break;
+      }
       // Each level up raises every bar's maximum, and its current value with it.
-      while (s.level < 20 && s.xp >= xpToNext(s.level)) {
-        s.xp -= xpToNext(s.level);
+      while (s.level < 20 && s.xp >= oldNeed(s.level)) {
+        s.xp -= oldNeed(s.level);
         s.level++;
-        for (const r of resourceDefs(c)) {
-          const gain = levelGain(c, r);
-          s.barBonus = { ...s.barBonus, [r.key]: (s.barBonus?.[r.key] ?? 0) + gain };
-          s.resources[r.key] = (s.resources[r.key] ?? barStart(r)) + gain;
-        }
+        growBars(s, c, Object.fromEntries(resourceDefs(c).map((r) => [r.key, oldGain(c, r)])));
       }
       break;
     }
+    case "grow":
+      s.raised = { ...s.raised, [e.ability]: (s.raised?.[e.ability] ?? 0) + e.amount };
+      growBars(s, c, e.bars);
+      break;
     case "relation":
       s.relations = { ...s.relations, [e.targetId]: clampScore((s.relations?.[e.targetId] ?? 0) + e.delta) };
       break;
@@ -257,6 +273,8 @@ export type Action =
   /** Coins change hands: a signed amount ("+20" received, "-5" paid); dice allowed. */
   | { kind: "coins"; actor: string; amount: string | number; reason: string }
   /** perLevel: the amount is per level of whoever gets it (quest and victory rewards), so it's the same share of a level at any level. */
+  /** Puts attribute points where they say. */
+  | { kind: "grow"; actor: string; add: Record<Ability, number> }
   | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean }
   // Who is in the scene
   | { kind: "enter"; who: string }
@@ -999,7 +1017,12 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
   });
   const events: GameEvent[] = [];
   if (slain.length) {
-    shareXp({ chat, characters, states: deriveStates(chat, characters) }, (e) => events.push(e), slain);
+    const states = deriveStates(chat, characters);
+    const push = (e: GameEvent) => {
+      events.push(e);
+      applyEvent(states, e, characters);
+    };
+    shareXp({ chat, characters, states }, push, slain);
     dropSpoils({ chat, world, catalog }, (e) => events.push(e), slain);
   }
   return events;
@@ -1009,15 +1032,23 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
 const levelOf = (ctx: Pick<ResolveContext, "characters" | "states">, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
 
 /** Experience for someone, marking the event when it takes them up a level. */
-function giveXp(ctx: Pick<ResolveContext, "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
+function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string) {
   const c = ctx.characters[id];
   const st = ctx.states[id];
   if (!c || !st || amount <= 0) return;
-  const after = structuredClone(st);
-  const e: GameEvent = { type: "xp", actorId: id, amount, reason };
-  applyEvent({ [id]: after }, e, ctx.characters);
-  if ((after.level ?? 0) > (st.level ?? c.stats.level)) e.levelTo = after.level;
-  push(e);
+  const up = riseBy(c, st, amount);
+  push({ type: "xp", actorId: id, amount, reason, ...(up.levels && { levelTo: (st.level ?? c.stats.level) + up.levels }), up });
+  // You choose for yourself; anyone else does as suits them. Pushing it has already played it out on `st`.
+  if (id !== ctx.chat.playerCharacterId && !isMonsterCharacter(c)) putPoints(c, st, choosePoints(c, st), push);
+}
+
+/** Points into attributes, one event each. */
+function putPoints(c: Character, st: ParticipantState, add: Record<Ability, number>, push: (e: GameEvent) => void) {
+  for (const [ability, amount] of Object.entries(add)) {
+    if (amount <= 0) continue;
+    const bars = barsWith(ability, amount, c, st);
+    push({ type: "grow", actorId: c.id, ability, amount, ...(Object.keys(bars).length && { bars }) });
+  }
 }
 
 /**
@@ -1690,6 +1721,18 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "grow": {
+      const actor = who(a.actor)!;
+      const st = ctx.states[actor.id];
+      const all = attributesOf(rulesFor(actor));
+      const add = Object.fromEntries(Object.entries(a.add).filter(([k, n]) => n > 0 && all.some((x) => x.key === k)));
+      if (Object.values(add).reduce((n, x) => n + x, 0) > pointsLeft(actor, st)) return push({ type: "note", text: `${actor.name} doesn't have that many points` });
+      const full = Object.entries(add).find(([k, n]) => n > roomIn(k, actor, st));
+      if (full) return push({ type: "note", text: `${attributeName(full[0], rulesFor(actor))} can't go that high` });
+      putPoints(actor, st, add, push);
+      return;
+    }
+
     case "xp": {
       const actor = who(a.actor)!;
       giveXp(ctx, push, actor.id, Math.round(a.amount * (a.perLevel ? levelOf(ctx, actor.id) : 1)), a.reason);
@@ -1762,6 +1805,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} ${e.delta >= 0 ? "gets" : e.reason.startsWith("stolen") ? "loses" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
     case "xp":
       return `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
+    case "grow":
+      return `${name}: ${attributeName(e.ability, rulesFor(characters[e.actorId]))} +${e.amount}`;
     case "relation": {
       const whom = e.targetId === PLAYER ? "you" : characters[e.targetId]?.name ?? "someone";
       return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;

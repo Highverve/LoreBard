@@ -68,7 +68,7 @@ export async function generateBars(ask: RulesAsk): Promise<BarRule[]> {
   // A bar at its bad end harms ("Warmth" once shielded whoever was freezing), but never so that nothing can be done about it.
   const effects = rules.effects.filter((e) => e.lasts !== "once" && !e.good && !e.held && !e.calm);
   const taken = rules.bars.map((b) => b.name);
-  const made = await listFrom<{ name: string; means: string; kind: string; starts: string; per_hour: number; filled_by: string; filled_amount: number; low_effect: string; high_effect: string }>(
+  const made = await listFrom<{ name: string; means: string; kind: string; starts: string; per_hour: number; filled_by: string; filled_amount: number; grows_with: string; low_effect: string; high_effect: string }>(
     ask,
     "bars",
     `You write rules for a roleplay game set in the world below. Invent ${ask.count} bar${ask.count === 1 ? "" : "s"}: a number from 0 to 100 that everyone in this world has, besides their health.
@@ -81,6 +81,7 @@ ${taken.length ? `Already there, don't repeat them or anything like them: ${take
 - per_hour: change each hour by itself, -10 to 10. Only for a need; 0 otherwise.
 - filled_by: ONE lowercase word for the kind of ordinary thing people eat, drink, burn or use that changes it ("food", "drink", "firewood", "incense"), or "" if nothing does.
 - filled_amount: how much one such thing changes it, -50 to 50 (0 without one).
+- grows_with: the one attribute that would give someone more of it (the body for breath, the mind or will for magic).
 - low_effect: what being nearly empty does to someone, from the list, or "${NOTHING}". For a bar where empty is good: "${NOTHING}".
 - high_effect: what being nearly full does, or "${NOTHING}". For a bar where full is good: "${NOTHING}".
 Effects: ${effects.map((e) => `${e.name} (${e.text.toLowerCase()})`).join("; ")}.`,
@@ -92,6 +93,7 @@ Effects: ${effects.map((e) => `${e.name} (${e.text.toLowerCase()})`).join("; ")}
       per_hour: int,
       filled_by: str,
       filled_amount: int,
+      grows_with: oneOf(attributesOf(rules).map((a) => a.name)),
       low_effect: oneOf([NOTHING, ...effects.map((e) => e.name)]),
       high_effect: oneOf([NOTHING, ...effects.map((e) => e.name)]),
     },
@@ -120,6 +122,8 @@ Effects: ${effects.map((e) => `${e.name} (${e.text.toLowerCase()})`).join("; ")}
       name,
       text: m.means?.trim() || undefined,
       max: m.kind === "power" ? 20 : 100,
+      // What people look after stays the same size; what they spend grows with them.
+      grows: m.kind === "power" ? { add: 2, by: attributesOf(rules).find((a) => a.name === m.grows_with)?.key } : { add: 0 },
       ...(empty && { start: 0 }),
       color: COLORS[(rules.bars.length + out.length) % COLORS.length],
       who: "people",
@@ -373,7 +377,7 @@ export async function generateRaces(ask: RulesAsk): Promise<Race[]> {
 
 /** The whole of a world's rules in one go: bars, then effects that know the bars, then actions that use both. */
 export async function generateRules({ settings, world, signal, own = false, onStage }: { settings: Settings; world: World; signal?: AbortSignal; /** Its own attributes too, not the classic six. */ own?: boolean; onStage?: (doing: string, soFar: Rules) => void }): Promise<Rules> {
-  let rules: Rules = { ...rulesOf(undefined), actionTypes: world.rules?.actionTypes, attributes: own ? [] : rulesOf(world).attributes };
+  let rules: Rules = { ...rulesOf(undefined), actionTypes: world.rules?.actionTypes, levels: world.rules?.levels, attributes: own ? [] : rulesOf(world).attributes };
   const at = () => ({ settings, world: { ...world, rules }, signal, count: 0 });
   if (own) {
     onStage?.("Naming its attributes…", rules);

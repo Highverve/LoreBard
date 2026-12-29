@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Levels are up to each world** (Rules > Levels, and the Rules step of Generate a world): the highest level, how much XP a level takes, and whether later ones come faster, the same or slower.
+  - Every bar can grow by 10%, a custom amount, or nothing with each level, and an attribute can add to it. HP grows by 4 and the Constitution modifier, as before. Generated bars come with their own growth.
+  - Changing the rules never takes a level or a bar away from an adventure under way.
+- **Attribute points**: one at every second level, or as the world says. A card over the message box lets you choose where yours go, and they wait in the Cast panel if you put it off. Companions put theirs into what they are good at and use. Levels gained earlier in an adventure count too.
+  - Raising Constitution also brings the health it would have given at your earlier levels.
 - **Action types**: every action is Magic, a Combat technique, Social, Physical, Knowledge or Craft, so talking someone round is no longer told like a spell. "Bram tries Convince", and the characters and the narrator know it is only words.
   - The type decides what an action is rolled with, and what usually resists it: Social is Charisma against Wisdom. Physical, Knowledge and Craft actions that nobody resists are now a check against 10, and leave their effects only if they succeed.
   - Craft takes too long for a fight, apart from healing.

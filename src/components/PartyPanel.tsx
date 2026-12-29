@@ -15,8 +15,10 @@ import { calendarOf, chatTime } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
 import { fightOf } from "../lib/combat";
 import { iconOf } from "./ActionTypes";
+import { atCap, xpToNext } from "../lib/levels";
+import { PointsButton } from "./LevelUp";
 import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
-import { abilityMod, barMax, barStart, deriveStates, xpToNext, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
+import { abilityMod, barMax, barStart, deriveStates, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
 import { Avatar } from "./Avatar";
@@ -479,7 +481,8 @@ function MemberCard({
       <AnimatePresence initial={false}>
       {open && (
       <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} />
+      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} rules={rules} />
+      {isPlayer && <PointsButton chatId={chatId} c={c} st={st} />}
       {(plain.length > 0 || on.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">
           {on.map((h, i) => (
@@ -734,8 +737,9 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
 }
 
 /** Coins carried, and progress toward the next level. */
-function PurseLine({ coins, level, xp }: { coins: number; level: number; xp: number }) {
-  const need = xpToNext(level);
+function PurseLine({ coins, level, xp, rules }: { coins: number; level: number; xp: number; rules: Rules }) {
+  const need = xpToNext(level, rules);
+  const done = atCap(level, rules);
   return (
     <div className="mt-2.5 flex items-center gap-3 text-[11px] text-muted">
       <span className="flex shrink-0 items-center gap-1 text-yellow-200/90" title="Coins carried">
@@ -744,13 +748,13 @@ function PurseLine({ coins, level, xp }: { coins: number; level: number; xp: num
           {coins.toLocaleString()}
         </motion.span>
       </span>
-      <div className="flex min-w-0 flex-1 items-center gap-1.5" title={`${xp} of ${need} XP to level ${level + 1}`}>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5" title={done ? `Level ${level} is the highest in this world` : `${xp} of ${need} XP to level ${level + 1}`}>
         <span className="shrink-0 uppercase tracking-wider">XP</span>
         <div className="h-1 flex-1 overflow-hidden rounded-full bg-ink-950">
-          <motion.div className="h-full rounded-full bg-amber-300/80" initial={false} animate={{ width: `${Math.min(100, (xp / need) * 100)}%` }} />
+          <motion.div className="h-full rounded-full bg-amber-300/80" initial={false} animate={{ width: `${done ? 100 : Math.min(100, (xp / need) * 100)}%` }} />
         </div>
         <span className="shrink-0 tabular-nums">
-          {xp}/{need}
+          {done ? "highest" : `${xp}/${need}`}
         </span>
       </div>
     </div>

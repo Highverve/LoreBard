@@ -213,7 +213,31 @@ export interface BarMark {
   effect: ID;
 }
 
+/** What each new level adds to a bar's most: so much, plus an attribute's modifier. Both empty: nothing. */
+export interface BarGrowth {
+  add: number;
+  by?: Ability;
+}
+
+/** How levels work in a world (lib/levels.ts). */
+export interface LevelRules {
+  /** The highest there is. */
+  cap: number;
+  /** XP from level 1 to 2. */
+  first: number;
+  /** How the later ones compare, when rewards grow with your level: quicker and quicker, the same, or slower. */
+  pace: "fast" | "even" | "slow";
+  /** Attribute points, at every so many levels. */
+  points: number;
+  every: number;
+  /** No attribute is raised past this. */
+  top: number;
+  hp: BarGrowth;
+}
+
 export interface BarRule extends Resource {
+  /** Unset: a tenth of its size each level. */
+  grows?: BarGrowth;
   /** Who has it: people, only you, or creatures too. */
   who: "people" | "player" | "all";
   /** What it means, for the model and the reader. */
@@ -339,6 +363,8 @@ export interface Rules {
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
+  /** What differs from the usual: see DEFAULT_LEVELS. */
+  levels?: Partial<LevelRules>;
   /** Unset: the ones built in. */
   actionTypes?: ActionType[];
   effects: Effect[];
@@ -357,6 +383,8 @@ export interface CharacterStats {
   /** Only on characters in play: their world's rules, and what effects add to their blows. Never saved. */
   rules?: Rules;
   bonus?: { hit: number; damage: number };
+  /** Their sheet's attributes, when `abilities` has what they put in and what holds for now counted in. Never saved. */
+  own?: AbilityScores;
   className: string;
   level: number;
   abilities: AbilityScores;
@@ -402,7 +430,7 @@ export interface Character {
   inventory: Item[];
   /** Coins they carry when an adventure starts. */
   coins?: number;
-  /** Experience toward their next level (see mechanics.xpToNext). */
+  /** Experience toward their next level (see lib/levels.ts). */
   xp?: number;
   /**
    * Worlds this character lives in, and where in each they are usually found.
@@ -908,6 +936,8 @@ export interface ParticipantState {
   xp?: number;
   /** Bar maximums gained from levelling up in this adventure, by bar key. */
   barBonus?: Record<string, number>;
+  /** Attribute points put in during this adventure. */
+  raised?: Record<Ability, number>;
   /** Effects holding them now. Each one's name is among the conditions too. */
   effects?: ActiveEffect[];
   /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
@@ -1062,7 +1092,9 @@ export type GameEvent =
   /** Coins gained (delta > 0) or spent. */
   | { type: "coins"; actorId: ID; delta: number; reason: string }
   /** Experience gained; levelTo is set when it takes them up a level (or more). */
-  | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number }
+  | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number; /** What it did by the rules of the time. Without it (older adventures): the first rules there were. */ up?: { levels: number; cost: number; bars?: Record<string, number> } }
+  /** Attribute points put in, and what that did to their bars. */
+  | { type: "grow"; actorId: ID; ability: Ability; amount: number; bars?: Record<string, number> }
   /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */
   | {
       type: "move";

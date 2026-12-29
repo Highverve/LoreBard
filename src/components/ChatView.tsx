@@ -23,6 +23,7 @@ import { Chronicle } from "./Chronicle";
 import { openChronicle } from "../lib/chronicle";
 import { Backdrop } from "./Backdrop";
 import { CombatCard } from "./CombatCard";
+import { LevelUp } from "./LevelUp";
 import { ContestForm, useRivals } from "./ContestForm";
 import { WeatherLayer } from "./WeatherLayer";
 import { chatSky, isInterior } from "../lib/climate";
@@ -395,6 +396,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
           )}
         </AnimatePresence>
 
+        <LevelUp chatId={chatId} />
         <CombatCard chatId={chatId} onAct={onSend} />
         {contest && canContest && !generating && <ContestForm chatId={chatId} onClose={() => setContest(false)} onAct={onSend} />}
         <div className="rounded-2xl border border-white/8 bg-ink-950/70 p-2 shadow-[0_8px_40px_-12px_rgba(0,0,0,0.8)] transition focus-within:border-ember/40 focus-within:shadow-ember/10">

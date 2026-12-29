@@ -3,7 +3,7 @@
  * the LLM (player or DM) only *requests* actions; this validates and resolves them.
  */
 import { callName } from "./callname";
-import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
 import { beastName, bestiaryMatch, improvisedMonster, isMonsterCharacter, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { catalogMatch, copyFields } from "./items";
@@ -19,7 +19,8 @@ import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
-import { barsWith, choosePoints, pointsLeft, riseBy, roomIn } from "./levels";
+import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn } from "./levels";
+import { canLearn, canStrengthen, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft } from "./skills";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
@@ -166,6 +167,14 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       s.raised = { ...s.raised, [e.ability]: (s.raised?.[e.ability] ?? 0) + e.amount };
       growBars(s, c, e.bars);
       break;
+    case "train":
+      s.trained = { ...s.trained, [e.action]: (s.trained?.[e.action] ?? 0) + e.amount };
+      s.skillsSpent = (s.skillsSpent ?? 0) + e.amount;
+      break;
+    case "learn":
+      s.learned = [...(s.learned ?? []), e.action];
+      s.skillsSpent = (s.skillsSpent ?? 0) + (e.cost ?? 0);
+      break;
     case "relation":
       s.relations = { ...s.relations, [e.targetId]: clampScore((s.relations?.[e.targetId] ?? 0) + e.delta) };
       break;
@@ -274,7 +283,9 @@ export type Action =
   | { kind: "coins"; actor: string; amount: string | number; reason: string }
   /** perLevel: the amount is per level of whoever gets it (quest and victory rewards), so it's the same share of a level at any level. */
   /** Puts attribute points where they say. */
-  | { kind: "grow"; actor: string; add: Record<Ability, number> }
+  | { kind: "grow"; actor: string; add: Record<Ability, number>; /** Skill points: ranks by action id, and actions of the world to learn. */ train?: Record<ID, number>; learn?: ID[] }
+  /** Someone is taught an action by someone who knows it, or by the world. */
+  | { kind: "learn"; actor: string; action: string; from?: string }
   | { kind: "xp"; actor: string; amount: number; reason: string; perLevel?: boolean }
   // Who is in the scene
   | { kind: "enter"; who: string }
@@ -1039,7 +1050,21 @@ function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, pus
   const up = riseBy(c, st, amount);
   push({ type: "xp", actorId: id, amount, reason, ...(up.levels && { levelTo: (st.level ?? c.stats.level) + up.levels }), up });
   // You choose for yourself; anyone else does as suits them. Pushing it has already played it out on `st`.
-  if (id !== ctx.chat.playerCharacterId && !isMonsterCharacter(c)) putPoints(c, st, choosePoints(c, st), push);
+  if (id !== ctx.chat.playerCharacterId && !isMonsterCharacter(c)) {
+    putPoints(c, st, choosePoints(c, st), push);
+    train(c, chooseSkills(c, st), push);
+  }
+}
+
+/** Skill points into actions, one event each. */
+function train(c: Character, add: Record<ID, number>, push: (e: GameEvent) => void) {
+  for (const s of c.spells) if (add[s.id] > 0) push({ type: "train", actorId: c.id, action: s.id, name: s.name, amount: add[s.id] });
+}
+
+/** A new action of theirs, as it is before any rank. */
+function teach(c: Character, lesson: Spell | RuleAction, from: string | undefined, push: (e: GameEvent) => void, cost?: number) {
+  const { everyone: _, ...action } = plainOf(lesson) as RuleAction;
+  push({ type: "learn", actorId: c.id, action, ...(cost && { cost }), ...(from && { from }) });
 }
 
 /** Points into attributes, one event each. */
@@ -1159,14 +1184,14 @@ const contestAbility = (c: Character, resist: Ability): Ability => {
 };
 
 /** Rolls a contest and records it. True when the actor wins. */
-export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[], ctx?: Pick<ResolveContext, "states" | "yes">): boolean {
-  const side = (c: Character, ab: Ability) => {
+export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[], ctx?: Pick<ResolveContext, "states" | "yes">, skill = 0): boolean {
+  const side = (c: Character, ab: Ability, extra = 0) => {
     const { amount, help } = helpFor(c, ctx?.states[c.id], label, ctx?.yes);
-    const mod = abilityMod(c.stats.abilities[ab] ?? 10) + amount;
+    const mod = abilityMod(c.stats.abilities[ab] ?? 10) + amount + extra;
     const r = roll("1d20");
     return { ability: ab, roll: r.total, mod, total: r.total + mod, ...(help && { help }) };
   };
-  const a = side(actor, ability);
+  const a = side(actor, ability, skill);
   const t = side(target, resist);
   const won = a.total > t.total;
   events.push({ type: "contest", actorId: actor.id, targetId: target.id, label, actor: a, target: t, won });
@@ -1176,7 +1201,7 @@ export function contest(actor: Character, ability: Ability, target: Character, r
 /** Attack bonus for an action: proficiency plus the best attribute for its kind (for a creature, its best of all). */
 const spellBonus = (c: Character, spell: Spell) => {
   const by = isMonsterCharacter(c) ? undefined : bestFor(c, typeOf(spell, rulesFor(c)));
-  return 2 + (by ? abilityMod(c.stats.abilities[by] ?? 10) : Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a]))));
+  return 2 + (spell.rank ?? 0) + (by ? abilityMod(c.stats.abilities[by] ?? 10) : Math.max(...ABILITIES.map((a) => abilityMod(c.stats.abilities[a]))));
 };
 /** An ordinary try at something they know how to do. */
 const KNOWN_DC = 10;
@@ -1224,9 +1249,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
       if (aimedAt && aimedAt.id !== caster.id && ROMANTIC.test(`${spell.name} ${spell.description} ${a.detail ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
-      if (contested && !contest(caster, bestFor(caster, typeOf(spell, kinds)) ?? contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx)) return;
+      if (contested && !contest(caster, bestFor(caster, typeOf(spell, kinds)) ?? contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx, spell.rank)) return;
       // Nobody resists, but it can go wrong.
-      if (!contested && isTried(spell, kinds) && rollCheck(caster, bestFor(caster, typeOf(spell, kinds)), spell.name, KNOWN_DC, ctx, events).total < KNOWN_DC) return;
+      if (!contested && isTried(spell, kinds) && rollCheck(caster, bestFor(caster, typeOf(spell, kinds)), spell.name, KNOWN_DC, ctx, events, spell.rank).total < KNOWN_DC) return;
       // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
       if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
         const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
@@ -1289,6 +1314,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       // By its rules: bars, and what the world's bars make of its kind ("food").
       const rules = itemRules(item);
+      const lesson = rules.teaches ? lessonsOf(rulesOf(ctx.world)).find((x) => x.id === rules.teaches) : undefined;
+      const pupil = isMonsterCharacter(target) ? user : target;
+      // Nothing to learn from it: it isn't used up for that.
+      if (lesson && !canLearn(pupil, ctx.states[pupil.id], lesson)) return push({ type: "note", text: knowsAction(pupil, ctx.states[pupil.id], lesson.name) ? `${pupil.name} already knows ${lesson.name}` : `${pupil.name} can't learn ${lesson.name}` });
+      if (lesson) teach(pupil, lesson, item.name, push);
       // Bread is food, whether or not anyone has said so.
       const tags = rules.tags ?? tagsFrom(item.name, item.kind, rulesFor(target));
       const burns = item.kind === "misc" && resourceDefs(target).some((r) => r.tags?.some((t) => tags?.some((x) => norm(x) === norm(t.tag))));
@@ -1729,8 +1759,25 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (Object.values(add).reduce((n, x) => n + x, 0) > pointsLeft(actor, st)) return push({ type: "note", text: `${actor.name} doesn't have that many points` });
       const full = Object.entries(add).find(([k, n]) => n > roomIn(k, actor, st));
       if (full) return push({ type: "note", text: `${attributeName(full[0], rulesFor(actor))} can't go that high` });
+      const more = Object.fromEntries(actor.spells.flatMap((s) => (a.train?.[s.id] && a.train[s.id] > 0 ? [[s.id, a.train[s.id]]] : [])));
+      const fresh = lessonsOf(rulesFor(actor)).filter((x) => a.learn?.includes(x.id) && canLearn(actor, st, x));
+      const { learnCost } = levelRules(rulesFor(actor));
+      if (Object.values(more).reduce((n, x) => n + x, 0) + fresh.length * learnCost > skillsLeft(actor, st)) return push({ type: "note", text: `${actor.name} doesn't have that many skill points` });
+      const most = actor.spells.find((s) => more[s.id] && !canStrengthen(s, (st.trained?.[s.id] ?? 0) + more[s.id] - 1, actor));
+      if (most) return push({ type: "note", text: `${most.name} can't be made that strong` });
       putPoints(actor, st, add, push);
+      train(actor, more, push);
+      for (const x of fresh) teach(actor, x, undefined, push, learnCost);
       return;
+    }
+
+    case "learn": {
+      const pupil = who(a.actor)!;
+      const teacher = a.from ? findParticipant(ctx, a.from) : undefined;
+      const here = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster && p.characterId !== pupil.id).flatMap((p) => ctx.characters[p.characterId]?.spells ?? []);
+      const lesson = named([...(teacher && !isMonsterCharacter(teacher) ? teacher.spells : []), ...lessonsOf(rulesOf(ctx.world)), ...here], a.action, (x) => x.name);
+      if (isMonsterCharacter(pupil) || !lesson || !canLearn(pupil, ctx.states[pupil.id], lesson)) return;
+      return teach(pupil, lesson, teacher?.name ?? a.from, push);
     }
 
     case "xp": {
@@ -1807,6 +1854,10 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
     case "grow":
       return `${name}: ${attributeName(e.ability, rulesFor(characters[e.actorId]))} +${e.amount}`;
+    case "train":
+      return `${name}: ${e.name} +${e.amount} ${e.amount === 1 ? "rank" : "ranks"}`;
+    case "learn":
+      return `${name} learns ${e.action.name}${e.from ? ` (${e.from})` : ""}`;
     case "relation": {
       const whom = e.targetId === PLAYER ? "you" : characters[e.targetId]?.name ?? "someone";
       return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;

@@ -14,7 +14,7 @@ import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
-import { TrendingUp } from "lucide-react";
+import { GraduationCap, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -27,6 +27,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   coins: { icon: Coins, cls: "text-yellow-400" },
   xp: { icon: Star, cls: "text-amber-400" },
   grow: { icon: TrendingUp, cls: "text-amber-400" },
+  train: { icon: TrendingUp, cls: "text-amber-400" },
+  learn: { icon: GraduationCap, cls: "text-amber-400" },
   equip: { icon: Shirt, cls: "text-sky-400" },
   condition: { icon: Sparkles, cls: "text-amber-400" },
   scene: { icon: UserRound, cls: "text-teal-400" },

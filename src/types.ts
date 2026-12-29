@@ -54,6 +54,9 @@ export interface Spell {
   bars?: BarChange[];
   /** What it leaves on whoever it takes hold of (or on the user, when nobody else is aimed at). */
   effects?: EffectUse[];
+  /** Only in play, never saved: how far they have strengthened it, and the action as it was before (lib/skills.ts). */
+  rank?: number;
+  plain?: Spell;
 }
 
 export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
@@ -132,6 +135,8 @@ export interface CatalogItem {
   bars?: BarChange[];
   effects?: EffectUse[];
   tags?: string[];
+  /** The world's action it teaches whoever uses it, by id. */
+  teaches?: ID;
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Icon (an image ref). */
@@ -161,6 +166,7 @@ export interface Item {
   bars?: BarChange[];
   effects?: EffectUse[];
   tags?: string[];
+  teaches?: ID;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
   /** The catalog item this is a copy of. */
@@ -232,6 +238,13 @@ export interface LevelRules {
   every: number;
   /** No attribute is raised past this. */
   top: number;
+  /** Skill points, at every so many levels. */
+  skills: number;
+  skillEvery: number;
+  /** How often one action can be strengthened. */
+  ranks: number;
+  /** Skill points to learn an action. */
+  learnCost: number;
   hp: BarGrowth;
 }
 
@@ -938,6 +951,10 @@ export interface ParticipantState {
   barBonus?: Record<string, number>;
   /** Attribute points put in during this adventure. */
   raised?: Record<Ability, number>;
+  /** Ranks of their actions gained here, by action id; the actions learned here; and the skill points used on both. */
+  trained?: Record<ID, number>;
+  learned?: Spell[];
+  skillsSpent?: number;
   /** Effects holding them now. Each one's name is among the conditions too. */
   effects?: ActiveEffect[];
   /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
@@ -1095,6 +1112,10 @@ export type GameEvent =
   | { type: "xp"; actorId: ID; amount: number; reason: string; levelTo?: number; /** What it did by the rules of the time. Without it (older adventures): the first rules there were. */ up?: { levels: number; cost: number; bars?: Record<string, number> } }
   /** Attribute points put in, and what that did to their bars. */
   | { type: "grow"; actorId: ID; ability: Ability; amount: number; bars?: Record<string, number> }
+  /** Skill points into an action of theirs. */
+  | { type: "train"; actorId: ID; action: ID; name: string; amount: number }
+  /** A new action, kept whole. `cost`: skill points it took; `from`: who or what taught it. */
+  | { type: "learn"; actorId: ID; action: Spell; cost?: number; from?: string }
   /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */
   | {
       type: "move";

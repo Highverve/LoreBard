@@ -15,6 +15,7 @@ import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from 
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { isSlow, typeNote, typeOf } from "./actiontypes";
 import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
+import { canLearn, knowsAction, lessonsOf } from "./skills";
 import { BARE_HANDS, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -155,6 +156,7 @@ const ACTION_KINDS = [
   "remove_condition",
   "resource",
   "consume",
+  "learn",
   "move",
   "leave",
   "join_group",
@@ -219,6 +221,9 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   const key = (k: Ability) => attributeOf(k, rules)?.key ?? k;
   /** What the world's bars go by: "food", "drink". */
   const kinds = [...new Set(rules.bars.flatMap((b) => (b.tags ?? []).map((t) => t.tag)).filter(Boolean))];
+  // What could be taught here: the world's own, and what someone present knows. Never by the player's own word.
+  const pupils = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster).flatMap((p) => ctx.characters[p.characterId] ?? []);
+  const lessons = msg.role === "user" ? [] : [...new Map([...lessonsOf(rules), ...pupils.flatMap((c) => c.spells)].filter((s) => pupils.some((c) => canLearn(c, states[c.id], s))).map((s) => [norm(s.name), s.name])).values()].slice(0, 40);
   const result = await completeJSON<{ actions: RawAction[]; feelings?: RawFeeling[] }>({
     profile: dmProfile(ctx.settings),
     signal,
@@ -233,7 +238,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
           items: {
             type: "object",
             properties: {
-              kind: { type: "string", enum: ACTION_KINDS.filter((k) => k !== "consume" || kinds.length) },
+              kind: { type: "string", enum: ACTION_KINDS.filter((k) => (k !== "consume" || kinds.length) && (k !== "learn" || lessons.length)) },
               actor: { type: "string", enum: names.length ? names : undefined },
               target: { type: "string" },
               name: { type: "string" },
@@ -282,7 +287,7 @@ Action kinds:
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.
 - add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once").map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
-- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
+${lessons.length ? `- learn: someone present has now MASTERED an action new to them: a teacher's lesson that ends in success, a secret handed on and understood. Not for a lesson offered, begun, promised or only talked about, and never for watching someone use it. actor = who learned it, target = who taught it, name = the action, exactly one of: ${lessons.join(", ")}.\n` : ""}- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 - trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.
 - move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
 
@@ -343,6 +348,12 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     .filter((a) => a.kind !== "cast" || (sameName(a.actor, speaker) && knows(ctx, a.actor, a.spell)))
     // No second contest for what was just rolled between the same two (the reply only plays out the result).
     .filter((a) => a.kind !== "contest" || !justContested(ctx, messageIndex, a.actor, a.target))
+    // A lesson has to be about something there is, named in the text, and new to them.
+    .filter((a) => {
+      if (a.kind !== "learn") return true;
+      const who = pupils.find((c) => sameName(c.name, a.actor));
+      return !!who && !knowsAction(who, states[who.id], a.action) && lessons.some((n) => norm(n) === norm(a.action)) && namesSpell(text, a.action);
+    })
     // Only the speaker starts a contest, and only one per message.
     .filter((a) => a.kind !== "contest" || sameName(a.actor, speaker))
     // Strength against strength takes words of force: leading someone by the hand is none.
@@ -357,6 +368,8 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
       if (item && !!item.equipped === a.equipped) return false;
       return namesSpell(text, a.item);
     })
+  // The first look takes any talk of teaching for a lesson learned, so how far it got is asked by itself.
+  for (const a of actions.filter((x) => x.kind === "learn")) if (!(await hasMastered(ctx, messageIndex, a.actor, a.action, signal))) actions.splice(actions.indexOf(a), 1);
   // Undressing in general words ("strips down to her lingerie") is read against what the speaker has on.
   const me = msg.characterId ? ctx.characters[msg.characterId] : undefined;
   if (me && msg.role === "character") {
@@ -627,6 +640,8 @@ function toAction(r: RawAction): Action | null {
     }
     case "consume":
       return actor && name ? { kind: "consume", actor, what: name, tag: r.detail?.trim() || "" } : null;
+    case "learn":
+      return actor && name ? { kind: "learn", actor, action: name, from: r.target?.trim() || undefined } : null;
     case "move":
       return name && !isPosition(name) ? { kind: "move", location: name, detail: r.detail } : null;
     case "join_group":
@@ -711,6 +726,24 @@ An effect that only makes them say or feel something has no entries.`,
     .filter((a): a is Action => a !== null)
     .map((a) => (a.kind === "condition" ? { ...a, by: caster.id } : a))
     .filter((a) => (a.kind !== "equip" && a.kind !== "lose_item") || gearWords || namesSpell(said, "item" in a ? a.item : ""));
+}
+
+/** How far a lesson got by the end of a message: only one that's over has taught anything. */
+async function hasMastered(ctx: Ctx, upto: number, who: string, action: string, signal?: AbortSignal): Promise<boolean> {
+  const stages = ["not being taught", "offered or promised", "practising, not there yet", "can do it alone now"];
+  const r = await completeJSON<{ quote: string; stage: string }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "lesson",
+    maxTokens: 120,
+    temperature: 0,
+    schema: { type: "object", properties: { quote: { type: "string" }, stage: { type: "string", enum: stages } }, required: ["quote", "stage"] },
+    messages: [
+      { role: "system", content: `You read a roleplay scene and say how far ${who} has come in learning "${action}" by the end of the last message.\n- quote: the few words that show it, copied from the last message.\n- stage: one of ${stages.map((s) => `"${s}"`).join(", ")}. The last one only if the message plainly shows ${who} succeeding at it, or says that ${who} has learned it.` },
+      { role: "user", content: `${transcript(ctx, upto, 2) || "(nothing)"}\n\nLAST MESSAGE:\n${activeText(ctx.chat.messages[upto])}` },
+    ],
+  });
+  return r.stage === stages[3];
 }
 
 /** One small question about a character, which an effect hangs on: "the wearer is Celestine". */

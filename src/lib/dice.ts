@@ -63,3 +63,14 @@ export function roll(expression: string): RollResult {
   if (consumed !== expr.length) throw new Error(`Couldn't parse dice expression "${expression}"`);
   return { expression: expression.trim(), rolls, modifier, total };
 }
+
+/** "2d6+3" → 10. */
+export function averageDice(dice?: string): number {
+  if (!dice || !isDiceExpression(dice)) return 0;
+  let sum = 0;
+  for (const [, sign, count, sides, flat] of dice.replace(/\s+/g, "").matchAll(/([+-]?)(?:(\d*)d(\d+)|(\d+))/gi)) {
+    const n = flat ? Number(flat) : (Number(count || 1) * (Number(sides) + 1)) / 2;
+    sum += sign === "-" ? -n : n;
+  }
+  return Math.max(0, sum);
+}

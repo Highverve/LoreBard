@@ -638,7 +638,7 @@ function DraftCard({ world }: { world: World }) {
     );
   /** Those you left ticked get their rules; the rest are marked as looked at, so they aren't drafted again. */
   const apply = () => {
-    applyDrafts(drafts.map((d) => (off.has(d.key) ? { ...d, bars: [], effects: [], tags: [], effect: undefined } : d)));
+    applyDrafts(drafts.map((d) => (off.has(d.key) ? { ...d, bars: [], effects: [], tags: [], effect: undefined, teaches: undefined } : d)));
     keep([]);
     setOff(new Set());
   };
@@ -709,7 +709,7 @@ export function applyDrafts(drafts: RuleDraft[]) {
   const { saveItem, saveCharacter } = useStore.getState();
   for (const d of drafts.filter((x) => x.itemId)) {
     const item = useStore.getState().items[d.itemId!];
-    if (item) saveItem({ ...item, bars: d.bars.length ? d.bars : undefined, tags: d.tags.length ? d.tags : undefined, effects: d.effects });
+    if (item) saveItem({ ...item, bars: d.bars.length ? d.bars : undefined, tags: d.tags.length ? d.tags : undefined, effects: d.effects, ...(d.teaches && { teaches: d.teaches }) });
   }
   for (const id of new Set(drafts.flatMap((d) => (d.ownerId ? [d.ownerId] : [])))) {
     const c = useStore.getState().characters[id];
@@ -719,7 +719,7 @@ export function applyDrafts(drafts: RuleDraft[]) {
       ...c,
       inventory: c.inventory.map((i) => {
         const d = mine.get(i.id);
-        return d ? { ...i, bars: d.bars.length ? d.bars : undefined, tags: d.tags.length ? d.tags : undefined, effects: d.effects } : i;
+        return d ? { ...i, bars: d.bars.length ? d.bars : undefined, tags: d.tags.length ? d.tags : undefined, effects: d.effects, ...(d.teaches && { teaches: d.teaches }) } : i;
       }),
       spells: c.spells.map((s) => {
         const d = mine.get(s.id);

@@ -12,6 +12,7 @@ import { completeJSON } from "./llm";
 import { loreOf } from "./lore";
 import { HP, toKey } from "./mechanics";
 import { CLASSIC, JOBS, attributesOf, barName, cleanAmount, effectDoes, effectOf, hasRules, lengthText, rulesOf, signed, tagsFrom, withBars } from "./rules";
+import { taughtBy } from "./skills";
 import { withFeel } from "./worldgen";
 
 const str = { type: "string" } as const;
@@ -427,7 +428,7 @@ export function lengthIn(text: string): Effect["lasts"] | undefined {
 }
 
 /** The rules plain from an item's words, without asking the model: "+1 AC", "Restores 10 mana", dice that heal. */
-export function readItem(i: Pick<CatalogItem, "name" | "kind" | "dice" | "effect">, rules: Rules): Pick<CatalogItem, "bars" | "effects" | "tags"> {
+export function readItem(i: Pick<CatalogItem, "name" | "kind" | "dice" | "effect">, rules: Rules): Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches"> {
   const text = i.effect ?? "";
   const bars: BarChange[] = [];
   const effects: EffectUse[] = [];
@@ -456,7 +457,8 @@ export function readItem(i: Pick<CatalogItem, "name" | "kind" | "dice" | "effect
     if (does) effects.push({ effect: "own", when: "worn", is: own(i.name, does) });
   }
   const tags = tagsFrom(i.name, i.kind, rules);
-  return { ...(bars.length && { bars }), ...(effects.length && { effects }), ...(tags && { tags }) };
+  const teaches = i.kind === "weapon" || i.kind === "armor" ? undefined : taughtBy(text, rules);
+  return { ...(bars.length && { bars }), ...(effects.length && { effects }), ...(tags && { tags }), ...(teaches && { teaches }) };
 }
 
 /** One thing whose words were turned into rules, for you to check. */
@@ -474,6 +476,7 @@ export interface RuleDraft {
   bars: BarChange[];
   effects: EffectUse[];
   tags: string[];
+  teaches?: string;
   /** For an action that deals no damage after all. */
   effect?: Spell["effect"];
 }
@@ -510,8 +513,8 @@ export async function draftRules({ settings, world, sources, signal, onBatch }: 
   const left = sources.filter((s) => {
     if (s.kind !== "item") return true;
     const read = readItem(s.thing as CatalogItem, rules);
-    if (!read.bars && !read.effects && !(read.tags && !(s.thing as CatalogItem).effect?.trim())) return true;
-    plain.push({ ...bare(s), bars: read.bars ?? [], effects: read.effects ?? [], tags: read.tags ?? [] });
+    if (!read.bars && !read.effects && !read.teaches && !(read.tags && !(s.thing as CatalogItem).effect?.trim())) return true;
+    plain.push({ ...bare(s), bars: read.bars ?? [], effects: read.effects ?? [], tags: read.tags ?? [], teaches: read.teaches });
     return false;
   });
   if (plain.length) onBatch(plain);
@@ -624,10 +627,10 @@ export async function draftRules({ settings, world, sources, signal, onBatch }: 
 }
 
 const bare = ({ about: _, thing: __, ...s }: Source): Omit<RuleDraft, "bars" | "effects" | "tags"> => s;
-export const isEmptyDraft = (d: RuleDraft) => !d.bars.length && !d.effects.length && !d.tags.length && !d.effect;
+export const isEmptyDraft = (d: RuleDraft) => !d.bars.length && !d.effects.length && !d.tags.length && !d.effect && !d.teaches;
 
 /** A draft in words: "+10 Mana when used; Blessed while worn". */
-export function draftText(d: Pick<RuleDraft, "bars" | "effects" | "tags" | "effect">, rules: Rules): string {
+export function draftText(d: Pick<RuleDraft, "bars" | "effects" | "tags" | "effect" | "teaches">, rules: Rules): string {
   const WHEN = { use: "when used", hit: "when a blow lands", worn: "while worn or held" };
   return [
     ...d.bars.map((b) => `${signed(b.amount)} ${barName(b.key, undefined, rules)}`),
@@ -636,6 +639,7 @@ export function draftText(d: Pick<RuleDraft, "bars" | "effects" | "tags" | "effe
       return e ? `${u.is ? effectDoes(e, rules) : `${e.name} (${effectDoes(e, rules)})`} ${u.when === "hit" && !u.self ? "to whoever it hits" : WHEN[u.when]}${u.when !== "worn" && (u.lasts || u.is) && e.lasts !== "once" ? `, ${lengthText(e.lasts)}` : ""}${u.only ? `, only if ${u.only}` : ""}` : "";
     }),
     d.tags.length && `counts as ${d.tags.join(", ")}`,
+    d.teaches && `teaches ${rules.actions.find((a) => a.id === d.teaches)?.name ?? "something forgotten"}`,
     d.effect === "utility" && "no damage: a skill, not an attack",
   ]
     .filter(Boolean)

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Skill points**: one with every level, or as the world says (Rules > Levels). They strengthen an action or teach one of the world's, on the same card as attribute points. Levels gained earlier in an adventure count too.
+  - Each rank adds 1 to an action's rolls and about a fifth to its dice. An action with neither costs less instead. Up to rank 5 unless the world says otherwise.
+  - Learning an action takes 2 points. Actions that belong to a race can't be learned by others.
+  - Companions strengthen their own actions by themselves.
+- **Actions can be learned in the story**: from someone who knows them, once the lesson has worked, and from items that teach one ("Teaches" on an item). A scroll is used up, a book stays. Generated items may teach one too.
 - **Levels are up to each world** (Rules > Levels, and the Rules step of Generate a world): the highest level, how much XP a level takes, and whether later ones come faster, the same or slower.
   - Every bar can grow by 10%, a custom amount, or nothing with each level, and an attribute can add to it. HP grows by 4 and the Constitution modifier, as before. Generated bars come with their own growth.
   - Changing the rules never takes a level or a bar away from an adventure under way.

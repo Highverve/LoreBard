@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X } from "lucide-react";
 import type { CatalogItem, ItemKind, Rarity, Rules } from "../types";
 import { rulesOf, signed } from "../lib/rules";
+import { lessonsOf } from "../lib/skills";
 import { BarChanges, EffectUses, TagsInput, barOptions, type BarOption } from "./ruleParts";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
@@ -53,7 +54,8 @@ function countsAs(item: Pick<CatalogItem, "bars" | "tags">, rules: Rules): strin
   return does.length ? `${does.join(". ")}.` : "What kind of thing it is, for bars that go by it: food for Hunger.";
 }
 
-export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags"> & { kind?: CatalogItem["kind"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags">) => void; rules: Rules; bars?: BarOption[] }) {
+export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags" | "teaches"> & { kind?: CatalogItem["kind"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches">) => void; rules: Rules; bars?: BarOption[] }) {
+  const lessons = lessonsOf(rules);
   return (
     <div className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
       <div>
@@ -69,6 +71,18 @@ export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogI
       <Field label="Counts as" hint={countsAs(item, rules)}>
         <TagsInput value={item.tags ?? []} rules={rules} onChange={(v) => onChange({ tags: v.length ? v : undefined })} />
       </Field>
+      {lessons.length > 0 && item.kind !== "weapon" && item.kind !== "armor" && (
+        <Field label="Teaches">
+          <select className="field" value={lessons.some((a) => a.id === item.teaches) ? item.teaches : ""} onChange={(e) => onChange({ teaches: e.target.value })}>
+            <option value="">Nothing</option>
+            {lessons.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
     </div>
   );
 }

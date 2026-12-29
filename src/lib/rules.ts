@@ -9,6 +9,7 @@
  */
 import { grownAbilities } from "./levels";
 import { fitOf, raceOf } from "./body";
+import { lessonsIn, withLessons, type Lessons } from "./skills";
 import { describeThing } from "./things";
 import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
 import { callName } from "./callname";
@@ -144,7 +145,7 @@ export const cleanAmount = (text: string): string | undefined => {
   return /^[+-]/.test(t) ? t : `+${t}`;
 };
 
-type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags">;
+type ItemRules = Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches">;
 let catalog: Record<ID, CatalogItem> = {};
 /** The store keeps this up to date, so a carried copy follows the catalog item it came from. */
 export const setCatalog = (items: Record<ID, CatalogItem>) => void (catalog = items);
@@ -152,9 +153,9 @@ export const catalogOf = (i: Pick<Item, "catalogId">): CatalogItem | undefined =
 /** What an item does by rule: its own, or else its catalog item's. */
 export const itemRules = (i: Item): ItemRules => {
   const from = i.catalogId ? catalog[i.catalogId] : undefined;
-  return { bars: i.bars ?? from?.bars, effects: i.effects ?? from?.effects, tags: i.tags ?? from?.tags };
+  return { bars: i.bars ?? from?.bars, effects: i.effects ?? from?.effects, tags: i.tags ?? from?.tags, teaches: i.teaches ?? from?.teaches };
 };
-export const hasRules = (i: ItemRules) => !!(i.bars?.length || i.effects?.length || i.tags?.length);
+export const hasRules = (i: ItemRules) => !!(i.bars?.length || i.effects?.length || i.tags?.length || i.teaches);
 
 const FOOD = /\b(bread|loaf|stew|meat|cheese|ration|rations|fruit|apple|berries|pie|soup|fish|jerky|porridge|cake|sausage|egg|eggs|meal|food|biscuit|hardtack|honey|mushrooms?|nuts|pastry)\b/i;
 const ALCOHOL = /\b(ale|beer|wine|mead|brandy|whisky|whiskey|rum|vodka|cider|liquor|spirits|kvass|grog)\b/i;
@@ -213,8 +214,8 @@ export const effectNamed = (rules: Rules, name: string) => {
 // Characters in play
 // ---------------------------------------------------------------------------
 
-const seen = new WeakMap<Character, { rules: Rules; me: boolean; out: Character }>();
-const tables = new WeakMap<Record<ID, Character>, { rules: Rules; me?: ID; out: Record<ID, Character> }>();
+const seen = new WeakMap<Character, { rules: Rules; me: boolean; lessons?: Lessons; out: Character }>();
+const tables = new WeakMap<Record<ID, Character>, { rules: Rules; me?: ID; lessons: Record<ID, Lessons>; out: Record<ID, Character> }>();
 
 /** Their scores with their race's counted in. */
 function ofRace(abilities: Character["stats"]["abilities"], race?: Race): Character["stats"]["abilities"] {
@@ -222,9 +223,9 @@ function ofRace(abilities: Character["stats"]["abilities"], race?: Race): Charac
   return more.length ? { ...abilities, ...Object.fromEntries(more.map(([k, n]) => [k, Math.max(1, (abilities[k] ?? 10) + n)])) } : abilities;
 }
 
-function underRules(c: Character, rules: Rules, me: boolean): Character {
+function underRules(c: Character, rules: Rules, me: boolean, lessons?: Lessons): Character {
   const hit = seen.get(c);
-  if (hit && hit.rules === rules && hit.me === me) return hit.out;
+  if (hit && hit.rules === rules && hit.me === me && hit.lessons === lessons) return hit.out;
   const beast = isMonsterCharacter(c);
   const theirs = rules.bars.filter((b) => (b.who === "all" ? true : b.who === "player" ? me : !beast));
   const own = resourceDefs(c);
@@ -239,8 +240,8 @@ function underRules(c: Character, rules: Rules, me: boolean): Character {
   const known = new Set(c.spells.map((s) => s.name.toLowerCase()));
   const race = beast ? undefined : raceOf(c, rules);
   const shared = beast ? [] : rules.actions.filter((a) => (a.everyone || race?.actions?.includes(a.id)) && a.name.trim() && !known.has(a.name.toLowerCase()));
-  const out: Character = { ...c, spells: shared.length ? [...c.spells, ...shared] : c.spells, stats: { ...c.stats, resources, abilities: withClassic(ofRace(c.stats.abilities, race), rules), rules } };
-  seen.set(c, { rules, me, out });
+  const out: Character = { ...c, spells: withLessons(shared.length ? [...c.spells, ...shared] : c.spells, lessons, rules), stats: { ...c.stats, resources, abilities: withClassic(ofRace(c.stats.abilities, race), rules), rules } };
+  seen.set(c, { rules, me, lessons, out });
   return out;
 }
 
@@ -249,10 +250,11 @@ export function inPlay(chat: Chat | undefined, characters: Record<ID, Character>
   const all = withMonsters(chat, characters);
   const rules = world?.rules;
   if (!chat || !rules) return all;
+  const lessons = lessonsIn(chat);
   const hit = tables.get(all);
-  if (hit && hit.rules === rules && hit.me === chat.playerCharacterId) return hit.out;
-  const out = Object.fromEntries(Object.entries(all).map(([id, c]) => [id, underRules(c, rules, id === chat.playerCharacterId)]));
-  tables.set(all, { rules, me: chat.playerCharacterId, out });
+  if (hit && hit.rules === rules && hit.me === chat.playerCharacterId && hit.lessons === lessons) return hit.out;
+  const out = Object.fromEntries(Object.entries(all).map(([id, c]) => [id, underRules(c, rules, id === chat.playerCharacterId, lessons[id])]));
+  tables.set(all, { rules, me: chat.playerCharacterId, lessons, out });
   return out;
 }
 

@@ -24,7 +24,7 @@ export function LevelsPage({ world }: { world: World }) {
           <Field label="Highest level" className="w-28">
             <NumberField className="field" integer min={1} max={100} value={l.cap} onChange={(cap) => set({ cap })} />
           </Field>
-          <Field label="XP for level 2" className="w-32">
+          <Field label="First Level Up XP" className="w-36">
             <NumberField className="field" integer min={1} max={100000} value={l.first} onChange={(first) => set({ first })} />
           </Field>
           <Field label="Later levels" className="w-36">
@@ -64,6 +64,21 @@ export function LevelsPage({ world }: { world: World }) {
           {l.every === 1 ? "level" : "levels"}, up to
           <NumberField className="field w-20" integer min={1} max={99} value={l.top} onChange={(top) => set({ top })} />
           in one attribute
+        </div>
+      </section>
+
+      <section className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
+        <h4 className="font-display text-lg text-parchment">Skill points</h4>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <NumberField className="field w-20" integer min={0} max={20} value={l.skills} onChange={(skills) => set({ skills })} />
+          {l.skills === 1 ? "point" : "points"} every
+          <NumberField className="field w-20" integer min={1} max={100} value={l.skillEvery} onChange={(skillEvery) => set({ skillEvery })} />
+          {l.skillEvery === 1 ? "level" : "levels"}, up to rank
+          <NumberField className="field w-20" integer min={0} max={20} value={l.ranks} onChange={(ranks) => set({ ranks })} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          Learning an action costs
+          <NumberField className="field w-20" integer min={1} max={99} value={l.learnCost} onChange={(learnCost) => set({ learnCost })} />
         </div>
       </section>
 

@@ -13,7 +13,7 @@ import { costsOf, roundsOf, rulesFor, shortOf } from "./rules";
 import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
 import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
-import { isDiceExpression } from "./dice";
+import { averageDice } from "./dice";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
 
@@ -42,16 +42,6 @@ const MOST = 4;
 
 type Actors = { chat: Chat; characters: Record<ID, Character> };
 
-/** "2d6+3" → 10. */
-export function averageDice(dice?: string): number {
-  if (!dice || !isDiceExpression(dice)) return 0;
-  let sum = 0;
-  for (const [, sign, count, sides, flat] of dice.replace(/\s+/g, "").matchAll(/([+-]?)(?:(\d*)d(\d+)|(\d+))/gi)) {
-    const n = flat ? Number(flat) : (Number(count || 1) * (Number(sides) + 1)) / 2;
-    sum += sign === "-" ? -n : n;
-  }
-  return Math.max(0, sum);
-}
 
 /** Talk of a friendly match. */
 const SPORT = /\b(wrestl\w*|spar|spars|sparring|bouts?|match|contest|tussl\w*|roughhous\w*|play[- ]?fight\w*|pillow fight|tourneys?|tournaments?|duel\w*|box(ing)?)\b/i;

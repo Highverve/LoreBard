@@ -597,12 +597,12 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <input className="field col-span-5" value={i.description} onChange={(e) => updateItem(i.id, { description: e.target.value })} placeholder="Description" />
                       <div className="col-span-12">
                         <button className="flex items-center gap-1 text-xs text-muted hover:text-parchment" onClick={() => setRulesOfItem(rulesOfItem === i.id ? null : i.id)}>
-                          <ChevronDown size={12} className={rulesOfItem === i.id ? "rotate-180" : ""} /> By rule: {draftText({ bars: itemRules(i).bars ?? [], effects: itemRules(i).effects ?? [], tags: itemRules(i).tags ?? [] }, rules) || "nothing"}
-                          {i.catalogId && !i.bars && !i.effects && !i.tags && hasRules(itemRules(i)) ? " (from the catalog)" : ""}
+                          <ChevronDown size={12} className={rulesOfItem === i.id ? "rotate-180" : ""} /> By rule: {draftText({ bars: itemRules(i).bars ?? [], effects: itemRules(i).effects ?? [], tags: itemRules(i).tags ?? [], teaches: itemRules(i).teaches || undefined }, rules) || "nothing"}
+                          {i.catalogId && !i.bars && !i.effects && !i.tags && !i.teaches && hasRules(itemRules(i)) ? " (from the catalog)" : ""}
                         </button>
                         {rulesOfItem === i.id && (
                           <div className="mt-2">
-                            <ItemRules item={{ name: i.name, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? []])) : p)} />
+                            <ItemRules item={{ name: i.name, kind: i.kind, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? []])) : p)} />
                           </div>
                         )}
                       </div>

@@ -19,6 +19,7 @@ import { typeGuide, typeKey, typesOf } from "./actiontypes";
 import { levelRules } from "./levels";
 import { attributesOf, effectNamed, rulesOf } from "./rules";
 import { readItem } from "./rulesgen";
+import { lessonsOf } from "./skills";
 import { isDiceExpression } from "./dice";
 import { bornYearsBefore, calendarOf, yearsForAge } from "./calendar";
 
@@ -652,6 +653,7 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   const rarityGuide = RARITIES.map((r) => `${r.label} ~${r.value} coins`).join(", ");
   // Slots the people of this world have, their own kinds too.
   const fits = [...new Set([...FITS.map((f) => f.key), ...racesOf(rulesOf(world)).flatMap((r) => r.slots.map((s) => s.fits))]), "none"];
+  const lessons = lessonsOf(rulesOf(world)).map((a) => a.name).slice(0, 30);
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(ITEM_BATCH, count - out.length);
@@ -703,7 +705,7 @@ Field guide:
 - rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
-- effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} Common items rarely have one.
+- effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} Common items rarely have one.${lessons.length ? ` At most one item in the batch, a book, scroll, manual or relic that isn't worn, may teach whoever uses it one of these: then effect is exactly "Teaches " and its name: ${lessons.join(", ")}.` : ""}
 - ${ITEM_PICTURE_RULE}
 ${kind ? `- kind: always ${kind}.` : ""}
 ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${

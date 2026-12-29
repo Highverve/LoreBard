@@ -313,7 +313,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
     .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
     .slice(0, 8)
     .map((i) => `${i.name}: ${clip(i.effect!.trim().replace(/[.;]+$/, ""), 120)}`);
-  const spells = c.spells.map((sp) => `${sp.name} (${typeOf(sp, rules).name.toLowerCase()}, ${spellCost(c, sp)})`);
+  const spells = c.spells.map((sp) => `${sp.name} (${typeOf(sp, rules).name.toLowerCase()}, ${spellCost(c, sp)}${sp.rank ? `, rank ${sp.rank}` : ""})`);
   // A world's bar says what it measures: a full "Hunger" would read as starving.
   const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}${(r as { text?: string }).text && r.tags?.length ? ` (${(r as { text?: string }).text!.charAt(0).toLowerCase()}${(r as { text?: string }).text!.slice(1)})` : ""}`);
   const coins = st?.coins ?? c.coins ?? 0;

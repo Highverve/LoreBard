@@ -8,7 +8,7 @@ import type { Ability, BarGrowth, BarRule, Character, LevelRules, ParticipantSta
 import { bestFor, typeOf } from "./actiontypes";
 import { CLASSIC, attributeName, attributeOf, attributesOf, rulesFor } from "./rules";
 
-export const DEFAULT_LEVELS: LevelRules = { cap: 20, first: 100, pace: "even", points: 1, every: 2, top: 20, hp: { add: 4, by: "con" } };
+export const DEFAULT_LEVELS: LevelRules = { cap: 20, first: 100, pace: "even", points: 1, every: 2, top: 20, skills: 1, skillEvery: 1, ranks: 5, learnCost: 2, hp: { add: 4, by: "con" } };
 export const levelRules = (rules?: Rules): LevelRules => ({ ...DEFAULT_LEVELS, ...rules?.levels });
 
 const PACE: Record<LevelRules["pace"], number> = { fast: 0.5, even: 1, slow: 1.5 };

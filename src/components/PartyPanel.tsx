@@ -609,7 +609,10 @@ function MemberCard({
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition hover:bg-arcane/10 disabled:opacity-40 disabled:hover:bg-transparent"
                       >
                         <Icon size={12} className={s.effect === "healing" ? "text-emerald-400" : "text-ember"} />
-                        <span className="flex-1 truncate text-parchment">{s.name}</span>
+                        <span className="flex-1 truncate text-parchment">
+                          {s.name}
+                          {!!s.rank && <span className="ml-1.5 text-[10px] text-amber-300">Rank {s.rank}</span>}
+                        </span>
                         {s.dice && <span className="font-mono text-muted">{s.dice}</span>}
                         <span className="w-16 truncate text-right tabular-nums" style={{ color: cost?.color ?? "#9d93a8" }}>
                           {costText(s, c)}

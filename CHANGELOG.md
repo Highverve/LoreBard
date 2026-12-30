@@ -481,6 +481,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Words that only begin like a money word, such as "robes" or "feel", no longer let coins be taken from you.
+- Handing in what an errand asked for no longer ticks off a bonus step instead, and one favor no longer turns into a bonus step and two errands at once.
+- An errand that ends with returning to someone is finished wherever you meet them, not only where they asked.
 - The Enchanting tab no longer offers broken things, which have to be repaired first.
 - Crafting, upgrading and extracting use ordinary materials before a one-of-a-kind thing from the story, and pointing at the materials shows which will be used up.
 - Taking back messages no longer brings back a background figure who has become a character, as a second person.

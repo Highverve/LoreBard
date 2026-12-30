@@ -42,7 +42,7 @@ import {
   offerableQuests,
   questChecks,
   rewardActions,
-  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, outOfNowhere, handsIn, notBought, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
+  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, outOfNowhere, handsIn, notBought, tellsOf, madeReport, sameFavour, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
   stepLine,
   withEvents,
   type QuestLog,
@@ -60,7 +60,7 @@ export { ASKS_TO_TRADE };
 import { MEMORY_EVERY, newMemory, rememberers } from "./memory";
 import { assignPortraits } from "./library";
 import { buildFork, resettle } from "./fork";
-import { sameName, applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
+import { sameName, toldBy, applySceneEvents, buildChat, chatPlaces, chatRoads, placeName, withGone, withoutGone, crowdHere, isPresent, placeOf, PROMOTE_AFTER, type NewStory, worldCast } from "./scene";
 import { generateCharacter, generateItems } from "./generate";
 import { roll, isDiceExpression } from "./dice";
 import { PLAYER, scoreOf } from "./relations";
@@ -758,6 +758,8 @@ export function paysIn(told: string, amount: string, reason: string): boolean {
   return MONEY.test(said) && (!what.length || what.some((w) => said.includes(w.slice(0, 5))));
 }
 
+/** Words of paying or taking money, whole ones: "robes" rob nobody, and "feel" is no fee. */
+export const SPENDS = /\b(pay(?:s|ing|ments?)?|paid|buy(?:s|ing)?|bought|tip(?:s|ped|ping)?|bet(?:s|ting)?|wager(?:s|ed|ing)?|donat(?:es?|ed|ing|ions?)|brib(?:es?|ed|ing)|fined?|fines|tolls?|fees?|bills?|steal(?:s|ing)?|stole|rob(?:s|bed|bing)?)\b/i;
 const AGREES = /\b(?:(?:i|we)(?:['’]ll| will)?\s+(?:gladly |happily |just )?(?:take|buy|pay|accept|have)\b(?! a look)|deal|agreed|sold|done|here(?:['’]s| is| are| you)|keep the change|yes|sure|very well|fair enough|al(?:l )?right|ok(?:ay)?|gladly)\b|\b(?:pay|paid|pays|count(?:s|ed)?|hand(?:s|ed)?|give|gives|gave|toss(?:es|ed)?|slides?|slid|put|puts|drop|drops|press|presses)\b[^.!?"]{0,50}\b(?:coins?|money|gold|silver|copper|price|sum)\b/i;
 const ASKS_PRICE = /\b(?:how much|what (?:do|does|would|will|is|are|did)\b[^.!?]*\b(?:ask|cost|want|price|charge|worth)|what['’]s (?:the|your) price|(?:the|your) prices?\?)/i;
 const TAKES_MONEY = /\b(?:tak(?:es?|ing)|took|pocket(?:s|ed|ing)?|count(?:s|ed|ing)?|collect(?:s|ed|ing)?|accept(?:s|ed|ing)?|sweep(?:s|ing)?|swept|snatch\w*|steal\w*|stole|receiv\w*|slip(?:s|ped)|scoop\w*|part with|hand(?:s|ed)? over|you (?:pay|paid|hand|give|count))\b[^.!?]{0,40}\b(?:coins?|money|payment|gold|silver|copper|purse|sum)\b/i;
@@ -1056,7 +1058,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       // Naming your price isn't being paid it: coins come to you from what's here, a sale, or someone else's telling.
       if (a.kind === "coins" && msg.role === "user" && !String(a.amount).trim().startsWith("-") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && !coinsHere(lying, chat.currentLocationId) && !actions.some((b) => b.kind === "lose_item")) return false;
       // Nobody pays without a word of it: that's an older payment, read again.
-      if (a.kind === "coins" && msg.role === "user" && !paysIn(said, String(a.amount), a.reason) && !AGREES.test(said) && !/\b(pay|paid|buy|tip|bet|wager|donat|bribe|fine|toll|fee|bill|steal|rob)\w*/i.test(said)) return false;
+      if (a.kind === "coins" && msg.role === "user" && !paysIn(said, String(a.amount), a.reason) && !AGREES.test(said) && !SPENDS.test(said)) return false;
       // Held up for a buyer to see, it isn't used.
       if (a.kind === "use_item" && msg.role === "character" && actions.some((b) => b.kind === "gain_item" && sameThing(b.item, a.item))) return false;
       // What was paid a while ago isn't paid again.
@@ -1355,6 +1357,7 @@ async function questStage(
   // Who's here after this message's own comings and goings.
   const chat = applySceneEvents(c.chat, events, characters);
   const catalog = catalogFor(world?.id);
+  const near = [...chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId).flatMap((p) => characters[p.characterId]?.name ?? []), ...crowdHere(chat).map((m) => m.name)];
   let log = deriveQuestLog(chat, idx);
   const out: QuestEvent[] = [];
   const add = (es: QuestEvent[]) => {
@@ -1375,6 +1378,9 @@ async function questStage(
       const t = offerable.find((q) => q.title === title);
       if (t) add([{ type: "quest", change: "offer", questId: t.id, title: t.title, quest: structuredClone(t), ...(state().quests[t.id] ? {} : { invented: true }) }]);
     }
+    // A favour asked as an errand of its own is no bonus step of another as well.
+    const errands = [...(found.errand ? [found.errand] : []), ...found.offered.flatMap((t) => offerable.filter((q) => q.title === t).map((q) => ({ title: q.title, hook: q.hook, steps: q.steps.map((s) => s.goal) })))];
+    const asErrand = (change: string) => errands.some((e) => toldBy(change, [e.title, e.hook, ...e.steps].join(" ")) >= 0.5);
     for (const p of found.progress) {
       const asked = open.find((x) => x.quest.title === p.quest);
       if (asked && (p.accepts === "yes" || p.step === "done" || p.ended === "completed")) add([{ type: "quest", change: "accept", questId: asked.quest.id, title: asked.quest.title }]);
@@ -1383,12 +1389,18 @@ async function questStage(
       const s = currentStep(q);
       const from = chat.messages[idx].role === "user" ? events : missedBefore(chat, idx);
       const said = !!s && !!from && onlySaid(s, [...from, ...events.filter((e) => e.type === "item")], chat.playerCharacterId);
+      // Shown by what belongs to the step at hand, no bonus step is done by it.
+      const ticked = bonusSteps(q).find((x) => x.goal === p.bonus);
+      if (ticked && tellsOf(s, ticked, p.how)) {
+        p.bonus = "";
+        if (s && p.step === "none" && madeReport(s, p.how)) p.step = "done";
+      }
       // A report is made once it's heard: whoever asked has the say. Paying for it says it all.
       const telling = chat.messages[idx].role === "user";
       const paid = !telling && events.some((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
       if (s && isReport(s) && paid && heardReport(q, s, chat.messages[idx], chat) && p.step !== "failed") p.step = "done";
       const nowhere = !!s && outOfNowhere(s, p.how, `${activeText(chat.messages[idx])} ${chat.messages[idx - 1] ? activeText(chat.messages[idx - 1]) : ""}`);
-      if (s && p.step === "done" && !said && !nowhere && !notBought(q, s, chat, events) && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) {
+      if (s && p.step === "done" && !said && !nowhere && !notBought(q, s, chat, events) && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world, near)) {
         add([stepDone(q, s, p.how?.trim() || undefined)]);
         extra.push(...handsIn(q, s, chat, states, events));
       }
@@ -1407,19 +1419,19 @@ async function questStage(
         ]);
       const now = log[q.quest.id] && currentStep(log[q.quest.id]);
       // The goal itself stands: what comes up on the way is added to it. By the story, that is: what they'd like themselves pays nothing.
-      if (p.change?.trim() && now && p.step !== "failed" && !telling) add(moreToDo(log[q.quest.id], now, p.change, newId()));
+      if (p.change?.trim() && now && p.step !== "failed" && !telling && !asErrand(p.change)) add(moreToDo(log[q.quest.id], now, p.change, newId()));
       const seen = log[q.quest.id] && hiddenSteps(log[q.quest.id]).find((x) => x.goal === p.found || x.goal === p.bonus);
       // Finding it is the story's to tell: only a reply shows it, or a deed that already did it.
       if (seen && (chat.messages[idx].role !== "user" || seen.goal === p.bonus)) add([comesToLight(q, seen)]);
       const extraDone = log[q.quest.id] && bonusSteps(log[q.quest.id]).find((x) => x.goal === p.bonus);
       const missed = chat.messages[idx].role === "user" ? events : missedBefore(chat, idx);
-      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events, world) && !notBought(q, extraDone, chat, events)) {
+      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events, world, near) && !notBought(q, extraDone, chat, events)) {
         add([stepDone(q, extraDone, p.how?.trim() || undefined)]);
         extra.push(...bonusReward(q, extraDone, chat, characters, catalog));
       }
       if (log[q.quest.id]?.status !== "active") continue;
       if (p.ended === "failed") add([{ type: "quest", change: "fail", questId: q.quest.id, title: q.quest.title, reason: p.why?.trim() || "it can't be done now" }]);
-      else if (p.ended === "completed" && !said && !nowhere && !(s && (notYet(s, p.how) || notYet(s, p.why))) && !(telling && (events.some(cameToNothing) || log[q.quest.id].quest.steps.filter((x) => !x.bonus && !log[q.quest.id].steps[x.id]).length > 1)) && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events, world)))) {
+      else if (p.ended === "completed" && !said && !nowhere && !(s && (notYet(s, p.how) || notYet(s, p.why))) && !(telling && (events.some(cameToNothing) || log[q.quest.id].quest.steps.filter((x) => !x.bonus && !log[q.quest.id].steps[x.id]).length > 1)) && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events, world, near)))) {
         // The last thing to bring in goes with it, when the step itself was never ticked off.
         if (s && !log[q.quest.id].steps[s.id]) extra.push(...handsIn(q, s, chat, states, events));
         add([{ type: "quest", change: "complete", questId: q.quest.id, title: q.quest.title }]);
@@ -1428,7 +1440,7 @@ async function questStage(
     }
     // What they asked is the errand they had all along, not another.
     const e = found.offered.length ? undefined : found.errand;
-    if (e && !Object.values(log).some((q) => q.quest.title.toLowerCase() === e.title.trim().toLowerCase())) {
+    if (e && !Object.values(log).some((q) => q.quest.title.toLowerCase() === e.title.trim().toLowerCase() || ((q.status === "offered" || q.status === "active") && (!npc || !q.quest.giverId || q.quest.giverId === speaker!.id) && sameFavour(e, { title: q.quest.title, steps: q.quest.steps.map((s) => s.goal) })))) {
       const now = Date.now();
       const crowdName = chat.messages[idx].speakerName ?? "one who asked";
       const quest: Quest = {

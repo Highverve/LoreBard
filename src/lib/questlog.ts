@@ -7,6 +7,7 @@
 import type { CatalogItem, Character, Chat, GameEvent, ID, Item, Location, MonsterInstance, Quest, QuestEvent, QuestStep, World } from "../types";
 import type { Action } from "./mechanics";
 import { chatPlaces, isPresent, toldBy } from "./scene";
+import { callName } from "./callname";
 import { tierInfo } from "./quests";
 import { oneOf } from "./monsters";
 import { FOUND, SEARCHES } from "./things";
@@ -304,6 +305,20 @@ export function notBought(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEv
   return ![...told.slice(from).flat(), ...events].some((e) => e.type === "item" && e.delta > 0 && (e.itemName.toLowerCase().match(/\p{L}{3,}/gu) ?? []).some((w) => goal.includes(w.replace(/s$/, ""))));
 }
 
+/** What shows a bonus step done tells of the step at hand and not a word of the bonus: the report was made, and the wrong one ticked. */
+export function tellsOf(s: QuestStep | undefined, bonus: QuestStep, how: string | undefined): boolean {
+  const told = how?.trim();
+  return !!s && !!told && toldBy(bonus.goal, told) === 0 && toldBy(s.goal, told) > 0;
+}
+/** ... and that it was handed over or told, as a report is. */
+export const madeReport = (s: QuestStep, how: string | undefined): boolean => isReport(s) && !!how && !PROMISES.test(how) && (CHANGES_HANDS.test(how) || /\b(told|tells|report\w*|inform\w*)\b/i.test(how));
+
+/** The same favour in other words: most of what one asks, the other asks too. Reporting back is part of any. */
+export function sameFavour(a: { title: string; steps: string[] }, b: { title: string; steps: string[] }): boolean {
+  const all = (x: { title: string; steps: string[] }) => [x.title, ...x.steps.filter((s) => !REPORTS.test(s))].join(" ");
+  return Math.max(toldBy(all(a), all(b)), toldBy(all(b), all(a))) >= 0.45;
+}
+
 const HANDS_IN = /^\W*(leave|deliver|bring|hand|give|return|drop|turn in|take\b.+\bto)\b/i;
 const COUNTS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 /**
@@ -384,7 +399,7 @@ const standing = (s: QuestStep, chat: Chat, events: GameEvent[]) => {
  * one rat down isn't the cellar cleared, and nobody has reported back while
  * they're still in the cellar. `chat` is the scene after the message, `events` what the message brought.
  */
-export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[], world?: World): boolean {
+export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[], world?: World, /** The names of everyone else in the scene. */ near: string[] = []): boolean {
   // "Leave it at the Guild House" takes being there.
   if (/^\W*(?:leave|drop|put|place|deposit|go|travel|head|walk)\b/i.test(s.goal)) {
     const places = chatPlaces(chat, world);
@@ -395,6 +410,10 @@ export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEv
   }
   if (standing(s, chat, events)) return true;
   if (!REPORTS.test(s.goal) && !COMES_BACK.test(s.goal)) return false;
+  // Whoever they are to return to is right here, wherever it was first asked.
+  const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const goal = ` ${plain(s.goal)} `;
+  if (near.some((n) => [plain(n), plain(callName(n))].some((x) => x.length > 2 && goal.includes(` ${x} `)))) return false;
   const giver = q.quest.giverId;
   return !!q.quest.locationId && chat.currentLocationId !== q.quest.locationId && !(giver && presentIn(chat, giver));
 }

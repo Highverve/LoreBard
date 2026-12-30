@@ -33,7 +33,7 @@ import { enchanted, enchantPrice, ENCHANT_MINUTES, freeName, nextUpgrade, upgrad
 import { craftingOf, gather, isEnchanter, merchantRecipes, orderPrice, packsOf, repairPrice } from "./recipes";
 import { buyPrice, dealsIn, lineList, openVisit, rates, repairs, sellPrice, shopVisit } from "./shop";
 import { changeItemBar, handed, toRepair, worthLeft } from "./itembars";
-import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
+import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, walksToThing, walksInto, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -42,7 +42,7 @@ import {
   offerableQuests,
   questChecks,
   rewardActions,
-  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, outOfNowhere, handsIn, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
+  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, outOfNowhere, handsIn, notBought, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
   stepLine,
   withEvents,
   type QuestLog,
@@ -905,6 +905,24 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const to = walksTo(saidAndDone(chat.messages[idx].swipes[swipeIndex].content).done, chatPlaces(chat, world), chat.currentLocationId);
       if (to) mechanics.push({ kind: "move", location: to.name });
     }
+    // Walking up to what stands in the next room takes them there, and no further: a far place counts only if they name it.
+    if (mine && !fightOf(chat)) {
+      const { done } = saidAndDone(chat.messages[idx].swipes[swipeIndex].content);
+      const all = chatPlaces(chat, world);
+      const scene = deriveThings(chat, world, idx);
+      const to = walksToThing(done, all, chat.currentLocationId, (id) => thingsAt(scene, id).map((t) => t.thing.name));
+      const i = mechanics.findIndex((a) => a.kind === "move");
+      const far = mechanics[i];
+      const named = far?.kind === "move" && done.toLowerCase().includes(far.location.toLowerCase().replace(/^the /, ""));
+      if (to && i < 0 && !mechanics.some((a) => a.kind === "leave")) mechanics.push({ kind: "move", location: to.name });
+      else if (to && i >= 0 && !named) mechanics[i] = { kind: "move", location: to.name };
+      // A room of this building the map doesn't have yet is found by walking into it.
+      // (The model at times names the building they're already in.)
+      const stays = far?.kind === "move" && knownPlace(chat, world, far.location)?.id === chat.currentLocationId;
+      const room = !to && (i < 0 || stays) && !mechanics.some((a) => a.kind === "leave") ? walksInto(done, all, chat.currentLocationId) : undefined;
+      if (room && stays) mechanics[i] = { kind: "move", location: room };
+      else if (room) mechanics.push({ kind: "move", location: room });
+    }
     // Set down on the desk, it's on the desk, not in their pack.
     if (mine)
       for (const { item, quantity, where } of setsDown(saidAndDone(chat.messages[idx].swipes[swipeIndex].content).done, states[mine.id].inventory, thingsAt(deriveThings(chat, world, idx), chat.currentLocationId).map((t) => t.thing.name))) {
@@ -918,7 +936,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       for (const [i, a] of mechanics.entries()) {
         if (a.kind !== "gain_item" || findParticipant({ chat, characters }, a.actor)?.id !== mine.id) continue;
         const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
-        if (own) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
+        if (own && givesAway(chat.messages[idx].swipes[swipeIndex].content, own.name)) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
       }
     // Held out to someone, and they take it: it's theirs now.
     const prior = chat.messages[idx - 1];
@@ -1143,6 +1161,11 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
 }
 
 /** Putting something into someone else's hands. */
+/** Whether it's this thing they give: by its name, or as "it". What was bought a moment ago isn't given back by warming one's hands. */
+export function givesAway(words: string, item: string): boolean {
+  const last = item.toLowerCase().replace(/\s*\([^)]*\)/g, "").match(/[\p{L}'-]+/gu)?.pop()?.replace(/s$/, "") ?? "";
+  return GIVES.test(words) && ((last.length > 2 && words.toLowerCase().includes(last)) || /\b(it|them|these|those|this|that)\b/i.test(saidAndDone(words).done));
+}
 const GIVES = /\b(giv(e|es|ing)|gave|hand(s|ed|ing)? (it|them|him|her|the|this|that|over|back|\p{Lu}\p{L}*)|pass(es|ed|ing)? (it|them|him|her|the)|deliver\w*|(put|place|lay|laid|press|drop|set)(s|es|ed|ting)?\b[^.!?]{0,80}\b(hands?|palms?|arms|lap|fingers))\b/iu;
 
 /** What the story (not the player) has said lately, and where it stands. */
@@ -1365,7 +1388,7 @@ async function questStage(
       const paid = !telling && events.some((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
       if (s && isReport(s) && paid && heardReport(q, s, chat.messages[idx], chat) && p.step !== "failed") p.step = "done";
       const nowhere = !!s && outOfNowhere(s, p.how, `${activeText(chat.messages[idx])} ${chat.messages[idx - 1] ? activeText(chat.messages[idx - 1]) : ""}`);
-      if (s && p.step === "done" && !said && !nowhere && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) {
+      if (s && p.step === "done" && !said && !nowhere && !notBought(q, s, chat, events) && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) {
         add([stepDone(q, s, p.how?.trim() || undefined)]);
         extra.push(...handsIn(q, s, chat, states, events));
       }
@@ -1383,14 +1406,14 @@ async function questStage(
           },
         ]);
       const now = log[q.quest.id] && currentStep(log[q.quest.id]);
-      // The goal itself stands: what comes up on the way is added to it.
-      if (p.change?.trim() && now && p.step !== "failed") add(moreToDo(log[q.quest.id], now, p.change, newId()));
+      // The goal itself stands: what comes up on the way is added to it. By the story, that is: what they'd like themselves pays nothing.
+      if (p.change?.trim() && now && p.step !== "failed" && !telling) add(moreToDo(log[q.quest.id], now, p.change, newId()));
       const seen = log[q.quest.id] && hiddenSteps(log[q.quest.id]).find((x) => x.goal === p.found || x.goal === p.bonus);
       // Finding it is the story's to tell: only a reply shows it, or a deed that already did it.
       if (seen && (chat.messages[idx].role !== "user" || seen.goal === p.bonus)) add([comesToLight(q, seen)]);
       const extraDone = log[q.quest.id] && bonusSteps(log[q.quest.id]).find((x) => x.goal === p.bonus);
       const missed = chat.messages[idx].role === "user" ? events : missedBefore(chat, idx);
-      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events, world)) {
+      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events, world) && !notBought(q, extraDone, chat, events)) {
         add([stepDone(q, extraDone, p.how?.trim() || undefined)]);
         extra.push(...bonusReward(q, extraDone, chat, characters, catalog));
       }
@@ -3053,6 +3076,11 @@ export async function startStory(opts: NewStory) {
 
 const promotionQueue = new Set<ID>();
 
+/** Resolves once nobody has been writing for a moment: between two replies of one round there is a short gap. */
+async function allQuiet() {
+  for (let quiet = 0; quiet < 4; quiet = isBusy() ? 0 : quiet + 1) await new Promise((r) => setTimeout(r, 300));
+}
+
 /** Crowd members the player has dealt with often enough become saved characters (when enabled). */
 function queuePromotions(chatId: ID) {
   const { chats, settings, characters } = state();
@@ -3103,6 +3131,9 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
         `This person already appears in the story as "${member.name}". Keep every known detail and build on them: ${member.details.join("; ") || "no details yet"}.\n` +
         `If the story gave them a name, use it; otherwise invent one that fits. Their greeting should fit the moment they are in.\n\nRecent story:\n${recent}`,
     });
+    // Not in the middle of a line of theirs: it would be cut short, and they'd speak again under the new name.
+    await allQuiet();
+    if (!state().chats[chatId]?.crowd?.some((m) => m.id === crowdId)) return;
     const character = twin(made.name) ?? made;
     const isNew = character === made && !known;
     if (isNew) state().saveCharacter(character);

@@ -62,6 +62,19 @@ export function stationsFor(place: { name: string; description: string }, crafti
   // Told of in passing ("a road past the old brewery"), it's one at most.
   return named.length ? named.slice(0, 2) : by(place.description).slice(0, 1);
 }
+/** The workstations a telling puts in a place where things are made: "beside it the forge, still holding its coals". Anywhere else only by a full name nobody could mistake ("the enchanting table"). */
+export function stationsTold(text: string, place: { name: string; description: string }, crafting: Pick<Crafting, "stations">): Workstation[] {
+  const works = stationsFor(place, crafting).length > 0;
+  // What people say may be about anywhere, and so may what isn't here, or is in another room.
+  const lines = text.split(place.name).join("here").replace(/["“][^"“”]*["”]?/g, " ").split(/(?<=[.!?])\s+/).filter((s) => !/\b(no|not|never|if|would|could|should|once|used to|elsewhere|upstairs|downstairs|outside|wing|(next|other|another) room|remember\w*|recall\w*)\b/i.test(s));
+  return crafting.stations.filter((s) =>
+    (works ? s.words : / /.test(s.name.trim()) ? [s.name] : []).some((w) => {
+      const word = w.trim().replace(/[^\p{L}\p{N} '-]/gu, ".");
+      // "The forge still glows" has no still in it.
+      return !!word && word.toLowerCase() !== "still" && lines.some((l) => new RegExp(`\\b(?:an?|the|its|one)\\s+(?:[\\p{L}-]+\\s+){0,3}${word}(?!['’-]|\\p{L}|\\s+(?:smoke|smith|master|room|door))`, "iu").test(l));
+    }),
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Recipes
@@ -132,7 +145,8 @@ export function gather(parts: RecipePart[], packs: Pack[], catalog: CatalogItem[
   const lines = parts.map((part) => ({ part, need: part.count * times, have: 0 }));
   for (const line of [...lines].sort((a, b) => picky(b.part) - picky(a.part))) {
     let need = line.need;
-    const fitting = stock.filter((s) => s.left > 0 && suits(line.part, s.i, catalog)).sort((a, b) => rank(a.i.rarity) - rank(b.i.rarity) || worth(a.i) - worth(b.i));
+    // The commonest first, and the world's ordinary goods before a one of a kind the story gave them.
+    const fitting = stock.filter((s) => s.left > 0 && suits(line.part, s.i, catalog)).sort((a, b) => rank(a.i.rarity) - rank(b.i.rarity) || Number(!a.i.catalogId) - Number(!b.i.catalogId) || worth(a.i) - worth(b.i));
     line.have = fitting.reduce((n, s) => n + s.left, 0);
     for (const s of fitting) {
       const n = Math.min(need, s.left);
@@ -147,6 +161,9 @@ export function gather(parts: RecipePart[], packs: Pack[], catalog: CatalogItem[
   }
   return { ok: lines.every((l) => l.have >= l.need), takes, lines };
 }
+
+/** "2 Birch Log, Copper Wire": what would be used up. */
+export const takesLine = (takes: Take[]) => takes.map((t) => `${t.quantity > 1 ? `${t.quantity} ` : ""}${t.name}`).join(", ");
 
 export const MOST_AT_ONCE = 20;
 /** How many times over there's enough for it. */

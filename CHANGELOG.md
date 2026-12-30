@@ -481,6 +481,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- The Enchanting tab no longer offers broken things, which have to be repaired first.
+- Crafting, upgrading and extracting use ordinary materials before a one-of-a-kind thing from the story, and pointing at the materials shows which will be used up.
+- Taking back messages no longer brings back a background figure who has become a character, as a second person.
+- Someone who becomes a character while they are speaking finishes their line first, instead of being cut off and speaking twice.
+- Walking into another room of the building you are in ("into the restoration wing") finds that room, even when the model overlooks it.
+- Walking to something in the next room, or to the entrance, takes you there and not to a place across town that your message only mentions.
+- Something you bought a moment ago is no longer handed over by a message that never mentions it.
+- A merchant keeps the same goods for the day when you leave and come back.
+- What you say you want for yourself is no longer added to a quest as a bonus step, and asking about something no longer counts as having bought it.
+- A forge, loom or other workstation that the story describes in a workshop is now always there to use.
+- Going into "the workshop" of one building no longer takes you to the workshop of another one across town. Of two places with the same name, the nearer one is meant.
 - Tools and lamps in a place, such as a pick or a lantern, could be looked into like a chest, and stayed there after you took them.
 - Finishing a quest step of bringing something in left the thing in your pack. It is now handed in along with the step.
 - What an action that works on yourself gives now stays with you when it is used in a fight or contest.

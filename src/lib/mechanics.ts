@@ -32,7 +32,7 @@ import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { craftingOf, isEnchanter, recipesOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
 import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
 import { between, RESOURCE, rollItems, worldLoot } from "./loot";
-import { isMerchant, lineList, openVisit, pickWares } from "./shop";
+import { isMerchant, lineList, lastVisit, pickWares } from "./shop";
 import { asLeft, boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
@@ -710,8 +710,30 @@ const fuzzyFind = <T extends { name: string }>(list: T[], name: string) => {
 
 /** The place a name in the story means, if the map has it. */
 export function knownPlace(chat: Chat, world: World | undefined, name: string): Location | undefined {
-  const places = chatPlaces(chat, world);
-  return fuzzyFind(places, name) ?? fuzzyFind(places, placeName(name, placeOf(chat, world, chat.currentLocationId)));
+  const all = chatPlaces(chat, world);
+  const here = placeOf(chat, world, chat.currentLocationId);
+  const around = (id?: ID): ID[] => { const up: ID[] = []; for (let l = all.find((x) => x.id === id); l && !up.includes(l.id); l = all.find((x) => x.id === l!.parentId)) up.push(l.id); return up; };
+  const mine = around(here?.id);
+  const m = chat.messages[chat.messages.length - 1];
+  const said = ` ${norm(m?.swipes[m.activeSwipe]?.content ?? "")} `;
+  // "The workshop" is a room of the building they're in or before, not of one across town: unless it's called
+  // by all of a longer name, or they go back to it, or say whose it is.
+  const elsewhere = (l: Location, q: string) => {
+    const house = all.find((x) => x.id === l.parentId);
+    if (!here || !house || mine.includes(l.id) || mine.includes(house.id) || (house.parentId && house.parentId === here.id) || !isInterior(all, house.id)) return false;
+    // One that's closed to them isn't got around by finding another of its name out in the open.
+    if (!isInterior(all, here.id) && barredBy(chat, world, l.id)) return false;
+    if (norm(l.name) === norm(q) && norm(l.name).split(" ").length > 1) return false;
+    return !/ (back|return|returns|again) /.test(said) && !norm(house.name).split(" ").some((w) => w.length > 3 && (said.includes(` ${w}`) || norm(q).includes(w)));
+  };
+  const find = (q: string) => {
+    const places = all.filter((l) => !elsewhere(l, q));
+    // Of two with the same name, the nearer one.
+    const near = (l: Location) => around(l.id).filter((id) => mine.includes(id)).length;
+    const same = places.filter((l) => norm(l.name) === norm(q)).sort((a, b) => near(b) - near(a));
+    return same[0] ?? fuzzyFind(places, q);
+  };
+  return find(name) ?? find(placeName(name, here));
 }
 /** "Away", "home": no place in particular. */
 export const isVague = (to: string | undefined) => !to || /^(away|off|out|elsewhere|somewhere|anywhere|home|gone|nowhere|the scene|the room)$/i.test(to.trim());
@@ -2389,12 +2411,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "trade": {
       const seller = who(a.actor);
       if (!seller) return;
-      const visit = openVisit(ctx.chat, seller.id, ctx.states);
+      const visit = lastVisit(ctx.chat, seller.id, ctx.states);
       if (visit) {
-        // Their card is right there. Further back, or a day old, it's laid out anew: what was left, or fresh goods.
-        if (ctx.chat.messages.length - visit.at <= 5) return;
+        // Their card is right there. Further back it's laid out anew, with what was left: fresh goods come in a day, not by leaving and coming back.
+        if (visit.open && ctx.chat.messages.length - visit.at <= 5) return;
         const since = (ctx.now ?? chatTime(ctx.chat, ctx.world)) - chatTime(ctx.chat, ctx.world, visit.at + 1);
-        if (since < calendarOf(ctx.world).hoursPerDay * 60) return push({ type: "shop", change: "open", merchantId: seller.id, wares: visit.wares.filter((w) => !(w as { own?: boolean }).own), ...(visit.haggled !== undefined && { haggled: visit.haggled }) });
+        const stock = visit.wares.filter((w) => !(w as { own?: boolean }).own);
+        if (since < calendarOf(ctx.world).hoursPerDay * 60 && (visit.open || stock.length || visit.trades.length)) return push({ type: "shop", change: "open", merchantId: seller.id, wares: stock, ...(visit.haggled !== undefined && { haggled: visit.haggled }) });
       }
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)

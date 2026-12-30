@@ -122,7 +122,9 @@ export function resettle(was: Chat, now: Chat, characters: Record<ID, Character>
   if (scenesIn(was) === scenesIn(now)) return now;
   const start = startOf(was, characters, world);
   const a = sceneAt({ ...was, start }, was.messages, characters, world);
-  const b = sceneAt({ ...now, start }, now.messages, characters, world);
+  // Someone made into a character stays one, also when the line that says so is taken out: no double of them comes back.
+  const made = was.messages.filter((m) => m.role === "system" && PROMOTED.test(textOf(m)) && !now.messages.some((x) => x.id === m.id));
+  const b = sceneAt({ ...now, start, messages: [...now.messages, ...made] }, now.messages, characters, world);
   const c: Chat = { ...now, whereabouts: { ...now.whereabouts } };
   if (a.currentLocationId === c.currentLocationId) c.currentLocationId = b.currentLocationId;
 

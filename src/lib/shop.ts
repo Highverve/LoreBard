@@ -120,6 +120,15 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
   return { at, merchantId, open, closedBy, haggled, wares: [...left.filter((w) => w.quantity > 0), ...own], trades };
 }
 
+/** The latest visit with this merchant, over or not. */
+export function lastVisit(chat: Chat, merchantId: ID, states: States): ShopVisit | null {
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const m = chat.messages[i];
+    if (m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "shop" && e.change === "open" && e.merchantId === merchantId)) return shopVisit(chat, i, states);
+  }
+  return null;
+}
+
 /** The open visit with this merchant, if any (the latest one). */
 export function openVisit(chat: Chat, merchantId: ID, states: States): ShopVisit | null {
   for (let i = chat.messages.length - 1; i >= 0; i--) {

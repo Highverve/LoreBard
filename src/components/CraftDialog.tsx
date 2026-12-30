@@ -9,7 +9,7 @@ import { iconOf, itemsForWorld, rarityOf } from "../lib/items";
 import { barText, tileBars } from "./ItemBars";
 import { attributeOf, attributeShort, effectDoes, effectOf, idOfUse, itemRules, rulesOf } from "../lib/rules";
 import { addedTo, drawable, enchantDc, enchanted, extractDc, holderPart, nextUpgrade, slotsFor, upgradeDc, upgradeParts, wordOf, workText } from "../lib/enchant";
-import { craftingOf, gather, knownRecipes, makesOf, packsOf, partName, pondered, recipeAbility, recipeDc, repairable, repairPart, stationOf, stationsToRepair, timesOver, type Pack } from "../lib/recipes";
+import { craftingOf, gather, knownRecipes, makesOf, packsOf, partName, pondered, recipeAbility, recipeDc, repairable, repairPart, stationOf, stationsToRepair, takesLine, timesOver, type Pack } from "../lib/recipes";
 import { deriveThings, thingsAt } from "../lib/things";
 import { spanLabel, calendarOf } from "../lib/calendar";
 import { ItemIconBox } from "./ItemDialog";
@@ -149,7 +149,7 @@ function Make({ recipes, packs, here, catalog, blocked, rules, crafting, icon, p
             {makes.description && <p className="mt-1 font-serif text-xs text-parchment/80">{makes.description}</p>}
           </div>
         </div>
-        <div className="space-y-1">
+        <div className="space-y-1" title={got.ok ? `Uses ${takesLine(got.takes)}` : undefined}>
           {got.lines.map((l, k) => (
             <div key={k} className="flex items-center gap-2 rounded-lg bg-white/3 px-2.5 py-1.5 text-sm">
               <span className="min-w-0 flex-1 truncate text-parchment first-letter:uppercase">{partName(l.part)}</span>
@@ -272,7 +272,7 @@ function Upgrade({ chatId, packs, here, catalog, blocked, world, rules, crafting
         return (
           <div key={`${who}${i.name}`} className={rowCls}>
             <Named {...{ i, icon }} owner={who !== packs[0].who ? names[who]?.name : undefined} line={i.kind === "weapon" ? `+${n} to hit and damage` : `+${n} armor`} />
-            <span className="flex flex-col items-end text-xs">
+            <span className="flex flex-col items-end text-xs" title={got.ok ? `Uses ${takesLine(got.takes)}` : undefined}>
               {got.lines.map((l, k) => (
                 <span key={k} className="text-parchment">
                   {partName(l.part)} <span className={`tabular-nums ${l.have >= l.need ? "text-emerald-300" : "text-rose-300"}`}>{l.have}/{l.need}</span>
@@ -300,7 +300,7 @@ function Enchant({ chatId, packs, here, catalog, blocked, rules, crafting, icon,
   const [picked, setPicked] = useState<string | null>(null);
   const [which, setWhich] = useState<Record<string, ID>>({});
   const [sure, setSure] = useState<string | null>(null);
-  const all = packs.flatMap(({ who, items }) => items.filter((i) => i.quantity > 0 && i.veiled !== "all" && !veil.hides(i.name)).map((i) => ({ who, i, key: `${who}|${i.name}` })));
+  const all = packs.flatMap(({ who, items }) => items.filter((i) => i.quantity > 0 && !i.out && i.veiled !== "all" && !veil.hides(i.name)).map((i) => ({ who, i, key: `${who}|${i.name}` })));
   const gems = all.filter(({ i }) => i.bears);
   const gem = (gems.find((g) => g.key === picked) ?? gems[0])?.i;
   const stations = crafting.stations.filter((s) => s.enchants);
@@ -321,6 +321,7 @@ function Enchant({ chatId, packs, here, catalog, blocked, rules, crafting, icon,
   const fits = gem ? all.flatMap((x) => { const made = enchanted(x.i, gem.bears!, rules, crafting, which[x.key]); return made ? [{ ...x, made }] : []; }) : [];
   const source = all.flatMap((x) => { const list = drawable(x.i, rules); return list.length ? [{ ...x, list }] : []; });
   const plain = holderPart(crafting);
+  const uses = plain.map((p) => gather([p], packs, catalog)).find((g) => g.ok);
   const have = plain.reduce((n, p) => n + gather([p], packs, catalog).lines[0].have, 0);
   return (
     <div className="space-y-3">
@@ -364,6 +365,7 @@ function Enchant({ chatId, packs, here, catalog, blocked, rules, crafting, icon,
         <div className="space-y-1.5">
           <div className="text-xs text-muted">
             Needs {plain.map(partName).join(" or ")} <span className={`tabular-nums ${have ? "text-emerald-300" : "text-rose-300"}`}>{have}/1</span>
+            {uses && ` · ${takesLine(uses.takes)}`}
           </div>
           {source.map(({ who, i, key, list }) => {
             const u = list.find((x) => idOfUse(x) === which[key]) ?? list[0];
@@ -373,7 +375,7 @@ function Enchant({ chatId, packs, here, catalog, blocked, rules, crafting, icon,
                 {pick(key, list, "Effect", i)}
                 {crafting.rolls && <Roll by={crafting.enchantAbility} dc={extractDc(i, crafting)} rules={rules} title={`Falling short ${crafting.extractFail === "lose" ? "destroys the item and the gem" : "costs the gem and half the item's durability"}`} />}
                 {away ? place : (
-                  <button className={smallBtn} disabled={blocked || !have} title="Destroys the item" onClick={() => (sure === key ? (setSure(null), onExtract(who, i, u)) : setSure(key))}>
+                  <button className={smallBtn} disabled={blocked || !have} title={`Destroys the item${uses ? `, uses ${takesLine(uses.takes)}` : ""}`} onClick={() => (sure === key ? (setSure(null), onExtract(who, i, u)) : setSure(key))}>
                     {sure === key ? "Destroy it?" : "Extract"}
                   </button>
                 )}

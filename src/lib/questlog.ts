@@ -295,6 +295,15 @@ export function noHandover(s: QuestStep, how: string | undefined, text: string, 
   return !CHANGES_HANDS.test(how?.trim() || text);
 }
 
+/** A step of buying something, with nothing of the sort come by since the quest began: asking what it costs isn't buying it. */
+export function notBought(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[]): boolean {
+  if (!/^\W*(buy|purchase)\b/i.test(s.goal)) return false;
+  const told = chat.messages.map((m) => m.swipes[m.activeSwipe]?.events ?? []);
+  const from = Math.max(0, told.findIndex((es) => es.some((e) => e.type === "quest" && e.questId === q.quest.id)));
+  const goal = (s.goal.toLowerCase().match(/\p{L}{3,}/gu) ?? []).map((w) => w.replace(/s$/, ""));
+  return ![...told.slice(from).flat(), ...events].some((e) => e.type === "item" && e.delta > 0 && (e.itemName.toLowerCase().match(/\p{L}{3,}/gu) ?? []).some((w) => goal.includes(w.replace(/s$/, ""))));
+}
+
 const HANDS_IN = /^\W*(leave|deliver|bring|hand|give|return|drop|turn in|take\b.+\bto)\b/i;
 const COUNTS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 /**

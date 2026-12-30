@@ -175,7 +175,7 @@ export function journeyOf(chat: Chat): { id: ID; name: string } | undefined {
 /** Never inside a building, whatever it was seen from. */
 const STREET = /\b(outside|square|plaza|street|road|lane|alley|bridge|field|forest|woods?|docks?|harbou?r|river|hills?|village|town|city|district|quarter)\b/i;
 /** Part of whatever it was reached from. */
-const ROOM = /\b(room|upstairs|downstairs|cellar|basement|attic|kitchen|pantry|chamber|stairs?|stairwell|corridor|hallway|landing|balcony|roof|rooftop|lower level|upper level|floor|closet|corner|booth|alcove|cell|study|office|storeroom|privy)\b/i;
+const ROOM = /\b(room|upstairs|downstairs|cellar|basement|attic|kitchen|pantry|chamber|stairs?|stairwell|corridor|hallway|landing|balcony|roof|rooftop|lower level|upper level|floor|closet|corner|booth|alcove|cell|study|office|storeroom|privy|wing)\b/i;
 
 /** The innermost of these that isn't under a roof; undefined = the world's own map. */
 const outOf = (places: Location[], id: ID | undefined) => lineage(places, id).find((l) => !isInterior(places, l.id))?.id;

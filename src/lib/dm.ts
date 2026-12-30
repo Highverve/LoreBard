@@ -21,7 +21,8 @@ import { isSlow, typeNote, typeOf } from "./actiontypes";
 import { barName, barsFor, JOBS, attributeOf, catalogOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { canLearn, knowsAction, lessonsOf } from "./skills";
 import { drawable, nextUpgrade, seat, wordOf } from "./enchant";
-import { craftingOf, packsOf, recipesOf, repairable, unknownRecipes } from "./recipes";
+import { newId } from "./defaults";
+import { craftingOf, packsOf, recipesOf, repairable, stationOf, stationsTold, unknownRecipes } from "./recipes";
 import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -1015,6 +1016,49 @@ export function walksTo(done: string, places: Location[], currentId?: ID): Locat
   }
   return to;
 }
+const ENTRANCE = /^(?:main |front )?(?:entrance|entry(?:way)?|foyer|lobby|front door|vestibule)\b/;
+/**
+ * The neighbouring place where the thing stands that the player plainly walks
+ * to ("back to the notice board"), or the way in of the building this room is
+ * in. Nothing when something here goes by that name, or two places have one.
+ */
+export function walksToThing(done: string, places: Location[], currentId: ID | undefined, thingsOf: (place: ID) => string[]): Location | undefined {
+  const here = places.find((l) => l.id === currentId);
+  if (!here) return undefined;
+  const near = places.filter((l) => l.id !== here.id && (l.id === here.parentId || l.parentId === here.id || (here.parentId && l.parentId === here.parentId)));
+  /** "the weathered notice board", "the notice board": the whole name, or its last two words. */
+  const names = (thing: string, words: string) => {
+    const all = thing.toLowerCase().replace(/^the /, "").split(/\s+/);
+    return [all.join(" "), ...(all.length > 2 ? [all.slice(-2).join(" ")] : [])].some((n) => n.length > 3 && words.startsWith(n) && !/^[\p{L}'’]/u.test(words.slice(n.length)));
+  };
+  let to: Location | undefined;
+  for (const part of done.split(/[.!?;]+\s*|,\s*(?:and |then )?/)) {
+    const verb = WALKS.exec(part);
+    if (!verb || NOT_NOW.test(part)) continue;
+    const goal = /\b(?:to|towards?|for)\s+(?:the |its |an? )?(.+)$/.exec(part.slice(verb.index).toLowerCase())?.[1];
+    if (!goal || thingsOf(here.id).some((t) => names(t, goal))) continue;
+    const with_ = near.filter((l) => thingsOf(l.id).some((t) => names(t, goal)));
+    const house = near.find((l) => l.id === here.parentId);
+    if (with_.length === 1) to = with_[0];
+    else if (!with_.length && house && ENTRANCE.test(goal) && isInterior(places, here.id) && isInterior(places, house.id)) to = house;
+  }
+  return to;
+}
+const INTO_ROOM = /\b(?:into|inside|enters?)\s+(?:the|an?|its|their)\s+((?:(?!of\b|and\b)[\p{L}'’-]+\s+){0,3}(wing|room|hall|chamber|office|study|gallery|vault|cellar|basement|attic|kitchen|pantry|library|archives?|laboratory|workshop|storeroom|crypt|chapel|dormitory|infirmary))\b(?!\s+(?:of|door|wall|floor)\b)/u;
+/** Under a roof, the room the player plainly walks into, in their own words, whether or not the map has it. */
+export function walksInto(done: string, places: Location[], currentId?: ID): string | undefined {
+  const here = places.find((l) => l.id === currentId);
+  if (!here || !isInterior(places, here.id)) return undefined;
+  for (const part of done.split(/[.!?;]+\s*|,\s*(?:and |then )?/).reverse()) {
+    const verb = WALKS.exec(part);
+    if (!verb || NOT_NOW.test(part)) continue;
+    const [, name, kind] = INTO_ROOM.exec(part.slice(verb.index).toLowerCase()) ?? [];
+    // "Into the room" is any room, and into the one they're in is nowhere new.
+    if (!name || (name === kind && /^(wing|room|hall|chamber)$/.test(kind)) || here.name.toLowerCase().includes(kind)) continue;
+    return name;
+  }
+  return undefined;
+}
 const PUTS = /\b(?:sets?|puts?|la(?:y|ys|id)|plac(?:e|es|ed)|leav(?:e|es)|deposits?|drops?)\b(?!\s+(?:off|out|up|about|to|for)\b)/i;
 const SURFACE = /\b(?:desk|table|counter|bench|shelf|shelves|floor|ground|bar|altar|bed|chair|stool|crate|chest|barrel|sill|steps?|tray|cart|rug|deck)\b/i;
 /** What the player's words put down here, and on what. In someone's hand, or worn, is something else. */
@@ -1762,6 +1806,10 @@ ${THING_GUIDE}`,
     }
     actions.push({ kind: "thing_add", thing, ...(away && { at: away }) });
   }
+  // A forge or a loom told of in a workshop stands there, whatever became of it above.
+  const crafting = craftingOf(ctx.world);
+  const there = new Set([...here.map((t) => t.thing), ...actions.flatMap((a) => (a.kind === "thing_add" && !a.at ? [a.thing] : []))].map((t) => stationOf(t, crafting)?.key));
+  for (const s of full ? [] : stationsTold(text, place, crafting)) if (!there.has(s.key)) actions.push({ kind: "thing_add", thing: { id: newId(), name: s.name, text: "Worn from years of use", durability: 7 } });
   return actions;
 }
 

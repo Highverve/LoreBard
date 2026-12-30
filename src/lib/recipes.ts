@@ -5,6 +5,7 @@
  */
 import type { CatalogItem, Character, Chat, Crafting, ID, Item, Rarity, Recipe, RecipePart, Rules, Thing, Ware, Workstation, World } from "../types";
 import { calendarOf, chatTime } from "./calendar";
+import { gemRecipes, worked } from "./enchant";
 import { missing, toRepair } from "./itembars";
 import { catalogMatch, MATERIALS, RARITIES, rarityOf } from "./items";
 import { fits, worldLoot } from "./loot";
@@ -24,11 +25,22 @@ export const STATIONS: Workstation[] = [
   { key: "brewing", name: "Brewing Stand", words: ["brewing", "cauldron", "still", "alembic", "alchemy", "vat"], places: ["alchemist", "apothecary", "brewery", "distillery", "herbalist", "laboratory", "witch"], repairs: [] },
   { key: "loom", name: "Loom", words: ["loom", "spinning wheel", "sewing table", "sewing machine"], places: ["weaver", "tailor", "seamstress", "clothier"], repairs: [] },
   { key: "workbench", name: "Workbench", words: ["workbench", "work bench", "worktable", "crafting table", "tool bench", "carving bench"], places: ["workshop", "carpenter", "fletcher", "bowyer", "tinker", "tannery", "leatherworker", "garage"], repairs: ["misc"] },
+  { key: "enchanting", name: "Enchanting Table", words: ["enchanting", "enchanter's table", "enchantment table", "rune table", "runic table", "arcane table", "infuser"], places: ["enchanter", "enchantress", "enchantment", "arcanist", "arcane", "mage", "wizard", "sorcerer", "runesmith"], repairs: [], enchants: true },
 ];
+const by = <T>(common: T, uncommon: T, rare: T, very_rare: T, legendary: T, artifact: T): Record<Rarity, T> => ({ common, uncommon, rare, very_rare, legendary, artifact });
+export const UPGRADE_CAPS = by(1, 2, 3, 3, 3, 3);
+export const ENCHANT_SLOTS = by(1, 1, 1, 2, 2, 3);
+const BETTER = { upgrades: true, upgradeCaps: UPGRADE_CAPS, enchanting: true, gems: ["crystal"], enchantSlots: ENCHANT_SLOTS, enchantChance: 35, enchantAbility: "int", enchantFlaws: false, extract: true, extractDc: 12, extractFail: "wear" as const, gemsFound: 10, enchantedFound: 5 };
 
 export function craftingOf(world: Pick<World, "crafting"> | undefined): Crafting {
-  return { rolls: true, merchants: "both", scrolls: 6, repairFee: 1.25, makeFee: 0.3, buyFee: 1.3, ...world?.crafting, recipes: world?.crafting?.recipes ?? [], stations: world?.crafting?.stations ?? STATIONS };
+  const c = world?.crafting;
+  const stations = c?.stations ?? STATIONS;
+  // Workstations changed before there was enchanting have none for it.
+  const all = (c?.enchanting ?? true) && !stations.some((s) => s.enchants) ? [...stations, STATIONS.find((s) => s.enchants)!] : stations;
+  return { rolls: true, merchants: "both", scrolls: 6, repairFee: 1.25, makeFee: 0.3, buyFee: 1.3, ...BETTER, ...c, recipes: c?.recipes ?? [], stations: all };
 }
+/** Every recipe there is in play: the world's own, and those for gems with its effects. */
+export const recipesOf = (world: World | undefined): Recipe[] => [...craftingOf(world).recipes, ...gemRecipes(world)];
 
 const says = (text: string, word: string) => {
   const w = word.trim().toLowerCase().replace(/[^\p{L}\p{N} '-]/gu, ".");
@@ -68,7 +80,7 @@ export const recipeAbility = (r: Pick<Recipe, "ability" | "station">, rules: Rul
 };
 
 /** What it makes, as the catalog has it. */
-export const makesOf = (r: { itemId: ID; name: string }, catalog: CatalogItem[]) => catalog.find((i) => i.id === r.itemId) ?? catalogMatch(catalog, r.name);
+export const makesOf = (r: { itemId: ID; name: string; made?: CatalogItem }, catalog: CatalogItem[]): CatalogItem | undefined => r.made ?? catalog.find((i) => i.id === r.itemId) ?? catalogMatch(catalog, r.name);
 
 export const materialName = (key: string | undefined) => MATERIALS.find((m) => m.key === key)?.name.toLowerCase() ?? key ?? "material";
 /** "Iron Ingot", "any hide", "any rare metal or finer", "any food". */
@@ -82,6 +94,8 @@ export const partsLine = (parts: RecipePart[]) => parts.map((p) => `${p.count} $
 /** Whether this will do for that line. What nobody has identified is kept out of the pot. */
 export function suits(p: RecipePart, i: Item | CatalogItem, catalog: CatalogItem[]): boolean {
   if ("veiled" in i && i.veiled === "all") return false;
+  // What was worked on, or holds something, isn't just any of its kind.
+  if (worked(i)) return false;
   const from = "worldIds" in i ? i : (catalogOf(i) ?? catalogMatch(catalog, i.name));
   if (p.itemId || p.name) return (!!p.itemId && from?.id === p.itemId) || (!!p.name && low(p.name) === low(i.name));
   if (i.kind === "quest" || rank(i.rarity) < rank(p.rarity)) return false;
@@ -160,11 +174,11 @@ export function spoiled(takes: Take[]): Take[] {
 /** The recipes the group knows: what everyone does, and what they came by in the story. */
 export function knownRecipes(chat: Chat, world: World | undefined): Recipe[] {
   const learned = new Set(chat.messages.flatMap((m) => (m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "recipe" && e.change === "learn" ? [e.recipeId] : []))));
-  return craftingOf(world).recipes.filter((r) => r.innate || learned.has(r.id));
+  return recipesOf(world).filter((r) => r.innate || learned.has(r.id));
 }
 export function unknownRecipes(chat: Chat, world: World | undefined): Recipe[] {
   const known = new Set(knownRecipes(chat, world).map((r) => r.id));
-  return craftingOf(world).recipes.filter((r) => !known.has(r.id));
+  return recipesOf(world).filter((r) => !known.has(r.id));
 }
 
 const FIND: Record<Rarity, number> = { common: 10, uncommon: 13, rare: 16, very_rare: 19, legendary: 22, artifact: 25 };
@@ -195,8 +209,12 @@ export function someScroll(recipes: Recipe[], catalog: CatalogItem[], packs: Pac
   const had = new Set(packs.flatMap((p) => p.items.map((i) => i.recipe)));
   const pool = recipes.flatMap((r) => {
     const m = makesOf(r, catalog);
-    return m && !had.has(r.id) && level >= FROM_LEVEL[m.rarity] ? [{ r, w: rarityOf(m.rarity).weight }] : [];
+    return m && !had.has(r.id) && level >= FROM_LEVEL[m.rarity] && (!r.made || r.parts.every((p) => catalog.some((i) => suits(p, i, catalog)))) ? [{ r, w: rarityOf(m.rarity).weight }] : [];
   });
+  // There's a gem for every effect: all of them together are as likely as a third of the rest.
+  const own = pool.reduce((n, p) => n + (p.r.made ? 0 : p.w), 0);
+  const gems = pool.filter((p) => p.r.made);
+  if (own) for (const p of gems) p.w = own / 3 / gems.length;
   let at = Math.random() * pool.reduce((n, p) => n + p.w, 0);
   const got = pool.find((p) => (at -= p.w) <= 0) ?? pool[0];
   return got && scrollOf(got.r, catalog);
@@ -261,14 +279,19 @@ export function repairPrice(i: Item, world: World | undefined, catalog: CatalogI
 /** What someone makes for a living: things of their trade, no finer than what they sell. */
 export function merchantRecipes(merchant: Character, world: World | undefined, catalog: CatalogItem[]): { recipe: Recipe; makes: CatalogItem }[] {
   const crafting = craftingOf(world);
+  const gems = isEnchanter(merchant, crafting) ? gemRecipes(world).map((recipe) => ({ recipe, makes: recipe.made! })) : [];
   const table = isMerchant(merchant) ? waresTable(merchant, worldLoot(world).tables) : undefined;
-  if (!table?.from?.length) return [];
+  if (!table?.from?.length) return gems;
   const finest = Math.max(0, ...table.rows.map((r) => rank(r.rarity)));
-  return crafting.recipes.flatMap((recipe) => {
+  const goods = crafting.recipes.flatMap((recipe) => {
     const makes = makesOf(recipe, catalog);
     return makes && rank(makes.rarity) <= finest && fits(makes, table, rulesOf(world)) ? [{ recipe, makes }] : [];
   });
+  return [...goods, ...gems];
 }
+/** Whether they put effects into things for a living: someone who would be found where that is done. */
+export const isEnchanter = (merchant: Character, crafting: Crafting) =>
+  crafting.enchanting && isMerchant(merchant) && crafting.stations.some((s) => s.enchants && s.places.some((w) => says(`${merchant.tags.join(", ")}, ${merchant.stats.className}`.replace(/_/g, " "), w)));
 /** What they ask for it, with your materials or with theirs. */
 export function orderPrice(recipe: Recipe, makes: CatalogItem, crafting: Crafting, mine: boolean, haggled?: boolean): number {
   return Math.max(1, Math.round((worth(makes) * recipe.count * (mine ? crafting.makeFee : crafting.buyFee) + (recipe.coins ?? 0)) * rates(haggled).buy));

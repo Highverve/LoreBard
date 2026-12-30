@@ -518,9 +518,9 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <ResistSelect className="col-span-3" spell={s} rules={rules} onChange={(resist) => updateSpell(s.id, { resist })} />
                     </div>
                     <div className="mt-2 grid gap-2">
-                      <div className="flex items-start gap-2" title="What it spends (−) or gives back (+)">
+                      <div className="flex items-start gap-2" title="What it spends (−) or gives (+), and whose bar it is">
                         <span className="w-14 shrink-0 pt-2 text-xs text-muted">Bars</span>
-                        <BarChanges value={barsOf(s)} options={barOptions(rules, resources)} start="-5" add={barsOf(s).length ? "Bar" : "Free: add a cost"} onChange={(bars) => updateSpell(s.id, withBars(bars))} />
+                        <BarChanges of={s} value={barsOf(s)} options={barOptions(rules, resources)} start="-5" add={barsOf(s).length ? "Bar" : "Free: add a cost"} onChange={(bars) => updateSpell(s.id, withBars(bars))} />
                       </div>
                       <div className="flex items-start gap-2" title="What it leaves on whoever it takes hold of">
                         <span className="w-14 shrink-0 pt-2 text-xs text-muted">Leaves</span>

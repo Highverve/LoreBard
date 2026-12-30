@@ -5,7 +5,7 @@ import { rarityOf } from "../lib/items";
 import { BarStrip, type TileBar } from "./ItemBars";
 import { ItemIconBox } from "./ItemDialog";
 
-export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string; /** What to call it, when that isn't its name: nobody knows what it is. */ as?: string; strip?: TileBar[]; /** Those bars in words. */ state?: string };
+export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect" | "base"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string; /** What to call it, when that isn't its name: nobody knows what it is. */ as?: string; strip?: TileBar[]; /** Those bars in words. */ state?: string };
 
 /** One item in a grid to pick from: click for one more, the small minus for one less. Used for trading, chests and the ground. */
 export function ItemTile({ item: t, icon, n, price, blocked, onAdd }: { item: TileItem; icon?: string; /** How many are picked. */ n: number; /** Worth in coins; left out where nothing is paid. */ price?: number; blocked?: boolean; onAdd: (d: 1 | -1) => void }) {

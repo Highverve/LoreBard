@@ -15,7 +15,7 @@ import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard,
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
-import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
+import { asTheyAre, attributeName, effectNamed, effectOf, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
@@ -29,8 +29,9 @@ import { freeCellNear, layout, lineage, placesOn } from "./map";
 import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMinutes, timeEvent } from "./calendar";
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
-import { craftingOf, gather, merchantRecipes, orderPrice, packsOf, repairPrice } from "./recipes";
-import { buyPrice, lineList, openVisit, repairs, sellPrice, shopVisit } from "./shop";
+import { enchanted, enchantPrice, ENCHANT_MINUTES, freeName, nextUpgrade, upgraded, upgradeMinutes, upgradeParts, upgradePrice } from "./enchant";
+import { craftingOf, gather, isEnchanter, merchantRecipes, orderPrice, packsOf, repairPrice } from "./recipes";
+import { buyPrice, dealsIn, lineList, openVisit, rates, repairs, sellPrice, shopVisit } from "./shop";
 import { changeItemBar, handed, toRepair, worthLeft } from "./itembars";
 import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
@@ -792,7 +793,7 @@ function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefin
   if (ATTEMPT_KINDS.has(a.kind)) return true;
   return attempt.some((t) => {
     // What they made came with its price in materials and time.
-    if (["craft", "fix", "discover", "gather", "butcher"].includes(t.kind)) return ["gain_item", "lose_item", "coins", "wait", "mend", "learn"].includes(a.kind);
+    if (["craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher"].includes(t.kind)) return ["gain_item", "lose_item", "coins", "wait", "mend", "learn"].includes(a.kind);
     // What they took is counted once; what else they picked up with it still counts.
     if (a.kind === "gain_item") {
       const names = t.kind === "thing" && t.deed === "take" ? [thing(t.thing) ?? t.thing] : t.kind === "swap" && !t.all ? (t.take ?? []).map((x) => x.name) : undefined;
@@ -2464,8 +2465,18 @@ function visitAt(chatId: ID, openMessageId: ID) {
   return v?.open ? { v, states, chat, characters } : null;
 }
 
+/** Something of the group's that a merchant makes better: a level up, or a gem set into it. */
+export interface Job {
+  how: "upgrade" | "enchant";
+  who: ID;
+  name: string;
+  /** With the group's materials. */
+  mine?: boolean;
+  gem?: string;
+}
+
 /** Settles a trade from the shop card: coins and items both ways, then the merchant answers. */
-export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: string; quantity: number }[], sell: { name: string; quantity: number }[], mend: { who: ID; name: string }[] = [], order: { recipe: ID; mine: boolean }[] = []) {
+export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: string; quantity: number }[], sell: { name: string; quantity: number }[], mend: { who: ID; name: string }[] = [], order: { recipe: ID; mine: boolean }[] = [], jobs: Job[] = []) {
   if (isBusy()) return;
   const found = visitAt(chatId, openMessageId);
   const buyer = shopper(chatId);
@@ -2532,8 +2543,44 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
     if (line) line.quantity += recipe.count;
     else ordered.push({ name: it.makes.name, quantity: recipe.count, price: Math.round(price / recipe.count) });
   }
+  const better: string[] = [];
+  for (const j of jobs) {
+    const push = (e: GameEvent) => void (events.push(e), applyEvent(states, e, characters));
+    const packs = packsOf(chat, buyer.id, states);
+    const inv = packs.find((p) => p.who === j.who)?.items ?? [];
+    const it = inv.find((x) => same(x.name, j.name));
+    if (!it || crafting.merchants === "off") return state().setError(`${merchant.name} can't do that.`);
+    if (sell.some((s) => (j.who === buyer.id && same(s.name, it.name)) || (!!j.gem && same(s.name, j.gem)))) return state().setError(`Sell the ${it.name} or have it worked on, not both.`);
+    const others = inv.filter((x) => x !== it || x.quantity > 1);
+    const rate = rates(v.haggled).buy;
+    const whose = j.who === buyer.id ? `the ${it.name}` : `${characters[j.who].name}'s ${it.name}`;
+    if (j.how === "upgrade") {
+      if (!nextUpgrade(it, crafting) || !dealsIn(merchant, it, world) || (!j.mine && crafting.merchants !== "both")) return state().setError(`${merchant.name} can't upgrade that.`);
+      if (j.mine) {
+        const got = gather(upgradeParts(it, world, catalog), packs, catalog);
+        if (!got.ok) return state().setError(`The materials for the ${it.name} aren't all there.`);
+        for (const t of got.takes) push({ type: "item", actorId: t.who, itemName: t.name, delta: -t.quantity, reason: `upgrading the ${it.name}` });
+      }
+      fee += upgradePrice(it, world, catalog, !!j.mine, rate);
+      minutes += upgradeMinutes(it);
+      const item = freeName(upgraded(it, rules), others);
+      push({ type: "rework", how: "upgrade", actorId: j.who, itemName: it.name, won: true, by: merchant.name, into: item.name, item });
+      better.push(`upgrade ${whose}`);
+    } else {
+      const from = packs.map((p) => ({ who: p.who, gem: p.items.find((x) => x.bears && same(x.name, j.gem ?? "")) })).find((x) => x.gem);
+      const made = from?.gem && isEnchanter(merchant, crafting) ? enchanted(it, from.gem.bears!, rules, crafting) : null;
+      if (!from?.gem || !made) return state().setError(`${merchant.name} can't do that.`);
+      fee += enchantPrice(from.gem, crafting, rate);
+      minutes += ENCHANT_MINUTES;
+      const item = freeName(made.item, others);
+      const lost = made.lost && (made.lost.word ?? effectOf(made.lost, rules)?.name);
+      push({ type: "item", actorId: from.who, itemName: from.gem.name, delta: -1, reason: `set into the ${it.name}` });
+      push({ type: "rework", how: "enchant", actorId: j.who, itemName: it.name, won: true, by: merchant.name, into: item.name, item, ...(lost && { lost }) });
+      better.push(`set the ${from.gem.name} into ${whose}`);
+    }
+  }
   if (minutes) events.push(timeEvent(minutes, `${merchant.name} at work`));
-  if (!bought.length && !sold.length && !done.length && !ordered.length) return;
+  if (!bought.length && !sold.length && !done.length && !ordered.length && !better.length) return;
   const net = sold.reduce((n, l) => n + l.price * l.quantity, 0) - bought.reduce((n, l) => n + l.price * l.quantity, 0) - fee;
   const purse = states[buyer.id]?.coins ?? 0;
   const till = states[merchant.id]?.coins ?? 0;
@@ -2545,7 +2592,7 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
       { type: "coins", actorId: merchant.id, delta: -net, reason: net < 0 ? `paid by ${buyer.name}` : `paid ${buyer.name}` },
     );
   events.push({ type: "trade", merchantId: merchant.id, buyerId: buyer.id, bought: [...bought, ...ordered], sold, net });
-  const what = [bought.length ? `buys ${lineList(bought)} from ${merchant.name}` : "", sold.length ? `sells ${lineList(sold)} to ${bought.length ? "them" : merchant.name}` : "", done.length ? `has ${merchant.name} repair ${done.join(", ")}` : "", ordered.length ? `has ${merchant.name} make ${lineList(ordered)}` : ""].filter(Boolean).join(" and ");
+  const what = [bought.length ? `buys ${lineList(bought)} from ${merchant.name}` : "", sold.length ? `sells ${lineList(sold)} to ${bought.length ? "them" : merchant.name}` : "", done.length ? `has ${merchant.name} repair ${done.join(", ")}` : "", ordered.length ? `has ${merchant.name} make ${lineList(ordered)}` : "", better.length ? `has ${merchant.name} ${better.join(" and ")}` : ""].filter(Boolean).join(" and ");
   const pay = net < 0 ? `, paying ${-net} coin${net === -1 ? "" : "s"}` : net > 0 ? ` for ${net} coin${net === 1 ? "" : "s"}` : ", an even swap";
   appendMessage(chatId, "system", `${buyer.name} ${what}${pay}.`, {}, events);
   stopRequested = false;

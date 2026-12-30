@@ -9,6 +9,7 @@
 import type { Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Rarity, Rules, Ware, World } from "../types";
 import { fitOf } from "./body";
 import { chatTime } from "./calendar";
+import { charged } from "./enchant";
 import { rarityOf } from "./items";
 import { worldLoot } from "./loot";
 import { roll } from "./dice";
@@ -106,10 +107,10 @@ const CLINGS = 35;
 export const CURSE_CHANCE = 5;
 
 /** Something found, as it lies there: nobody knows yet what it is, and now and then there's something wrong with it. */
-export function asLeft(items: Ware[], world: Pick<World, "loot" | "rules"> | undefined): Ware[] {
+export function asLeft(items: Ware[], world: Pick<World, "loot" | "rules" | "crafting"> | undefined, /** They had it on them all along: nothing more is made of it. */ had = false): Ware[] {
   const rules = rulesOf(world as World | undefined);
   const chance = worldLoot(world).curses ?? CURSE_CHANCE;
-  return items.map((w) => {
+  return (had ? items : charged(items, world)).map((w) => {
     if (w.kind === "quest") return w;
     const rank = ["rare", "very_rare", "legendary", "artifact"].indexOf(rarityOf(w.rarity).key);
     let effects: EffectUse[] | undefined;

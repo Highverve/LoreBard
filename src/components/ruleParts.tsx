@@ -1,9 +1,10 @@
 /** The pieces rules are put together from, shared by the Rules tab, the item dialog and the character sheet. */
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
-import type { BarChange, Effect, EffectUse, Rules } from "../types";
+import type { BarChange, Effect, EffectUse, Rules, Spell } from "../types";
 import { newId } from "../lib/defaults";
-import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, lengthText } from "../lib/rules";
+import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, forTarget, lengthText } from "../lib/rules";
+import { canGo, goesOn } from "../lib/enchant";
 import { NumberField } from "./NumberField";
 import { Field } from "./form";
 
@@ -47,8 +48,8 @@ export function AmountInput({ value, onChange, className = "w-20", title }: { va
 
 export const addBtn = "inline-flex items-center gap-1 rounded-full border border-dashed border-white/15 px-2.5 py-1 text-xs text-muted transition hover:border-white/30 hover:text-parchment";
 
-/** Any number of bars, each with how much it changes. */
-export function BarChanges({ value, onChange, options, start = "+10", add = "Bar" }: { value: BarChange[]; onChange: (v: BarChange[]) => void; options: BarOption[]; /** The amount a new one starts with. */ start?: string; add?: string }) {
+/** Any number of bars, each with how much it changes. For an action (`of`), whose bar it is too. */
+export function BarChanges({ value, onChange, options, start = "+10", add = "Bar", of }: { of?: Pick<Spell, "effect">; value: BarChange[]; onChange: (v: BarChange[]) => void; options: BarOption[]; /** The amount a new one starts with. */ start?: string; add?: string }) {
   const free = options.filter((o) => !value.some((b) => b.key === o.key));
   const set = (i: number, p: Partial<BarChange>) => onChange(value.map((b, n) => (n === i ? { ...b, ...p } : b)));
   return (
@@ -66,6 +67,12 @@ export function BarChanges({ value, onChange, options, start = "+10", add = "Bar
                 </option>
               ))}
           </select>
+          {of && (
+            <select className="field w-28 px-2 py-1" aria-label="Whose bar" value={forTarget(of, b) ? "target" : "user"} onChange={(e) => set(i, { on: e.target.value as BarChange["on"] })}>
+              <option value="user">User</option>
+              <option value="target">Target</option>
+            </select>
+          )}
           <button className="icon-btn size-6" title="Remove" onClick={() => onChange(value.filter((_, n) => n !== i))}>
             <X size={12} />
           </button>
@@ -238,8 +245,19 @@ export function EffectForm({ effect: e, onChange, rules, worn = false, shared = 
         <Field label="Note for the story" className="min-w-56 flex-1">
           <input className="field" value={e.text} placeholder="How it shows on them, or what it means. The model reads this." title="A note alone is enough: with no numbers below, the effect is whatever the story makes of it" onChange={(ev) => patch({ text: ev.target.value })} />
         </Field>
+        {shared && canGo(e).length > 1 && (
+          <Field label="Enchants">
+            <select className="field" value={goesOn(e)} title="What it can be put on for good. A weapon brings what harms on whoever it hits." onChange={(ev) => patch({ enchants: ev.target.value as Effect["enchants"] })}>
+              {canGo(e).map((g) => (
+                <option key={g} value={g}>
+                  {{ none: "Nothing", weapon: "Weapons", worn: "Armor, jewelry", any: "Both" }[g]}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="It is">
-          <select className="field" value={e.good ? "good" : "bad"} onChange={(ev) => patch({ good: ev.target.value === "good" || undefined })}>
+          <select className="field" value={e.good ? "good" : "bad"} onChange={(ev) => patch({ good: ev.target.value === "good" || undefined, enchants: undefined })}>
             <option value="bad">Harmful</option>
             <option value="good">Helpful</option>
           </select>

@@ -18,9 +18,10 @@ import { activeText, authorName, contentRules, playerOf, purpose, spellCost } fr
 import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { isSlow, typeNote, typeOf } from "./actiontypes";
-import { JOBS, attributeOf, catalogOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
+import { barName, barsFor, JOBS, attributeOf, catalogOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { canLearn, knowsAction, lessonsOf } from "./skills";
-import { craftingOf, repairable, unknownRecipes } from "./recipes";
+import { drawable, nextUpgrade, seat, wordOf } from "./enchant";
+import { craftingOf, packsOf, recipesOf, repairable, unknownRecipes } from "./recipes";
 import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -443,6 +444,9 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 const norm = (s: string) => s.trim().toLowerCase();
 const MAKES = /\b(craft\w*|forg(?:e|es|ing)|smith\w*|brew\w*|mak(?:e|es|ing)|bak(?:e|es|ing)|cook\w*|sew\w*|weav\w*|build\w*|carv\w*|mix\w*|distil\w*|fletch\w*|assembl\w*|prepar\w*|stitch\w*|construct\w*|whittl\w*|hammer\w*|shap(?:e|es|ing)|smelt\w*|melt\w*|boil\w*|knit\w*|tailor\w*|mou?ld\w*|into (?:an?|the|some|my|our|new|\d+|two|three))\b/i;
 const CUTS_UP = /\b(butcher\w*|gut(?:s|ting)?|fillet\w*|clean\w*|carv\w*|cut\w*|skin\w*|scal(?:e|es|ing)|dress(?:es|ing)?|prepar\w*)\b/i;
+const UPGRADES = /\b(upgrad\w*|improv\w*|reinforc\w*|temper(?:s|ed|ing)?|strengthen\w*|enhanc\w*|hon(?:e|es|ed|ing)|better)\b/i;
+const ENCHANTS = /\b(enchant\w*|imbu\w*|infus\w*|socket\w*|slot\w*|set(?:s|ting)?|install\w*|embed\w*|fit(?:s|ted|ting)?|bind\w*|fus(?:e|es|ed|ing)|appl(?:y|ies|ied))\b/i;
+const DRAWS_OUT = /\b(extract\w*|disenchant\w*|dismantl\w*|salvag\w*|siphon\w*|(?:draw|pull|tak)\w*\b.{0,60}\b(?:out|apart|from))\b/i;
 const PONDERS = /\b(recipe|deduc\w*|(?:work|figur|puzzl)\w* out|use for|uses for|could be made|can be made|could make|can make|made (?:of|with|from) (?:it|this|these)|experiment\w*)\b/i;
 const TEACHES = /\b(recipe|formula|teach\w*|taught|how to|show(?:s|ed|n)? (?:you|them|him|her)|method|secret of)\b/i;
 const MENDS = /\b(mend\w*|repair\w*|fix(es|ed)?|sharpen\w*|re-?forg\w*|patch(es|ed)?|whetstone|restor\w*|good as new)\b/i;
@@ -798,9 +802,12 @@ An effect that only makes them say or feel something has no entries.`,
   // Gear changes need the spell's own words to call for them (the model reaches for "unequip" on anything).
   const said = `${spell.name} ${spell.description} ${detail ?? ""}`;
   const gearWords = /\b(strip|undress|disrob|unequip|remove|take off|takes off|off with|disarm|steal|snatch|grab (?:the|her|his|their)|drop|naked|nude|cloth|garment|armou?r|weapon|equip|wear|dress|melt|dissolv|vanish)/i.test(said);
+  // Bars it changes by rule have changed already.
+  const did = new Set(barsFor(spell).target.map((b) => barName(b.key, target).toLowerCase()));
   return (result.actions ?? [])
     .map((r) => toAction({ ...r, actor: target.name, target: target.name }))
     .filter((a): a is Action => a !== null)
+    .filter((a) => !(a.kind === "resource" && did.has(a.resource.toLowerCase())))
     .map((a) => (a.kind === "condition" ? { ...a, by: caster.id } : a))
     .filter((a) => (a.kind !== "equip" && a.kind !== "lose_item") || gearWords || namesSpell(said, "item" in a ? a.item : ""));
 }
@@ -1134,12 +1141,19 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
   const last = (name: string) => name.toLowerCase().match(/[\p{L}'-]+/gu)?.pop()?.replace(/s$/, "") ?? "";
   const says = (name: string) => last(name).length > 2 && done.toLowerCase().includes(last(name));
   if (!fight && MAKES.test(done)) {
-    const made = craftingOf(ctx.world).recipes.filter((r) => says(r.name));
+    // (One of the gems only when its effect is named: they all end in the same word.)
+    const made = recipesOf(ctx.world).filter((r) => says(r.name) && (!r.made || done.toLowerCase().includes(r.name.split(" ")[0].toLowerCase())));
     // "I forge a longsword" isn't the dagger too: the names that match in full come first.
     const full = made.filter((r) => done.toLowerCase().includes(r.name.toLowerCase()));
     for (const r of (full.length ? full : made).slice(0, 8)) menu.set(`Make ${r.name}, by crafting, brewing or cooking it`, () => ({ kind: "craft", actor: me.id, recipe: r.id }));
   }
   if (!fight && MENDS.test(done)) for (const i of repairable(st.inventory, rulesOf(ctx.world))) if (says(i.name)) menu.set(`Repair their ${i.name}`, () => ({ kind: "fix", actor: me.id, item: i.name }));
+  if (!fight && UPGRADES.test(done)) for (const i of st.inventory) if (says(i.name) && nextUpgrade(i, craftingOf(ctx.world))) menu.set(`Upgrade their ${i.name}: make it better than it is`, () => ({ kind: "upgrade", actor: me.id, item: i.name }));
+  if (!fight && ENCHANTS.test(done) && craftingOf(ctx.world).enchanting)
+    for (const g of packsOf(ctx.chat, me.id, states).flatMap((p) => p.items).filter((g) => g.bears && g.veiled !== "all" && (says(g.name) || done.toLowerCase().includes(g.name.split(" ")[0].toLowerCase()))).slice(0, 3))
+      for (const i of st.inventory) if (i !== g && says(i.name) && seat(g.bears!, i, rulesOf(ctx.world), craftingOf(ctx.world))) menu.set(`Put the effect of the ${g.name} into their ${i.name}`, () => ({ kind: "enchant", actor: me.id, item: i.name, gem: g.name }));
+  if (!fight && DRAWS_OUT.test(done) && craftingOf(ctx.world).extract)
+    for (const i of st.inventory) if (says(i.name)) for (const u of drawable(i, rulesOf(ctx.world))) menu.set(`Draw ${wordOf(u, rulesOf(ctx.world), i.base ?? i.name)} out of their ${i.name} into a gem, which destroys it`, () => ({ kind: "extract", actor: me.id, item: i.name, effect: u.is?.id ?? u.effect }));
   if (!fight && PONDERS.test(done)) for (const i of st.inventory) if (says(i.name) && i.veiled !== "all") menu.set(`Study the ${i.name} to work out what could be made with it`, () => ({ kind: "discover", actor: me.id, item: i.name }));
   spots = fight || !GATHERS.test(done) ? [] : here.flatMap((t) => { const s = spotOf(t.thing, gatheringOf(ctx.world)); return s && !t.broken ? [{ t, ...s }] : []; });
   if (!fight && CUTS_UP.test(done)) for (const i of st.inventory) if (says(i.name) && catalogOf(i)?.creature) menu.set(`Butcher the ${i.name} for its meat and parts`, () => ({ kind: "butcher", actor: me.id, item: i.name }));
@@ -1314,7 +1328,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
-export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "discover", "gather", "butcher"]);
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher"]);
 
 // ---------------------------------------------------------------------------
 // What a character does on their turn

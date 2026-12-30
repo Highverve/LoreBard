@@ -9,7 +9,7 @@ import { gatheringOf, goesLeft, mostGoes, PICKED_CLEAN, spotOf } from "../lib/ga
 import { deriveStates, isDead } from "../lib/mechanics";
 import { bodiesAt, bodyOf, deedRoll, deedsFor, deriveThings, groundOf, stateWords, thingsAt, type Deed, type ThingNow } from "../lib/things";
 import { useImage } from "../lib/images";
-import { iconKey, rarityOf } from "../lib/items";
+import { iconKey, iconOf, rarityOf } from "../lib/items";
 import { PanelSection } from "./PanelSection";
 import { HoldDialog } from "./HoldCard";
 import { CraftDialog } from "./CraftDialog";
@@ -107,7 +107,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
             ))}
             {items.map((i) => (
               <button key={i.name} className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-white/5" title={[veil.item(i).effect, veil.item(i).description].filter(Boolean).join(" — ") || undefined} onClick={() => setHold(groundOf(place))}>
-                <ItemIconBox icon={i.icon ?? chat.itemIcons?.[iconKey(i.name)]} size={28} />
+                <ItemIconBox icon={iconOf(i, chat.itemIcons)} size={28} />
                 <span className={`min-w-0 flex-1 truncate ${rarityOf(i.rarity).text}`}>{veil.item(i).name}</span>
                 {i.quantity > 1 && <span className="tabular-nums text-muted">×{i.quantity}</span>}
               </button>

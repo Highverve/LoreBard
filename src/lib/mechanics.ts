@@ -4,9 +4,10 @@
  */
 import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
-import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
 import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
+import { charged, drawable, enchantDc, enchanted, ENCHANT_MINUTES, extractDc, freeName, gemStock, gemWith, holderPart, isHolder, nextUpgrade, seat, slotsFor, upgradeDc, upgraded, upgradeMinutes, upgradeParts } from "./enchant";
 import { catalogMatch, copyFields, rarityOf } from "./items";
 import { asWhole, barsOn, changeItemBar, fewer, handed, inNeed, more, restoring, settled, toRepair, useBars, valueOf, wearDown, wornBy } from "./itembars";
 import { isDiceExpression, realDice, roll } from "./dice";
@@ -21,14 +22,14 @@ import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, 
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, catalogOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
 import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
-import { craftingOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
+import { craftingOf, isEnchanter, recipesOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
 import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
 import { between, RESOURCE, rollItems, worldLoot } from "./loot";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
@@ -170,6 +171,17 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
         for (const i of st.inventory) if (i.veiled && i.name.toLowerCase() === e.itemName.toLowerCase()) i.veiled = id === e.actorId && (e.how === "inspect" || e.how === "held") ? undefined : "curse";
       break;
     }
+    case "rework": {
+      const it = e.item && e.into ? s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase()) : undefined;
+      if (!it) break;
+      const rules = rulesFor(c);
+      const same = s.inventory.find((i) => i !== it && i.name.toLowerCase() === e.into!.toLowerCase());
+      const next = same && !it.equipped ? more(asWhole(same), 1, rules, e.item!.pieces) : settled({ ...e.item!, id: `story:${e.into!.toLowerCase()}`, name: e.into!, quantity: 1, equipped: it.equipped, at: it.at, yes: it.yes }, rules);
+      // The rest of the stack stays as it was, in the pack.
+      const rest = it.quantity > 1 ? fewer({ ...it, equipped: false, at: undefined }, 1, rules, it.pieces ? [it.pieces[0] ?? {}] : undefined) : undefined;
+      s.inventory = s.inventory.flatMap((i) => (i === it ? [...(next.id === same?.id ? [] : [next]), ...(rest ? [rest] : [])] : i === same && next.id === same.id ? [next] : [i]));
+      break;
+    }
     case "lift": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
       if (!it) break;
@@ -301,6 +313,12 @@ export type Action =
   | { kind: "craft"; actor: string; recipe: string; times?: number }
   /** Repairs something with materials, at a workstation. `of`: whose it is, when not theirs. */
   | { kind: "fix"; actor: string; item: string; of?: string }
+  /** Makes a weapon or armor a level better, with materials (lib/enchant.ts). */
+  | { kind: "upgrade"; actor: string; item: string; of?: string }
+  /** Puts the effect a gem holds into something. `over`: the enchantment to lose for it, by effect id. */
+  | { kind: "enchant"; actor: string; item: string; of?: string; gem: string; over?: ID }
+  /** Draws an effect (by id) out of something into a plain gem. It destroys the thing. */
+  | { kind: "extract"; actor: string; item: string; of?: string; effect?: ID }
   /** Sits down over an item to work out what could be made with it. */
   | { kind: "discover"; actor: string; item: string }
   /** Sets to work on something that gives something (lib/gathering.ts), by id or name. `open`: only goes up to it. */
@@ -1029,6 +1047,7 @@ function takeHold(uses: EffectUse[] | undefined, when: EffectUse["when"], from: 
   for (const u of uses ?? []) {
     const effect = u.when === when ? effectOf(u, rules) : undefined;
     const whom = u.self ? from : target;
+    if (effect && u.chance !== undefined && Math.random() * 100 >= u.chance) continue;
     if (effect && whom && (!u.only?.trim() || ctx.yes?.(u.only.trim()))) layOn(effect, whom, from.id, ctx, push, events);
   }
 }
@@ -1112,7 +1131,8 @@ const short = (lines: ReturnType<typeof gather>["lines"]) => lines.filter((l) =>
 function craft(a: Extract<Action, { kind: "craft" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
   const crafting = craftingOf(ctx.world);
   const catalog = ctx.catalog ?? [];
-  const recipe = crafting.recipes.find((r) => r.id === a.recipe) ?? named(crafting.recipes, a.recipe, (r) => r.name);
+  const all = recipesOf(ctx.world);
+  const recipe = all.find((r) => r.id === a.recipe) ?? named(all, a.recipe, (r) => r.name);
   const makes = recipe && makesOf(recipe, catalog);
   if (!recipe || !makes) throw new Error(`There is no way to make ${a.recipe}`);
   if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
@@ -1133,17 +1153,21 @@ function craft(a: Extract<Action, { kind: "craft" }>, actor: Character, ctx: Res
     won = r.total >= dc;
     fine = won && (r.nat === 20 || r.total >= dc + FINE);
   }
+  const before = packs.flatMap((p) => p.items);
   useUp(won ? got.takes : spoiled(got.takes), won ? `made into ${recipe.name}` : "spoiled", push);
   if (fee) push({ type: "coins", actorId: actor.id, delta: -fee, reason: `making ${recipe.name}` });
   const count = recipe.count * times;
   // What lasts lasts longer; of what doesn't, there's one more.
-  const like = { ...copyFields(makes), id: "", quantity: 1 } as Item;
+  // An enchanted gem is the plain one that went into it, with the effect in it.
+  const stone = recipe.made?.bears && got.takes.map((t) => ctx.states[t.who].inventory.find((i) => i.name === t.name) ?? before.find((i) => i.name === t.name)).find((i) => i && isHolder(i, crafting, catalog));
+  const fields = stone ? gemWith({ ...stone, quantity: 1 }, recipe.made!.bears!, rulesOf(ctx.world)) : copyFields(makes);
+  const like = { ...fields, id: "", quantity: 1 } as Item;
   const lasting = fine && count === 1 ? barsOn(like, rulesOf(ctx.world)).find((b) => b.repair) : undefined;
-  const name = lasting ? `Fine ${makes.name}` : makes.name;
+  const name = lasting ? `Fine ${makes.name}` : fields.name;
   const made = count + (fine && !lasting ? 1 : 0);
   push({ type: "craft", actorId: actor.id, recipeId: recipe.id, name, count: made, won, ...(fine && { fine }), ...(station && { station: station.name }) });
   if (won) {
-    push({ type: "item", actorId: actor.id, itemName: name, delta: made, reason: "made", item: { ...copyFields(makes), name, ...(lasting && { gauges: { ...makes.gauges, [lasting.key]: Math.round(lasting.max * 1.3) }, value: Math.round((makes.value || 1) * 1.3) }) } });
+    push({ type: "item", actorId: actor.id, itemName: name, delta: made, reason: "made", item: { ...fields, name, ...(lasting && { gauges: { ...makes.gauges, [lasting.key]: Math.round(lasting.max * 1.3) }, value: Math.round((makes.value || 1) * 1.3) }) } });
     const left = recipe.leaves && makesOf(recipe.leaves, catalog);
     if (left) push({ type: "item", actorId: actor.id, itemName: left.name, delta: recipe.leaves!.count * times, reason: "left over", item: copyFields(left) });
   }
@@ -1180,7 +1204,7 @@ function gatherFrom(a: Extract<Action, { kind: "gather" }>, actor: Character, ct
     for (const x of rows) {
       const i = catalog.find((c) => c.id === x.itemId);
       const n = i && Math.random() * 100 < x.chance ? between(x.items) : 0;
-      if (i && n > 0) got.push({ ...copyFields(i), quantity: n });
+      if (i && n > 0) got.push(...charged([{ ...copyFields(i), quantity: n }], ctx.world));
     }
     const { tables } = worldLoot(ctx.world);
     for (const x of byHand ? [] : type.tables) {
@@ -1188,7 +1212,7 @@ function gatherFrom(a: Extract<Action, { kind: "gather" }>, actor: Character, ct
       if (!table) continue;
       const more = rollItems(table, catalog, `${name} ${spot.description}`, { rules, many: () => 1 });
       const raw = (w: Ware) => !!catalog.find((i) => i.id === w.catalogId && (i.material || i.tags?.includes(RESOURCE)));
-      got.push(...more.filter(raw), ...asLeft(more.filter((w) => !raw(w)), ctx.world));
+      got.push(...charged(more.filter(raw), ctx.world), ...asLeft(more.filter((w) => !raw(w)), ctx.world));
     }
   }
   push({ type: "gather", change: "go", actorId: actor.id, thingId, name, used: mostGoes(t.thing, type) - had + 1, at, left: had - 1, won, items: got.map(({ name, quantity }) => ({ name, quantity })), ...(tool && { tool: tool.item.name }), ...(roll && { roll }), ...(type.minutes > 0 && { minutes: type.minutes }) });
@@ -1241,6 +1265,97 @@ function fix(a: Extract<Action, { kind: "fix" }>, actor: Character, ctx: Resolve
   useUp(gather([{ ...part, count: n }], packs, catalog).takes, `repairing the ${item.name}`, push);
   for (const b of bars) changeItemBar(wearing(owner, item.name, ctx, push), b.key, n >= part.count ? b.max : Math.ceil((b.max * n) / 4), "repaired", n >= part.count ? "all" : "worst");
   push(timeEvent(REPAIR_MINUTES * n, `repairing the ${item.name}`));
+}
+
+/** Someone's thing to be worked on at a workstation that does this, or why it can't be. */
+function toWorkOn(a: { item: string; of?: string }, actor: Character, doing: string, stations: Workstation[], ctx: ResolveContext, events: GameEvent[]): { owner: Character; item: Item; packs: ReturnType<typeof packsOf> } {
+  const packs = packsOf(ctx.chat, actor.id, ctx.states);
+  const owner = (a.of && findParticipant(ctx, a.of)) || actor;
+  const item = packs.some((p) => p.who === owner.id) ? fuzzyFind(ctx.states[owner.id].inventory, a.item) : undefined;
+  if (!item) throw new NotInPartyError(`${owner.name} has no "${a.item}"`);
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  if (item.veiled === "all") throw new Error("First find out what it is");
+  if (item.out) throw new Error(`The ${item.name} has to be repaired first`);
+  const here = stationsHere(ctx, events);
+  if (!stations.some((s) => here.some((x) => x.key === s.key))) throw new Error(stations.length ? `${doing} the ${item.name} takes ${stations.map((s) => withArticle(s.name.toLowerCase())).join(" or ")}, and there is none here` : `${doing} the ${item.name} can't be done here`);
+  return { owner, item, packs };
+}
+const withArticle = (s: string) => `${/^[aeiou]/i.test(s) ? "an" : "a"} ${s}`;
+
+/** Makes a weapon or armor a level better. Falling short costs the materials, never the thing. */
+function upgrade(a: Extract<Action, { kind: "upgrade" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const crafting = craftingOf(ctx.world);
+  const catalog = ctx.catalog ?? [];
+  const rules = rulesOf(ctx.world);
+  if (!crafting.upgrades) throw new Error("Nothing can be upgraded in this world");
+  const mine = fuzzyFind(ctx.states[((a.of && findParticipant(ctx, a.of)) || actor).id].inventory, a.item);
+  const { owner, item, packs } = toWorkOn(a, actor, "Upgrading", mine ? stationsToRepair(mine, crafting) : [], ctx, events);
+  const level = nextUpgrade(item, crafting);
+  if (!level) throw new Error(`The ${item.name} can't be made any better`);
+  const got = gather(upgradeParts(item, ctx.world, catalog), packs, catalog);
+  if (!got.ok) throw new Error(`Upgrading the ${item.name} takes ${short(got.lines)}`);
+  const dc = upgradeDc(item);
+  const won = !crafting.rolls || rollCheck(actor, attributeOf("dex", rules)?.key ?? "dex", `Upgrade the ${item.name}`, dc, ctx, events).total >= dc;
+  useUp(got.takes, won ? `upgrading the ${item.name}` : "spoiled", push);
+  const minutes = upgradeMinutes(item);
+  const better = won ? freeName(upgraded(item, rules), ctx.states[owner.id].inventory.filter((i) => i !== item || i.quantity > 1)) : undefined;
+  push({ type: "rework", how: "upgrade", actorId: owner.id, itemName: item.name, won, ...(owner.id !== actor.id && { by: actor.name }), ...(better && { into: better.name, item: better }) });
+  push(timeEvent(minutes, `upgrading the ${item.name}`));
+}
+
+/** Puts the effect of a gem into something. Falling short costs the gem. */
+function enchant(a: Extract<Action, { kind: "enchant" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const crafting = craftingOf(ctx.world);
+  const rules = rulesOf(ctx.world);
+  if (!crafting.enchanting) throw new Error("Nothing can be enchanted in this world");
+  const { owner, item, packs } = toWorkOn(a, actor, "Enchanting", crafting.stations.filter((s) => s.enchants), ctx, events);
+  const from = packs.map((p) => ({ who: p.who, gem: fuzzyFind(p.items.filter((i) => i.bears), a.gem) })).find((x) => x.gem);
+  if (!from?.gem) throw new Error(`Nobody here has "${a.gem}" with an effect in it`);
+  const gem = from.gem;
+  if (gem.veiled === "all") throw new Error("First find out what it is");
+  const made = enchanted(item, gem.bears!, rules, crafting, a.over);
+  if (!made) throw new Error(slotsFor(item, crafting) < 1 ? `The ${item.name} can't hold an effect` : seat(gem.bears!, item, rules, crafting) ? `The ${item.name} has that already` : `What the ${gem.name} holds doesn't go on the ${item.name}`);
+  let won = true;
+  let flaw: Effect | undefined;
+  if (crafting.rolls) {
+    const dc = enchantDc(item);
+    const r = rollCheck(actor, attributeOf(crafting.enchantAbility, rules)?.key ?? crafting.enchantAbility, `Enchant the ${item.name}`, dc, ctx, events);
+    won = r.total >= dc && r.nat !== 1;
+    const flaws = (rules.defects ?? []).filter((d) => !d.stuck && !cursesOf(item).some((u) => u.effect === d.id));
+    if (r.nat === 1 && crafting.enchantFlaws) flaw = flaws[Math.floor(Math.random() * flaws.length)];
+  }
+  push({ type: "item", actorId: from.who, itemName: gem.name, delta: -1, reason: won ? `set into the ${item.name}` : "shattered" });
+  const lost = made.lost && (made.lost.word ?? effectOf(made.lost, rules)?.name);
+  const next = won ? made.item : flaw ? { ...made.plain, effects: [...(itemRules(item).effects ?? []), { effect: flaw.id, when: "worn" as const, curse: true }] } : undefined;
+  const named = next && freeName(next, ctx.states[owner.id].inventory.filter((i) => i !== item || i.quantity > 1));
+  push({ type: "rework", how: "enchant", actorId: owner.id, itemName: item.name, won, ...(owner.id !== actor.id && { by: actor.name }), ...(named && { into: named.name, item: named }), ...(won && lost && { lost }), ...(flaw && { flaw: flaw.name }) });
+  push(timeEvent(ENCHANT_MINUTES, `enchanting the ${item.name}`));
+}
+
+/** Draws an effect out of something and into a plain gem. The thing is gone; falling short wears it down, or is the end of it too. */
+function extract(a: Extract<Action, { kind: "extract" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const crafting = craftingOf(ctx.world);
+  const rules = rulesOf(ctx.world);
+  const catalog = ctx.catalog ?? [];
+  if (!crafting.enchanting || !crafting.extract) throw new Error("Effects can't be drawn out of things in this world");
+  const { owner, item, packs } = toWorkOn(a, actor, "Drawing an effect out of", crafting.stations.filter((s) => s.enchants), ctx, events);
+  const all = drawable(item, rules);
+  const use = all.find((u) => idOfUse(u) === a.effect) ?? all[0];
+  if (!use) throw new Error(`There is no effect to draw out of the ${item.name}`);
+  if (item.equipped && item.quantity < 2) mustComeOff(owner, item, ctx);
+  const take = holderPart(crafting).map((p) => gather([p], packs, catalog)).find((g) => g.ok)?.takes[0];
+  const plain = take && ctx.states[take.who].inventory.find((i) => i.name === take.name);
+  if (!take || !plain) throw new Error(`It takes 1 ${holderPart(crafting).map(partName).join(" or ")} to hold the effect (0 at hand)`);
+  const dc = extractDc(item, crafting);
+  const won = !crafting.rolls || rollCheck(actor, attributeOf(crafting.enchantAbility, rules)?.key ?? crafting.enchantAbility, `Draw the effect out of the ${item.name}`, dc, ctx, events).total >= dc;
+  const gem = won ? freeName(gemWith({ ...plain, quantity: 1 }, use, rules, item.base ?? item.name), ctx.states[actor.id].inventory) : undefined;
+  push({ type: "rework", how: "extract", actorId: owner.id, itemName: item.name, won, ...(owner.id !== actor.id && { by: actor.name }), ...(gem && { into: gem.name }) });
+  useUp([take], won ? "holds the effect now" : "shattered", push);
+  if (gem) push({ type: "item", actorId: actor.id, itemName: gem.name, delta: 1, reason: "made", item: gem });
+  const bar = won || crafting.extractFail === "lose" ? undefined : barsOn(item, rules).find((b) => b.repair);
+  if (won || crafting.extractFail === "lose") push({ type: "item", actorId: owner.id, itemName: item.name, delta: -1, reason: "destroyed" });
+  else if (bar) changeItemBar(wearing(owner, item.name, ctx, push), bar.key, -Math.ceil(bar.max / 2), "drawing the effect out", undefined, true);
+  push(timeEvent(ENCHANT_MINUTES, `drawing the effect out of the ${item.name}`));
 }
 
 /** An hour over an item, for a use nobody here knows yet. */
@@ -1507,6 +1622,15 @@ function foeOf(ctx: ResolveContext, attacker: Character): Character | undefined 
   return p && ctx.characters[p.characterId];
 }
 
+/** The one they face in a fight or a contest, when there is only one: whom something resisted is meant for when nobody is named. */
+function rivalOf(ctx: ResolveContext, who: Character): Character | undefined {
+  const foes = fightOf(ctx.chat)?.foes;
+  if (!foes) return undefined;
+  const ours = !foes.has(who.id);
+  const them = ctx.chat.participants.filter((p) => isPresent(p) && ctx.characters[p.characterId] && !isDown(ctx.characters[p.characterId], ctx.states[p.characterId]) && (ours ? foes.has(p.characterId) : p.characterId === ctx.chat.playerCharacterId || p.status === "group"));
+  return them.length === 1 ? ctx.characters[them[0].characterId] : undefined;
+}
+
 /** In a friendly match blows are pulled: nothing takes the last of anyone's health. Null when that leaves nothing of it. */
 function pulled(ctx: Pick<ResolveContext, "chat" | "states">, e: GameEvent): GameEvent | null {
   if (e.type !== "hp" || e.delta >= 0 || fightOf(ctx.chat)?.intent?.aim !== "spar") return e;
@@ -1627,12 +1751,17 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const have = st.resources[key] ?? 0;
         if (have < cost) return push({ type: "note", text: `${caster.name} lacks the ${def.name} for ${spell.name} (needs ${cost}, has ${have})` });
       }
-      for (const b of barsOf(spell)) changeBar(b, caster, spell.name, push, events);
-      const land = (target: Character) => takeHold(spell.effects, "use", caster, target, { ...ctx, lifting: a.on }, push, events);
+      const bars = barsFor(spell);
+      for (const b of bars.user) changeBar(b, caster, spell.name, push, events);
+      // What it does to whoever it takes hold of: their bars, then its effects.
+      const land = (target: Character) => {
+        for (const b of bars.target) if (!(childAbout(ctx) && ofDesire({ name: resourceDef(target, b.key)?.name ?? b.key }))) changeBar(b, target, spell.name, push, events);
+        takeHold(spell.effects, "use", caster, target, { ...ctx, lifting: a.on }, push, events);
+      };
       // Aimed at someone who can resist it: an opposed roll. If they win, nothing else happens.
       // The player's details can say what it does this time ("convince her to drop the knife").
       const resist = resistOf(a.detail && !spell.resist ? { ...spell, description: `${spell.description} ${a.detail}`, type: typeOf(spell, kinds).key } : spell, kinds);
-      const aimedAt = a.target ? findParticipant(ctx, a.target) : undefined;
+      const aimedAt = a.target ? findParticipant(ctx, a.target) : resist ? rivalOf(ctx, caster) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
       if (aimedAt && aimedAt.id !== caster.id && ROMANTIC.test(`${spell.name} ${spell.description} ${a.detail ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
       if (contested && !contest(caster, bestFor(caster, typeOf(spell, kinds)) ?? contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx, spell.rank)) return;
@@ -1705,7 +1834,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // By its rules: bars, and what the world's bars make of its kind ("food").
       const rules = itemRules(item);
       const uses = useBars(item, rulesOf(ctx.world));
-      const written = item.recipe && craftingOf(ctx.world).recipes.find((r) => r.id === item!.recipe);
+      const written = item.recipe && recipesOf(ctx.world).find((r) => r.id === item!.recipe);
       if (item.recipe) {
         if (!written) return push({ type: "note", text: "Nobody can make sense of it any more" });
         if (knownRecipes(ctx.chat, ctx.world).includes(written)) return push({ type: "note", text: `The group already knows how to make ${written.name}` });
@@ -1991,6 +2120,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return gatherFrom(a, who(a.actor)!, ctx, push, events);
     case "butcher":
       return butcher(a, who(a.actor)!, ctx, push);
+    case "upgrade":
+      return upgrade(a, who(a.actor)!, ctx, push, events);
+    case "enchant":
+      return enchant(a, who(a.actor)!, ctx, push, events);
+    case "extract":
+      return extract(a, who(a.actor)!, ctx, push, events);
     case "discover":
       return discover(a, who(a.actor)!, ctx, push, events);
 
@@ -2260,7 +2395,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const fresh = new Set(unknownRecipes(ctx.chat, ctx.world).map((r) => r.id));
       const me = ctx.chat.playerCharacterId;
       const scroll = Math.random() < 0.5 ? someScroll(merchantRecipes(seller, ctx.world, ctx.catalog ?? []).map((x) => x.recipe).filter((r) => fresh.has(r.id)), ctx.catalog ?? [], me && ctx.states[me] ? packsOf(ctx.chat, me, ctx.states) : []) : undefined;
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: scroll ? [...wares, scroll] : wares });
+      // Someone who enchants for a living has a gem or two that hold something; others now and then a thing that does.
+      const goods = [...charged(wares, ctx.world), ...(isEnchanter(seller, craftingOf(ctx.world)) ? gemStock(ctx.world, ctx.catalog ?? [], 2) : []), ...(scroll ? [scroll] : [])];
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: goods.filter((w, i) => goods.findIndex((x) => x.name === w.name) === i) });
       return;
     }
 
@@ -2392,6 +2529,13 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       if (!e.say) return "";
       const whose = `${name}'s ${e.itemName}`;
       return e.say === "broken" ? `${whose} is broken` : e.say === "empty" ? `${whose} is empty` : `${whose}${e.say === "low" ? " is wearing out" : ""}: ${e.bar} ${e.left}/${e.max}`;
+    }
+    case "rework": {
+      const whose = e.by ? `${name}'s ${e.itemName}` : `the ${e.itemName}`;
+      const who = e.by ?? name;
+      if (!e.won) return `${who} fails to ${e.how === "extract" ? `draw the effect out of ${whose}` : `${e.how} ${whose}`}${e.flaw ? `, and leaves a defect in it: ${e.flaw.toLowerCase()}` : ""}`;
+      if (e.how === "extract") return `${who} draws the effect out of ${whose}, and the ${e.into} holds it now`;
+      return `${who} ${e.how === "upgrade" ? "upgrades" : "enchants"} ${whose}: it is ${withArticle(e.into!)} now${e.lost ? `, without ${e.lost}` : ""}`;
     }
     case "lift":
       return `Nothing is wrong with ${name}'s ${e.itemName} any more`;

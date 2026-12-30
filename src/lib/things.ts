@@ -345,12 +345,12 @@ export function drawContents(thing: Thing, place: Location | undefined, catalog:
 }
 
 /** What a slain creature leaves on the ground: what it still carried, what its body leaves, and what its loot table adds. */
-export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }): Hold {
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules" | "crafting">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }): Hold {
   const s = m.sheet;
   const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
   const ware = (i: Item): Ware => ({ ...wareFields(i), quantity: i.quantity });
   // Its own hide is no riddle; what it had on it may be.
-  const own = [...(m.remains ?? []).map(ware), ...asLeft(left.items.filter((i) => i.quantity > 0).map(ware), world)];
+  const own = [...(m.remains ?? []).map(ware), ...asLeft(left.items.filter((i) => i.quantity > 0).map(ware), world, true)];
   if (!table) return { items: own, coins: left.coins };
   // An animal has no purse, and leaves only what's of itself.
   const carries = carriesThings(s);

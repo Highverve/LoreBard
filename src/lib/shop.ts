@@ -49,9 +49,11 @@ export const sellPrice = (i: { value?: number; rarity?: Item["rarity"]; kind?: I
   i.kind === "quest" ? 0 : Math.max(1, Math.floor(worth(i) * left * rates(haggled).sell));
 
 /** Whether they can repair this: someone whose trade is in such things, and whose trade is not in everything. */
-export function repairs(merchant: Character, i: Item, world?: Pick<World, "loot" | "rules">): boolean {
+export const repairs = (merchant: Character, i: Item, world?: Pick<World, "loot" | "rules">): boolean => toRepair(i, rulesOf(world)).length > 0 && dealsIn(merchant, i, world);
+/** Whether things like this are their trade. */
+export function dealsIn(merchant: Character, i: Item, world?: Pick<World, "loot" | "rules">): boolean {
   const table = isMerchant(merchant) ? waresTable(merchant, worldLoot(world).tables) : undefined;
-  return !!table?.from?.length && toRepair(i, rulesOf(world)).length > 0 && fits(i, table, rulesOf(world));
+  return !!table?.from?.length && fits(i, table, rulesOf(world));
 }
 
 export interface ShopVisit {

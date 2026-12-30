@@ -5,7 +5,8 @@ import { useStore } from "../store";
 import { fitLabel, fitOf, partsOf, PART_STATES, placeFor, ruined, slotsOf, tied } from "../lib/body";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
-import { iconKey, rarityOf } from "../lib/items";
+import { iconOf, rarityOf } from "../lib/items";
+import { workText } from "../lib/enchant";
 import { catalogOf, effectDoes, rulesFor } from "../lib/rules";
 import { boundTo, cursesOf, curseNames, triedAlready, witsName } from "../lib/unknown";
 import { barText, BarStrip, tileBars } from "./ItemBars";
@@ -45,7 +46,7 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onButche
   const veil = useVeil(chatId);
   const rules = rulesFor(c);
   /** What the tile says of it: its plain name while nobody knows it, and what's wrong with it once that's found out. */
-  const say = (i: Item, first?: string) => about(veil.item(i), [barText(i, rules), !i.veiled && cursesOf(i).length > 0 && `Defects: ${curseNames(i, rules)}`, first].filter(Boolean).join("\n"));
+  const say = (i: Item, first?: string) => about(veil.item(i), [i.veiled !== "all" && workText(i, rules), barText(i, rules), !i.veiled && cursesOf(i).length > 0 && `Defects: ${curseNames(i, rules)}`, first].filter(Boolean).join("\n"));
   const look = (i: Item) => {
     if (!i.veiled && catalogOf(i)?.creature)
       return (
@@ -76,7 +77,7 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onButche
     );
   };
   const [picking, setPicking] = useState<string | null>(null);
-  const icon = (i: Item) => i.icon ?? icons?.[iconKey(i.name)];
+  const icon = (i: Item) => iconOf(i, icons);
   const slots = slotsOf(c);
   const bad = ruined(c, st);
   const fast = tied(st);

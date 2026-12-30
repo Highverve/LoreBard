@@ -58,6 +58,8 @@ export function wield(c: Character, st: ParticipantState | undefined, item: Item
   const by = (kind.abilities.length ? kind.abilities : OTHER.abilities).reduce((best, a) => (score(a) > score(best) ? a : best));
   const rank = st?.trained?.[weaponSkill(kind)] ?? 0;
   const mod = abilityMod(score(by));
-  const more = mod + rankBonus(dice, rank);
-  return { kind, by, rank, mod: mod + rank, ...(dice && { damage: `${dice}${more ? fmtMod(more) : ""}` }) };
+  // A better blade hits more surely, and harder.
+  const edge = item && !item.out ? (item.upgrade ?? 0) : 0;
+  const more = mod + rankBonus(dice, rank) + edge;
+  return { kind, by, rank, mod: mod + rank + edge, ...(dice && { damage: `${dice}${more ? fmtMod(more) : ""}` }) };
 }

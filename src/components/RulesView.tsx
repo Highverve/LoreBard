@@ -525,8 +525,8 @@ export function ActionList({ world, open, setOpen }: { world: World; open: ID | 
           <Field label="What it does">
             <input className="field" value={a.description} onChange={(e) => update(a.id, { description: e.target.value })} />
           </Field>
-          <Field label="Bars" hint="What it spends (−) or gives back (+) to whoever does it. Without enough of what it spends, it can't be done.">
-            <BarChanges value={barsOf(a)} options={barOptions(rules)} start="-5" onChange={(bars) => update(a.id, withBars(bars))} />
+          <Field label="Bars" hint="What it spends (−) or gives (+), and whose bar it is. Without enough of what it spends, it can't be done.">
+            <BarChanges of={a} value={barsOf(a)} options={barOptions(rules)} start="-5" onChange={(bars) => update(a.id, withBars(bars))} />
           </Field>
           <Field label="Leaves">
             <EffectUses action value={a.effects ?? []} rules={rules} name={a.name} onChange={(effects) => update(a.id, { effects: effects.length ? effects : undefined })} />

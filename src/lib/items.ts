@@ -99,7 +99,9 @@ export const copyFields = (c: CatalogItem): Omit<Item, "id" | "quantity"> => ({
   rarity: c.rarity,
   value: c.value,
   icon: c.icon,
-  catalogId: c.id,
+  ...(c.bears && { bears: c.bears }),
+  // (An enchanted gem made by a recipe is in no catalog.)
+  ...(!c.id.startsWith("gem:") && { catalogId: c.id }),
 });
 
 /**
@@ -122,6 +124,8 @@ export function withCatalogIcons(inventory: Item[], catalog: Record<ID, CatalogI
 
 /** What an adventure keeps a carried item's icon under: its name, so every copy of it shows the same one. */
 export const iconKey = (name: string) => name.trim().toLowerCase();
+/** Its picture: its own, or the one drawn in this adventure, also from before it was worked on. */
+export const iconOf = (i: { name: string; icon?: string; base?: string }, drawn?: Record<string, string>): string | undefined => i.icon ?? drawn?.[iconKey(i.name)] ?? (i.base ? drawn?.[iconKey(i.base)] : undefined);
 
 export const toInventoryItem = (c: CatalogItem, quantity = 1): Item => ({ id: newId(), quantity, ...copyFields(c) });
 

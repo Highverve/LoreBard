@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Plus, Trash2, Upload, X } from "lucide-react";
 import type { CatalogItem, ItemKind, ItemBar, Rarity, Rules } from "../types";
 import { rulesOf, signed } from "../lib/rules";
+import { enchantments } from "../lib/enchant";
+import { craftingOf } from "../lib/recipes";
 import { lessonsOf } from "../lib/skills";
 import { guessWeapon, weaponKindsOf } from "../lib/weapons";
 import { hasOfItself, usualMax } from "../lib/itembars";
@@ -215,6 +217,10 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
     }
   };
   const r = rarityOf(d.rarity);
+  const theirWorld = worlds[d.worldIds[0] ?? ""];
+  const theirRules = rulesOf(theirWorld);
+  // Only what this world puts effects into.
+  const holds = (material?: string) => !!material && craftingOf(theirWorld).enchanting && craftingOf(theirWorld).gems.includes(material);
   const freeWorlds = Object.values(worlds)
     .filter((w) => !d.worldIds.includes(w.id))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -313,7 +319,7 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
               </Field>
               {(d.kind === "misc" || d.kind === "consumable") && (
                 <Field label="Material">
-                  <select className="field" value={d.material ?? ""} onChange={(e) => patch({ material: e.target.value || undefined })}>
+                  <select className="field" value={d.material ?? ""} onChange={(e) => patch({ material: e.target.value || undefined, ...(!holds(e.target.value) && { bears: undefined }) })}>
                     <option value="">None</option>
                     {MATERIALS.map((x) => (
                       <option key={x.key} value={x.key} title={x.says}>
@@ -323,7 +329,20 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
                   </select>
                 </Field>
               )}
-              <Field label="Effect" className="col-span-2">
+              {holds(d.material) && (
+                <Field label="Holds">
+                  <select className="field" title="An effect that can be set into something" value={d.bears?.is ? "own" : (d.bears?.effect ?? "")} onChange={(e) => { const x = enchantments(theirRules).find((y) => y.id === e.target.value); patch({ bears: x && { effect: x.id, when: x.good ? "worn" : "hit" } }); }}>
+                    <option value="">Nothing</option>
+                    {d.bears?.is && <option value="own">{d.bears.word ?? d.bears.is.name}</option>}
+                    {enchantments(theirRules).map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              <Field label="Effect" className={holds(d.material) ? "" : "col-span-2"}>
                 <input className="field" value={d.effect ?? ""} placeholder='e.g. "+1 AC", "Restores 10 mana"' onChange={(e) => patch({ effect: e.target.value })} />
               </Field>
             </div>

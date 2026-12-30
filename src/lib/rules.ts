@@ -155,12 +155,16 @@ function withClassic(abilities: Record<Ability, number>, rules: Rules): Record<A
 
 /** Every bar an action touches. */
 export const barsOf = (s: Spell): BarChange[] => s.bars ?? (s.manaCost > 0 ? [{ key: s.costKey || "mana", amount: `-${s.manaCost}` }] : []);
+/** Whether this change is for whoever the action is aimed at. A blow's gains stay with the one who strikes, unless it says otherwise. */
+export const forTarget = (s: Pick<Spell, "effect">, b: BarChange) => (b.on ? b.on === "target" : !b.amount.trim().startsWith("-") && s.effect !== "damage");
+/** The bars an action touches: the user's, and those of whoever it's aimed at (the user again, aimed at nobody else). */
+export const barsFor = (s: Spell): { user: BarChange[]; target: BarChange[] } => ({ user: barsOf(s).filter((b) => !forTarget(s, b)), target: barsOf(s).filter((b) => forTarget(s, b)) });
 /** What it spends, as whole numbers. */
 export const costsOf = (s: Spell): { key: string; cost: number }[] =>
-  barsOf(s).flatMap(({ key, amount }) => (amount.trim().startsWith("-") && Number(amount) < 0 ? [{ key, cost: -Number(amount) }] : []));
+  barsFor(s).user.flatMap(({ key, amount }) => (amount.trim().startsWith("-") && Number(amount) < 0 ? [{ key, cost: -Number(amount) }] : []));
 /** The same change kept the old way too, for what reads only the first cost. */
 export const withBars = (bars: BarChange[]): Pick<Spell, "bars" | "manaCost" | "costKey"> => {
-  const first = bars.find((b) => Number(b.amount) < 0);
+  const first = bars.find((b) => Number(b.amount) < 0 && b.on !== "target");
   return { bars, manaCost: first ? -Number(first.amount) : 0, costKey: first?.key };
 };
 /** The first thing they can't pay for. */
@@ -169,7 +173,7 @@ export const barName = (key: string, c?: Character, rules?: Rules) =>
   (c && resourceDef(c, key)?.name) ?? rules?.bars.find((b) => b.key === key)?.name ?? BAR_PRESETS.find((b) => b.key === key)?.name ?? (key === HP ? "HP" : key.charAt(0).toUpperCase() + key.slice(1));
 /** "5 Mana, 2 Stamina", or "free". */
 export const costText = (s: Spell, c?: Character, rules?: Rules) => {
-  const all = barsOf(s).map((b) => (Number(b.amount) < 0 ? `${-Number(b.amount)} ${barName(b.key, c, rules)}` : `${signed(b.amount)} ${barName(b.key, c, rules)}`));
+  const all = barsOf(s).map((b) => (b.on === "target" ? `${signed(b.amount)} ${barName(b.key, c, rules)} (target)` : Number(b.amount) < 0 ? `${-Number(b.amount)} ${barName(b.key, c, rules)}` : `${signed(b.amount)} ${barName(b.key, c, rules)}`));
   return all.length ? all.join(", ") : "free";
 };
 export const signed = (amount: string) => (/^[+-]/.test(amount.trim()) ? amount.trim() : `+${amount.trim()}`).replace(/^-/, "−");
@@ -240,6 +244,8 @@ export const effectLasts = (e: Effect, rules: Rules): string =>
 export const idOfUse = (u: EffectUse): ID => u.is?.id ?? u.effect;
 export const effectOf = (u: EffectUse, rules: Rules): Effect | undefined => {
   const e = u.is ?? rules.effects.find((x) => x.id === u.effect) ?? rules.defects?.find((x) => x.id === u.effect);
+  // Put on a thing for good, what works every round would never stop: it goes by the hour.
+  if (e && u.added && u.when === "worn" && e.every === "round") return { ...e, every: "hour" };
   return e && u.lasts && u.when !== "worn" ? { ...e, lasts: u.lasts } : e;
 };
 /** The effect of this name, as a story or a model would write it ("charm", "is poisoned"). */
@@ -380,7 +386,9 @@ export function asTheyAre(c: Character, st: ParticipantState | undefined): Chara
   const on = effectsOn(c, st);
   const sheet = c.stats.own ?? c.stats.abilities;
   const grown = grownAbilities(c, st);
-  if (!on.length) return st?.raised ? { ...c, stats: { ...c.stats, abilities: grown, own: sheet } } : c;
+  // What better armor adds.
+  const plate = (st?.inventory ?? []).reduce((n, i) => n + (i.equipped && i.kind === "armor" && !i.out ? (i.upgrade ?? 0) : 0), 0);
+  if (!on.length && !plate) return st?.raised ? { ...c, stats: { ...c.stats, abilities: grown, own: sheet } } : c;
   const rules = rulesFor(c);
   const sum = (pick: (e: Effect) => number | undefined) => on.reduce((n, h) => n + (pick(h.effect) ?? 0), 0);
   const abilities = { ...grown };
@@ -399,7 +407,7 @@ export function asTheyAre(c: Character, st: ParticipantState | undefined): Chara
   }
   return {
     ...c,
-    stats: { ...c.stats, abilities, own: sheet, armorClass: c.stats.armorClass + sum((e) => e.armor), bonus: { hit: sum((e) => e.hit), damage: sum((e) => e.damage) } },
+    stats: { ...c.stats, abilities, own: sheet, armorClass: c.stats.armorClass + plate + sum((e) => e.armor), bonus: { hit: sum((e) => e.hit), damage: sum((e) => e.damage) } },
   };
 }
 

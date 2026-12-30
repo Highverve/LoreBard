@@ -76,7 +76,7 @@ export function ranked(given: Spell, rank: number, rules: Rules): Spell {
     const n = -Number(amount);
     return n > 1 ? String(-Math.max(Math.ceil(n / 2), n - Math.max(rank, Math.round((n * rank) / 10)))) : amount;
   };
-  return { ...s, rank, plain: s, ...withBars(barsOf(s).map((b) => ({ ...b, amount: less(b.amount) }))) };
+  return { ...s, rank, plain: s, ...withBars(barsOf(s).map((b) => (b.on === "target" ? b : { ...b, amount: less(b.amount) }))) };
 }
 
 /** What going from one rank to another does: "1d8 → 1d8+1, +1 to rolls". Empty: nothing. */

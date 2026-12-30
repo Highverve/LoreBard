@@ -151,6 +151,8 @@ export interface CatalogItem {
   unrepairable?: boolean;
   /** What a raw material is, by key (lib/items.ts): any crystal will do. Not a tag: those can fill a bar. */
   material?: string;
+  /** A gem with an effect in it, to be set into something (lib/enchant.ts). */
+  bears?: EffectUse;
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Icon (an image ref). */
@@ -200,6 +202,11 @@ export interface Item {
   recipe?: ID;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
+  /** How many levels better it was made, and its name before anything was done to it (lib/enchant.ts). */
+  upgrade?: number;
+  base?: string;
+  /** A gem with an effect in it. */
+  bears?: EffectUse;
   /** The catalog item this is a copy of. */
   catalogId?: ID;
   rarity?: Rarity;
@@ -241,6 +248,8 @@ export interface Resource {
 export interface BarChange {
   key: string;
   amount: string;
+  /** For an action: whose bar. Unset: what's spent is the user's, what's given goes to whoever it's aimed at (see `barsFor`). */
+  on?: "user" | "target";
 }
 
 /** At or below (or at or above) this share of the bar, in percent, an effect holds. */
@@ -357,6 +366,11 @@ export interface EffectUse {
   only?: string;
   /** How long it holds from this one, when not as long as the effect usually does. */
   lasts?: Effect["lasts"];
+  /** An enchantment: added to the thing after it was made (lib/enchant.ts). `word`: what it's called, when that isn't the effect's name. */
+  added?: boolean;
+  word?: string;
+  /** How often a blow with it brings the effect on, in percent. Unset: always. */
+  chance?: number;
 }
 
 /** Something that holds someone for a while: what it does, how long, and how often. */
@@ -383,6 +397,8 @@ export interface Effect {
   held?: boolean;
   /** From something worn or held: it can't be taken off or put away. */
   stuck?: boolean;
+  /** What it can be put on as an enchantment. Unset: weapons for what harms, things to wear for what helps (lib/enchant.ts). */
+  enchants?: "none" | "weapon" | "worn" | "any";
   /** It removes the defects of one thing they carry, of those they know about. */
   lifts?: boolean;
   /** Of everything they carry instead, known or not. */
@@ -742,8 +758,10 @@ export interface Workstation {
   words: string[];
   /** A place with one of these in its name or description gets one along with its other objects. */
   places: string[];
-  /** Kinds of items it can repair. */
+  /** Kinds of items it can repair and upgrade. */
   repairs: ItemKind[];
+  /** Effects are put into things here, and drawn out of them. */
+  enchants?: boolean;
 }
 
 /** One line of what a recipe takes: a particular item, any of a material, or any with a tag. */
@@ -778,6 +796,8 @@ export interface Recipe {
   dc?: number;
   /** Unset: dexterity, or intelligence for what's brewed. */
   ability?: Ability;
+  /** Only in play: what it makes, when no catalog has it (an enchanted gem). */
+  made?: CatalogItem;
 }
 
 export interface Crafting {
@@ -794,6 +814,28 @@ export interface Crafting {
   /** What a merchant asks for making something, in times its worth: from your materials, and all theirs. */
   makeFee: number;
   buyFee: number;
+  /** Weapons and armor can be made better, up to this many levels by rarity. */
+  upgrades: boolean;
+  upgradeCaps: Record<Rarity, number>;
+  /** Effects can be put on things: by gems of these materials, so many by rarity. */
+  enchanting: boolean;
+  /** What this world calls it. Empty: enchanting. */
+  enchantName?: string;
+  gems: string[];
+  enchantSlots: Record<Rarity, number>;
+  /** How often a blow brings one on, in percent. */
+  enchantChance: number;
+  enchantAbility: Ability;
+  /** A natural 1 leaves a defect. */
+  enchantFlaws: boolean;
+  /** Drawing an effect out of a thing destroys it. The roll is harder by 2 for every rarity. */
+  extract: boolean;
+  extractDc: number;
+  /** What falling short does to it: half its durability, or all of it. */
+  extractFail: "wear" | "lose";
+  /** How often gems, and weapons and things to wear, are found with an effect, in percent. */
+  gemsFound: number;
+  enchantedFound: number;
 }
 
 /** So many items of one rarity, and how often in percent. */
@@ -1450,6 +1492,8 @@ export type GameEvent =
   | { type: "recipe"; change: "tried"; actorId: ID; itemName: string }
   /** Something was made, or came to nothing. The materials and what came of them are item events beside it. */
   | { type: "craft"; actorId: ID; recipeId: ID; name: string; count: number; won: boolean; fine?: boolean; station?: string }
+  /** Something was made better, or not: it goes by another name from here on (lib/enchant.ts). */
+  | { type: "rework"; how: "upgrade" | "enchant" | "extract"; actorId: ID; itemName: string; won: boolean; /** Who did it, when that isn't the owner. */ by?: string; into?: string; item?: Omit<Item, "id" | "quantity">; /** The enchantment it lost, and the defect it got. */ lost?: string; flaw?: string }
   /** The curse on something is over. */
   | { type: "lift"; actorId: ID; itemName: string }
   | { type: "note"; text: string }

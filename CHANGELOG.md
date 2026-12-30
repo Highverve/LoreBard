@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Upgrades**: weapons and armor can be made better, in a new Upgrade tab when crafting.
+  - Each level gives a weapon +1 to hit and damage, or armor +1 armor, and a bit more durability. It shows in the name, such as Longsword +1.
+  - Up to +1 for Common, +2 for Uncommon and +3 for anything finer, set per world on Rules > Workstations.
+  - It takes what the item is made of, more for each level, and something finer from the second level on. Done where such things are repaired.
+  - A failed roll costs the materials, never the item. Can fail turns that off too.
+  - Merchants whose trade fits do it in a new Upgrades tab, with your materials or for coins only.
+- **Enchanting**: any effect of the world can be put on an item, by a gem that holds it.
+  - Harmful effects go on weapons and take hold of whoever is hit, 35 in 100 blows. Helpful ones go on what's worn and work for the wearer. Enchants on an effect (Rules > Effects) sets what it goes on, or nothing.
+  - Slots go by rarity: one up to Rare, two for Very Rare and Legendary, three for an Artifact. When they're full, a new one replaces one.
+  - It shows in the name, such as Burning Longsword +1, and in what the item says it does.
+  - Done at an Enchanting Table, a new workstation, or by a merchant who is an enchanter. A failed roll costs the gem.
+  - **Extract** draws an effect out of any enchanted item into a plain gem, which destroys the item. If the roll fails, the gem is lost and the item loses half its durability.
+  - Every effect that enchants has a recipe for its gem: a plain gem and some essence. They are found, bought, taught and discovered like other recipes.
+  - Gems with an effect, and enchanted weapons, armor and jewelry, now and then turn up in loot, veins and shops. In the item editor, Holds gives a gem one.
+  - Each world sets all of it on Rules > Workstations: what it's called, which materials can hold an effect, the slots, the chances, the attribute that rolls, and Extracting. Defect on a 1, off to begin with, leaves a defect when a roll is a natural 1.
+  - Upgrading, enchanting and extracting also work by writing it.
+- In an action's bar changes, pick User or Target for each bar.
 - **Gathering**: trees, veins, herb patches, fishing spots, bookshelves and more, in a new Gathering tab on the Items page. Each world has its own.
   - Types say how it works: the tools that will do, the roll and its difficulty (harder for rarer finds), the time it takes, how many chances there are, when it grows back, and loot tables with a chance, such as Gemstones 5%. Six to begin with.
   - Spots are what's out there, such as an Oak Tree or a Mithril Vein: what they give, how much and how often, what can be had by hand, the places they're found in, and the chance that one turns up. Give them a picture too.
@@ -464,6 +481,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- An action used on someone in a contest or a fight changed your own bars instead of theirs. What it gives now goes to the one it's used on, only if you win, and its cost stays yours. Its effects take hold of them too.
+- In a friendly match, actions aimed at someone were set to yourself unless you changed it.
 - A failed try, such as heaving at something too heavy, no longer completes an errand, and your own message can't finish several steps at once.
 - Prying at a barrel or moving something no longer starts a fight with a creature nearby, unless you mean it for them.
 - Creatures that are only heard, or still somewhere else, don't appear until they come into sight.

@@ -17,7 +17,7 @@ import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
 import { GatherCard } from "./GatherCard";
 import { isGo } from "../lib/gathering";
-import { GraduationCap, Hammer, Pickaxe, Lock, Search, TrendingUp } from "lucide-react";
+import { Gem, GraduationCap, Hammer, Pickaxe, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -54,6 +54,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   recipe: { icon: ScrollText, cls: "text-amber-400" },
   gather: { icon: Pickaxe, cls: "text-amber-400" },
   craft: { icon: Hammer, cls: "text-amber-400" },
+  rework: { icon: Gem, cls: "text-amber-400" },
   lift: { icon: Sparkles, cls: "text-emerald-400" },
   trade: { icon: Store, cls: "text-yellow-400" },
   stunt: { icon: Mountain, cls: "text-amber-400" },

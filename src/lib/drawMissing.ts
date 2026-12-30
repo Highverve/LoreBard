@@ -5,7 +5,7 @@ import { loreOf } from "./lore";
 import { monsterAvoid, monsterPrompt, monstersForWorld, withMonsters } from "./monsters";
 import { deriveStates } from "./mechanics";
 import { chatPlaces, isPresent, placeOf } from "./scene";
-import { iconKey, iconPrompt, itemsForWorld } from "./items";
+import { iconKey, iconOf, iconPrompt, itemsForWorld } from "./items";
 import { deriveThings, thingsAt } from "./things";
 import { gatheringOf, spotOf, spotPrompt } from "./gathering";
 import { setSpotIcon } from "./paintQueue";
@@ -45,7 +45,7 @@ export function missingInAdventure(chat: Chat): { places: ID[]; items: Item[]; c
     if (!isPresent(p) || p.monster) continue;
     for (const i of states[p.characterId]?.inventory ?? []) {
       const key = iconKey(i.name);
-      if (!key || i.icon || i.quantity <= 0 || chat.itemIcons?.[key] || items.has(key)) continue;
+      if (!key || i.quantity <= 0 || iconOf(i, chat.itemIcons) || items.has(key)) continue;
       // The world's own items get theirs in the catalog, and copies follow it.
       const own = i.catalogId ? s.items[i.catalogId] : undefined;
       if (own && world && own.worldIds?.includes(world.id)) continue;

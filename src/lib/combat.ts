@@ -9,7 +9,7 @@ import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, 
 import { BARE_HANDS, HP, asMeant, fists, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
 import { wield } from "./weapons";
-import { costText, heldBy, rulesFor, shortOf } from "./rules";
+import { barsFor, costText, effectOf, heldBy, rulesFor, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
@@ -300,6 +300,9 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
     const cost = costText(s, me);
     const short = shortOf(s, me, st);
     const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }, rules) ? "hinder" : "other";
+    // Nobody resists it, but it does something to someone else: in a contest that's your opponent.
+    const theirs = barsFor(s).target;
+    const reaches = kind === "other" && (theirs.some((b) => b.amount.startsWith("-") || intent?.aim === "spar") || !!s.effects?.some((u) => !u.self && effectOf(u, rules) && !effectOf(u, rules)!.good));
     moves.push({
       key: `s:${s.id}`,
       name: s.name,
@@ -308,8 +311,8 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
       dice: s.dice,
       cost: cost === "free" ? undefined : cost,
       blocked: isSlow(s, rules) ? "Takes too long in a fight" : short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
-      at: kind === "heal" || kind === "other" ? "friend" : "foe",
-      ...(kind === "hinder" && { open: true }),
+      at: kind === "heal" || (kind === "other" && !reaches) ? "friend" : "foe",
+      ...((kind === "hinder" || reaches) && { open: true }),
       about: s.description,
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),
     });

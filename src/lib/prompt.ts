@@ -11,6 +11,7 @@ import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Lo
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
 import { activeQuests, currentStep, isReport, questBriefing, type ChatQuest, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
+import { workText } from "./enchant";
 import { stateOf } from "./itembars";
 import { isMonsterCharacter } from "./monsters";
 import { SNEAK, fightOf, sidesOf } from "./combat";
@@ -136,7 +137,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "gather", "recipe", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "gather", "recipe", "wear", "equip", "identify", "rework", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -328,6 +329,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   const inv = items.filter((i) => i.kind !== "armor" && !(i.equipped && !isHeld(i))).map((i) => `${label(i)}${i.equipped ? " (in hand/ready)" : ""}`);
   // What things do, in their own words, so the story can make use of it. What is on or in hand comes first.
   const does = items
+    .map((i) => (i.veiled === "all" ? i : { ...i, effect: [i.effect?.trim(), workText(i, rules)].filter(Boolean).join("; ") }))
     .filter((i) => i.effect?.trim() && i.veiled !== "all")
     .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
     .slice(0, 8)
@@ -636,8 +638,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       const came = goesText(m.swipes[m.activeSwipe]?.events ?? []);
       if (came) return `${text} (${came}.)`;
     }
-    if (["thing", "inspect", "craft", "fix", "discover", "gather", "butcher"].includes(m.action?.kind ?? "")) {
-      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "recipe", "wear"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
+    if (["thing", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher"].includes(m.action?.kind ?? "")) {
+      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "rework", "recipe", "wear"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }
     // What sort of thing they did, while it's fresh: a social skill isn't told like a spell.

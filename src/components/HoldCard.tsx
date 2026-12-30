@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { Archive, Check, Coins, DoorClosed, Footprints, PackageOpen, Skull, Users, X } from "lucide-react";
 import type { ID, Item, Ware } from "../types";
+import { workText } from "../lib/enchant";
 import { rulesOf } from "../lib/rules";
 import { barText, tileBars } from "./ItemBars";
 import { useStore } from "../store";
 import { deriveStates, reach } from "../lib/mechanics";
 import { bodyIn, deriveThings, isGround } from "../lib/things";
-import { iconKey } from "../lib/items";
+import { iconOf } from "../lib/items";
 import { coinShares, picksFrom } from "../lib/share";
 import { fightOf } from "../lib/combat";
 import { playerOf } from "../lib/prompt";
@@ -34,7 +35,7 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
   const body = bodyIn(holdId);
   const veil = useVeil(chatId);
   /** As it may be shown; it stays itself underneath. */
-  const shown = (i: Item | Ware): TileItem => (veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : { ...i, strip: tileBars(i, rulesOf(world)), state: barText(i, rulesOf(world)) });
+  const shown = (i: Item | Ware): TileItem => (veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : { ...i, strip: tileBars(i, rulesOf(world)), state: [workText(i, rulesOf(world)), barText(i, rulesOf(world))].filter(Boolean).join("\n") });
   const [picked, setTab] = useState<"there" | "pack" | null>(null);
   const [take, setTake] = useState<Record<string, number>>({});
   const [put, setPut] = useState<Record<string, number>>({});
@@ -161,7 +162,7 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
           </div>
         )}
         {list.map((t) => (
-          <ItemTile key={t.name} item={t} icon={t.icon ?? chat?.itemIcons?.[iconKey(t.name)]} n={cart[t.name] ?? 0} onAdd={(d) => add(t, d)} />
+          <ItemTile key={t.name} item={t} icon={iconOf(t, chat?.itemIcons)} n={cart[t.name] ?? 0} onAdd={(d) => add(t, d)} />
         ))}
       </div>
 

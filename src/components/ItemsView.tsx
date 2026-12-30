@@ -7,6 +7,7 @@ import { sharedIn, useCatalogWorld } from "../lib/catalogworld";
 import { usePaintQueue } from "../lib/paintQueue";
 import { ItemDialog, ItemIconBox, drawIcons, useIconState } from "./ItemDialog";
 import { LootPage } from "./LootPage";
+import { RecipesPage } from "./RecipesPage";
 import { GenerateItemsDialog } from "./GenerateItemsDialog";
 import { SortControl, useSort, type SortOption } from "./SortControl";
 
@@ -36,7 +37,7 @@ export function ItemsView() {
     st.setView({ kind: "items", world });
   }, [openId]);
   const [generating, setGenerating] = useState(false);
-  const [page, setPage] = useState<"items" | "loot">("items");
+  const [page, setPage] = useState<"items" | "recipes" | "loot">("items");
   const [q, setQ] = useState("");
   const world = useCatalogWorld("items");
   const preset = worlds[world]?.id;
@@ -77,21 +78,21 @@ export function ItemsView() {
         </div>}
       </header>
       <div className="flex gap-1 px-6 pt-3">
-        {(["items", "loot"] as const).map((p) => (
+        {(["items", "recipes", "loot"] as const).map((p) => (
           <button key={p} onClick={() => setPage(p)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {{ items: "Items", loot: "Loot" }[p]}
+            {{ items: "Items", recipes: "Recipes", loot: "Loot" }[p]}
           </button>
         ))}
       </div>
 
-      {page === "loot" && (
+      {page !== "items" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {worlds[world] ? (
             <div key={world} className="mx-auto max-w-4xl">
-              <LootPage world={worlds[world]} />
+              {page === "loot" ? <LootPage world={worlds[world]} /> : <RecipesPage world={worlds[world]} />}
             </div>
           ) : (
-            <p className="flex h-full items-center justify-center text-center text-sm text-muted">Loot belongs to a world. Pick one on the left.</p>
+            <p className="flex h-full items-center justify-center text-center text-sm text-muted">{page === "loot" ? "Loot belongs" : "Recipes belong"} to a world. Pick one on the left.</p>
           )}
         </div>
       )}

@@ -34,6 +34,7 @@ import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
 import { fitOf } from "../lib/body";
 import { Gear } from "./Gear";
+import { CraftDialog } from "./CraftDialog";
 import { inNeed, restoring } from "../lib/itembars";
 import { knownDefects, liftsOne, toLift } from "../lib/unknown";
 import { ambienceFor, SILENT } from "../lib/ambience";
@@ -429,6 +430,7 @@ function MemberCard({
   const short = (uses: EffectUse[] | undefined) => { const r = restoring(uses, rules); return r ? inNeed(states[target.id]?.inventory ?? [], r.key, rules) : []; };
   const worn = [...new Map((tab === "spells" ? c.spells.map((s) => s.effects) : tab === "items" ? st.inventory.map((i) => itemRules(i).effects) : []).flatMap(short).map((i) => [i.name, i])).values()];
   const [fix, setFix] = useState("");
+  const [crafts, setCrafts] = useState(false);
   /** The item it's for, or false when that isn't settled yet. */
   const aimed = (uses: EffectUse[] | undefined): string | undefined | false => {
     if (restoring(uses, rules)) return (short(uses).find((i) => i.name === fix) ?? short(uses)[0])?.name;
@@ -688,6 +690,7 @@ function MemberCard({
                     const held = i.kind === "weapon" || fitOf(i) === "hand";
                     act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
                   }}
+                  onCraft={() => setCrafts(true)}
                   onInspect={(i) => act({ kind: "inspect", actor: c.id, item: i.name }, `${c.name} looks the ${i.name} over closely.`)}
                   onUse={(i) => {
                     const on = i.kind === "weapon" ? undefined : aimed(itemRules(i).effects);
@@ -697,6 +700,7 @@ function MemberCard({
                   }}
                 />
               )}
+              <CraftDialog chatId={chatId} who={c.id} open={crafts} onClose={() => setCrafts(false)} />
 
               {tab === "checks" && (
                 <>

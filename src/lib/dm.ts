@@ -20,6 +20,7 @@ import { PLAYER, scoreOf, tierOf } from "./relations";
 import { isSlow, typeNote, typeOf } from "./actiontypes";
 import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { canLearn, knowsAction, lessonsOf } from "./skills";
+import { craftingOf, repairable, unknownRecipes } from "./recipes";
 import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
@@ -239,6 +240,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   // What could be taught here: the world's own, and what someone present knows. Never by the player's own word.
   const pupils = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster).flatMap((p) => ctx.characters[p.characterId] ?? []);
   const lessons = msg.role === "user" ? [] : [...new Map([...lessonsOf(rules), ...pupils.flatMap((c) => c.spells)].filter((s) => pupils.some((c) => canLearn(c, states[c.id], s))).map((s) => [norm(s.name), s.name])).values()].slice(0, 40);
+  if (msg.role !== "user" && TEACHES.test(activeText(msg))) lessons.push(...unknownRecipes(ctx.chat, ctx.world).filter((r) => namesSpell(activeText(msg), r.name)).slice(0, 6).map((r) => `Recipe: ${r.name}`));
   // What the words rule out isn't explained, and can't be answered: reading the rules is most of the wait.
   const words = activeText(msg);
   const parts = calendarOf(ctx.world).dayParts.some((p) => words.toLowerCase().includes(p.name.toLowerCase()));
@@ -329,7 +331,7 @@ ${may.contest ? `- contest: someone in the scene TRIES to force something on ano
 ${may.lift ? `- lift_curse: someone in the story has just ENDED a curse or defect on what the actor wears or carries: lifted, cleansed, repaired. Not a promise, a price or a try. actor = whose item it is, name = that item.\n` : ""}${may.mend ? `- repair_item: someone in the story has just FINISHED repairing a damaged thing: mended, sharpened, fixed. Not a promise, a price or a try. actor = whose item it is, name = that item, one of: ${[...new Set(worn.filter((i) => i.pieces && toRepair(i, rules).length).map((i) => i.name))].join(", ")}.\n` : ""}${may.coins ? `- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.\n` : ""}${may.equip ? `- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.\n` : ""}- add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once" && !e.stuck).map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
-${lessons.length ? `- learn: someone present has now MASTERED an action new to them: a teacher's lesson that ends in success, a secret handed on and understood. Not for a lesson offered, begun, promised or only talked about, and never for watching someone use it. actor = who learned it, target = who taught it, name = the action, exactly one of: ${lessons.join(", ")}.\n` : ""}- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
+${lessons.length ? `- learn: someone present has now MASTERED an action new to them: a teacher's lesson that ends in success, a secret handed on and understood. A recipe counts once it has been told or shown in full. Not for a lesson offered, begun, promised or only talked about, and never for watching someone use it. actor = who learned it, target = who taught it, name = the action, exactly one of: ${lessons.join(", ")}.\n` : ""}- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
 ${may.trade ? `- trade: the PLAYER asks a present character what they have for sale, or says they want to buy from or sell to them. actor = the seller. Never because someone shows, handles, studies or offers things without being asked. Not for a single item and price the text already settles (that's coins plus gain_item), and not when someone just mentions buying.\n` : ""}- move: the player has actually ARRIVED somewhere other than where they are now (the group comes along). Not for plans or intentions, and never for moving around within the same place: stepping closer to someone, crossing the room, going to the door, the bar, a table or a window is not a move. name = a known location's exact name if it matches; otherwise a short proper place name like "Upstairs Room", "Back Alley", "Market Square" (never a bare direction like "upstairs" or "outside", and never with the area it lies in: "Textile Quarter", not "Eastern Island - Textile Quarter"). detail = one short sentence describing a new place.${msg.role === "user" ? " This message is the player's own: setting out for a known location counts too (\"we head for Portus\", \"let's keep going to the mine\" as they walk on); the game works out how far they get." : ""}
 
 ${may.rest || may.wait ? "Time (only when the latest message makes it clear; talking and short actions need nothing):\n" : ""}${may.rest ? `- short_rest: the group actually stops for a breather of about an hour (catching their breath, bandaging up, a meal). actor = one of them.\n` : ""}${may.rest ? `- long_rest: the group actually beds down and sleeps the night (or a long sleep by day). actor = one of them.\n` : ""}${may.wait ? `- wait: the latest message plainly skips time ahead beyond the moment: "an hour later", "they wait until dusk", "by morning", "three days on the road", "the afternoon wears on". amount = how long ("2 hours", "30 minutes", "3 days"), OR name = the part of the day it skips to (${dayPartNames}). detail = what fills the time ("waiting for the tide"). Never together with move, short_rest or long_rest (those already pass the time), and not for time that is only mentioned or planned.\n` : ""}
@@ -391,6 +393,7 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     .filter((a) => {
       if (a.kind !== "learn") return true;
       const who = pupils.find((c) => sameName(c.name, a.actor));
+      if (/^recipe: /i.test(a.action)) return !!who && lessons.some((n) => norm(n) === norm(a.action));
       return !!who && !knowsAction(who, states[who.id], a.action) && lessons.some((n) => norm(n) === norm(a.action)) && namesSpell(text, a.action);
     })
     // Only the speaker starts a contest, and only one per message.
@@ -437,6 +440,9 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+const MAKES = /\b(craft\w*|forg(?:e|es|ing)|smith\w*|brew\w*|mak(?:e|es|ing)|bak(?:e|es|ing)|cook\w*|sew\w*|weav\w*|build\w*|carv\w*|mix\w*|distil\w*|fletch\w*|assembl\w*|prepar\w*|stitch\w*|construct\w*|whittl\w*|hammer\w*|shap(?:e|es|ing)|smelt\w*|melt\w*|boil\w*|knit\w*|tailor\w*|mou?ld\w*|into (?:an?|the|some|my|our|new|\d+|two|three))\b/i;
+const PONDERS = /\b(recipe|deduc\w*|(?:work|figur|puzzl)\w* out|use for|uses for|could be made|can be made|could make|can make|made (?:of|with|from) (?:it|this|these)|experiment\w*)\b/i;
+const TEACHES = /\b(recipe|formula|teach\w*|taught|how to|show(?:s|ed|n)? (?:you|them|him|her)|method|secret of)\b/i;
 const MENDS = /\b(mend\w*|repair\w*|fix(es|ed)?|sharpen\w*|re-?forg\w*|patch(es|ed)?|whetstone|restor\w*|good as new)\b/i;
 const LIFTS = /\b(curses?|cursed|hex(es|ed)?|jinx(ed)?|malice|bound|binding|defects?|mend\w*|repair\w*|fix(es|ed)?|cleans\w*|purif\w*|exorci\w*)\b/i;
 
@@ -799,7 +805,9 @@ An effect that only makes them say or feel something has no entries.`,
 
 /** How far a lesson got by the end of a message: only one that's over has taught anything. */
 async function hasMastered(ctx: Ctx, upto: number, who: string, action: string, signal?: AbortSignal): Promise<boolean> {
-  const stages = ["not being taught", "offered or promised", "practising, not there yet", "can do it alone now"];
+  const recipe = /^recipe: /i.test(action);
+  const stages = ["not being taught", "offered or promised", recipe ? "told a part of it" : "practising, not there yet", recipe ? "has been told or shown all of it" : "can do it alone now"];
+  if (recipe) action = `how to make ${action.slice(8)}`;
   const r = await completeJSON<{ quote: string; stage: string }>({
     profile: dmProfile(ctx.settings),
     signal,
@@ -1119,6 +1127,17 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
   for (const i of st.inventory) if (i.veiled && !triedAlready(ctx.chat, me.id, i.name, "inspect")) menu.set(`Look the ${i.name} over closely to learn what it is or does`, () => ({ kind: "inspect", actor: me.id, item: i.name }));
   for (const i of st.inventory.filter((i) => i.kind === "consumable")) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
   for (const [text, label, ability] of FEATS) menu.set(locked.length ? text.replace("Pick a lock, disarm", "Disarm") : text, (_, d) => ({ kind: "check", actor: me.id, ability, label, dc: DIFFICULTY[d] ?? DIFFICULTY.moderate }));
+  // Work with the hands: what the words name, whether or not they can. The game says what it lacks.
+  const last = (name: string) => name.toLowerCase().match(/[\p{L}'-]+/gu)?.pop()?.replace(/s$/, "") ?? "";
+  const says = (name: string) => last(name).length > 2 && done.toLowerCase().includes(last(name));
+  if (!fight && MAKES.test(done)) {
+    const made = craftingOf(ctx.world).recipes.filter((r) => says(r.name));
+    // "I forge a longsword" isn't the dagger too: the names that match in full come first.
+    const full = made.filter((r) => done.toLowerCase().includes(r.name.toLowerCase()));
+    for (const r of (full.length ? full : made).slice(0, 8)) menu.set(`Make ${r.name}, by crafting, brewing or cooking it`, () => ({ kind: "craft", actor: me.id, recipe: r.id }));
+  }
+  if (!fight && MENDS.test(done)) for (const i of repairable(st.inventory, rulesOf(ctx.world))) if (says(i.name)) menu.set(`Repair their ${i.name}`, () => ({ kind: "fix", actor: me.id, item: i.name }));
+  if (!fight && PONDERS.test(done)) for (const i of st.inventory) if (says(i.name) && i.veiled !== "all") menu.set(`Study the ${i.name} to work out what could be made with it`, () => ({ kind: "discover", actor: me.id, item: i.name }));
   const before = menu.size;
   for (const t of here)
     for (const deed of deedsFor(t)) menu.set(deedLabel(t.thing.name, deed), () => ({ kind: "thing", actor: me.id, thing: t.thing.id, deed, ...(deed === "break" && { item: st.inventory.find((i) => i.kind === "weapon" && done.toLowerCase().includes(i.name.toLowerCase().split(" ").pop()!))?.name }) }));
@@ -1286,7 +1305,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
-export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect"]);
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "discover"]);
 
 // ---------------------------------------------------------------------------
 // What a character does on their turn

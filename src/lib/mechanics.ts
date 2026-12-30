@@ -5,9 +5,9 @@
 import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
 import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware } from "../types";
-import { beastName, bestiaryMatch, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
+import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
-import { catalogMatch, copyFields } from "./items";
+import { catalogMatch, copyFields, rarityOf } from "./items";
 import { asWhole, barsOn, changeItemBar, fewer, handed, inNeed, more, restoring, settled, toRepair, useBars, valueOf, wearDown, wornBy } from "./itembars";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
@@ -28,6 +28,7 @@ import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
+import { craftingOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
 import { boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
@@ -294,6 +295,12 @@ export type Action =
   | { kind: "inspect"; actor: string; item: string }
   /** Someone in the story takes the defects off one of their things: the one they brought, or the one picked out. */
   | { kind: "lift_curse"; actor: string; item?: string }
+  /** Makes something by a recipe, so many times over (see lib/recipes.ts). */
+  | { kind: "craft"; actor: string; recipe: string; times?: number }
+  /** Repairs something with materials, at a workstation. `of`: whose it is, when not theirs. */
+  | { kind: "fix"; actor: string; item: string; of?: string }
+  /** Sits down over an item to work out what could be made with it. */
+  | { kind: "discover"; actor: string; item: string }
   /** Somebody has repaired a thing of theirs. */
   | { kind: "mend"; actor: string; item?: string }
   /** Puts on / takes off clothing or armor, readies / stows a weapon. */
@@ -456,6 +463,7 @@ function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => 
   if (t.filled || !t.thing.holds) return;
   const me = ctx.chat.playerCharacterId;
   const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, ctx.world);
+  if (!t.thing.contents) inside.items.push(...writtenDown(ctx));
   push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
 }
 
@@ -1079,6 +1087,107 @@ function learnByUse(actor: Character, item: Item, ctx: ResolveContext, push: (e:
   push({ type: "identify", actorId: actor.id, itemName: item.name, how: "use", won, as: veil.item(item).name });
 }
 
+/** Now and then a recipe nobody knows yet lies among what's found. */
+function writtenDown(ctx: Pick<ResolveContext, "chat" | "characters" | "world" | "catalog" | "states">): Ware[] {
+  const me = ctx.chat.playerCharacterId;
+  if (!me || !ctx.states[me] || Math.random() * 100 >= craftingOf(ctx.world).scrolls) return [];
+  const one = someScroll(unknownRecipes(ctx.chat, ctx.world), ctx.catalog ?? [], packsOf(ctx.chat, me, ctx.states), levelOf(ctx, me));
+  return one ? [one] : [];
+}
+
+/** The workstations that stand here and still can be used. */
+const stationsHere = (ctx: ResolveContext, events: GameEvent[]) => thingsAt(sceneNow(ctx, events), ctx.chat.currentLocationId).flatMap((t) => (t.broken || t.gone ? [] : (stationOf(t.thing, craftingOf(ctx.world)) ?? [])));
+const useUp = (takes: Take[], reason: string, push: (e: GameEvent) => void) => {
+  for (const t of takes) push({ type: "item", actorId: t.who, itemName: t.name, delta: -t.quantity, reason });
+};
+const short = (lines: ReturnType<typeof gather>["lines"]) => lines.filter((l) => l.have < l.need).map((l) => `${l.need} ${partName(l.part)} (${l.have} at hand)`).join(", ");
+
+/** Makes something by a recipe. The dice say whether it comes out, the packs pay for it. */
+function craft(a: Extract<Action, { kind: "craft" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const crafting = craftingOf(ctx.world);
+  const catalog = ctx.catalog ?? [];
+  const recipe = crafting.recipes.find((r) => r.id === a.recipe) ?? named(crafting.recipes, a.recipe, (r) => r.name);
+  const makes = recipe && makesOf(recipe, catalog);
+  if (!recipe || !makes) throw new Error(`There is no way to make ${a.recipe}`);
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  if (!knownRecipes(ctx.chat, ctx.world).includes(recipe)) throw new Error(`Nobody here knows how to make ${recipe.name}`);
+  const station = recipe.station ? crafting.stations.find((s) => s.key === recipe.station) : undefined;
+  if (station && !stationsHere(ctx, events).some((s) => s.key === station.key)) throw new Error(`Making ${recipe.name} takes a ${station.name.toLowerCase()}, and there is none here`);
+  const packs = packsOf(ctx.chat, actor.id, ctx.states);
+  const times = Math.max(1, Math.min(a.times ?? 1, Math.max(1, timesOver(recipe.parts, packs, catalog))));
+  const got = gather(recipe.parts, packs, catalog, times);
+  if (!got.ok) throw new Error(`${recipe.name} takes ${short(got.lines)}`);
+  const fee = (recipe.coins ?? 0) * times;
+  if (fee > (ctx.states[actor.id].coins ?? 0)) throw new Error(`${recipe.name} takes ${fee} coins`);
+  let won = true;
+  let fine = false;
+  if (crafting.rolls && rarityOf(makes.rarity).key !== "common") {
+    const dc = recipeDc(recipe, makes);
+    const r = rollCheck(actor, recipeAbility(recipe, rulesOf(ctx.world)), `Make ${recipe.name}`, dc, ctx, events);
+    won = r.total >= dc;
+    fine = won && (r.nat === 20 || r.total >= dc + FINE);
+  }
+  useUp(won ? got.takes : spoiled(got.takes), won ? `made into ${recipe.name}` : "spoiled", push);
+  if (fee) push({ type: "coins", actorId: actor.id, delta: -fee, reason: `making ${recipe.name}` });
+  const count = recipe.count * times;
+  // What lasts lasts longer; of what doesn't, there's one more.
+  const like = { ...copyFields(makes), id: "", quantity: 1 } as Item;
+  const lasting = fine && count === 1 ? barsOn(like, rulesOf(ctx.world)).find((b) => b.repair) : undefined;
+  const name = lasting ? `Fine ${makes.name}` : makes.name;
+  const made = count + (fine && !lasting ? 1 : 0);
+  push({ type: "craft", actorId: actor.id, recipeId: recipe.id, name, count: made, won, ...(fine && { fine }), ...(station && { station: station.name }) });
+  if (won) {
+    push({ type: "item", actorId: actor.id, itemName: name, delta: made, reason: "made", item: { ...copyFields(makes), name, ...(lasting && { gauges: { ...makes.gauges, [lasting.key]: Math.round(lasting.max * 1.3) }, value: Math.round((makes.value || 1) * 1.3) }) } });
+    const left = recipe.leaves && makesOf(recipe.leaves, catalog);
+    if (left) push({ type: "item", actorId: actor.id, itemName: left.name, delta: recipe.leaves!.count * times, reason: "left over", item: copyFields(left) });
+  }
+  if (recipe.minutes) push(timeEvent(recipe.minutes * times, `making ${recipe.name}`));
+}
+
+const REPAIR_MINUTES = 15;
+/** Repairs something with what it's made of: all of it, or as far as the materials go. */
+function fix(a: Extract<Action, { kind: "fix" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const owner = (a.of && findParticipant(ctx, a.of)) || actor;
+  const rules = rulesOf(ctx.world);
+  const catalog = ctx.catalog ?? [];
+  const item = fuzzyFind(ctx.states[owner.id].inventory, a.item);
+  if (!item) throw new NotInPartyError(`${owner.name} has no "${a.item}"`);
+  const bars = toRepair(item, rules);
+  if (!bars.length) return push({ type: "note", text: `There is nothing to repair on the ${item.name}` });
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  const at = stationsToRepair(item, craftingOf(ctx.world));
+  if (!at.length || !stationsHere(ctx, events).some((s) => at.some((x) => x.key === s.key))) throw new Error(at.length ? `Repairing the ${item.name} takes a ${at.map((s) => s.name.toLowerCase()).join(" or ")}, and there is none here` : `The ${item.name} can't be repaired by hand`);
+  const part = repairPart(item, ctx.world, catalog);
+  const packs = packsOf(ctx.chat, actor.id, ctx.states);
+  const have = gather([part], packs, catalog).lines[0].have;
+  if (!have) throw new Error(`Repairing the ${item.name} takes ${part.count} ${partName(part)}`);
+  const n = Math.min(have, part.count);
+  useUp(gather([{ ...part, count: n }], packs, catalog).takes, `repairing the ${item.name}`, push);
+  for (const b of bars) changeItemBar(wearing(owner, item.name, ctx, push), b.key, n >= part.count ? b.max : Math.ceil((b.max * n) / 4), "repaired", n >= part.count ? "all" : "worst");
+  push(timeEvent(REPAIR_MINUTES * n, `repairing the ${item.name}`));
+}
+
+/** An hour over an item, for a use nobody here knows yet. */
+function discover(a: Extract<Action, { kind: "discover" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const catalog = ctx.catalog ?? [];
+  const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+  if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  if (item.veiled === "all") return push({ type: "note", text: "First find out what it is" });
+  if (pondered(ctx.chat, ctx.world, actor.id)) return push({ type: "note", text: `${actor.name} can look for another recipe tomorrow, or after a long rest` });
+  const open = unknownRecipes(ctx.chat, ctx.world).flatMap((r) => {
+    const makes = makesOf(r, catalog);
+    return makes && r.parts.some((p) => suits(p, item, catalog)) ? [{ r, dc: discoverDc(makes) }] : [];
+  });
+  if (!open.length) return push({ type: "note", text: `${actor.name} can think of no new use for the ${item.name}` });
+  const least = Math.min(...open.map((o) => o.dc));
+  const { total } = rollCheck(actor, "int", `Find a use for the ${item.name}`, least, ctx, events);
+  const within = open.filter((o) => o.dc <= total);
+  const got = within[Math.floor(Math.random() * within.length)]?.r;
+  push(got ? { type: "recipe", change: "learn", actorId: actor.id, recipeId: got.id, name: got.name, how: "discovered", from: item.name } : { type: "recipe", change: "tried", actorId: actor.id, itemName: item.name });
+  push(timeEvent(DISCOVER_MINUTES, `studying the ${item.name}`));
+}
+
 /** Puts something on or takes it off. What was in its slots comes off first, and is told too. */
 function wear(actor: Character, item: Item, on: boolean, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[], want?: string, yes: ID[] = []) {
   const st = ctx.states[actor.id];
@@ -1160,12 +1269,13 @@ function victory(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Cha
 }
 
 /** What the slain leave lying where they fell. */
-function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
+function dropSpoils(ctx: Pick<ResolveContext, "chat" | "characters" | "world" | "catalog" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   if (!place) return;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
     const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world, { items: ctx.states[c.id]?.inventory ?? [], coins: ctx.states[c.id]?.coins ?? 0 });
+    if (m && carriesThings(m.sheet)) loot?.items.push(...writtenDown(ctx));
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
@@ -1222,7 +1332,7 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
       applyEvent(states, e, characters);
     };
     shareXp({ chat, characters, states }, push, slain, fled);
-    dropSpoils({ chat, world, catalog, states }, (e) => events.push(e), slain);
+    dropSpoils({ chat, characters, world, catalog, states }, (e) => events.push(e), slain);
   }
   return events;
 }
@@ -1519,6 +1629,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // By its rules: bars, and what the world's bars make of its kind ("food").
       const rules = itemRules(item);
       const uses = useBars(item, rulesOf(ctx.world));
+      const written = item.recipe && craftingOf(ctx.world).recipes.find((r) => r.id === item!.recipe);
+      if (item.recipe) {
+        if (!written) return push({ type: "note", text: "Nobody can make sense of it any more" });
+        if (knownRecipes(ctx.chat, ctx.world).includes(written)) return push({ type: "note", text: `The group already knows how to make ${written.name}` });
+        push({ type: "recipe", change: "learn", actorId: user.id, recipeId: written.id, name: written.name, how: "read" });
+        return push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "read" });
+      }
       if (item.out || uses.some((b) => valueOf(item!, b) <= 0)) return push({ type: "note", text: `The ${item.name} is ${item.out ?? "empty"}` });
       if (nothingToRestore(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
       if (nothingToLift(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
@@ -1790,6 +1907,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "craft":
+      return craft(a, who(a.actor)!, ctx, push, events);
+    case "fix":
+      return fix(a, who(a.actor)!, ctx, push, events);
+    case "discover":
+      return discover(a, who(a.actor)!, ctx, push, events);
+
     case "lift_curse":
     {
       const c = who(a.actor)!;
@@ -2051,7 +2175,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
         push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: pickWares(seller, ctx.catalog ?? [], ctx.world) });
+      const wares = pickWares(seller, ctx.catalog ?? [], ctx.world);
+      // Half the time they'll part with a recipe of their trade, too.
+      const fresh = new Set(unknownRecipes(ctx.chat, ctx.world).map((r) => r.id));
+      const me = ctx.chat.playerCharacterId;
+      const scroll = Math.random() < 0.5 ? someScroll(merchantRecipes(seller, ctx.world, ctx.catalog ?? []).map((x) => x.recipe).filter((r) => fresh.has(r.id)), ctx.catalog ?? [], me && ctx.states[me] ? packsOf(ctx.chat, me, ctx.states) : []) : undefined;
+      push({ type: "shop", change: "open", merchantId: seller.id, wares: scroll ? [...wares, scroll] : wares });
       return;
     }
 
@@ -2094,6 +2223,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const teacher = a.from ? findParticipant(ctx, a.from) : undefined;
       const here = ctx.chat.participants.filter((p) => isPresent(p) && !p.monster && p.characterId !== pupil.id).flatMap((p) => ctx.characters[p.characterId]?.spells ?? []);
       const lesson = named([...(teacher && !isMonsterCharacter(teacher) ? teacher.spells : []), ...lessonsOf(rulesOf(ctx.world)), ...here], a.action, (x) => x.name);
+      const recipe = /^recipe: /i.test(a.action) && named(unknownRecipes(ctx.chat, ctx.world), a.action.slice(8), (r) => r.name);
+      if (recipe) return push({ type: "recipe", change: "learn", actorId: pupil.id, recipeId: recipe.id, name: recipe.name, how: "taught", from: teacher?.name ?? a.from });
       if (isMonsterCharacter(pupil) || !lesson || !canLearn(pupil, ctx.states[pupil.id], lesson)) return;
       return teach(pupil, lesson, teacher?.name ?? a.from, push);
     }
@@ -2152,6 +2283,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} ${e.delta >= 0 ? "gains" : "loses"} ${Math.abs(e.delta)} ${bar} (${e.reason})`;
     }
     case "item":
+      // Told by the making of it.
+      if (e.reason === "made") return "";
       return e.delta > 0
         ? `${name} gains ${e.itemName}${e.delta > 1 ? ` ×${e.delta}` : ""}`
         : e.reason === "used"
@@ -2159,6 +2292,12 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
           : `${name} loses ${e.itemName}${e.delta < -1 ? ` ×${-e.delta}` : ""}${e.reason && e.reason !== "lost" ? ` (${e.reason})` : ""}`;
     case "equip":
       return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
+    case "recipe":
+      if (e.change === "tried") return `${name} finds no new use for the ${e.itemName}`;
+      return `${name} learns the recipe for ${e.name}${e.from ? ` (${e.how === "discovered" ? `from the ${e.from}` : e.from})` : ""}`;
+    case "craft":
+      if (!e.won) return `${name} fails to make ${e.name}`;
+      return `${name} makes ${e.count > 1 ? `${e.count} ` : ""}${e.name}${e.fine ? ", and it comes out better than expected" : ""}`;
     case "identify": {
       if (!e.won && e.how === "held") return "";
       if (!e.won) return `${name} can't tell more about the ${e.itemName}`;

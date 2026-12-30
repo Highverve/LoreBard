@@ -6,7 +6,8 @@ import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { deriveStates } from "../lib/mechanics";
 import { playerOf } from "../lib/prompt";
-import { buyPrice, repairPrice, repairs, sellPrice, shopVisit } from "../lib/shop";
+import { buyPrice, repairs, sellPrice, shopVisit } from "../lib/shop";
+import { craftingOf, merchantRecipes, orderPrice, packsOf, partsLine, repairPrice, timesOver } from "../lib/recipes";
 import { toRepair, worthLeft } from "../lib/itembars";
 import { rulesOf } from "../lib/rules";
 import { isPresent } from "../lib/scene";
@@ -14,11 +15,11 @@ import { barText, tileBars } from "./ItemBars";
 import { haggle, leaveShop, tradeGoods } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { ItemTile, type TileItem } from "./ItemTile";
-import { iconKey } from "../lib/items";
+import { iconKey, itemsForWorld } from "../lib/items";
 import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
-type Tile = TileItem & { price: number; /** What so many of them come to, one by one. */ each?: (n: number) => number; /** What it goes by in the basket, when not its name. */ id?: string; owner?: ID };
+type Tile = TileItem & { price: number; /** What so many of them come to, one by one. */ each?: (n: number) => number; /** What it goes by in the basket, when not its name. */ id?: string; owner?: ID; /** Not enough to make it from. */ short?: boolean };
 
 /**
  * A merchant's wares in the story: a grid to buy from, your pack to sell
@@ -31,10 +32,14 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const characters = useChatCharacters(chatId);
   const merchant = characters[event.merchantId];
   const veil = useVeil(chatId);
-  const [tab, setTab] = useState<"buy" | "sell" | "mend">("buy");
+  const [tab, setTab] = useState<"buy" | "sell" | "mend" | "make">("buy");
   const [mend, setMend] = useState<Record<string, number>>({});
+  const [make, setMake] = useState<Record<string, number>>({});
+  const [mine, setMine] = useState(true);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const rules = rulesOf(world);
+  const items = useStore((s) => s.items);
+  const catalog = useMemo(() => itemsForWorld(Object.values(items), world?.id), [items, world?.id]);
   const [buy, setBuy] = useState<Record<string, number>>({});
   const [sell, setSell] = useState<Record<string, number>>({});
 
@@ -59,14 +64,28 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const worn: Tile[] = ours.flatMap((id) =>
     (states[id]?.inventory ?? [])
       .filter((i) => toRepair(i, rules).length && !veil.hides(i.name) && repairs(merchant, i, world))
-      .map((i) => ({ ...i, quantity: 1, id: `${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: barText(i, rules), price: repairPrice(i, rules, h), note: id !== buyer?.id ? characters[id]?.name : undefined })),
+      .map((i) => ({ ...i, quantity: 1, id: `${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: barText(i, rules), price: repairPrice(i, world, catalog, h), note: id !== buyer?.id ? characters[id]?.name : undefined })),
   );
+  // What they'd make to order: from what the group has with it, or from their own.
+  const crafting = craftingOf(world);
+  const packs = buyer && chat ? packsOf(chat, buyer.id, states) : [];
+  const trade = crafting.merchants === "off" ? [] : merchantRecipes(merchant, world, catalog);
+  const orders = (own: boolean): Tile[] =>
+    trade.map(({ recipe, makes }) => {
+      const most = own ? timesOver(recipe.parts, packs, catalog) : 9;
+      return { ...makes, quantity: Math.max(1, most), id: `${own ? "mine" : "all"}|${recipe.id}`, price: orderPrice(recipe, makes, crafting, own, h), as: recipe.count > 1 ? `${recipe.count} × ${makes.name}` : undefined, note: own ? partsLine(recipe.parts) : undefined, short: !most };
+    });
+  const fromMine = orders(true);
+  const allTheirs = crafting.merchants === "both" ? orders(false) : [];
+  const own = mine || !allTheirs.length;
   const keyOf = (t: Tile) => t.id ?? t.name;
   const total = (list: Tile[], cart: Record<string, number>) => list.reduce((n, t) => n + (cart[keyOf(t)] ?? 0) * (t.each && cart[keyOf(t)] ? t.each(cart[keyOf(t)]) : t.price), 0);
   const cost = total(wares, buy);
   const gain = total(pack, sell);
   const fee = total(worn, mend);
-  const net = gain - cost - fee;
+  const work = total([...fromMine, ...allTheirs], make);
+  const net = gain - cost - fee - work;
+  const filled = cost > 0 || gain > 0 || fee > 0 || work > 0;
   const purse = buyer ? states[buyer.id]?.coins ?? 0 : 0;
   const till = states[merchant.id]?.coins ?? 0;
   const count = (cart: Record<string, number>) => Object.values(cart).reduce((n, x) => n + x, 0);
@@ -85,7 +104,9 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
     setSell({});
     const m = worn.filter((t) => mend[keyOf(t)]).map((t) => ({ who: t.owner!, name: t.name }));
     setMend({});
-    await tradeGoods(chatId, messageId, b, s, m);
+    const o = lines(make).flatMap(({ name, quantity }) => Array.from({ length: quantity }, () => ({ recipe: name.split("|")[1], mine: name.startsWith("mine") })));
+    setMake({});
+    await tradeGoods(chatId, messageId, b, s, m, o);
   };
 
   // Closed: a short summary of the visit.
@@ -99,10 +120,12 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
     );
   }
 
-  const shown = tab === "mend" && !worn.length ? "sell" : tab;
-  const list = shown === "buy" ? wares : shown === "sell" ? pack : worn;
-  const cart = shown === "buy" ? buy : shown === "sell" ? sell : mend;
-  const setCart = shown === "buy" ? setBuy : shown === "sell" ? setSell : setMend;
+  const shown = (tab === "mend" && !worn.length) || (tab === "make" && !trade.length) ? "sell" : tab;
+  const carts = { buy, sell, mend, make };
+  const tabs = (["buy", "sell", "mend", "make"] as const).filter((k) => (k !== "mend" || worn.length) && (k !== "make" || trade.length));
+  const list = shown === "buy" ? wares : shown === "sell" ? pack : shown === "mend" ? worn : own ? fromMine : allTheirs;
+  const cart = carts[shown];
+  const setCart = shown === "buy" ? setBuy : shown === "sell" ? setSell : shown === "mend" ? setMend : setMake;
   const add = (t: Tile, d: number) => setCart((c) => ({ ...c, [keyOf(t)]: Math.max(0, Math.min(t.quantity, (c[keyOf(t)] ?? 0) + d)) }));
 
   return (
@@ -133,15 +156,15 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
       {/* Tabs and haggling */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <div className="flex shrink-0 rounded-lg bg-ink-900/80 p-0.5 text-xs whitespace-nowrap">
-          {(worn.length ? (["buy", "sell", "mend"] as const) : (["buy", "sell"] as const)).map((k) => (
+          {tabs.map((k) => (
             <button
               key={k}
               onClick={() => setTab(k)}
               className={`rounded-md px-3 py-1 transition-colors ${shown === k ? "bg-yellow-300 text-ink-950" : "text-muted hover:text-parchment"}`}
             >
               <span>
-                {k === "buy" ? "Their wares" : k === "sell" ? "Your pack" : "Repairs"}
-                {count(k === "buy" ? buy : k === "sell" ? sell : mend) > 0 && ` · ${count(k === "buy" ? buy : k === "sell" ? sell : mend)}`}
+                {{ buy: "Their wares", sell: "Your pack", mend: "Repairs", make: "Crafting" }[k]}
+                {count(carts[k]) > 0 && ` · ${count(carts[k])}`}
               </span>
             </button>
           ))}
@@ -165,13 +188,22 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
         </div>
       </div>
 
+      {shown === "make" && allTheirs.length > 0 && (
+        <div className="mt-2.5 flex w-fit rounded-lg bg-ink-900/80 p-0.5 text-[11px]">
+          {([true, false] as const).map((x) => (
+            <button key={String(x)} aria-pressed={own === x} onClick={() => setMine(x)} className={`rounded-md px-2.5 py-0.5 transition-colors ${own === x ? "bg-white/12 text-parchment" : "text-muted hover:text-parchment"}`}>
+              {x ? "Your materials" : "Coins only"}
+            </button>
+          ))}
+        </div>
+      )}
       {/* The grid */}
       <div className="mt-2.5 grid max-h-72 auto-rows-min grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-2 overflow-y-auto pr-1">
         {list.length === 0 && (
           <div className="col-span-full py-6 text-center text-xs text-muted">{shown === "buy" ? `${merchant.name} has nothing left to sell.` : "Your pack is empty."}</div>
         )}
         {list.map((t) => {
-          const blocked = shown === "sell" && !!t.note;
+          const blocked = shown === "sell" ? !!t.note : !!t.short;
           return <ItemTile key={keyOf(t)} item={t} icon={t.icon ?? chat?.itemIcons?.[iconKey(t.name)]} n={cart[keyOf(t)] ?? 0} price={t.price} blocked={blocked} onAdd={(d) => add(t, d)} />;
         })}
       </div>
@@ -182,15 +214,16 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
           {cost > 0 && <span>Buying {count(buy)} for <span className="text-yellow-100 tabular-nums">{cost.toLocaleString()}</span></span>}
           {gain > 0 && <span>Selling {count(sell)} for <span className="text-yellow-100 tabular-nums">{gain.toLocaleString()}</span></span>}
           {fee > 0 && <span>Repairs for <span className="text-yellow-100 tabular-nums">{fee.toLocaleString()}</span></span>}
-          {(cost > 0 || gain > 0 || fee > 0) && (
+          {work > 0 && <span>Crafting for <span className="text-yellow-100 tabular-nums">{work.toLocaleString()}</span></span>}
+          {filled && (
             <span className={`font-semibold ${net < 0 ? "text-rose-200" : net > 0 ? "text-emerald-200" : "text-parchment"}`}>
               {net < 0 ? `You pay ${(-net).toLocaleString()}` : net > 0 ? `You get ${net.toLocaleString()}` : "Even swap"}
             </span>
           )}
-          {!cost && !gain && !fee && <span>Click things to add them. Sell from your pack in the same trade.</span>}
-          {problem && (cost > 0 || gain > 0 || fee > 0) && <span className="text-rose-300">{problem}</span>}
+          {!filled && <span>Click things to add them. Sell from your pack in the same trade.</span>}
+          {problem && filled && <span className="text-rose-300">{problem}</span>}
         </div>
-        <button className="btn-primary px-3 py-1.5 text-sm" disabled={busy || (!cost && !gain && !fee) || !!problem} onClick={() => void confirm()}>
+        <button className="btn-primary px-3 py-1.5 text-sm" disabled={busy || !filled || !!problem} onClick={() => void confirm()}>
           <Check size={14} /> Trade
         </button>
       </div>

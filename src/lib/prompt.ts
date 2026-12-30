@@ -134,7 +134,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "recipe", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -630,8 +630,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     // What came of trying something on an object: the roll, the lock, or why it couldn't be done.
-    if (m.action?.kind === "thing" || m.action?.kind === "inspect") {
-      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
+    if (["thing", "inspect", "craft", "fix", "discover"].includes(m.action?.kind ?? "")) {
+      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "recipe", "wear"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }
     // What sort of thing they did, while it's fresh: a social skill isn't told like a spell.

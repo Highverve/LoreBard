@@ -15,7 +15,7 @@ import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
-import { GraduationCap, Lock, Search, TrendingUp } from "lucide-react";
+import { GraduationCap, Hammer, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -49,6 +49,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   holiday: { icon: PartyPopper, cls: "text-amber-400" },
   shop: { icon: Store, cls: "text-yellow-400" },
   identify: { icon: Search, cls: "text-amber-400" },
+  recipe: { icon: ScrollText, cls: "text-amber-400" },
+  craft: { icon: Hammer, cls: "text-amber-400" },
   lift: { icon: Sparkles, cls: "text-emerald-400" },
   trade: { icon: Store, cls: "text-yellow-400" },
   stunt: { icon: Mountain, cls: "text-amber-400" },

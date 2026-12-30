@@ -38,10 +38,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - A weapon loses 1 for each blow it lands, and one worn piece loses 1 when its wearer is hit. Friendly matches and brawls wear nothing.
   - At a quarter or less a weapon has -1 to hit and armor gives 1 less. At zero it's broken: no armor, no effects, and a weapon hits for 1d2. With a spare in the stack, that one comes to hand.
   - Tick Unrepairable on an item and it's gone once it breaks.
-  - Merchants whose trade fits repair things in a new Repairs tab when trading, yours and your companions'. A full repair costs half the item's price. Worn items also sell for less.
+  - Merchants whose trade fits repair things in a new Repairs tab when trading, yours and your companions'. It costs 1.25 times the materials it takes, and never more than the wear was worth. Worn items also sell for less.
   - An item, spell or action can repair or refill, set as Repairs or refills on an effect. Repaired is a new built-in one. With several worn things, pick one under Repair in the party panel.
   - Someone in the story can repair things too, when their message tells of it.
 - Generated items can come with a bar, such as a lantern with fuel, and there are repair kits and refills, also in Generate a world.
+- **Recipes** (Items > Recipes), for each world: what can be made, and of what.
+  - A recipe needs particular items, any of a material (such as metal or hide) or anything with a tag, each with an amount and, if you like, a lowest rarity. It makes one item, any number of it, and can leave something over, such as an empty flask.
+  - It has a workstation or can be made anywhere, and takes time. Coins and a difficulty are optional.
+  - Innate recipes are known from the start. The others are found as a written recipe in containers, on the slain and at merchants, taught by someone, or discovered. What one of the group knows, all know.
+  - Write them by hand, or generate them from the world's items, also in Generate a world. Materials the recipes need and the world lacks are made along with them.
+  - Generated recipes for anything finer than Common need an ingredient of the item's own rarity, so a Legendary blade takes a Legendary material. The ingredients are worth 40 to 80% of what is made where possible, and food is made only of what can be eaten.
+  - Common things take an hour at most in generated recipes, and finer ones longer: up to 2 hours for Uncommon, 4 for Rare, 8 for Very Rare and 12 for Legendary.
+- **Workstations** (Rules > Workstations): Forge, Grindstone, Oven, Brewing Stand, Loom and Workbench. Change them, delete them or add your own.
+  - An object is one by the words in its name, such as an anvil, or as set in the object's editor. Fitting places get one when their objects are generated.
+  - Craft on a workstation, or beside your pack for what can be made anywhere, opens a window with what you can make, repair and discover. Your companions' materials count too, and the plainest are used first.
+  - You can also write it: "I hammer our ingots into a chain shirt".
+  - **Can fail**: Common things always work. Finer ones take a roll, and a failure costs half the materials, never a particular item. A very good roll makes one more, or a sturdier Fine one. Switch it off and everything works.
+  - **Repair** with materials, about one for each quarter that wore off, nearly as fine as the item. A forge repairs armor, a grindstone weapons.
+  - **Discover**: study an item for an hour to work out a recipe it's part of, harder for finer ones. Each character can try once a day or until a long rest.
+- **Merchants craft** what fits their trade, in a new Crafting tab when trading: from your materials for fewer coins, or for coins only, which costs more. It always works and takes its time. Which of these they do, and what they ask, is set on the Workstations page.
 - **Companions take loot**: once you're done with a chest, a body or the ground, your companions pick what suits them from what's left.
   - They take a weapon or armor that beats their own and put it on, a healing potion if they have none, and one for a bar their actions use. Two things each at most, and they take turns.
   - Coins you leave are split evenly between them.

@@ -23,6 +23,7 @@ import { generateClimate } from "./climategen";
 import { generateHistory, generateHolidays } from "./culturegen";
 import { generateLandmarks, withLandmarks } from "./landmarkgen";
 import { generateRules } from "./rulesgen";
+import { recipesFor } from "./recipegen";
 import { barePlaces, furnishWorld, withThings } from "./thinggen";
 import { batchEstimate, estimate, left, measured, pictureEstimate, tally } from "./pace";
 
@@ -78,7 +79,7 @@ export function curatedSeconds(plan: CuratedPlan, feel: WorldFeel): [number, num
     const t = { ...curatedTargets(places, top, feel), itemsEach: clamp(places / 7, 2, 5), characters: clamp(places / 2, 4, 30), quests: clamp(places * 0.35, 3, 14) };
     const items = t.itemsEach * t.categories.length;
     const text =
-      estimate([["world", 2], ["item", items], ["characterIdea", t.characters], ["creatureIdea", t.creatures], ["questIdea", t.quests]]) +
+      estimate([["world", 2], ["item", items], ["recipe", items / 3], ["characterIdea", t.characters], ["creatureIdea", t.creatures], ["questIdea", t.quests]]) +
       batchEstimate("place", places) + (plan.noThings ? 0 : batchEstimate("objects", places - (plan.depth > 1 ? top : 0))) + batchEstimate("character", t.characters) + batchEstimate("creature", t.creatures) + batchEstimate("quest", t.quests);
     const pics = plan.pictures
       ? batchEstimate("picturePrompt", 1 + places + t.characters) + pictureEstimate([["pictureWorld", 1], ["picturePlace", places], ["pictureCharacter", t.characters], ["pictureCreature", t.creatures], ["pictureItem", items]])
@@ -296,6 +297,12 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     const now = Date.now();
     const items: CatalogItem[] = got.map((d, i) => ({ ...blankItem([w.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, picture: d.picture, createdAt: now + i, updatedAt: now + i }));
     if (items.length) st().saveItems(items);
+    // About a third of them can be made. Without any, the things are still there.
+    const count = Math.max(4, Math.round(items.length / 3));
+    r.onProgress(`Writing ${count} recipes…`);
+    await recipesFor({ settings, worldId: w.id, count, signal, onProgress: (n) => r.onProgress(`Writing recipes (${n} of ${count})…`) }).catch((err) => {
+      if (!signal.aborted) console.warn("Writing recipes failed", err);
+    });
   });
 
   // 8. Characters: ideas spread over the places, then each written out.

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Search, Skull } from "lucide-react";
-import type { ID } from "../types";
+import { Anvil, Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Search, Skull } from "lucide-react";
+import type { ID, Workstation } from "../types";
 import { useStore } from "../store";
 import { useThing } from "../lib/engine";
 import { deriveStates, isDead } from "../lib/mechanics";
@@ -10,6 +10,8 @@ import { useImage } from "../lib/images";
 import { iconKey, rarityOf } from "../lib/items";
 import { PanelSection } from "./PanelSection";
 import { HoldDialog } from "./HoldCard";
+import { CraftDialog } from "./CraftDialog";
+import { craftingOf, stationOf } from "../lib/recipes";
 import { ItemIconBox } from "./ItemDialog";
 import { Avatar } from "./Avatar";
 import { useChatCharacters } from "./useChatCharacters";
@@ -36,6 +38,8 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   const characters = useChatCharacters(chatId);
   const [open, setOpen] = useState<ID | null>(null);
   const [hold, setHold] = useState<ID | null>(null);
+  const [craft, setCraft] = useState<string | null>(null);
+  const crafting = craftingOf(world);
 
   const place = chat?.currentLocationId;
   const { here, loose, bodies } = useMemo(() => {
@@ -58,7 +62,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
               {here.map((t) => (
-                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -109,12 +113,13 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           </div>
         )}
       </PanelSection>
+      <CraftDialog chatId={chatId} who={player?.id} station={craft ?? undefined} open={!!craft} onClose={() => setCraft(null)} />
       <HoldDialog chatId={chatId} holdId={hold} onClose={() => setHold(null)} />
     </>
   );
 }
 
-function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed }: { t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, onCraft }: { station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
   const url = useImage(picture);
   const Icon = t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
@@ -131,6 +136,7 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed }: { t: Thi
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{name}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1">
+            {station && !t.broken && !name.toLowerCase().includes(station.name.toLowerCase()) && <span className="rounded-full bg-ember/10 px-1.5 py-px text-[10px] text-ember">{station.name}</span>}
             {stateWords(t).map((w) => (
               <span key={w} className={`rounded-full px-1.5 py-px text-[10px] ${w === "Lit" ? "bg-amber-300/15 text-amber-200" : w === "Broken" || w === "Lock jammed" ? "bg-rose-500/15 text-rose-200" : w === "Locked" ? "bg-sky-400/10 text-sky-200" : "bg-white/6 text-muted"}`}>
                 {w}
@@ -150,6 +156,11 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed }: { t: Thi
             <div className="space-y-2 px-2.5 pb-2.5">
               {x.text && <p className="font-serif text-xs text-parchment/80">{x.text}</p>}
               <div className="flex flex-wrap gap-1.5">
+                {station && !t.broken && (
+                  <button disabled={disabled} onClick={() => onCraft(station.key)} className="flex items-center gap-1.5 rounded-lg border border-ember/30 bg-ember/10 px-2 py-1 text-xs text-ember transition hover:bg-ember/20 disabled:opacity-40">
+                    <Anvil size={12} /> Craft
+                  </button>
+                )}
                 {deedsFor(t).map((d) => {
                   const { label, icon: I } = DEED[d];
                   const roll = deedRoll(x, d);
@@ -168,7 +179,7 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed }: { t: Thi
                     </button>
                   );
                 })}
-                {deedsFor(t).length === 0 && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
+                {deedsFor(t).length === 0 && !(station && !t.broken) && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
               </div>
             </div>
           </motion.div>

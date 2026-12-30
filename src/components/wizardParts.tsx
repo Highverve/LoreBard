@@ -122,10 +122,10 @@ export function Empty({ icon, children }: { icon: ReactNode; children: ReactNode
   return <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-sm text-muted">{icon}<div className="max-w-sm">{children}</div></div>;
 }
 
-export function Count({ label, value, onChange, max }: { label: string; value: number; onChange: (n: number) => void; max: number }) {
+export function Count({ label, value, onChange, min = 1, max }: { label: string; value: number; onChange: (n: number) => void; min?: number; max: number }) {
   return (
     <Field label={label} action={<span className="text-sm tabular-nums text-parchment">{value}</span>}>
-      <input type="range" min={1} max={max} className="w-full accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
+      <input type="range" min={min} max={max} className="w-full accent-amber-500" value={value} onChange={(e) => onChange(Number(e.target.value))} />
     </Field>
   );
 }

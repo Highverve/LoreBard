@@ -8,6 +8,7 @@ import type { ID, Location, Settings, Thing, World } from "../types";
 import { newId } from "./defaults";
 import { completeJSON } from "./llm";
 import { inParallel, AT_ONCE } from "./pool";
+import { craftingOf, stationOf, stationsFor } from "./recipes";
 import { withFeel } from "./worldgen";
 
 const STURDY = { fragile: 1, light: 2, solid: 4, heavy: 7, unbreakable: undefined } as const;
@@ -113,12 +114,20 @@ Choose different kinds: something that holds things, something that gives light 
     ],
   });
   const seen = new Set(avoid.map((x) => x.toLowerCase()));
-  return (res.objects ?? []).flatMap((r) => {
+  const made = (res.objects ?? []).flatMap((r) => {
     const t = thingFrom(r);
     if (!t || seen.has(t.name.toLowerCase())) return [];
     seen.add(t.name.toLowerCase());
     return [t];
   });
+  return [...missingStations(world, place, [...avoid, ...made.map((t) => t.name)]), ...made];
+}
+
+/** A smithy has a forge, whether or not anyone thought of it. */
+export function missingStations(world: World, place: Location, there: string[]): Thing[] {
+  const crafting = craftingOf(world);
+  const has = new Set(there.map((name) => stationOf({ name }, crafting)?.key));
+  return stationsFor(place, crafting).filter((s) => !has.has(s.key)).map((s) => ({ id: newId(), name: s.name, text: "Worn from years of use", durability: 7 }));
 }
 
 /** The places worth furnishing ahead: ones without objects that aren't just the lands other places lie in. */

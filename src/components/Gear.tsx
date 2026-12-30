@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Bandage, BookOpen, Search, FlaskConical, Footprints, Gem, Hand, HardHat, Link2, Package, PersonStanding, Shirt, Swords, X } from "lucide-react";
+import { Bandage, BookOpen, Search, FlaskConical, Footprints, Gem, Hammer, Hand, HardHat, Link2, Package, PersonStanding, Shirt, Swords, X } from "lucide-react";
 import type { BodySlot, Character, Item, ParticipantState } from "../types";
 import { useStore } from "../store";
 import { fitLabel, fitOf, partsOf, PART_STATES, placeFor, ruined, slotsOf, tied } from "../lib/body";
@@ -39,7 +39,7 @@ function Tile({ label, title, tone = "", disabled, onClick, corner, children }: 
 }
 
 /** What someone has on, slot by slot, and under it their pack. Click a thing in the pack to put it on or use it, one that's on to take it off, and an empty slot to see what fits. */
-export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect }: { onInspect: (item: Item) => void; chatId: string; c: Character; st: ParticipantState; /** They can't be told what to do now. */ locked: boolean; onWear: (item: Item, on: boolean, slot?: string) => void; onUse: (item: Item) => void }) {
+export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onCraft }: { onCraft: () => void; onInspect: (item: Item) => void; chatId: string; c: Character; st: ParticipantState; /** They can't be told what to do now. */ locked: boolean; onWear: (item: Item, on: boolean, slot?: string) => void; onUse: (item: Item) => void }) {
   const icons = useStore((s) => s.chats[chatId]?.itemIcons);
   const chat = useStore((s) => s.chats[chatId]);
   const veil = useVeil(chatId);
@@ -116,7 +116,14 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect }: { onIn
       )}
 
       <div className="flex items-baseline justify-between text-[10px] font-semibold tracking-wider text-muted/70 uppercase">
-        Pack
+        <span className="flex items-center gap-2">
+          Pack
+          {!locked && (
+            <button type="button" className="flex items-center gap-1 rounded-full border border-white/8 px-2 py-0.5 font-normal tracking-normal text-parchment normal-case transition hover:border-ember/40 hover:bg-ember/10" onClick={onCraft}>
+              <Hammer size={10} /> Craft
+            </button>
+          )}
+        </span>
         <span className="font-normal tracking-normal text-yellow-100/80 normal-case tabular-nums">{(st.coins ?? 0).toLocaleString()} coins</span>
       </div>
       {pack.length ? (

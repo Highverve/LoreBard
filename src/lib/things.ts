@@ -296,7 +296,7 @@ export const isLeft = (how: string) => LEFT.test(how) && !SPENT.test(how);
 
 const rand = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
 /** The level from which a rarity turns up in loot at all. */
-const FROM_LEVEL = { common: 1, uncommon: 1, rare: 2, very_rare: 6, legendary: 12, artifact: 17 } as const;
+export const FROM_LEVEL = { common: 1, uncommon: 1, rare: 2, very_rare: 6, legendary: 12, artifact: 17 } as const;
 
 /**
  * Things drawn from the world's catalog: common ones often, rarer ones more

@@ -12,6 +12,7 @@ import { GenerateButton } from "./form";
 import { ItemIconBox } from "./ItemDialog";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { NumberField } from "./NumberField";
+import { craftingOf, NO_STATION, stationOf } from "../lib/recipes";
 
 type Change = (fn: (list: Thing[]) => Thing[]) => void;
 
@@ -88,6 +89,7 @@ function ThingCard({ thing: t, world, open, onOpen, onChange, onRemove }: { thin
   const [picking, setPicking] = useState(false);
   const Icon = t.lock ? Lock : t.light ? Flame : t.holds ? Package : t.opens ? DoorClosed : Box;
   const inside = t.contents ?? [];
+  const crafting = craftingOf(world);
   return (
     <section className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/25" : "border-white/5"}`}>
       <div className="flex items-center pr-1.5">
@@ -158,6 +160,18 @@ function ThingCard({ thing: t, world, open, onOpen, onChange, onRemove }: { thin
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                 <Tick on={!!t.light} onChange={(on) => onChange({ light: on ? "unlit" : undefined })} label="Gives light" />
                 {t.light && <Tick on={t.light === "lit"} onChange={(on) => onChange({ light: on ? "lit" : "unlit" })} label="Lit to begin with" />}
+                <label className="flex items-center gap-1.5 text-xs text-muted" title="Where things can be made. Read from its name unless you pick one.">
+                  Workstation
+                  <select className="field w-36 px-2 py-1 text-xs" value={t.station ?? ""} onChange={(e) => onChange({ station: e.target.value || undefined })}>
+                    <option value="">{stationOf({ name: t.name }, crafting)?.name ?? "By its name"}</option>
+                    <option value={NO_STATION}>None</option>
+                    {crafting.stations.map((s) => (
+                      <option key={s.key} value={s.key}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label className="flex items-center gap-1.5 text-xs text-muted" title="Any other word on how it is. The story reads it, and can change it">
                   Also
                   <input className="field w-40 px-2 py-1 text-xs" maxLength={40} placeholder="Humming" value={t.state ?? ""} onChange={(e) => onChange({ state: e.target.value || undefined })} />

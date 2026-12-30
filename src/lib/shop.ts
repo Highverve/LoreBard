@@ -5,8 +5,8 @@
  * beyond their own inventory (picked from the world's catalog to suit their
  * trade). What's left, prices and haggling are worked out from the events.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Item, LootTable, Rules, Ware, World } from "../types";
-import { asWhole, missing, toRepair } from "./itembars";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Item, LootTable, Ware, World } from "../types";
+import { asWhole, toRepair } from "./itembars";
 import { rarityOf } from "./items";
 import { between, fits, rollItems, tableFor, worldLoot } from "./loot";
 import type { States } from "./mechanics";
@@ -47,8 +47,6 @@ export function rates(haggled?: boolean) {
 export const buyPrice = (i: { value?: number; rarity?: Item["rarity"] }, haggled?: boolean, /** What wear has left of its worth. */ left = 1) => Math.max(1, Math.round(worth(i) * left * rates(haggled).buy));
 export const sellPrice = (i: { value?: number; rarity?: Item["rarity"]; kind?: Item["kind"] }, haggled?: boolean, left = 1) =>
   i.kind === "quest" ? 0 : Math.max(1, Math.floor(worth(i) * left * rates(haggled).sell));
-/** Half its worth for a thing in ruins, and less the less there is to do. */
-export const repairPrice = (i: Item, rules: Rules, haggled?: boolean) => Math.max(1, Math.round(worth(i) * missing(i, rules) * 0.5 * rates(haggled).buy));
 
 /** Whether they can repair this: someone whose trade is in such things, and whose trade is not in everything. */
 export function repairs(merchant: Character, i: Item, world?: Pick<World, "loot" | "rules">): boolean {

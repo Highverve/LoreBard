@@ -194,6 +194,8 @@ export interface Item {
   whole?: { dice?: string; effects?: EffectUse[] };
   /** Found, and not known for sure. "all": what it is; "curse": only whether something is wrong with it. */
   veiled?: "all" | "curse";
+  /** It has a recipe of the world's written on it, by id: using it teaches it. */
+  recipe?: ID;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
   /** The catalog item this is a copy of. */
@@ -668,8 +670,71 @@ export interface Thing {
   /** What's in it, set by hand. Unset = drawn from the world's items when it's first looked into. */
   contents?: Ware[];
   coins?: number;
+  /** The workstation it is, by key, or "none". Unset: read from its name. */
+  station?: string;
   /** Any other word on how it is: "Humming", "Rusted shut". */
   state?: string;
+}
+
+/** Where things are made: an object counts as one by a word in its name. */
+export interface Workstation {
+  key: string;
+  name: string;
+  words: string[];
+  /** A place with one of these in its name or description gets one along with its other objects. */
+  places: string[];
+  /** Kinds of items it can repair. */
+  repairs: ItemKind[];
+}
+
+/** One line of what a recipe takes: a particular item, any of a material, or any with a tag. */
+export interface RecipePart {
+  count: number;
+  /** A particular item, and its name for when it's gone from the catalog. */
+  itemId?: ID;
+  name?: string;
+  material?: string;
+  tag?: string;
+  /** At least this fine (for a material or a tag). */
+  rarity?: Rarity;
+}
+
+export interface Recipe {
+  id: ID;
+  /** What it makes, and how many at once. */
+  itemId: ID;
+  name: string;
+  count: number;
+  parts: RecipePart[];
+  /** What's left over: an empty flask. */
+  leaves?: { itemId: ID; name: string; count: number };
+  /** The kind of workstation, by key. Unset: anywhere. */
+  station?: string;
+  /** Everyone knows it from the start. */
+  innate?: boolean;
+  /** Coins it takes, besides. */
+  coins?: number;
+  minutes: number;
+  /** What the roll has to reach. Unset: by the rarity of what it makes. */
+  dc?: number;
+  /** Unset: dexterity, or intelligence for what's brewed. */
+  ability?: Ability;
+}
+
+export interface Crafting {
+  recipes: Recipe[];
+  stations: Workstation[];
+  /** Anything finer than Common takes a roll. */
+  rolls: boolean;
+  /** What merchants make to order: with your materials, or for coins alone too. */
+  merchants: "off" | "materials" | "both";
+  /** How often a chest or a creature has a written recipe with it, in percent. */
+  scrolls: number;
+  /** What a repair costs, in times the worth of the materials. */
+  repairFee: number;
+  /** What a merchant asks for making something, in times its worth: from your materials, and all theirs. */
+  makeFee: number;
+  buyFee: number;
 }
 
 /** So many items of one rarity, and how often in percent. */
@@ -829,6 +894,8 @@ export interface World {
   travel?: Travel;
   /** How much is found in what (see lib/loot.ts). What isn't set goes as usual. */
   loot?: Partial<Loot>;
+  /** What can be made, where and how (see lib/recipes.ts). What isn't set goes as usual. */
+  crafting?: Partial<Crafting>;
   createdAt: number;
   updatedAt: number;
 }
@@ -1315,6 +1382,11 @@ export type GameEvent =
   /** Something the engine refused or wants to flag, e.g. "Not enough mana for Fireball". */
   /** Someone tried to find out what an item is. `as`: what it went by until then. `curse`: what turned out to be wrong with it. */
   | { type: "identify"; actorId: ID; itemName: string; how: "inspect" | "use" | "sight" | "held"; won: boolean; as?: string; curse?: string }
+  /** The group knows how to make something now, or someone looked for a use for an item in vain. */
+  | { type: "recipe"; change: "learn"; actorId: ID; recipeId: ID; name: string; how: "read" | "taught" | "discovered"; from?: string }
+  | { type: "recipe"; change: "tried"; actorId: ID; itemName: string }
+  /** Something was made, or came to nothing. The materials and what came of them are item events beside it. */
+  | { type: "craft"; actorId: ID; recipeId: ID; name: string; count: number; won: boolean; fine?: boolean; station?: string }
   /** The curse on something is over. */
   | { type: "lift"; actorId: ID; itemName: string }
   | { type: "note"; text: string }

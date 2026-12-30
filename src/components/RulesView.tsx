@@ -12,13 +12,14 @@ import { NumberField } from "./NumberField";
 import { ResistSelect } from "./ResistSelect";
 import { ActionTypesPage, TypeSelect, iconOf } from "./ActionTypes";
 import { typeOf } from "../lib/actiontypes";
+import { WorkstationsPage } from "./WorkstationsPage";
 import { ItemBarsPage } from "./ItemBarsPage";
 import { LevelsPage } from "./LevelsPage";
 import { WeaponsPage } from "./WeaponsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "itembars" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels";
+type Page = "bars" | "itembars" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "itembars", label: "Item bars" },
@@ -28,6 +29,7 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "weapons", label: "Weapons" },
   { key: "effects", label: "Effects" },
   { key: "levels", label: "Levels" },
+  { key: "stations", label: "Workstations" },
 ];
 
 /** The Rules tab: what each world measures, what people there can do, and what can take hold of them. */
@@ -56,7 +58,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>

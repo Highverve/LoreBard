@@ -10,6 +10,7 @@ import { THREATS, threatOf } from "../lib/monsters";
 import { attributesOf, rulesOf } from "../lib/rules";
 import { CURSE_CHANCE, curseHours, sightOf } from "../lib/unknown";
 import { weaponKindsOf } from "../lib/weapons";
+import { Chance, Range } from "./Amounts";
 import { ConfirmButton, DeleteIcon } from "./form";
 import { GenerateItemsDialog } from "./GenerateItemsDialog";
 import { ItemIconBox } from "./ItemDialog";
@@ -51,17 +52,6 @@ function Sight({ world, onChange }: { world: World; onChange: (v: NonNullable<Lo
   );
 }
 
-/** From and to. The other end gives way, so the first never passes the second. */
-function Range({ label, value, max, onChange }: { label: string; value: [number, number]; max: number; onChange: (v: [number, number]) => void }) {
-  return (
-    <span className="flex items-center gap-1.5 text-xs text-muted">
-      <NumberField integer min={0} max={max} className="field w-16 px-2 py-1 text-center" aria-label={`${label}, from`} value={value[0]} onChange={(n) => onChange([n, Math.max(n, value[1])])} />
-      –
-      <NumberField integer min={0} max={max} className="field w-16 px-2 py-1 text-center" aria-label={`${label}, to`} value={value[1]} onChange={(n) => onChange([Math.min(n, value[0]), n])} />
-    </span>
-  );
-}
-
 function Picks<T extends string>({ all, value, onChange }: { all: { key: T; label: string }[]; value: T[] | undefined; onChange: (v: T[] | undefined) => void }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -86,14 +76,6 @@ function Line({ label, children }: { label: string; children: ReactNode }) {
       <span className="pt-1.5 text-xs text-muted">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
-  );
-}
-
-function Chance({ value, onChange }: { value: number; onChange: (n: number) => void }) {
-  return (
-    <span className="flex items-center gap-1.5 text-xs text-muted">
-      <NumberField min={0} max={100} className="field w-16 px-2 py-1 text-center" aria-label="Chance" title="Chance" value={value} onChange={onChange} />%
-    </span>
   );
 }
 

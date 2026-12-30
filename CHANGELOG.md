@@ -20,6 +20,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - The new effect Defects removed, for an item or action, takes the defects off one item whose defect is known. With several, pick one under Defect in the party panel, or name it in your message. Nothing is used up while there is none, or none picked.
   - Set to Everything carried, it takes every defect off all they carry, known or not.
   - Someone in the story can do it too, for the item you bring or the one they pick out.
+- **Creature items**: a creature's editor has a list of items, each with an amount and a chance, rolled for every one of them as it appears.
+  - Carried items are used in fights (a weapon, a healing potion), can be stolen, and what is left is dropped when it dies.
+  - Body parts, such as hide, fangs, wool or meat, are only there once it's dead. The loot table adds its own finds on top.
+  - Generated creatures get a few materials made just for them, also in Generate a world, and those that carry things get some from the world's items. They are tagged resource, for crafting later.
+  - Generate in the editor makes them for one creature, and Items on the Creatures page for every creature that has none.
+- **Aiming at your own side** in contests and fights: click yourself or an ally on the card, and your next action goes to them, also one that is usually meant for an opponent. The button shows who it's for. Attacks and the contest's own moves still go to opponents.
 - **Loot tables** (Items > Loot), for each world: one list of tables for containers, creatures and merchants.
   - Tags say where a table counts: words in a container's name (or "locked"), a creature's name or type, a merchant's trade. Creatures can also go by threat. The table with the most fitting tags is used, the higher one if two fit equally, and one without tags is for everything else.
   - Each rarity has its own number of items and chance, and a rarity nothing fitting has gives the next one below. Containers and creatures also have coins.

@@ -7,6 +7,7 @@ import { Field } from "./form";
 import { MONSTER_TYPES, THREATS, blankMonster, monstersForWorld, threatOf } from "../lib/monsters";
 import { generateMonsterIdeas, writeMonster, type MonsterIdea } from "../lib/generate";
 import { PALETTE } from "../lib/defaults";
+import { carriesFor } from "../lib/creatureitems";
 import { AT_ONCE, inParallel } from "../lib/pool";
 import { batchEstimate, duration, tally } from "../lib/pace";
 
@@ -103,10 +104,11 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
       show();
       try {
         const d = await writeMonster(settings, idea, world, signal);
+        const has = await carriesFor(settings, { ...d, worldIds: worldId ? [worldId] : [] }, world, signal);
         if (signal.aborted) return;
         done++;
         const now = Date.now();
-        saveMonster({ ...blankMonster(worldId ? [worldId] : []), ...d, color: PALETTE[i % PALETTE.length], createdAt: now, updatedAt: now });
+        saveMonster({ ...blankMonster(worldId ? [worldId] : []), ...d, ...has, color: PALETTE[i % PALETTE.length], createdAt: now, updatedAt: now });
         // Saved: off the list, so stopping or a failure leaves only what's still to write.
         setDrafts((list) => list.filter((x) => x !== idea));
       } catch (err) {

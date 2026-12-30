@@ -10,6 +10,7 @@ import type { CatalogItem, CuratedPlan, ID, Location, Road, World, WorldFeel } f
 import { playedCharacters, useStore } from "../store";
 import { blankWorld, newId, PALETTE } from "./defaults";
 import { blankItem, itemsForWorld } from "./items";
+import { carriesFor } from "./creatureitems";
 import { blankMonster, monstersForWorld } from "./monsters";
 import { blankQuest } from "./quests";
 import { generateCharacter, generateCharacterIdeas, generateMonsterIdeas, writeMonster, type ItemDraft } from "./generate";
@@ -370,9 +371,10 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
       setRunning: r.onProgress,
       write: forgiving(async (idea, n) => {
         const d = await writeMonster(settings, idea, withFeel(world()), signal);
+        const has = await carriesFor(settings, { ...d, worldIds: [w.id] }, withFeel(world()), signal);
         if (signal.aborted) return;
         const now = Date.now();
-        st().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[(have.length + n) % PALETTE.length], createdAt: now, updatedAt: now });
+        st().saveMonster({ ...blankMonster([w.id]), ...d, ...has, color: PALETTE[(have.length + n) % PALETTE.length], createdAt: now, updatedAt: now });
       }),
     });
   });

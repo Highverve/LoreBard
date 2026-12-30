@@ -60,6 +60,8 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const [detail, setDetail] = useState("");
   const [foeId, setFoe] = useState<ID>();
   const [friendId, setFriend] = useState<ID>();
+  /** You or an ally was the last one clicked: what could go to either side goes to them, for one move. */
+  const [inward, setInward] = useState(false);
   // Before a fight: the creatures you ticked or unticked, against what they'd do by themselves.
   const [flipped, setFlipped] = useState<ID[]>([]);
 
@@ -130,12 +132,15 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const score = scoreIn(fight, { party, foes });
   const warned = moves.find((m) => m.key === armed && m.raises);
 
+  const targetOf = (m: Move) => (m.at === "foe" && !(m.open && inward) ? foe : m.at === "self" ? me : friend);
+
   const act = (m: Move) => {
     if (!me || !st) return;
     if (m.raises && armed !== m.key) return setArmed(m.key);
     setArmed(undefined);
-    const target = m.at === "foe" ? foe : m.at === "friend" ? friend : me;
+    const target = targetOf(m);
     if (!target) return;
+    setInward(false);
     const how = detail.trim();
     const plain = m.action(target.id);
     const action = how && plain.kind === "cast" ? { ...plain, detail: how } : plain;
@@ -207,11 +212,11 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
       {choosing && !busy && <IntentRow intent={aim} onPick={(k, detail) => (setIntent(chatId, k, detail), setChoosing(false))} />}
       <div className="flex flex-wrap items-stretch gap-1.5 px-3 py-2">
         {party.map((c) => (
-          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && friend?.id === c.id} hint={`Aim healing and items at ${c.id === me?.id ? "yourself" : c.name}`} onPick={() => setFriend(c.id)} />
+          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && friend?.id === c.id} hint={`Aim actions and items at ${c.id === me?.id ? "yourself" : c.name}. Attacks still go to a foe.`} onPick={() => (setFriend(c.id), setInward(!(inward && friend?.id === c.id)))} />
         ))}
         <span className="mx-0.5 self-center font-display text-xs text-muted">vs</span>
         {foes.map((c) => (
-          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && foe?.id === c.id} hint={`Aim attacks at ${c.name}`} foe onPick={() => setFoe(c.id)} onLeave={busy || !fight.foes ? undefined : () => (onAct(), leaveOut(chatId, c.id))} />
+          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && foe?.id === c.id} hint={`Aim attacks at ${c.name}`} foe onPick={() => (setFoe(c.id), setInward(false))} onLeave={busy || !fight.foes ? undefined : () => (onAct(), leaveOut(chatId, c.id))} />
         ))}
         {near.length > 0 && (
           <span className="flex basis-full flex-wrap items-center gap-1 text-[11px] text-muted">
@@ -221,7 +226,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
                 key={c.id}
                 aria-pressed={foe?.id === c.id}
                 title={`Aim attacks at ${c.name}. A blow brings them into the fight.`}
-                onClick={() => setFoe(foe?.id === c.id ? undefined : c.id)}
+                onClick={() => (setFoe(foe?.id === c.id ? undefined : c.id), setInward(false))}
                 className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 transition ${foe?.id === c.id ? "border-rose-400/50 bg-rose-500/10 text-rose-100" : "border-white/8 hover:text-parchment"}`}
               >
                 {foe?.id === c.id && <Crosshair size={9} />} {c.name}
@@ -237,7 +242,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
             !waiting &&
             moves.map((m) => {
               const Icon = ICON[m.kind];
-              const target = m.at === "foe" ? foe : m.at === "friend" ? friend : me;
+              const target = targetOf(m);
               return (
                 <button
                   key={m.key}
@@ -248,6 +253,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
                 >
                   {m.raises ? <TriangleAlert size={12} /> : <Icon size={12} />} {veil.hide(m.name)}
                   {(m.dice || m.cost) && <span className="font-mono text-[10px] opacity-60">{[m.dice, m.cost].filter(Boolean).join(" · ")}</span>}
+                  {target && ((m.open && inward) || (m.at === "friend" && target.id !== me?.id)) && <span className="text-[10px] opacity-70">→ {target.id === me?.id ? "you" : target.name}</span>}
                 </button>
               );
             })}

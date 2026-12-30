@@ -9,6 +9,11 @@ import { TypeSelect } from "./ActionTypes";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
 import { writeMonsterField } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
+import { Chance, Range } from "./Amounts";
+import { ItemIconBox } from "./ItemDialog";
+import { ItemPickerDialog } from "./ItemPickerDialog";
+import { writeCarries } from "../lib/creatureitems";
+import { rarityOf } from "../lib/items";
 import { MONSTER_TYPES, THREATS, attack, monsterAvoid, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
 import { ABILITIES } from "../lib/mechanics";
 import { rulesOf } from "../lib/rules";
@@ -67,6 +72,10 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
   const [error, setError] = useState<string | null>(null);
   const state = usePortraitState(original.id);
   const isNew = !saved;
+  const items = useStore((s) => s.items);
+  const [picking, setPicking] = useState(false);
+  const carries = d.carries ?? [];
+  const setCarries = (l: NonNullable<Monster["carries"]>) => patch({ carries: l.length ? l : undefined });
   const patch = (p: Partial<Monster>) => setD((x) => ({ ...x, ...p }));
   const writePicture = async () => {
     const picture = await writeMonsterPicture(settings, d);
@@ -75,6 +84,10 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
   const write = (field: "description" | "behavior") => async () => {
     const text = await writeMonsterField(settings, d, field, worlds[d.worldIds[0]]);
     if (text) patch({ [field]: text });
+  };
+  const writeItems = async () => {
+    const got = await writeCarries(settings, d, worlds[d.worldIds[0]]);
+    setD((x) => ({ ...x, carries: [...(x.carries ?? []), ...got.filter((g) => !x.carries?.some((c) => c.itemId === g.itemId))] }));
   };
   const image = saved?.image ?? d.image;
   useEffect(() => {
@@ -301,6 +314,42 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
             <button className="btn-ghost py-1 text-xs" onClick={() => patch({ attacks: [...d.attacks, attack("", t.dice)] })}>
               <Plus size={13} /> Add attack
             </button>
+          </div>
+        </Field>
+
+        <Field label="Items" action={<GenerateButton run={writeItems} disabled={!d.name.trim() || !d.description.trim()} title="Make a few items just for this creature" />}>
+          <div className="space-y-1.5">
+            {carries.map((x) => {
+              const i = items[x.itemId];
+              const set = (p: Partial<typeof x>) => setCarries(carries.map((y) => (y.itemId === x.itemId ? { ...y, ...p } : y)));
+              return (
+                <div key={x.itemId} className="flex items-center gap-3">
+                  <span className={`flex min-w-0 flex-1 items-center gap-2 text-xs ${i ? rarityOf(i.rarity).text : "text-muted"}`}>
+                    <ItemIconBox icon={i?.icon} size={24} />
+                    <span className="truncate" title={i?.description || i?.name}>{i?.name ?? "Item is gone"}</span>
+                  </span>
+                  <select className="field w-28 px-2 py-1 text-xs" aria-label="Where it is" title="It uses what it carries, and can lose it. A body part is only there once it's dead." value={x.body ? "body" : "pack"} onChange={(e) => set({ body: e.target.value === "body" || undefined })}>
+                    <option value="pack">Carried</option>
+                    <option value="body">Body part</option>
+                  </select>
+                  <Range label="Amount" max={999} value={x.items} onChange={(items) => set({ items })} />
+                  <Chance value={x.chance} onChange={(chance) => set({ chance })} />
+                  <button className="icon-btn size-6" title="Remove" onClick={() => setCarries(carries.filter((y) => y.itemId !== x.itemId))}>
+                    <X size={12} />
+                  </button>
+                </div>
+              );
+            })}
+            <button className="btn-ghost py-1 text-xs" onClick={() => setPicking(true)}>
+              <Plus size={13} /> Add item
+            </button>
+            <ItemPickerDialog
+              open={picking}
+              onClose={() => setPicking(false)}
+              worldId={d.worldIds[0]}
+              have={Object.fromEntries(carries.map((x) => [x.itemId, x.items[1]]))}
+              onPick={(i) => setCarries(carries.some((x) => x.itemId === i.id) ? carries.map((x) => (x.itemId === i.id ? { ...x, items: [x.items[0], x.items[1] + 1] } : x)) : [...carries, { itemId: i.id, items: [1, 1], chance: 100 }])}
+            />
           </div>
         </Field>
 

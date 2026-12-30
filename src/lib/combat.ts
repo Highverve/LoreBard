@@ -272,6 +272,8 @@ export interface Move {
   blocked?: string;
   /** Who it's meant for: a foe, someone on your side, or nobody in particular. */
   at: "foe" | "friend" | "self";
+  /** Meant for a foe, but it can be aimed at yourself or someone on your side as well. */
+  open?: boolean;
   about?: string;
   action: (target: ID) => Action;
 }
@@ -306,7 +308,8 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
       dice: s.dice,
       cost: cost === "free" ? undefined : cost,
       blocked: isSlow(s, rules) ? "Takes too long in a fight" : short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
-      at: kind === "heal" ? "friend" : kind === "other" ? "self" : "foe",
+      at: kind === "heal" || kind === "other" ? "friend" : "foe",
+      ...(kind === "hinder" && { open: true }),
       about: s.description,
       action: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }),
     });

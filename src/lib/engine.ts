@@ -410,7 +410,8 @@ function settleLoot(chat: Chat, characters: Record<ID, Character>, from: number,
 function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
   const { chat, characters, world } = context(chatId);
   const fight = chat && fightOf(chat);
-  if (chat && fight) appendMessage(chatId, "system", endLine(end), {}, [end, ...settleLoot(chat, characters, fight.from, end), ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id))]);
+  const back = chat && fight ? settleLoot(chat, characters, fight.from, end) : [];
+  if (chat && fight) appendMessage(chatId, "system", endLine(end), {}, [end, ...back, ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id), back)]);
 }
 
 /** Takes away the card a fight ended with, when the message that ended it is about to change. */
@@ -2309,10 +2310,10 @@ export async function rerollAction(chatId: ID, messageId: ID) {
 /** Brings monsters from the bestiary into the scene (the Monsters section's "Add"). */
 export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
   if (isBusy()) return;
-  const { chat } = context(chatId);
+  const { chat, world: sceneWorld } = context(chatId);
   const sheet = state().monsters[monsterId];
   if (!chat || !sheet) return;
-  const instances = newInstances(chat, sheet, Math.max(1, Math.min(8, count)));
+  const instances = newInstances(chat, sheet, Math.max(1, Math.min(8, count)), [], "", catalogFor(sceneWorld?.id));
   // You brought it back yourself: the DM may track it again.
   update(chatId, (c) => withoutGone(c, sheet.name));
   const names = instances.map((i) => i.name);

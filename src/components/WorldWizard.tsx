@@ -6,6 +6,7 @@ import type { CuratedPlan, ID, Location, Rarity, Road, World, WorldFeel } from "
 import { RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
 import { readState, writeState } from "../lib/storage";
 import { generateCharacter, generateCharacterIdeas, generateItems, generateMonsterIdeas, writeMonster, type CharacterIdea, type ItemDraft } from "../lib/generate";
+import { carriesFor } from "../lib/creatureitems";
 import { blankMonster, monstersForWorld } from "../lib/monsters";
 import { blankQuest } from "../lib/quests";
 import { generateQuestIdeas, questMaterials, replaceQuestIdea, rewardsTaken, writeQuest, type QuestIdea } from "../lib/questgen";
@@ -432,9 +433,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       setRunning,
       write: async (idea, n) => {
         const d = await writeMonster(settings, idea, withFeel(w), signal);
+        const has = await carriesFor(settings, { ...d, worldIds: [w.id] }, withFeel(w), signal);
         if (signal.aborted) return;
         const now = Date.now();
-        useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
+        useStore.getState().saveMonster({ ...blankMonster([w.id]), ...d, ...has, color: PALETTE[n % PALETTE.length], createdAt: now, updatedAt: now });
         setCreatures((list) => list.filter((x) => x.key !== idea.key));
       },
     });

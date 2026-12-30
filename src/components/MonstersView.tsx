@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Heart, Loader2, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Gem, Heart, Loader2, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
 import type { ID, Monster, Threat } from "../types";
 import { useStore } from "../store";
 import { THREATS, blankMonster, threatOf } from "../lib/monsters";
 import { sharedIn } from "../lib/catalogworld";
+import { writeCarries } from "../lib/creatureitems";
+import { AT_ONCE, inParallel } from "../lib/pool";
 import { usePaintQueue } from "../lib/paintQueue";
 import { MonsterDialog, MonsterPortrait, drawPortraits, usePortraitState } from "./MonsterDialog";
 import { GenerateMonstersDialog } from "./GenerateMonstersDialog";
@@ -52,6 +54,34 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
       .sort(sorting.compare);
   }, [all, q, threat, type, sorting.compare]);
   const noImage = shown.filter((m) => !m.image);
+  const noItems = shown.filter((m) => !m.carries && m.description.trim());
+  const [outfit, setOutfit] = useState<{ done: number; total: number; failed: number } | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  /** Items for every creature shown that has none, each saved as it's done. */
+  const giveItems = async () => {
+    const { signal } = (stop.current = new AbortController());
+    const list = noItems;
+    let [done, failed] = [0, 0];
+    setOutfit({ done, total: list.length, failed });
+    await inParallel(list, AT_ONCE, async (m) => {
+      try {
+        const st = useStore.getState();
+        const carries = await writeCarries(st.settings, m, st.worlds[m.worldIds.includes(world) ? world : m.worldIds[0]], signal);
+        const now = useStore.getState().monsters[m.id];
+        // An empty list says it was asked: it has nothing.
+        if (!signal.aborted && now && !now.carries) st.saveMonster({ ...now, carries });
+      } catch (err) {
+        if (signal.aborted) return;
+        console.warn(`No items for ${m.name}`, err);
+        failed++;
+      }
+      done++;
+      if (!signal.aborted) setOutfit({ done, total: list.length, failed });
+    }, signal);
+    setOutfit(null);
+    if (failed && !signal.aborted) useStore.getState().setError(`Couldn't write items for ${failed} of ${list.length} creatures. Try again for those.`);
+  };
   const drawing = !!job.abort && (!!job.current?.monsterId || job.queue.some((s) => s.monsterId));
   const preset = worlds[world]?.id;
 
@@ -68,6 +98,11 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
               <Paintbrush size={14} /> Draw {noImage.length} missing portrait{noImage.length === 1 ? "" : "s"}
             </button>
           )}
+          {noItems.length > 0 && !outfit && (
+            <button className="btn-ghost" title="Make items for every creature shown that has none: hide, fangs, meat, and what it carries" onClick={() => void giveItems()}>
+              <Gem size={14} /> Items for {noItems.length}
+            </button>
+          )}
           <button className="btn-ghost border border-ember/25 text-ember" onClick={() => setGenerating(true)}>
             <Wand2 size={14} /> Generate creatures
           </button>
@@ -78,6 +113,15 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
       </header>
       {tabs}
 
+      {outfit && (
+        <div className="mx-6 mt-3 flex items-center gap-2 rounded-lg bg-white/4 px-3 py-2 text-sm text-parchment">
+          <Loader2 size={14} className="animate-spin" />
+          Writing items: {outfit.done} of {outfit.total} creatures
+          <button className="btn-ghost ml-auto py-0.5" onClick={() => (stop.current?.abort(), setOutfit(null))}>
+            <Square size={12} /> Stop
+          </button>
+        </div>
+      )}
       {drawing && (
         <div className="mx-6 mt-3 rounded-lg bg-white/4 px-3 py-2 text-sm">
           <div className="flex items-center gap-2 text-parchment">

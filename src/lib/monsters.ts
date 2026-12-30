@@ -4,8 +4,9 @@
  * (HP, AC, attacks, turns, damage) without being saved as one.
  */
 import { buildOf } from "./body";
-import type { Character, Chat, ID, Monster, MonsterInstance, Spell, Threat } from "../types";
+import type { CatalogItem, Character, Chat, ID, Item, Monster, MonsterInstance, Spell, Threat } from "../types";
 import { PALETTE, newId, preset } from "./defaults";
+import { toInventoryItem } from "./items";
 import { isGone } from "./scene";
 
 export interface ThreatInfo {
@@ -144,6 +145,22 @@ function asMet(sheet: Monster, told: string): Pick<MonsterInstance, "sheet" | "w
   };
 }
 
+/** Whether it's the kind of creature that has things and money on it. */
+export const carriesThings = (m: Pick<Monster, "type">) => /humanoid|undead|giant|fiend|dragon|fey|celestial/i.test(m.type);
+
+/** What one of a kind has, rolled once as it appears: what it carries, weapon in hand, and what its body will leave. */
+function belongings(sheet: Monster, catalog: CatalogItem[]): Pick<MonsterInstance, "pack" | "remains"> {
+  const has = (body: boolean): Item[] =>
+    (sheet.carries ?? []).flatMap((x) => {
+      const i = !!x.body === body && Math.random() * 100 < x.chance ? catalog.find((c) => c.id === x.itemId) : undefined;
+      const [from, to] = [Math.min(...x.items), Math.max(...x.items)];
+      const n = from + Math.floor(Math.random() * (to - from + 1));
+      return i && n > 0 ? [{ ...toInventoryItem(i, n), ...(!body && (i.kind === "weapon" || i.kind === "armor") && { equipped: true }) }] : [];
+    });
+  const [pack, remains] = [has(false), has(true)];
+  return { ...(pack.length && { pack }), ...(remains.length && { remains }) };
+}
+
 /** What sets apart several of a kind. Words that suit any creature, and read well in a story. */
 const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restless", "Old", "Ragged", "Squat", "Quick", "Quiet"];
 
@@ -152,7 +169,7 @@ const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restles
  * kind they're told apart by looks, not numbers: "Goblin", "Scarred Goblin",
  * "Lean Goblin". Every name differs, as the rules and the model go by name.
  */
-export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = [], told = ""): MonsterInstance[] {
+export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = [], told = "", catalog: CatalogItem[] = []): MonsterInstance[] {
   // The slain and those cleared away free their name; one that may come back keeps it.
   const dead = new Set(chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "scene" && e.change === "die" ? [e.characterId] : [])));
   const status = new Map(chat.participants.map((p) => [p.characterId, p.status]));
@@ -172,6 +189,7 @@ export function newInstances(chat: Chat, sheet: Monster, count: number, already:
     monsterId: sheet.id,
     name: names[k],
     ...asMet(sheet, told),
+    ...belongings(sheet, catalog),
     createdAt: Date.now(),
   }));
 }
@@ -248,7 +266,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
       resources: [{ ...preset("hp", Math.max(1, s.hp)), ...(i.hp && { start: i.hp }) }],
     },
     spells: s.attacks.map((a) => ({ ...a, manaCost: 0, group: a.group || "Attacks" })),
-    inventory: [],
+    inventory: i.pack ?? [],
     body: buildOf(s),
     homes: [],
     createdAt: i.createdAt,

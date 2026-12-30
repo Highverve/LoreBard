@@ -11,7 +11,8 @@
 import { meantPlace } from "./scene";
 import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
 import { copyFields, rarityOf } from "./items";
-import { between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
+import { RESOURCE, between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
+import { carriesThings } from "./monsters";
 import { rulesOf } from "./rules";
 import { chatPlaces } from "./scene";
 import { asLeft } from "./unknown";
@@ -333,17 +334,21 @@ export function drawContents(thing: Thing, place: Location | undefined, catalog:
   return { items: asLeft(rollItems(table, catalog, about, { rules: rulesOf(world), many: asFound }), world), coins: Math.round(between(table.coins) * richer(level)) };
 }
 
-/** Kinds of creature that carry things and money. */
-const CARRIES = /humanoid|undead|giant|fiend|dragon|fey|celestial/i;
-/** What a slain creature leaves on the ground. */
-export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules">): Hold {
+/** What a slain creature leaves on the ground: what it still carried, what its body leaves, and what its loot table adds. */
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }): Hold {
   const s = m.sheet;
   const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
-  if (!table) return { items: [], coins: 0 };
+  const ware = (i: Item): Ware => ({ ...wareFields(i), quantity: i.quantity });
+  // Its own hide is no riddle; what it had on it may be.
+  const own = [...(m.remains ?? []).map(ware), ...asLeft(left.items.filter((i) => i.quantity > 0).map(ware), world)];
+  if (!table) return { items: own, coins: left.coins };
   // An animal has no purse, and leaves only what's of itself.
-  const carries = CARRIES.test(s.type);
+  const carries = carriesThings(s);
+  const had = new Set([...(s.carries ?? []).map((x) => x.itemId)]);
+  // Nor does anything leave the hide of something else, unless its table asks for such things.
+  const more = catalog.filter((i) => !had.has(i.id) && (!!table.from?.length || !i.tags?.includes(RESOURCE)));
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  return { items: asLeft(rollItems(table, catalog, about, { suits: !carries, rules: rulesOf(world), many: asFound }), world), coins: carries ? Math.round(between(table.coins) * richer(s.level)) : 0 };
+  return { items: [...own, ...asLeft(rollItems(table, more, about, { suits: !carries, rules: rulesOf(world), many: asFound }), world)], coins: left.coins + (carries ? Math.round(between(table.coins) * richer(s.level)) : 0) };
 }
 
 // ---------------------------------------------------------------------------

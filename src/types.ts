@@ -88,6 +88,8 @@ export interface Monster {
   abilities: AbilityScores;
   /** Attacks and abilities (free to use). */
   attacks: Spell[];
+  /** What it has on it or is made of; rolled for each one as it appears. */
+  carries?: Carry[];
   /** How it's built, for what it can wear and hold and where it can be hurt. Unset: read from what it is. */
   body?: BodyPlan;
   /** Can talk; otherwise it only acts and makes sounds. */
@@ -112,6 +114,10 @@ export interface MonsterInstance {
   /** How it was hurt before the story met it, and the HP that left it. */
   wound?: string;
   hp?: number;
+  /** What it carried when it appeared: to use, to lose, and left behind when it dies. */
+  pack?: Item[];
+  /** What its body leaves once it's dead (hide, fangs). */
+  remains?: Item[];
   createdAt: number;
 }
 
@@ -630,6 +636,12 @@ export interface LootExtra {
   itemId: ID;
   items: [number, number];
   chance: number;
+}
+
+/** Something a creature has. */
+export interface Carry extends LootExtra {
+  /** Part of its body: nobody can use or take it before it's dead. */
+  body?: boolean;
 }
 
 /** What turns up in one sort of container, on one sort of creature or with one sort of merchant. */

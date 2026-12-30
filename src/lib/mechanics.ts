@@ -266,7 +266,7 @@ export type Action =
   | { kind: "snatch"; actor: string; target: string; what?: string }
   | { kind: "check"; actor?: string; ability?: Ability; label: string; dc?: number }
   /** An opposed roll: actor (with `ability`) against target (resisting with `resist`). */
-  | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string; /** A move of a match or a brawl (see lib/intent.ts). */ free?: boolean }
+  | { kind: "contest"; actor: string; target: string; ability: Ability; resist: Ability; label: string; /** A move of a match or a brawl (see lib/intent.ts). */ free?: boolean; /** What a thief is after, in their words. */ what?: string }
   /** A present character shows their wares: opens a trade card. actor = the seller. */
   | { kind: "trade"; actor: string }
   | { kind: "roll"; actor?: string; expression: string; label: string }
@@ -783,6 +783,12 @@ export function resolveActions(
       const lines = (l?: { name: string; quantity: number }[]) => l?.map((x) => ({ ...x, name: veil.real(x.name) }));
       return a.kind === "swap" ? { ...a, take: lines(a.take), put: lines(a.put) } : { ...a, ...("item" in a && a.item && { item: veil.real(a.item) }), ...("on" in a && a.on && { on: veil.real(a.on) }) };
     });
+  // What someone tries to steal from a creature that carries things is theirs when the roll says so, not before.
+  const robbed = actions.flatMap((a) => {
+    const from = a.kind === "contest" && a.label === "Steal" ? findParticipant(ctx, a.target) : undefined;
+    return from && isMonsterCharacter(from) && lootOf(ctx.states[from.id], a.kind === "contest" ? a.what : "") ? [findParticipant(ctx, (a as { actor: string }).actor)?.id] : [];
+  });
+  if (robbed.length) actions = actions.filter((a) => a.kind !== "gain_item" || !robbed.includes(findParticipant(ctx, a.actor)?.id));
   // Pick-ups first, so "grabs the dagger and stabs" works in either order,
   // and drop a "lose" that just mirrors a "gain" of the same thing (the DM
   // often attributes the giver's loss to the receiver).
@@ -1106,12 +1112,12 @@ function victory(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Cha
 }
 
 /** What the slain leave lying where they fell. */
-function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog">, push: (e: GameEvent) => void, slain: Character[]) {
+function dropSpoils(ctx: Pick<ResolveContext, "chat" | "world" | "catalog" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   if (!place) return;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
-    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world);
+    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world, { items: ctx.states[c.id]?.inventory ?? [], coins: ctx.states[c.id]?.coins ?? 0 });
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
@@ -1147,7 +1153,7 @@ const paidFor = (chat: Chat, id: ID) =>
   chat.messages.reduce((n, m) => n + Math.max(0, ...(m.swipes[m.activeSwipe]?.events ?? []).map((e) => (e.type === "xp" ? (e.foes?.find((f) => f.id === id)?.xp ?? 0) : 0))), 0);
 
 /** What a fight that ends now earns: XP for each one slain in it that nobody has had any for yet, some for those driven off, and what the slain leave behind. */
-export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number, world?: World, catalog?: CatalogItem[]): GameEvent[] {
+export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: number, world?: World, catalog?: CatalogItem[], settled: GameEvent[] = []): GameEvent[] {
   const slain = chat.messages.slice(from).flatMap((m) => {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     return events.flatMap((e) => (e.type === "scene" && e.change === "die" && isMonsterCharacter(characters[e.characterId]) && !events.some((x) => x.type === "xp" && x.reason === `defeated ${characters[e.characterId].name}`) ? [characters[e.characterId]] : []));
@@ -1161,12 +1167,14 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
   const events: GameEvent[] = [];
   if (slain.length || fled.length) {
     const states = deriveStates(chat, characters);
+    // What a thief gave back is no longer on them.
+    for (const e of settled) applyEvent(states, e, characters);
     const push = (e: GameEvent) => {
       events.push(e);
       applyEvent(states, e, characters);
     };
     shareXp({ chat, characters, states }, push, slain, fled);
-    dropSpoils({ chat, world, catalog }, (e) => events.push(e), slain);
+    dropSpoils({ chat, world, catalog, states }, (e) => events.push(e), slain);
   }
   return events;
 }
@@ -1489,6 +1497,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx);
       const rolled = events[events.length - 1];
       if (a.free && rolled.type === "contest") rolled.free = true;
+      // What a creature carries is known: it goes from its pack into theirs.
+      if (won && a.label === "Steal" && isMonsterCharacter(target) && !isDead(ctx.states[target.id])) {
+        const loot = lootOf(ctx.states[target.id], a.what);
+        if (loot) takeEvents(target, actor, loot).forEach(push);
+      }
       // In a brawl it lands like a fist does. In a match it only scores.
       if (a.free && won && fightOf(ctx.chat)?.intent?.aim === "brawl" && resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: -Math.max(1, amountOf("1d4", a.label, actor.id, events)), reason: a.label });
       return;
@@ -1923,7 +1936,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         spawned.push(i); // its name is taken again
         n--;
       }
-      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned, a.detail)) push({ type: "monster", change: "spawn", instance });
+      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned, a.detail, ctx.catalog)) push({ type: "monster", change: "spawn", instance });
       return;
     }
 

@@ -56,6 +56,8 @@ const TABLES: LootTable[] = [
 
 /** How often one of the things found is newly made up, in percent. */
 export const FRESH = { never: 0, rarely: 5, sometimes: 12, often: 30 } as const;
+/** The tag of raw materials and raw food: what a creature is made of, and later what things are made from. */
+export const RESOURCE = "resource";
 export const KINDS_LOOTED: ItemKind[] = ["weapon", "armor", "consumable", "misc"];
 
 /** The first merchants, whose tables only knew kinds, and who each became. */

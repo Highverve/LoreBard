@@ -1249,6 +1249,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
     const t = here.find((x) => x.thing.takes && !x.broken && done.toLowerCase().includes(x.thing.name.toLowerCase().split(" ").pop()!));
     if (t) a = { kind: "thing", actor: me.id, thing: t.thing.id, deed: "take" };
   }
+  if (a?.kind === "contest" && a.label === "Steal") a = { ...a, what: done };
   // "I grab every bottle" is only the bottles.
   if (a?.kind === "swap" && a.all && !EVERYTHING.test(done)) {
     const within = scene.holds[a.hold];

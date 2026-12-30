@@ -8,7 +8,8 @@ import { itemsForWorld, RARITIES, rarityOf } from "../lib/items";
 import { fits, FRESH, KINDS_LOOTED, newTable, wants, worldLoot } from "../lib/loot";
 import { gatheringOf } from "../lib/gathering";
 import { THREATS, threatOf } from "../lib/monsters";
-import { attributesOf, rulesOf } from "../lib/rules";
+import { witsKey } from "../lib/itemactions";
+import { attributeName, rulesOf } from "../lib/rules";
 import { CURSE_CHANCE, curseHours, sightOf } from "../lib/unknown";
 import { weaponKindsOf } from "../lib/weapons";
 import { Chance, Range } from "./Amounts";
@@ -32,7 +33,7 @@ const SIGHTS = [8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 3
 /** What Intelligence recognizes each rarity on sight. */
 function Sight({ world, onChange }: { world: World; onChange: (v: NonNullable<Loot["sight"]>) => void }) {
   const now = sightOf(world);
-  const name = attributesOf(rulesOf(world)).find((a) => a.as.includes("int"))?.name ?? "Intelligence";
+  const name = attributeName(witsKey(rulesOf(world)), rulesOf(world));
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
       <span title="Someone in the group with this much knows what a found item is at once. Anyone else can inspect it.">Recognized with {name}</span>

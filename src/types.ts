@@ -161,6 +161,10 @@ export interface CatalogItem {
   picture?: string;
   /** The creature it is, caught: butchering it gives what that one leaves. */
   creature?: ID;
+  /** Actions of its own, those of the world's it goes without (by id), and whether it can be dropped. Unset: yes, but for quest items (lib/itemactions.ts). */
+  actions?: ItemAction[];
+  lacks?: ID[];
+  droppable?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -198,6 +202,10 @@ export interface Item {
   whole?: { dice?: string; effects?: EffectUse[] };
   /** Found, and not known for sure. "all": what it is; "curse": only whether something is wrong with it. */
   veiled?: "all" | "curse";
+  /** As on a catalog item. */
+  actions?: ItemAction[];
+  lacks?: ID[];
+  droppable?: boolean;
   /** It has a recipe of the world's written on it, by id: using it teaches it. */
   recipe?: ID;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
@@ -265,6 +273,44 @@ export interface ItemMark extends BarMark {
   kind?: ItemKind;
 }
 
+/** Something that can be done with a thing (lib/itemactions.ts). */
+export interface ItemAction {
+  id: ID;
+  name: string;
+  /** For the story line: "lights". */
+  verb?: string;
+  /** Other words for it, in a message: "ignite". */
+  says?: string[];
+  /** An action type's key: a slow one takes too long in a fight. */
+  type?: string;
+  /** What the game does for it, besides what follows: use it up as it is, put it on, look it over, cut it up, drop it, or have it go off at the target. */
+  does?: "use" | "equip" | "inspect" | "butcher" | "drop" | "burst";
+  /** In the world's list: which things have it. */
+  kinds?: ItemKind[];
+  tags?: string[];
+  /** Turns it on or off, and the word for how it is then: "lit". */
+  turns?: "on" | "off";
+  state?: string;
+  /** Only while it's on, or off. */
+  needs?: "on" | "off";
+  /** What it's rolled with, and against what. */
+  ability?: Ability;
+  dc?: number;
+  /** Who it's for. Unset: the one doing it. */
+  target?: "any" | "other";
+  resist?: Ability;
+  bars?: BarChange[];
+  effects?: EffectUse[];
+  /** Changes to the item's own bars. */
+  gauges?: { key: string; amount: number }[];
+  /** Uses one up, and what is left of it. "{item}" stands for its name. */
+  spend?: boolean;
+  into?: string;
+  /** Takes no turn in a fight. */
+  free?: boolean;
+  off?: boolean;
+}
+
 /** A bar on items: durability, portions, charges (lib/itembars.ts). */
 export interface ItemBar {
   key: string;
@@ -277,14 +323,16 @@ export interface ItemBar {
   /** Unset: full. */
   start?: number;
   drift?: { amount: number; hours: number };
-  /** Time only tells on it while it's worn or held. */
+  /** Time only tells on it while it's on, or worn or held if it can't be turned on. */
   held?: boolean;
+  /** Added each round (a burning fuse: -1). */
+  round?: number;
   /** What one use takes, a blow that lands with it, and a blow that whoever has it on takes. */
   use?: number;
   hit?: number;
   struck?: number;
-  /** At nothing: of no use until it's repaired or refilled, gone, or turned into something else. */
-  empty: "broken" | "gone" | "turns" | "nothing";
+  /** At nothing: of no use until it's repaired or refilled, gone, turned into something else, or it goes off on whoever has it. */
+  empty: "broken" | "gone" | "turns" | "nothing" | "bursts";
   /** What it turns into. "{item}" stands for its name. */
   turns?: string;
   /** Things that have it without being told to. None: only items that say so. */
@@ -356,8 +404,8 @@ export interface EffectUse {
   effect: ID;
   /** An effect of its own, in no catalog: a +1 to armor. */
   is?: Effect;
-  /** Items: when used, when a blow with it lands, or for as long as it's worn or held. Actions: always "use". */
-  when: "use" | "hit" | "worn";
+  /** Items: when used, when a blow with it lands, for as long as it's worn or held, or while it's on (lit, running). Actions: always "use". */
+  when: "use" | "hit" | "worn" | "on";
   /** One of the item's defects: out of sight until it's found out, and gone once it's lifted. */
   curse?: boolean;
   /** On the one using it, not on the target. */
@@ -482,6 +530,8 @@ export interface Rules {
   bars: BarRule[];
   /** Bars on items. Unset in worlds saved before there were any: the built-in ones. */
   itemBars?: ItemBar[];
+  /** What can be done with items. Unset in worlds saved before there were any: the built-in ones. */
+  itemActions?: ItemAction[];
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
@@ -1431,7 +1481,10 @@ export interface ContestSide {
   help?: string;
 }
 
-export type GameEvent =
+/** Something that happened in the game. `auto`: it came about by itself (a bar at its mark, an effect, a defect, something breaking), and gets a card of its own. */
+export type GameEvent = EventKind & { auto?: true };
+
+type EventKind =
   | { type: "roll"; actorId?: ID; label: string; expression: string; rolls: number[]; modifier: number; total: number }
   /** An opposed roll: actor against target, each d20 + an ability modifier. Ties go to the target. */
   | { type: "contest"; actorId: ID; targetId: ID; label: string; actor: ContestSide; target: ContestSide; won: boolean; /** A free move of a match or a brawl: in a match, winning it scores. */ free?: boolean }
@@ -1442,7 +1495,9 @@ export type GameEvent =
   /** delta > 0 adds (creating the item from `item` if new), delta < 0 removes. */
   | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity"> }
   /** A bar of an item goes up or down: of the one in use, the most worn one, or the whole stack. `say`: worth telling. */
-  | { type: "wear"; actorId: ID; itemName: string; key: string; bar: string; delta: number; left: number; max: number; reason: string; on?: "all" | "worst"; say?: "now" | "low" | "broken" | "empty" }
+  | { type: "wear"; actorId: ID; itemName: string; key: string; bar: string; delta: number; left: number; max: number; reason: string; on?: "all" | "worst" | "lit"; say?: "now" | "low" | "broken" | "empty" }
+  /** One of them is turned on or off: lit, put out. */
+  | { type: "switch"; actorId: ID; itemName: string; on: boolean; word: string }
   | { type: "condition"; actorId: ID; condition: string; add: boolean }
   /** Coins gained (delta > 0) or spent. */
   | { type: "coins"; actorId: ID; delta: number; reason: string }

@@ -17,7 +17,7 @@ import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
 import { GatherCard } from "./GatherCard";
 import { isGo } from "../lib/gathering";
-import { Gem, GraduationCap, Hammer, Pickaxe, Lock, Search, TrendingUp } from "lucide-react";
+import { Gem, GraduationCap, Hammer, Pickaxe, Power, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -28,6 +28,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   resource: { icon: Gauge, cls: "text-violet-400" },
   item: { icon: Backpack, cls: "text-sky-400" },
   wear: { icon: Gauge, cls: "text-slate-400" },
+  switch: { icon: Power, cls: "text-sky-400" },
   coins: { icon: Coins, cls: "text-yellow-400" },
   xp: { icon: Star, cls: "text-amber-400" },
   grow: { icon: TrendingUp, cls: "text-amber-400" },
@@ -124,8 +125,11 @@ export function EventChips({
   onRemove,
   chatId,
   messageId,
+  auto = false,
 }: {
   events: GameEvent[];
+  /** Only what came about by itself, for the card of its own (AutoCard). */
+  auto?: boolean;
   fresh: boolean;
   onRemove?: (index: number) => void;
   /** Needed to show big relationship changes as cards with before/after scores. */
@@ -135,7 +139,7 @@ export function EventChips({
   const characters = useChatCharacters(chatId);
   const veil = useVeil(chatId);
   const before = useScoresBefore(chatId, messageId, events);
-  if (!events.length) return null;
+  if (!events.some((e) => !!e.auto === auto)) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
   // Everything after a fight's end came of it: it goes under that card.
   const gathered = events.some(isGo);
@@ -144,7 +148,7 @@ export function EventChips({
   const chips = (from: number, to: number, cls = "mt-2") => (
     <div className={`${cls} flex flex-wrap gap-x-4 gap-y-1`}>
       {events.map((e, i) => {
-        if (i < from || i >= to) return null;
+        if (i < from || i >= to || !!e.auto !== auto) return null;
         if (isBig(e) && chatId) return null;
         // Bars drifting with the hours show in the panel; a line for each would drown the rest.
         if (quiet(e)) return null;
@@ -193,6 +197,7 @@ export function EventChips({
       })}
     </div>
   );
+  if (auto) return chips(0, events.length, "justify-center");
   return (
     <>
     {over !== 0 && chips(0, over < 0 ? events.length : over)}
@@ -223,8 +228,27 @@ export function EventChips({
         onRemove={onRemove ? () => onRemove(i) : undefined}
       />
     ))}
-    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh}>{i === over && over < events.length - 1 && chips(over + 1, events.length, "mt-2.5 border-t border-white/8 pt-2.5")}</CombatBanner> : null))}
+    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh}>{i === over && events.slice(over + 1).some((x) => !x.auto) && chips(over + 1, events.length, "mt-2.5 border-t border-white/8 pt-2.5")}</CombatBanner> : null))}
     {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : e.type === "holiday" ? <HolidayCard key={`holiday-${i}`} event={e} fresh={fresh} /> : null))}
     </>
+  );
+}
+
+/** What came about by itself (a bar at its mark, an effect, a defect, something breaking): a card between the messages. */
+export function AutoCard(props: { events: GameEvent[]; fresh: boolean; onRemove?: (index: number) => void; chatId: ID; messageId: ID }) {
+  if (!props.events.some((e) => e.auto && !quiet(e))) return null;
+  return (
+    <motion.div
+      data-auto={props.messageId}
+      initial={props.fresh ? { opacity: 0, y: 8, scale: 0.97 } : false}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ type: "spring", stiffness: 320, damping: 28 }}
+      className="flex justify-center px-6 py-2"
+    >
+      <div className="max-w-2xl rounded-2xl border border-ember/20 bg-ink-950/60 px-4 py-2">
+        <EventChips {...props} auto />
+      </div>
+    </motion.div>
   );
 }

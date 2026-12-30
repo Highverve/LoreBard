@@ -14,15 +14,17 @@ import { ActionTypesPage, TypeSelect, iconOf } from "./ActionTypes";
 import { typeOf } from "../lib/actiontypes";
 import { WorkstationsPage } from "./WorkstationsPage";
 import { ItemBarsPage } from "./ItemBarsPage";
+import { ItemActionsPage } from "./ItemActions";
 import { LevelsPage } from "./LevelsPage";
 import { WeaponsPage } from "./WeaponsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "itembars" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations";
+type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "itembars", label: "Item bars" },
+  { key: "itemactions", label: "Item actions" },
   { key: "attributes", label: "Attributes" },
   { key: "actions", label: "Actions" },
   { key: "types", label: "Action types" },
@@ -58,7 +60,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>
@@ -652,6 +654,7 @@ export function EffectList({ world, open, setOpen }: { world: World; open: ID | 
               effects: r.effects.filter((x) => x.id !== e.id),
               // Whatever brought it on no longer does.
               bars: r.bars.map((b) => (b.marks?.some((m) => m.effect === e.id) ? { ...b, marks: b.marks.filter((m) => m.effect !== e.id) } : b)),
+              itemActions: r.itemActions?.map((a) => (a.effects?.some((u) => u.effect === e.id) ? { ...a, effects: a.effects.filter((u) => u.effect !== e.id) } : a)),
               itemBars: r.itemBars?.map((b) => (b.marks?.some((m) => m.effect === e.id) ? { ...b, marks: b.marks.filter((m) => m.effect !== e.id) } : b)),
               actions: r.actions.map((a) => (a.effects?.some((u) => u.effect === e.id) ? { ...a, effects: a.effects.filter((u) => u.effect !== e.id) } : a)),
             }))

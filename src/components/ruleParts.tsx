@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import type { BarChange, Effect, EffectUse, Rules, Spell } from "../types";
 import { newId } from "../lib/defaults";
-import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, forTarget, lengthText } from "../lib/rules";
+import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, forTarget, lengthText, stays } from "../lib/rules";
 import { canGo, goesOn } from "../lib/enchant";
 import { NumberField } from "./NumberField";
 import { Field } from "./form";
@@ -87,7 +87,7 @@ export function BarChanges({ value, onChange, options, start = "+10", add = "Bar
   );
 }
 
-const WHEN: Record<EffectUse["when"], string> = { use: "When used", hit: "When a blow lands", worn: "While worn or held" };
+const WHEN: Record<EffectUse["when"], string> = { use: "When used", hit: "When a blow lands", worn: "While worn or held", on: "While on" };
 const OWN = "own";
 export const blankEffect = (name: string): Effect => ({ id: newId(), name, text: "", lasts: { n: 3, unit: "rounds" } });
 
@@ -129,7 +129,7 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
                   ))}
                 </select>
               )}
-              {u.when !== "worn" && (
+              {!stays(u.when) && (
                 <select className="field w-36 px-2 py-1" value={u.self ? "self" : "them"} onChange={(ev) => set(i, { self: ev.target.value === "self" || undefined })}>
                   <option value="them">On the target</option>
                   <option value="self">On the user</option>
@@ -144,9 +144,9 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
               <div className="flex flex-wrap items-center gap-2 px-1 text-xs text-muted">
                 <span className="min-w-40 flex-1">
                   {effectDoes(e, rules)}
-                  {u.when !== "worn" && ` · ${effectLasts(e, rules)}`}
+                  {!stays(u.when) && ` · ${effectLasts(e, rules)}`}
                 </span>
-                {!u.is && u.when !== "worn" && usual && usual !== "once" && (
+                {!u.is && !stays(u.when) && usual && usual !== "once" && (
                   <LengthInput small value={u.lasts} usual={usual} onChange={(lasts) => set(i, { lasts })} />
                 )}
                 {u.is && (
@@ -158,7 +158,7 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
             )}
             {u.is && open === i && (
               <div className="border-t border-white/5 p-2 pt-3">
-                <EffectForm effect={u.is} onChange={(is) => set(i, { is })} rules={rules} worn={u.when === "worn"} />
+                <EffectForm effect={u.is} onChange={(is) => set(i, { is })} rules={rules} worn={stays(u.when)} />
               </div>
             )}
           </div>
@@ -179,7 +179,7 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
 /** Words a bar can go by, like "food". Written with commas. */
 export function TagsInput({ value, onChange, rules }: { value: string[]; onChange: (v: string[]) => void; rules: Rules }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const known = [...new Set(["food", "drink", "alcohol", ...rules.bars.flatMap((b) => (b.tags ?? []).map((t) => t.tag))])].filter((t) => t && !value.includes(t));
+  const known = [...new Set(["food", "drink", "alcohol", ...rules.bars.flatMap((b) => (b.tags ?? []).map((t) => t.tag)), ...(rules.itemActions ?? []).flatMap((a) => a.tags ?? [])])].filter((t) => t && !value.includes(t));
   const commit = () => {
     if (draft !== null) onChange([...new Set(draft.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean))]);
     setDraft(null);

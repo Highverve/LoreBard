@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Item actions**: click something you carry to open its card, with what it is, its bars and what can be done with it, such as Eat, Drink, Read, Light, Throw, Equip, Inspect or Drop.
+  - The card opens under the item and closes when the mouse leaves it, on Esc, or on a click elsewhere.
+  - Rules > Item actions sets them for each world, by kind and tags. An action can take a roll, pick a target, change bars, change the item's own bars, bring effects, use the item up, or leave something else behind. Use is for items with nothing else to do.
+  - In the item editor, an item can have actions of its own or leave out some of the world's.
+  - Lanterns and torches are lit or unlit. Fuel burns, and their light helps, only while they're lit. Lighting one of a stack lights just that one.
+  - Bombs have a Fuse, a new item bar that counts down in rounds once lit. At zero the bomb goes off on whoever has it, or near where it lies. A lit one can be thrown.
+  - Drop asks how many, and what's dropped lies on the ground under Environment. Can be dropped is off for quest items to begin with, also for written drops and throws.
+  - Inspect works out an unknown item. Its attribute is set per world, and also goes for recognizing items and noticing defects.
+  - In a fight an item action takes your turn, except Drop, Equip and putting out a light. Takes no turn sets that for each action.
+  - Writing it does the same, such as "I light the lantern".
+  - Item bars can change each round.
 - **Upgrades**: weapons and armor can be made better, in a new Upgrade tab when crafting.
   - Each level gives a weapon +1 to hit and damage, or armor +1 armor, and a bit more durability. It shows in the name, such as Longsword +1.
   - Up to +1 for Common, +2 for Uncommon and +3 for anything finer, set per world on Rules > Workstations.
@@ -404,6 +415,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- What comes about by itself, such as a bar reaching its mark, an effect starting or ending, a defect showing or an item breaking, has its own card between the messages. Whoever speaks next reacts to it.
 - **Creatures** moved from a tab of their own to the Characters tab, between People and Races.
 - Items, Quests and Creatures show one world at a time, like Characters. "All" and "For any world" are gone from the left panel; items and creatures for any world are listed in every world. "No world" shows only when something belongs to a world that is gone.
 - When you speak to nobody in particular, the DM may let the narrator tell what happens, even with a character present.

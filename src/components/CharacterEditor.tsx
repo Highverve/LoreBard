@@ -602,7 +602,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                         </button>
                         {rulesOfItem === i.id && (
                           <div className="mt-2">
-                            <ItemRules item={{ name: i.name, kind: i.kind, rarity: i.rarity, gauges: i.gauges ?? catalogOf(i)?.gauges, unrepairable: i.unrepairable ?? catalogOf(i)?.unrepairable, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? (k === "gauges" ? {} : k === "unrepairable" ? false : [])])) : p)} />
+                            <ItemRules item={{ name: i.name, kind: i.kind, rarity: i.rarity, gauges: i.gauges ?? catalogOf(i)?.gauges, unrepairable: i.unrepairable ?? catalogOf(i)?.unrepairable, actions: i.actions ?? catalogOf(i)?.actions, lacks: i.lacks ?? catalogOf(i)?.lacks, droppable: i.droppable ?? catalogOf(i)?.droppable, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? (k === "gauges" ? {} : k === "unrepairable" ? false : [])])) : p)} />
                           </div>
                         )}
                       </div>

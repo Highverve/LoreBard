@@ -2,6 +2,7 @@
  * Chat engine: turn-taking, streaming generation, DM resolution and message operations.
  * UI components call these; they read/write state through the store.
  */
+import { actionNamed, actionsNow, deedsIn, headNoun } from "./itemactions";
 import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
 import { calledOut, withoutTalkOf, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
@@ -33,7 +34,7 @@ import { enchanted, enchantPrice, ENCHANT_MINUTES, freeName, nextUpgrade, upgrad
 import { craftingOf, gather, isEnchanter, merchantRecipes, orderPrice, packsOf, repairPrice } from "./recipes";
 import { buyPrice, dealsIn, lineList, openVisit, rates, repairs, sellPrice, shopVisit } from "./shop";
 import { changeItemBar, handed, toRepair, worthLeft } from "./itembars";
-import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, walksToThing, walksInto, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
+import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, walksToThing, walksInto, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, takesTurn, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -176,16 +177,24 @@ async function askAhead(chatId: ID, actions: Action[], states: States, signal: A
       const fits = await bearsOn({ chat, characters, world, settings }, r.roll, r.who, about, signal).catch((err) => (console.warn("Judging a roll failed", err), []));
       about.forEach((x, i) => answers.set(helpKey(r.who.id, r.roll, x), !!fits[i]));
     }
-    if (a.kind !== "cast" && a.kind !== "use_item" && a.kind !== "equip") continue;
+    if (a.kind !== "cast" && a.kind !== "use_item" && a.kind !== "equip" && a.kind !== "item_action") continue;
     const who = findParticipant({ chat, characters }, a.actor);
+    const act = who && deedOf(a, who, states);
+    const wears = a.kind === "equip" || act?.does === "equip";
     const thing = who && (a.kind === "cast" ? findByName(who.spells, a.spell) : findByName(states[who.id]?.inventory ?? [], a.item));
     if (!who || !thing) continue;
     const item = "quantity" in thing ? thing : undefined;
-    const asks = item ? questionsIn(itemRules(item).effects, a.kind === "equip" ? "worn" : item.kind === "weapon" ? "hit" : "use") : questionsIn(thing.effects, "use");
+    const asks = item ? [...(act && !wears && !["use", "burst"].includes(act.does ?? "") ? [] : questionsIn(itemRules(item).effects, wears ? "worn" : item.kind === "weapon" ? "hit" : "use")), ...questionsIn(act?.effects, "use")] : questionsIn(thing.effects, "use");
     const target = a.kind !== "equip" && a.target ? findParticipant({ chat, characters }, a.target) : undefined;
     for (const q of asks) if (!answers.has(q)) answers.set(q, await judge({ chat, characters, world, settings }, q, thing, who, target ?? who, signal).catch((err) => (console.warn("Judging an effect failed", err), false)));
   }
   return answers.size ? (q) => !!answers.get(q) : undefined;
+}
+
+/** The item's action meant by an action, if it is one. */
+function deedOf(a: Action, who: Character, states: States) {
+  const item = a.kind === "item_action" ? findByName(states[who.id]?.inventory ?? [], a.item) : undefined;
+  return item && a.kind === "item_action" ? actionNamed(actionsNow(item, rulesFor(who)), a.action) : undefined;
 }
 
 /** Who rolls in an action, and what for, where something may help or hinder them. */
@@ -196,9 +205,15 @@ function rollsOf(chat: Chat, characters: Record<ID, Character>, a: Action): { wh
     const by = roll && findParticipant({ chat, characters }, a.actor);
     return by ? [{ who: by, roll: roll.label }] : [];
   }
-  if (a.kind !== "check" && a.kind !== "contest" && a.kind !== "cast") return [];
+  if (a.kind !== "check" && a.kind !== "contest" && a.kind !== "cast" && a.kind !== "item_action") return [];
   const who = findParticipant({ chat, characters }, a.actor);
   if (!who) return [];
+  if (a.kind === "item_action") {
+    const act = deedOf(a, who, deriveStates(chat, characters));
+    const roll = act && `${act.name} the ${a.item}`;
+    const at = act?.resist && a.target ? findParticipant({ chat, characters }, a.target) : undefined;
+    return !roll || act.does === "inspect" ? [] : at && at.id !== who.id ? [who, at].map((c) => ({ who: c, roll })) : act.ability ? [{ who, roll }] : [];
+  }
   if (a.kind === "check") return [{ who, roll: a.label }];
   const target = a.target ? findParticipant({ chat, characters }, a.target) : undefined;
   const known = a.kind === "cast" ? findByName(who.spells, a.spell) : undefined;
@@ -228,10 +243,10 @@ function asksSomething(chatId: ID, action: Action): boolean {
     const states = deriveStates(chat, characters);
     if (rollsOf(chat, characters, action).some((r) => helpsOn(r.who, states[r.who.id]).length)) return true;
   }
-  if (!chat || (action.kind !== "cast" && action.kind !== "use_item" && action.kind !== "equip")) return false;
+  if (!chat || (action.kind !== "cast" && action.kind !== "use_item" && action.kind !== "equip" && action.kind !== "item_action")) return false;
   const who = findParticipant({ chat, characters }, action.actor);
   if (!who) return false;
-  const uses = action.kind === "cast" ? findByName(who.spells, action.spell)?.effects : (() => { const i = findByName(deriveStates(chat, characters)[who.id]?.inventory ?? [], action.item); return i && itemRules(i).effects; })();
+  const uses = action.kind === "cast" ? findByName(who.spells, action.spell)?.effects : (() => { const i = findByName(deriveStates(chat, characters)[who.id]?.inventory ?? [], action.item); return i && [...(itemRules(i).effects ?? []), ...(deedOf(action, who, deriveStates(chat, characters))?.effects ?? [])]; })();
   return !!uses?.some((u) => u.only?.trim());
 }
 
@@ -782,13 +797,20 @@ export function tradedBefore(before: Chat["messages"], a: Action, who: ID | unde
 }
 
 /** Trying it takes a turn; being told it can't be done doesn't. */
-const spends = (a: Action) => ATTEMPT_KINDS.has(a.kind) && !(a.kind === "stunt" && a.refused);
+const spends = takesTurn;
 
 /** "the seal" and "Clay Seal": one name holds the other's last word. */
 const sameThing = (a: string, b: string) => {
   const last = (s: string) => s.toLowerCase().match(/[\p{L}'-]+/gu)?.pop()?.replace(/s$/, "") ?? "";
   return a.toLowerCase().includes(last(b)) || b.toLowerCase().includes(last(a));
 };
+
+/** An object here lit or put out, whose name isn't in the message. */
+function otherLight(a: Action, chat: Chat, world: World | undefined, idx: number): boolean {
+  if (!(a.kind === "thing" && (a.deed === "light" || a.deed === "douse")) && !(a.kind === "thing_now" && (a.now === "lit" || a.now === "out"))) return false;
+  const t = deriveThings(chat, world, idx).things.find((x) => x.thing.id === a.thing)?.thing;
+  return !activeText(chat.messages[idx]).toLowerCase().includes(headNoun(t?.name ?? a.thing));
+}
 
 /** Something the broad pass found that the player's own try already covers. */
 function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefined, thing: (id: ID) => string | undefined = () => undefined): boolean {
@@ -803,6 +825,7 @@ function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefin
     }
     if (t.kind === "swap" || (t.kind === "thing" && t.deed === "take")) return (a.kind === "gain_item" || a.kind === "coins") && (!a.actor || a.actor === t.actor || a.actor.toLowerCase() === t.actor.toLowerCase() || by(a.actor) === t.actor) && (a.kind !== "coins" || !String(a.amount).trim().startsWith("-"));
     if (t.kind === "stunt") return ["heal", "damage", "enemy_attack", "condition", "thing_now", "resource", "dies"].includes(a.kind);
+    if (t.kind === "item_action") return ["heal", "damage", "enemy_attack", "condition"].includes(a.kind) || (a.kind === "lose_item" && sameThing(a.item, t.item));
     if (t.kind !== "use_item" && t.kind !== "cast") return false;
     if (a.kind === "heal" || a.kind === "damage" || a.kind === "enemy_attack") return true;
     return a.kind === "lose_item" && t.kind === "use_item" && a.item.toLowerCase() === t.item.toLowerCase();
@@ -925,6 +948,19 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (room && stays) mechanics[i] = { kind: "move", location: room };
       else if (room) mechanics.push({ kind: "move", location: room });
     }
+    // "I light the lantern": what they plainly do to a thing they carry is done. In a fight there is time for one thing.
+    let handled = false;
+    const doer = mine ?? (chat.messages[idx].role === "character" && !settled && !acted && actor && !isDown(actor, states[actor.id]) ? actor : undefined);
+    if (doer && states[doer.id])
+      for (const { item, action } of deedsIn(saidAndDone(chat.messages[idx].swipes[swipeIndex].content).done, states[doer.id].inventory, rulesFor(doer), thingsAt(deriveThings(chat, world, idx), chat.currentLocationId).map((t) => t.thing.name))) {
+        const does: Action = { kind: "item_action", actor: doer.id, item: item.name, action: action.id, ...(action.free && { free: true }) };
+        const i = mechanics.findIndex((a) => a.kind === "use_item" && sameName(a.item, item.name));
+        if (i >= 0) mechanics[i] = does;
+        else if (!fightOf(chat) || action.free || !mechanics.some(spends)) mechanics.push(does);
+        if (action.turns) handled = true;
+      }
+    // Their own lantern was meant: a lamp of the room that nobody named stays as it is.
+    if (handled) for (let i = mechanics.length - 1; i >= 0; i--) if (otherLight(mechanics[i], chat, world, idx)) mechanics.splice(i, 1);
     // Set down on the desk, it's on the desk, not in their pack.
     if (mine)
       for (const { item, quantity, where } of setsDown(saidAndDone(chat.messages[idx].swipes[swipeIndex].content).done, states[mine.id].inventory, thingsAt(deriveThings(chat, world, idx), chat.currentLocationId).map((t) => t.thing.name))) {
@@ -956,7 +992,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       return !bar || access.some((x) => x.kind === "access" && x.open && (x.place === bar.id || x.place === to.id));
     };
     // Both may have noticed what was put into the player's hands.
-    const read = [...access, ...mechanics.filter(through), ...people, ...things.filter((t) => t.kind !== "gain_item" || !mechanics.some((a) => a.kind === "gain_item" && sameThing(a.item, t.item)))];
+    const read = [...access, ...mechanics.filter(through), ...people, ...things.filter((t) => !handled || !otherLight(t, chat, world, idx)).filter((t) => t.kind !== "gain_item" || !mechanics.some((a) => a.kind === "gain_item" && sameThing(a.item, t.item)))];
     // On a move, whoever and whatever they came past first is left behind.
     const goes = read.find((a) => a.kind === "move");
     if (goes?.kind === "move") for (const a of read) if (a.kind === "crowd_add" || a.kind === "thing_add") a.behind = passedBy(activeText(chat.messages[idx]), goes.location, a.kind === "crowd_add" ? a.name : a.thing.name);
@@ -2258,8 +2294,8 @@ function logAction(chatId: ID, action: Action, description: string, yes?: Resolv
   const states = deriveStates(chat, characters);
   // What you try uses your turn, unless the engine refused it.
   const mine = "actor" in action && findParticipant({ chat, characters }, action.actor)?.id === chat.playerCharacterId;
-  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), yes, round: roundsOf(chat) + (mine && ATTEMPT_KINDS.has(action.kind) ? 1 : 0) });
-  const turn = mine && ATTEMPT_KINDS.has(action.kind) && events.some((e) => e.type !== "note");
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), yes, round: roundsOf(chat) + (mine && takesTurn(action) ? 1 : 0) });
+  const turn = mine && takesTurn(action) && events.some((e) => e.type !== "note");
   const line = appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
   syncFight(chatId);
   if (!mayBeFresh(chat, world, events)) return;

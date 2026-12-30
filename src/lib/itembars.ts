@@ -10,10 +10,19 @@
  */
 import type { CatalogItem, Effect, EffectUse, GameEvent, ID, Item, ItemBar, Rules, Ware } from "../types";
 import { catalogMatch, copyFields, RARITIES, rarityOf } from "./items";
+import { hasSwitch, natureOf, switchWord } from "./itemactions";
 import { catalogOf, effectOf, itemRules, WITH_TIME } from "./rules";
 
 type Piece = Record<string, number>;
 type Thing = Item | Ware;
+
+/** Among a piece's bars: it's on (lit, running). */
+const ON = "~on";
+export const isOn = (p: Piece | undefined) => !!p?.[ON];
+const turnedOff = (p: Piece): Piece => {
+  const { [ON]: _on, ...rest } = p;
+  return rest;
+};
 
 /** What a broken weapon still does: a club, more or less. */
 const STUMP = "1d2";
@@ -33,7 +42,7 @@ export function barsOn(i: Thing, rules: Rules): ItemBar[] {
   const own = gauges(i);
   return (rules.itemBars ?? []).flatMap((b) => {
     if (b.off || own?.[b.key] === 0) return [];
-    const max = own?.[b.key] ?? (hasOfItself(b, { kind: i.kind, tags: itemRules(i as Item).tags }) ? usualMax(b, i) : 0);
+    const max = own?.[b.key] ?? (hasOfItself(b, { kind: i.kind, tags: natureOf(i) }) ? usualMax(b, i) : 0);
     return max > 0 ? [{ ...b, max }] : [];
   });
 }
@@ -44,7 +53,7 @@ const valueIn = (p: Piece | undefined, b: ItemBar) => Math.max(0, Math.min(b.max
 export const valueOf = (i: Thing, b: ItemBar) => valueIn(i.pieces?.[0], b);
 
 /** Broken for good, or used up: it's no longer there. */
-const spent = (p: Piece | undefined, bars: ItemBar[], i: Thing) => bars.some((b) => valueIn(p, b) <= 0 && (b.empty === "gone" || b.empty === "turns" || (b.empty === "broken" && unrepairable(i))));
+const spent = (p: Piece | undefined, bars: ItemBar[], i: Thing) => bars.some((b) => valueIn(p, b) <= 0 && (b.empty === "gone" || b.empty === "turns" || b.empty === "bursts" || (b.empty === "broken" && unrepairable(i))));
 const outOf = (p: Piece | undefined, bars: ItemBar[]): "broken" | "empty" | undefined => {
   const zero = bars.filter((b) => valueIn(p, b) <= 0);
   return zero.some((b) => b.empty === "broken") ? "broken" : zero.some((b) => b.empty === "nothing") ? "empty" : undefined;
@@ -71,7 +80,8 @@ export function settled<T extends Thing>(given: T, rules: Rules): T {
   if (!given.pieces && !given.whole) return given;
   const i = asWhole(given);
   const bars = barsOn(i, rules);
-  let list = all(i);
+  // What is broken or empty doesn't burn on.
+  let list = all(i).map((p) => (isOn(p) && outOf(p, bars) ? turnedOff(p) : p));
   if (outOf(list[0], bars)) {
     const works = list.filter((p) => !outOf(p, bars));
     if (works.length) list = [...works, ...list.filter((p) => outOf(p, bars))];
@@ -90,7 +100,7 @@ function leaving(i: Thing, n: number, rules: Rules, best = false): { gone: Piece
   const bars = barsOn(i, rules);
   const list = all(i);
   const order = list
-    .map((p, at) => ({ at, rank: spent(p, bars, i) ? -2 : (i as Item).equipped && at === 0 ? 2 : best ? 1 - shareOf(p, bars) : shareOf(p, bars) }))
+    .map((p, at) => ({ at, rank: spent(p, bars, i) ? -2 : isOn(p) && !best ? 3 : (i as Item).equipped && at === 0 ? 2 : best ? 1 - shareOf(p, bars) : shareOf(p, bars) }))
     .sort((a, b) => a.rank - b.rank)
     .slice(0, Math.max(0, n));
   const go = new Set(order.map((x) => x.at));
@@ -132,6 +142,26 @@ export function without(i: Thing, n: number, pieces?: Piece[]): Piece[] | undefi
   return trimmed(list);
 }
 
+/** One of them turned on, which is then the one in use, or off. */
+export function switched(i: Item, on: boolean, rules: Rules): Item {
+  const whole = asWhole(i);
+  const bars = barsOn(whole, rules);
+  const list = all(whole);
+  const at = list.findIndex((p) => isOn(p) !== on && (!on || !outOf(p, bars)));
+  if (at < 0) return i;
+  const now = on ? { ...list[at], [ON]: 1 } : turnedOff(list[at]);
+  const rest = list.filter((_, n) => n !== at);
+  return settled({ ...whole, pieces: trimmed(on ? [now, ...rest] : [...rest.slice(0, at), now, ...rest.slice(at)]) ?? [] }, rules);
+}
+/** The bars of the first that is on: the one that is thrown. */
+export const firstOn = (i: Thing): Piece | undefined => i.pieces?.find(isOn);
+
+/** Laid by itself, away from anyone: a burning fuse goes on burning. Gives what is left of it, or nothing once it goes off. */
+export function burnDown(p: Piece, b: ItemBar, rounds: number): Piece | undefined {
+  const to = Math.min(b.max, valueIn(p, b) + rounds * (b.round ?? 0));
+  return to > 0 ? { ...p, [b.key]: to } : undefined;
+}
+
 /** An event of wear, laid on the item. */
 export function wornBy(i: Item, e: Extract<GameEvent, { type: "wear" }>, rules: Rules): Item {
   const whole = asWhole(i);
@@ -140,7 +170,7 @@ export function wornBy(i: Item, e: Extract<GameEvent, { type: "wear" }>, rules: 
   const list = all(whole);
   const at = e.on === "worst" ? list.reduce((low, p, n) => (valueIn(p, b) < valueIn(list[low], b) ? n : low), 0) : 0;
   const next = list.map((p, n) => {
-    if (e.on !== "all" && n !== at) return p;
+    if (e.on === "lit" ? !isOn(p) : e.on !== "all" && n !== at) return p;
     const to = Math.max(0, Math.min(b.max, valueIn(p, b) + e.delta));
     const { [b.key]: _was, ...others } = p;
     return to === startOf(b) ? others : { ...others, [b.key]: to };
@@ -159,23 +189,26 @@ export interface WearContext {
   rules: Rules;
   catalog?: CatalogItem[];
   push: (e: GameEvent) => void;
+  /** It goes off. */
+  burst?: (item: Item) => void;
 }
 
 /** The level it stands below, if any. */
 const lowMark = (value: number, b: ItemBar, kind: Item["kind"]) => (b.marks ?? []).filter((m) => m.side === "below" && (!m.kind || m.kind === kind) && (value / b.max) * 100 <= m.at).sort((a, b) => a.at - b.at)[0];
 
 /** Changes a bar, and sees to what comes of it at nothing: broken, gone, or something else. */
-export function changeItemBar(ctx: WearContext, key: string, delta: number, reason: string, on?: "all" | "worst", told = false) {
+export function changeItemBar(ctx: WearContext, key: string, delta: number, reason: string, on?: "all" | "worst" | "lit", told = false) {
   const i = ctx.item();
   const b = i && barsOn(i, ctx.rules).find((x) => x.key === key);
   if (!i || !b || !delta) return;
   const before = asWhole(i);
-  const values = all(asWhole(i)).map((p) => valueIn(p, b));
-  const was = on === "worst" ? Math.min(...values) : values[0];
+  const values = all(before).filter((p) => on !== "lit" || isOn(p)).map((p) => valueIn(p, b));
+  if (!values.length) return;
+  const was = on === "worst" || on === "lit" ? Math.min(...values) : values[0];
   const left = Math.max(0, Math.min(b.max, was + delta));
   if (left === was && (on !== "all" || values.every((v) => v === left))) return;
   const zero = left <= 0 && was > 0;
-  const ends = zero && (b.empty === "gone" || b.empty === "turns" || (b.empty === "broken" && unrepairable(i)));
+  const ends = zero && (b.empty === "gone" || b.empty === "turns" || b.empty === "bursts" || (b.empty === "broken" && unrepairable(i)));
   const say = ends ? undefined : zero ? (b.empty === "broken" ? "broken" : "empty") : told || delta > 0 && reason !== WITH_TIME ? "now" : lowMark(left, b, i.kind) && lowMark(left, b, i.kind) !== lowMark(was, b, i.kind) && delta < 0 ? "low" : undefined;
   ctx.push({ type: "wear", actorId: ctx.who, itemName: i.name, key, bar: b.name, delta, left, max: b.max, reason, ...(on && { on }), ...(say && { say }) });
   const now = ctx.item();
@@ -184,12 +217,16 @@ export function changeItemBar(ctx: WearContext, key: string, delta: number, reas
   const n = all(asWhole(now)).filter((p) => spent(p, bars, now)).length;
   if (!n) return;
   const { id: _i, quantity: _q, equipped: _e, at: _a, pieces: _p, ...like } = before as Item;
-  ctx.push({ type: "item", actorId: ctx.who, itemName: now.name, delta: -n, reason: b.empty === "broken" ? "broken for good" : b.empty === "turns" ? "gone bad" : "used up" });
+  ctx.push({ type: "item", actorId: ctx.who, itemName: now.name, delta: -n, reason: b.empty === "broken" ? "broken for good" : b.empty === "turns" ? "gone bad" : b.empty === "bursts" ? "went off" : "used up" });
+  if (b.empty === "bursts") for (let k = 0; k < n; k++) ctx.burst?.(before as Item);
   if (b.empty !== "turns" || !b.turns?.trim()) return;
   const name = b.turns.replace(/\{item\}/gi, now.name).replace(/\s+/g, " ").trim();
   const listed = catalogMatch(ctx.catalog ?? [], name);
   ctx.push({ type: "item", actorId: ctx.who, itemName: listed?.name ?? name, delta: n, reason: `was ${now.name}`, item: listed ? copyFields(listed) : { name, description: `Once ${like.name}.`, kind: "misc", slot: "none", rarity: "common", value: 1, icon: like.icon, gauges: {} } });
 }
+
+/** Whether time runs for it now: while it's on, or, for what can't be turned on, while they have it on them. */
+export const timeRuns = (i: Item, b: ItemBar, rules: Rules): "all" | "lit" | "one" | undefined => (!b.held ? "all" : hasSwitch(i, rules) ? (i.pieces?.some(isOn) ? "lit" : undefined) : i.equipped ? "one" : undefined);
 
 /** A use, a blow landed with it, or one taken in it. Uses are told each time; the rest only when it shows. */
 export function wearDown(ctx: WearContext, how: "use" | "hit" | "struck") {
@@ -237,13 +274,18 @@ export const missing = (i: Item, rules: Rules): number => {
 
 /** What the story should know of its state: "broken", "4/6 portions". Nothing, for something in good shape. */
 export function stateOf(i: Thing, rules: Rules): string {
-  if (!i.pieces) return "";
+  const lit = (i.pieces ?? []).filter(isOn).length;
+  const word = switchWord(i, rules);
+  const state = word && lit && lit < i.quantity ? `${lit} ${word}` : word;
+  if (!i.pieces) return state;
   if (i.out) return i.out;
   return barsOn(i, rules)
     .flatMap((b) => {
       const v = valueOf(i, b);
+      if (b.round && lit) return [`${v} ${v === 1 ? "round" : "rounds"} left`];
       return v < b.max && b.use ? [`${v}/${b.max} ${b.name.toLowerCase()}`] : lowMark(v, b, i.kind) ? ["worn"] : [];
     })
+    .concat(state || [])
     .join(", ");
 }
 /** Every bar, for a tooltip. */

@@ -3,6 +3,7 @@
  * Narration (streamed prose) lives in prompt.ts / engine.ts; this file decides
  * *who* acts and *what mechanically happened*.
  */
+import { actionsOf } from "./itemactions";
 import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
 import { stateOf, toRepair } from "./itembars";
@@ -1174,12 +1175,14 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
   }
   if (done) {
   if (!match) for (const f of free) menu.set(`${FREE}${f.name}`, (t) => { const target = rival(t); return target ? freeAction(me.id, target, f) : null; });
-  for (const i of st.inventory.filter((i) => i.kind === "weapon")) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
+  for (const i of st.inventory.filter((i) => i.kind === "weapon" && !actionsOf(i, rulesFor(me)).some((x) => x.does === "burst"))) menu.set(`Attack with ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }));
   if (others.length && !noStunt) menu.set(STUNT, () => ({ kind: "stunt", actor: me.id, what: "", targets: [], ability: "str", dc: 0, need: 0, result: "" }));
   menu.set(`Attack with ${BARE_HANDS}`, (target) => ({ kind: "use_item", actor: me.id, item: BARE_HANDS, target }));
   for (const s of me.spells) if (!fight || !isSlow(s, rulesFor(me))) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
   for (const i of st.inventory) if (i.veiled && !triedAlready(ctx.chat, me.id, i.name, "inspect")) menu.set(`Look the ${i.name} over closely to learn what it is or does`, () => ({ kind: "inspect", actor: me.id, item: i.name }));
-  for (const i of st.inventory.filter((i) => i.kind === "consumable")) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
+  // What can be done with a thing at someone else, by its own word: throwing what burns down.
+  for (const i of st.inventory) for (const x of i.veiled === "all" ? [] : actionsOf(i, rulesFor(me))) if (x.target && others.length) menu.set(`${x.name} their ${i.name}${x.target === "other" ? " at someone" : ""}`, (target) => ({ kind: "item_action", actor: me.id, item: i.name, action: x.id, target: target === me.id && x.target === "other" ? undefined : target, how: done }));
+  for (const i of st.inventory.filter((i) => i.kind === "consumable" && !actionsOf(i, rulesFor(me)).some((x) => x.does === "burst"))) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
   for (const [text, label, ability] of FEATS) menu.set(locked.length ? text.replace("Pick a lock, disarm", "Disarm") : text, (_, d) => ({ kind: "check", actor: me.id, ability, label, dc: DIFFICULTY[d] ?? DIFFICULTY.moderate }));
   // Work with the hands: what the words name, whether or not they can. The game says what it lacks.
   const last = (name: string) => name.toLowerCase().match(/[\p{L}'-]+/gu)?.pop()?.replace(/s$/, "") ?? "";
@@ -1372,7 +1375,9 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
-export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher"]);
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher", "item_action"]);
+/** Whether it uses up a turn. */
+export const takesTurn = (a: Action) => ATTEMPT_KINDS.has(a.kind) && !(a.kind === "item_action" && a.free) && !(a.kind === "stunt" && a.refused);
 
 // ---------------------------------------------------------------------------
 // What a character does on their turn

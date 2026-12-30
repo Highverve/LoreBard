@@ -8,6 +8,7 @@ import { craftingOf } from "../lib/recipes";
 import { lessonsOf } from "../lib/skills";
 import { guessWeapon, weaponKindsOf } from "../lib/weapons";
 import { hasOfItself, usualMax } from "../lib/itembars";
+import { ItemOwnActions } from "./ItemActions";
 import { NumberField } from "./NumberField";
 import { BarChanges, EffectUses, TagsInput, Tick, addBtn, barOptions, type BarOption } from "./ruleParts";
 import { useStore } from "../store";
@@ -112,7 +113,7 @@ function Gauges({ item, rules, onChange }: { item: Pick<CatalogItem, "tags" | "g
   );
 }
 
-export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable"> & { kind?: CatalogItem["kind"]; rarity?: CatalogItem["rarity"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable">) => void; rules: Rules; bars?: BarOption[] }) {
+export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable" | "actions" | "lacks" | "droppable"> & { kind?: CatalogItem["kind"]; rarity?: CatalogItem["rarity"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable" | "actions" | "lacks" | "droppable">) => void; rules: Rules; bars?: BarOption[] }) {
   const lessons = lessonsOf(rules);
   return (
     <div className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
@@ -130,6 +131,7 @@ export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogI
         <TagsInput value={item.tags ?? []} rules={rules} onChange={(v) => onChange({ tags: v.length ? v : undefined })} />
       </Field>
       <Gauges item={item} rules={rules} onChange={onChange} />
+      <ItemOwnActions item={item} rules={rules} onChange={onChange} />
       {item.kind === "weapon" && (
         <Field label="Weapon type">
           <select className="field" value={weaponKindsOf(rules).some((k) => k.key === item.weapon) ? item.weapon : ""} onChange={(e) => onChange({ weapon: e.target.value })}>

@@ -3,6 +3,7 @@
  * rules behind what items and actions so far only say in words. The model
  * picks from lists; everything it says is checked and tidied here.
  */
+import { natureOf } from "./itemactions";
 import { HUMAN, racesOf } from "./body";
 import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Race, Rules, Settings, Spell, World } from "../types";
 import { typeGuide, typeKey, typesOf } from "./actiontypes";
@@ -462,6 +463,8 @@ export function readItem(i: Pick<CatalogItem, "name" | "kind" | "dice" | "effect
     const does = !n ? undefined : /^(ac|armou?r( class)?)$/.test(what) ? { armor: n } : /^(hit|attack|attack rolls?)$/.test(what) ? { hit: n } : /^damage$/.test(what) ? { damage: n } : attribute ? { abilities: { [attribute.key]: n } } : undefined;
     if (does) effects.push({ effect: "own", when: "worn", is: own(i.name, does) });
   }
+  // What a lantern does for whoever has it, it does while it's lit.
+  if (i.kind !== "weapon" && natureOf({ ...i, description: "", quantity: 1, id: "" }).some((t) => t === "light" || t === "device")) for (const u of effects) if (u.when === "worn") u.when = "on";
   const tags = tagsFrom(i.name, i.kind, rules);
   const teaches = i.kind === "weapon" || i.kind === "armor" ? undefined : taughtBy(text, rules);
   return { ...(bars.length && { bars }), ...(effects.length && { effects }), ...(tags && { tags }), ...(teaches && { teaches }) };
@@ -637,7 +640,7 @@ export const isEmptyDraft = (d: RuleDraft) => !d.bars.length && !d.effects.lengt
 
 /** A draft in words: "+10 Mana when used; Blessed while worn". */
 export function draftText(d: Pick<RuleDraft, "bars" | "effects" | "tags" | "effect" | "teaches">, rules: Rules): string {
-  const WHEN = { use: "when used", hit: "when a blow lands", worn: "while worn or held" };
+  const WHEN = { use: "when used", hit: "when a blow lands", worn: "while worn or held", on: "while it's on" };
   return [
     ...d.bars.map((b) => `${signed(b.amount)} ${barName(b.key, undefined, rules)}`),
     ...d.effects.map((u) => {

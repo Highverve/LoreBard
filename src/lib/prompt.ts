@@ -3,7 +3,7 @@
  * reply or the narrator's.
  */
 import { raceOf, racesOf, wornAs } from "./body";
-import { childHere } from "./minors";
+import { childHere, ofDesire } from "./minors";
 import { callName } from "./callname";
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
@@ -91,6 +91,14 @@ interface BuildArgs {
   beat?: boolean;
 }
 
+/** What came about by itself since someone last told of the story: nobody has reacted to it yet. */
+export function unanswered({ chat, characters, world, history }: Pick<BuildArgs, "chat" | "characters" | "world" | "history">): string[] {
+  const told = history.map((m) => m.role === "narrator" || m.role === "character").lastIndexOf(true);
+  const lines = history.slice(Math.max(0, told)).flatMap((m) => (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.auto && !quiet(e)).map((e) => describeEvent(e, characters))).filter(Boolean);
+  const child = childHere(chat, characters, world);
+  return [...new Set(lines)].filter((name) => !child || !ofDesire({ name })).slice(-6);
+}
+
 /** The settled turn, told to whoever writes it. */
 function planNote({ plan, chat }: BuildArgs, name: string, characters: Record<string, Character>, states: States): string {
   if (!plan) return "";
@@ -137,7 +145,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "gather", "recipe", "wear", "equip", "identify", "rework", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "gather", "recipe", "wear", "switch", "equip", "identify", "rework", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -224,9 +232,12 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
     (place ? `\n\nWhere: ${place.name}.` : "") +
     (looks.length ? `\n\n${looks.join("\n")}` : "");
   const before = history.filter((m) => m.role !== "system").slice(-3).map((m) => `${authorName(m, characters, settings)}: ${activeText(m).slice(-300)}`).join("\n");
+  const names = [who, target].flatMap((c) => (c ? [c.name] : []));
+  const news = unanswered(args).filter((s) => names.some((n) => s.includes(n)));
   const user =
     `${before ? `Already told:\n${before}\n\n` : ""}Now: ${you ? `you (${who.name})` : who.name}: ${did}\n` +
     `${direction?.trim() ? `Direction: ${direction.trim()}\n` : ""}` +
+    (news.length ? `Just before this, by itself: ${news.join(". ")}. Let it show in how they move.\n` : "") +
     (outcome ? `\nWHAT COMES OF IT, final, whatever happened before: ${outcome}\n` : "") +
     (you
       ? `\nThe player has written their own words and move above: don't repeat or add to what you say. Tell how the move plays out and what it does${target ? ` to ${target.name}, whose reaction must show the result` : ""}. ${beatOf(chat).instruction}`
@@ -638,8 +649,8 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       const came = goesText(m.swipes[m.activeSwipe]?.events ?? []);
       if (came) return `${text} (${came}.)`;
     }
-    if (["thing", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher"].includes(m.action?.kind ?? "")) {
-      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "rework", "recipe", "wear"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
+    if (["thing", "inspect", "craft", "fix", "upgrade", "enchant", "extract", "discover", "gather", "butcher", "item_action"].includes(m.action?.kind ?? "")) {
+      const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "rework", "recipe", "wear", "switch", "hp"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }
     // What sort of thing they did, while it's fresh: a social skill isn't told like a spell.
@@ -662,9 +673,9 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}: ${text}` });
     }
     const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e));
-    if (events.length && m.role !== "system") {
-      turns.push({ role: "user", content: `[Game: ${events.map((e) => describeEvent(e, characters)).join("; ")}]` });
-    }
+    const say = (list: GameEvent[]) => list.map((e) => describeEvent(e, characters)).filter((s) => s && !(m.role === "system" && text.includes(s)));
+    // What came about by itself is no part of what they did.
+    for (const lines of [m.role === "system" ? [] : say(events.filter((e) => !e.auto)), say(events.filter((e) => e.auto))]) if (lines.length) turns.push({ role: "user", content: `[Game: ${lines.join("; ")}]` });
   }
 
   // Ask for the speaker's turn. Key rules are repeated here, at the very end,
@@ -747,13 +758,16 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   if (args.plan && speaker.kind === "character") ask = ask.replace(/\]$/, `${planNote(args, speakerLabel, characters, args.states)}]`);
   const about = speaker.kind === "character" && purpose(args.chat, characters, settings);
   if (about) ask = ask.replace(/\]$/, ` ${about}]`);
+  // A bar at its mark, an effect, something that broke: whoever comes next reacts to it.
+  const stirred = unanswered(args);
+  if (stirred.length) ask = ask.replace(/\]$/, ` This just came about by itself: ${stirred.join(". ")}. ${speaker.kind === "narrator" ? "Show it happening, and what it does to them, in plain words without numbers." : `This reply shows it, in at least one sentence of its own and in plain words without numbers: what happens to ${speakerLabel}, ${speakerLabel} feels and shows; what happens to anyone else, ${speakerLabel} sees the signs of and reacts to, before or beside whatever else is said.`}]`);
   // A change in the sky that came with the last lines of the story: worth noticing once.
   const turned = history.slice(-2).filter((m) => m.role !== "system").flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type === "sky" || e.type === "holiday");
   // The latest turn of the sky, and any holiday.
   const news = [...turned.filter((e) => e.type === "sky").slice(-1), ...turned.filter((e) => e.type === "holiday")].map(turnText).join(" ");
   if (turned.length) ask = ask.replace(/\]$/, ` Just now: ${news} ${speaker.kind === "narrator" ? "Weave it into the scene." : `Let it show if ${speakerLabel} would notice.`}]`);
   if (turns.length === 0 || turns[turns.length - 1].role === "assistant") {
-    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length && !args.plan ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
+    turns.push({ role: "user", content: speaker.kind !== "narrator" && !direction?.trim() && !fresh.length && !turned.length && !stirred.length && !args.plan ? `[Continue as ${speakerLabel}. ${length}${crowdReminder}]` : ask });
   } else {
     turns.push({ role: "user", content: ask });
   }

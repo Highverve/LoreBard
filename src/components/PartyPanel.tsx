@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus, Box, Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, Globe2, Loader2, LogOut, MessageCircle, Moon, Hourglass, Package, ScrollText, Sparkles, Store, UserPlus, Users, UsersRound, X,
 } from "lucide-react";
-import type { Character, CrowdMember, EffectUse, ID, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
+import type { Character, CrowdMember, EffectUse, ID, Item, Location, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   bringIn, castOnSomeone, castText, crowdSpeaks, dismissCrowd, keepPlace, movePlace, setInterior, openShop, performAction, promoteCrowd, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
@@ -14,6 +14,7 @@ import {
 import { calendarOf, chatTime } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
 import { fightOf } from "../lib/combat";
+import { actionText } from "../lib/itemactions";
 import { iconOf } from "./ActionTypes";
 import { XP_RATES, atCap, xpToNext } from "../lib/levels";
 import { PointsButton } from "./LevelUp";
@@ -415,6 +416,13 @@ function MemberCard({
   /** Which of the target's things something that removes defects is for. */
   const [mend, setMend] = useState("");
   const used = () => (setDetail(""), setMend(""));
+  /** Who else is here to aim at: foes, then the rest. */
+  const characters = useChatCharacters(chatId);
+  const present = useStore((s) => s.chats[chatId]?.participants);
+  const here = useMemo(() => {
+    const all = (present ?? []).filter((p) => isPresent(p) && p.characterId !== c.id && characters[p.characterId] && !isDown(characters[p.characterId], states[p.characterId]));
+    return [...all.filter((p) => p.monster), ...all.filter((p) => !p.monster && p.status !== "group"), ...all.filter((p) => !p.monster && p.status === "group")].map((p) => characters[p.characterId]);
+  }, [present, characters, states, c.id]);
   const down = isDown(c, st);
   // With every effect on them counted in.
   const now = asTheyAre(c, st);
@@ -424,6 +432,10 @@ function MemberCard({
   const bars = resourceDefs(c);
 
   const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
+  const wear = (i: Item, on: boolean, slot?: string) => {
+    const held = i.kind === "weapon" || fitOf(i) === "hand";
+    act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
+  };
   const flawed = knownDefects(states[target.id]);
   const mends = flawed.length > 1 && (tab === "spells" ? c.spells.some((s) => liftsOne(s.effects, rules)) : tab === "items" && st.inventory.some((i) => liftsOne(itemRules(i).effects, rules)));
   /** What of theirs could do with the repairs or refills at hand. */
@@ -686,18 +698,21 @@ function MemberCard({
                   c={c}
                   st={st}
                   locked={busy || down || !canAct}
-                  onWear={(i, on, slot) => {
-                    const held = i.kind === "weapon" || fitOf(i) === "hand";
-                    act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
-                  }}
+                  onWear={wear}
                   onCraft={() => setCrafts(true)}
-                  onButcher={(i) => act({ kind: "butcher", actor: c.id, item: i.name }, `${c.name} butchers the ${i.name}.`)}
-                  onInspect={(i) => act({ kind: "inspect", actor: c.id, item: i.name }, `${c.name} looks the ${i.name} over closely.`)}
-                  onUse={(i) => {
-                    const on = i.kind === "weapon" ? undefined : aimed(itemRules(i).effects);
+                  others={here}
+                  onAct={(i, a, more) => {
+                    if (a.does === "equip") return wear(i, !i.equipped);
+                    const does = { kind: "item_action" as const, actor: c.id, item: i.name, action: a.id, ...more, ...(a.free && { free: true }) };
+                    if (a.does === "drop") return act(does, more.quantity! > 1 ? `${c.name} ${a.verb || "drops"} ${more.quantity} × ${i.name}.` : actionText(c.name, a, i.name));
+                    if (a.does === "inspect" || a.does === "butcher") return act(does, actionText(c.name, a, i.name));
+                    const on = aimed([...(a.does === "use" ? (itemRules(i).effects ?? []) : []), ...(a.effects ?? [])]);
                     if (on === false) return;
                     used();
-                    act({ kind: "use_item", actor: c.id, item: i.name, target: target.id, on }, `${c.name} uses ${i.name}${on ? ` on ${target.id !== c.id ? `${target.name}'s` : "the"} ${on}` : target.id !== c.id ? ` on ${target.name}` : ""}` + (how ? `: ${how.replace(/\.?$/, "")}.` : "."));
+                    // Whom it's for: picked on the card, or the one picked above.
+                    const whom = more.target ?? (a.does === "use" || a.target ? target.id : undefined);
+                    const name = whom && whom !== c.id ? characters[whom]?.name : undefined;
+                    act({ ...does, target: whom, on, how }, actionText(c.name, a, i.name, on ? `${name ? `${name}'s` : "the"} ${on}` : name, how));
                   }}
                 />
               )}

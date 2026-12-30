@@ -10,7 +10,7 @@ import { NumberField } from "./NumberField";
 import { changeRules, RuleCard } from "./RulesView";
 import { TagsInput, Tick } from "./ruleParts";
 
-const EMPTY: Record<ItemBar["empty"], string> = { broken: "Broken", gone: "Gone", turns: "Turns into…", nothing: "Empty until refilled" };
+const EMPTY: Record<ItemBar["empty"], string> = { broken: "Broken", gone: "Gone", turns: "Turns into…", nothing: "Empty until refilled", bursts: "Goes off" };
 const COSTS = [["use", "Used"], ["hit", "Lands a blow"], ["struck", "Wearer is hit"]] as const;
 
 /** Where the item's own name goes in what it turns into. */
@@ -24,6 +24,7 @@ function line(b: ItemBar): string {
     `${b.max}${b.finer ? `, ${signed(`${b.finer}`)} each rarity` : ""}`,
     ...COSTS.flatMap(([k, label]) => (b[k] ? [`${signed(`-${b[k]}`)} ${label.toLowerCase()}`] : [])),
     b.drift?.amount && `${signed(`${b.drift.amount}`)} ${b.drift.hours === 1 ? "each hour" : `every ${b.drift.hours} hours`}${b.held ? " in use" : ""}`,
+    b.round && `${signed(`${b.round}`)} each round${b.held ? " in use" : ""}`,
     `at 0: ${b.empty === "turns" ? `turns into ${b.turns?.replace(ITS_NAME, "…").trim() || "?"}` : EMPTY[b.empty].toLowerCase()}`,
     who.length ? who.join(", ") : "only items that say so",
   ]
@@ -143,9 +144,13 @@ function Form({ bar: b, rules, names, onChange }: { bar: ItemBar; rules: Rules; 
               every
               <NumberField className="field w-20" integer min={1} max={999} value={b.drift.hours} onChange={(hours) => onChange({ drift: { ...b.drift!, hours } })} />
               {b.drift.hours === 1 ? "hour" : "hours"}
-              <Tick on={!!b.held} onChange={(v) => onChange({ held: v || undefined })} label="Only while worn or held" />
             </>
           )}
+          <label className="flex items-center gap-2">
+            Each round
+            <NumberField className="field w-16 py-1" integer min={-999} max={999} value={b.round ?? 0} onChange={(n) => onChange({ round: n || undefined })} />
+          </label>
+          {(!!b.drift?.amount || !!b.round) && <Tick on={!!b.held} onChange={(v) => onChange({ held: v || undefined })} label="Only in use" title="While it's on. What can't be turned on: while worn or held." />}
         </div>
       </Field>
       <Field label="At zero">
@@ -209,7 +214,7 @@ function Form({ bar: b, rules, names, onChange }: { bar: ItemBar; rules: Rules; 
 }
 
 /** Its own name with words around it, or another item altogether. */
-function TurnsInto({ value, names, onChange }: { value: string; names: string[]; onChange: (v: string) => void }) {
+export function TurnsInto({ value, names, start = "Spoiled {item}", onChange }: { value: string; names: string[]; /** What "New name" starts out as. */ start?: string; onChange: (v: string) => void }) {
   const own = ITS_NAME.test(value);
   const [before = "", after = ""] = own ? value.split(ITS_NAME) : [value];
   // One space joins each part to the name; any more were typed.
@@ -218,7 +223,7 @@ function TurnsInto({ value, names, onChange }: { value: string; names: string[];
   const join = (a: string, z: string) => `${a ? `${a} ` : ""}{item}${z ? ` ${z}` : ""}`;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select className="field w-36" aria-label="Turns into" value={own ? "own" : "other"} onChange={(e) => onChange(e.target.value === "own" ? "Spoiled {item}" : "")}>
+      <select className="field w-36" aria-label="Turns into" value={own ? "own" : "other"} onChange={(e) => onChange(e.target.value === "own" ? start : "")}>
         <option value="own">New name</option>
         <option value="other">Another item</option>
       </select>

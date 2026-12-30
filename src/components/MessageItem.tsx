@@ -7,7 +7,7 @@ import { useStore } from "../store";
 import { canReroll, canRerollTurn, deleteFrom, deleteMessage, editMessage, forkFrom, regenerate, removeEvent, rerollAction, rerollTurn, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
-import { EventChips } from "./EventChips";
+import { AutoCard, EventChips } from "./EventChips";
 import { bubbleStyle } from "../lib/appearance";
 import { isEndCard } from "../lib/combat";
 import { stripOOC } from "../lib/prompt";
@@ -112,6 +112,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
     // Nor does a fight's end need words around it.
     const bare = skyOnly || isEndCard(message);
     return (
+      <>
       <motion.div
         data-message={message.id}
         variants={LINE}
@@ -149,10 +150,13 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
           onConfirm={() => deleteMessage(chatId, message.id)}
         />
       </motion.div>
+      <AutoCard key={`auto-${message.activeSwipe}`} events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />
+      </>
     );
   }
 
   return (
+    <>
     <motion.div
       data-message={message.id}
       variants={isUser ? MINE : THEIRS}
@@ -371,6 +375,8 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         )}
       </div>
     </motion.div>
+    {!isStreaming && <AutoCard key={`auto-${message.activeSwipe}`} events={events} fresh={fresh} chatId={chatId} messageId={message.id} onRemove={(i) => removeEvent(chatId, message.id, i)} />}
+    </>
   );
 });
 

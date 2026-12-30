@@ -12,7 +12,8 @@ import { fitOf, raceOf } from "./body";
 import { lessonsIn, withLessons, type Lessons } from "./skills";
 import { describeThing } from "./things";
 import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemBar, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
-import { barsOn, changeItemBar, valueOf } from "./itembars";
+import { barsOn, changeItemBar, isOn, timeRuns, valueOf } from "./itembars";
+import { ITEM_ACTIONS } from "./itemactions";
 import { callName } from "./callname";
 import { roll } from "./dice";
 import { isMonsterCharacter, withMonsters } from "./monsters";
@@ -105,17 +106,19 @@ export const ITEM_BARS: ItemBar[] = [
   { key: "charges", name: "Charges", color: "#8b5cf6", text: "Power that comes back by itself", max: 5, use: 1, drift: { amount: 5, hours: 24 }, empty: "nothing" },
   { key: "freshness", name: "Freshness", color: "#a3e635", text: "Days until it spoils", max: 5, drift: { amount: -1, hours: 24 }, empty: "turns", turns: "Spoiled {item}" },
   { key: "fuel", name: "Fuel", color: "#fb923c", text: "Hours it can still burn or run", max: 12, drift: { amount: -1, hours: 1 }, held: true, empty: "nothing" },
+  { key: "fuse", name: "Fuse", color: "#f43f5e", text: "Rounds until it goes off", max: 3, round: -1, held: true, empty: "bursts", tags: ["explosive"] },
 ];
 
-export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
+/** (This file and itemactions.ts need each other: its list may not be there yet while this one loads.) */
+export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, get itemActions() { return ITEM_ACTIONS; }, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
 
 const WEAR = new Set(["fx:repaired", "fx:blunted", "fx:battered"]);
 const whole = new WeakMap<Rules, Rules>();
 /** Rules saved before there were defects, or bars on items, get the built-in ones and the effects that go with them. Once saved again they keep their own lists. */
 function completed(r: Rules): Rules {
-  if (r.defects && r.itemBars) return r;
+  if (r.defects && r.itemBars && r.itemActions) return r;
   let out = whole.get(r);
-  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: r.itemBars ?? ITEM_BARS }));
+  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: !r.itemBars ? ITEM_BARS : r.itemActions || r.itemBars.some((b) => b.key === "fuse") ? r.itemBars : [...r.itemBars, ITEM_BARS.find((b) => b.key === "fuse")!], itemActions: r.itemActions ?? ITEM_ACTIONS }));
   return out;
 }
 export const rulesOf = (world?: Pick<World, "rules">): Rules => (world?.rules ? completed(world.rules) : DEFAULT_RULES);
@@ -241,13 +244,15 @@ export const effectLasts = (e: Effect, rules: Rules): string =>
     .filter(Boolean)
     .join(", ");
 
+/** Holds for as long as the item is on them, or on: no length to it. */
+export const stays = (when: EffectUse["when"]) => when === "worn" || when === "on";
 /** An effect of an item's own goes by its own id. */
 export const idOfUse = (u: EffectUse): ID => u.is?.id ?? u.effect;
 export const effectOf = (u: EffectUse, rules: Rules): Effect | undefined => {
   const e = u.is ?? rules.effects.find((x) => x.id === u.effect) ?? rules.defects?.find((x) => x.id === u.effect);
   // Put on a thing for good, what works every round would never stop: it goes by the hour.
   if (e && u.added && u.when === "worn" && e.every === "round") return { ...e, every: "hour" };
-  return e && u.lasts && u.when !== "worn" ? { ...e, lasts: u.lasts } : e;
+  return e && u.lasts && !stays(u.when) ? { ...e, lasts: u.lasts } : e;
 };
 /** The effect of this name, as a story or a model would write it ("charm", "is poisoned"). */
 export const effectNamed = (rules: Rules, name: string) => {
@@ -343,6 +348,11 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
       if (effect && !happens(effect)) out.push({ effect, from: "bar" });
     }
   for (const i of st.inventory) {
+    // A lit lantern gives light wherever they carry it.
+    if (i.pieces?.some(isOn)) for (const u of itemRules(i).effects ?? []) {
+      const effect = u.when === "on" && !u.only?.trim() ? effectOf(u, rules) : undefined;
+      if (effect) out.push({ effect, from: "item", ...(i.veiled === "all" && { hidden: true }) });
+    }
     // A cord, a relic, a keepsake: nobody puts those on, so having it is enough. What has a slot has to be in it.
     if (!i.equipped && ((i.kind !== "misc" && i.kind !== "quest") || fitOf(i))) continue;
     // Worn gear hinders once, however much of it there is.
@@ -452,13 +462,19 @@ const SHAKE = 12;
 export const WITH_TIME = "with time";
 export const quiet = (e: GameEvent) => (e.type === "identify" && e.how === "held" && !e.won) || (e.type === "item" && (e.reason === "made" || e.reason === "gathered")) || (e.type === "gather" && e.change === "open") || e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
 
+/** What came about by itself on the way: an effect that takes hold or ends, a thing worn out, a defect showing. */
+const byItself = (e: GameEvent) =>
+  e.type === "effect" || (e.type === "wear" && !!e.say && e.say !== "now") || (e.type === "item" && /^(broken for good|gone bad|used up|went off|was .+)$/.test(e.reason)) || (e.type === "identify" && !!e.curse);
+/** Marks what gets a card of its own, for the story to react to. `all`: nobody did any of it. */
+export const setApart = (events: GameEvent[], all = false): GameEvent[] => events.map((e) => (!e.auto && !quiet(e) && (all || byItself(e)) ? { ...e, auto: true as const } : e));
+
 /** Marks an item's bar among those that drift. */
 const ITEM = "item:";
 /**
  * Carries the rules forward to now: bars drift, effects do what they do each
  * round, hour or day, get shaken off, and run out. Changes `states` as it goes.
  */
-export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; catalog?: CatalogItem[]; dayMinutes: number; /** What time does nothing to now. */ still?: (x: { name: string; text?: string }) => boolean }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
+export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; catalog?: CatalogItem[]; dayMinutes: number; /** What time does nothing to now. */ still?: (x: { name: string; text?: string }) => boolean; /** Something goes off in their hands. */ burst?: (item: Item, holder: Character) => void; /** What burns where it lies, and how to let it. */ loose?: { keys: string[]; tick: (rounds: number, counted: string[]) => void } }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
   const { chat, characters, states, dayMinutes } = ctx;
   let last: Extract<GameEvent, { type: "clock" }> | undefined;
   for (let i = chat.messages.length - 1; i >= 0 && !last; i--)
@@ -466,7 +482,8 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
   const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId] && states[p.characterId]);
   const ours = here.filter((p) => p.status === "group" || p.characterId === chat.playerCharacterId);
   const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0 && !ctx.still?.(r)).map((r) => r.key)))];
-  for (const p of ours) for (const i of states[p.characterId].inventory) for (const b of barsOn(i, rulesFor(characters[p.characterId]))) if (b.drift?.amount && b.drift.hours > 0 && !drifting.includes(ITEM + b.key)) drifting.push(ITEM + b.key);
+  for (const p of ours) for (const i of states[p.characterId].inventory) for (const b of barsOn(i, rulesFor(characters[p.characterId]))) if (((b.drift?.amount && b.drift.hours > 0) || b.round) && !drifting.includes(ITEM + b.key)) drifting.push(ITEM + b.key);
+  for (const k of ctx.loose?.keys ?? []) if (!drifting.includes(ITEM + k)) drifting.push(ITEM + k);
   drifting.sort();
   /** What someone's bars have brought to a head, with these values. */
   const reached = (c: Character, value: (r: Resource) => number, st: ParticipantState) =>
@@ -487,6 +504,7 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
   const from: { at: number; round: number; bars: string[] } = last ?? { ...now, bars: [] };
   const crossed = (minutes: number, since: number, until = now.at) => Math.max(0, Math.floor(until / minutes) - Math.floor(since / minutes));
 
+  ctx.loose?.tick(now.round - from.round, from.bars.filter((k) => k.startsWith(ITEM)).map((k) => k.slice(ITEM.length)));
   for (const p of here) {
     const c = characters[p.characterId];
     const st = states[c.id];
@@ -508,10 +526,11 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
     if (ours.includes(p))
       for (const { name } of [...st.inventory])
         for (const b of barsOn(st.inventory.find((i) => i.name === name) ?? { name, kind: "misc", description: "", quantity: 0 }, rulesFor(c))) {
-          if (!b.drift?.amount || !(b.drift.hours > 0) || !from.bars.includes(ITEM + b.key)) continue;
-          const n = crossed(b.drift.hours * 60, from.at);
+          if (!from.bars.includes(ITEM + b.key)) continue;
+          const n = (b.drift?.amount && b.drift.hours > 0 ? crossed(b.drift.hours * 60, from.at) * b.drift.amount : 0) + (b.round ? Math.max(0, now.round - from.round) * b.round : 0);
           const item = () => states[c.id].inventory.find((i) => i.name === name);
-          if (n && item() && (!b.held || item()!.equipped)) changeItemBar({ item, who: c.id, rules: rulesFor(c), catalog: ctx.catalog, push }, b.key, n * b.drift.amount, WITH_TIME, b.held ? undefined : "all");
+          const which = n && item() ? timeRuns(item()!, b, rulesFor(c)) : undefined;
+          if (which) changeItemBar({ item, who: c.id, rules: rulesFor(c), catalog: ctx.catalog, push, burst: (i) => ctx.burst?.(i, c) }, b.key, n, WITH_TIME, which === "one" ? undefined : which);
         }
     const kept = asTheyAre(c, st);
     for (const h of effectsOn(c, st)) {

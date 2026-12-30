@@ -13,8 +13,9 @@ import { charged } from "./enchant";
 import { rarityOf } from "./items";
 import { worldLoot } from "./loot";
 import { roll } from "./dice";
+import { witsKey } from "./itemactions";
 import { abilityMod, deriveStates, fmtMod, isDead, type States } from "./mechanics";
-import { asTheyAre, attributesOf, effectOf, itemRules, rulesFor, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeShort, effectOf, itemRules, rulesFor, rulesOf } from "./rules";
 import { isMonsterCharacter } from "./monsters";
 import { isPresent } from "./scene";
 
@@ -42,7 +43,7 @@ export function knowers(chat: Chat, characters: Record<ID, Character>, states: S
     .filter((p) => isPresent(p) && (p.status === "group" || p.characterId === chat.playerCharacterId))
     .flatMap((p) => {
       const c = characters[p.characterId];
-      return c && !isMonsterCharacter(c) && !isDead(states[c.id]) ? [{ c, wits: asTheyAre(c, states[c.id]).stats.abilities.int ?? 10 }] : [];
+      return c && !isMonsterCharacter(c) && !isDead(states[c.id]) ? [{ c, wits: asTheyAre(c, states[c.id]).stats.abilities[witsKey(rulesFor(c))] ?? 10 }] : [];
     })
     .sort((a, b) => b.wits - a.wits);
 }
@@ -269,7 +270,7 @@ export function toldPlainly(chat: Chat, veil: Veil): Chat {
 }
 
 /** The attribute that looks things over, by this world's name for it. */
-export const witsName = (c: Character) => attributesOf(rulesFor(c)).find((a) => a.as.includes("int"))?.name ?? "Intelligence";
+export const witsName = (c: Character) => attributeName(witsKey(rulesFor(c)), rulesFor(c));
 
 /** Days they have worn it without noticing anything. */
 function missed(chat: Chat, who: ID, item: Item): number {
@@ -300,7 +301,7 @@ export function notices(chat: Chat, characters: Record<ID, Character>, states: S
     if (since === undefined || !c) continue;
     // One roll for each day of it. A miss is kept but never told: it would give the curse away.
     let days = Math.floor((now - since) / (curseHours(world) * 60)) - missed(chat, who, i);
-    const mod = abilityMod(asTheyAre(c, states[who]).stats.abilities.int ?? 10);
+    const mod = abilityMod(asTheyAre(c, states[who]).stats.abilities[witsKey(rulesFor(c))] ?? 10);
     const dc = inspectDc(i, true);
     let r: ReturnType<typeof roll> | undefined;
     for (; days > 0; days--) {
@@ -309,7 +310,7 @@ export function notices(chat: Chat, characters: Record<ID, Character>, states: S
       out.push({ type: "identify", actorId: who, itemName: i.name, how: "held", won: false });
     }
     if (days <= 0 || !r) continue;
-    out.push({ type: "roll", actorId: who, label: `Notice something about the ${veil.item(i).name} (${attributesOf(rulesFor(c)).find((a) => a.as.includes("int"))?.short ?? "INT"}) vs DC ${dc}: success`, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+    out.push({ type: "roll", actorId: who, label: `Notice something about the ${veil.item(i).name} (${attributeShort(witsKey(rulesFor(c)), rulesFor(c))}) vs DC ${dc}: success`, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
     out.push({ type: "identify", actorId: who, itemName: i.name, how: "held", won: true, curse: curseNames(i, rulesOf(world)), ...(veil.hides(i.name) && { as: veil.item(i).name }) });
   }
   return out;

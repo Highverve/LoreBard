@@ -4,12 +4,13 @@
  */
 import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
-import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemAction, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
 import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { charged, drawable, enchantDc, enchanted, ENCHANT_MINUTES, extractDc, freeName, gemStock, gemWith, holderPart, isHolder, nextUpgrade, seat, slotsFor, upgradeDc, upgraded, upgradeMinutes, upgradeParts } from "./enchant";
 import { catalogMatch, copyFields, rarityOf } from "./items";
-import { asWhole, barsOn, changeItemBar, fewer, handed, inNeed, more, restoring, settled, toRepair, useBars, valueOf, wearDown, wornBy } from "./itembars";
+import { asWhole, barsOn, burnDown, changeItemBar, fewer, firstOn, handed, inNeed, isOn, more, restoring, settled, switched, timeRuns, toRepair, useBars, valueOf, wearDown, wornBy } from "./itembars";
+import { actionNamed, actionsNow, canDrop, usualAction, whyNot, witsKey } from "./itemactions";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
 import { isInterior, skyText } from "./climate";
@@ -22,7 +23,7 @@ import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, 
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
 import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
@@ -153,6 +154,9 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     }
     case "wear":
       s.inventory = s.inventory.map((i) => (i.name.toLowerCase() === e.itemName.toLowerCase() ? wornBy(i, e, rulesFor(c)) : i));
+      break;
+    case "switch":
+      s.inventory = s.inventory.map((i) => (i.name.toLowerCase() === e.itemName.toLowerCase() ? switched(i, e.on, rulesFor(c)) : i));
       break;
     case "equip": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
@@ -286,6 +290,8 @@ export type Action =
   /** on: which of the target's things it is for, when it removes defects. */
   | { kind: "cast"; actor: string; spell: string; target?: string; detail?: string; on?: string }
   | { kind: "use_item"; actor: string; item: string; target?: string; on?: string }
+  /** One of the things that can be done with an item (lib/itemactions.ts), by its id or name. `how`: the player's own words for it. */
+  | { kind: "item_action"; actor: string; item: string; action: string; target?: string; on?: string; quantity?: number; slot?: string; how?: string; /** Takes no turn. */ free?: boolean }
   /** What foes do who don't mean to kill: take hold of someone, lead them off, take what they carry (see lib/intent.ts). */
   | { kind: "grab" | "haul"; actor: string; target: string }
   | { kind: "snatch"; actor: string; target: string; what?: string }
@@ -994,7 +1000,7 @@ export function resolveActions(
   fallen(ctx, events, push);
   // Places found and figures added along the way count for whatever is resolved next.
   given.chat = ctx.chat;
-  return events;
+  return setApart(events);
 }
 
 /**
@@ -1031,10 +1037,10 @@ export function catchUp(ctx: ResolveContext): GameEvent[] {
     events.push(e);
     applyEvent(ctx.states, e, ctx.characters);
   };
-  passTime({ ...ctx, dayMinutes: calendarOf(ctx.world).hoursPerDay * 60, still: childAbout(ctx) ? ofDesire : undefined }, { at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: roundsOf(ctx.chat) }, push);
+  passTime({ ...ctx, dayMinutes: calendarOf(ctx.world).hoursPerDay * 60, still: childAbout(ctx) ? ofDesire : undefined, burst: (i, holder) => goOff(i, holder, [holder], ctx, push, events), loose: burning(ctx, push, events) }, { at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: roundsOf(ctx.chat) }, push);
   fallen(ctx, events, push);
   for (const e of notices(ctx.chat, ctx.characters, ctx.states, ctx.world, ctx.now ?? chatTime(ctx.chat, ctx.world))) push(e);
-  return events;
+  return setApart(events, true);
 }
 
 /** Lays an effect on someone. What only changes bars and leaves nothing behind just does that. */
@@ -1101,7 +1107,46 @@ function nothingToRestore(uses: EffectUse[] | undefined, more: boolean, from: Ch
 }
 
 /** Someone's item, for its bars to change. */
-const wearing = (c: Character, name: string, ctx: ResolveContext, push: (e: GameEvent) => void) => ({ item: () => ctx.states[c.id]?.inventory.find((i) => i.name === name), who: c.id, rules: rulesOf(ctx.world), catalog: ctx.catalog, push });
+const wearing = (c: Character, name: string, ctx: ResolveContext, push: (e: GameEvent) => void) => ({ burst: (i: Item) => goOff(i, c, [c], ctx, push, { push } as unknown as GameEvent[]), item: () => ctx.states[c.id]?.inventory.find((i) => i.name === name), who: c.id, rules: rulesOf(ctx.world), catalog: ctx.catalog, push });
+
+/** What it takes to get clear of something that goes off nearby. */
+const CLEAR_DC = 12;
+const HEALING = /\b(heal\w*|restor\w*|cur(e|es|ing)|mend\w*)\b/i;
+/** Something goes off: what it does by rule, and its dice as damage, to everyone it reaches. `clear`: they may get clear of it. */
+function goOff(i: Item | Ware, by: Character | undefined, reached: Character[], ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[], clear = false) {
+  const rules = itemRules(i as Item);
+  push({ type: "note", text: `The ${veilOf(ctx.chat, ctx.characters, ctx.world).item(i as Item).name} goes off${by && reached.includes(by) ? ` on ${by.name}` : ""}` });
+  for (const c of reached) {
+    if (isDead(ctx.states[c.id])) continue;
+    if (clear && rollCheck(c, "dex", `Get clear of the ${i.name}`, CLEAR_DC, ctx, events).total >= CLEAR_DC) continue;
+    const dice = realDice(i.dice);
+    if (dice && resourceDef(c, HP) && !rules.bars?.some((b) => b.key === HP) && !HEALING.test(i.effect ?? "")) push({ type: "hp", actorId: c.id, delta: -Math.max(1, Math.abs(amountOf(dice, `${i.name} damage`, c.id, events))), reason: i.name });
+    for (const b of rules.bars ?? []) changeBar(b, c, i.name, push, events);
+    for (const when of ["use", "hit"] as const) takeHold(rules.effects, when, by ?? c, c, ctx, push, events);
+  }
+}
+
+/** What burns down where it lies, with nobody holding it: dropped, or left in a chest. */
+function burning(ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]): { keys: string[]; tick: (rounds: number, counted: string[]) => void } {
+  const rules = rulesOf(ctx.world);
+  const lying = Object.entries(deriveThings(ctx.chat, ctx.world).holds).flatMap(([hold, h]) =>
+    h.items.flatMap((w) => (w.pieces ?? []).filter(isOn).flatMap((p) => barsOn(w, rules).flatMap((b) => (b.round && timeRuns(w as Item, b, rules) ? [{ hold, w, p, b }] : [])))),
+  );
+  return {
+    keys: [...new Set(lying.map((x) => x.b.key))],
+    tick: (rounds, counted) => {
+      for (const { hold, w, p, b } of rounds > 0 ? lying.filter((x) => counted.includes(x.b.key)) : []) {
+        const left = burnDown(p, b, rounds);
+        const { pieces: _p, quantity: _q, ...rest } = w;
+        push({ type: "thing", change: "hold", holdId: hold, items: [{ ...rest, pieces: [p], quantity: -1 }, ...(left ? [{ ...rest, pieces: [left], quantity: 1 }] : [])] });
+        if (left || b.empty !== "bursts") continue;
+        // Nobody is hurt by what goes off where they no longer are.
+        if (hold !== groundOf(ctx.chat.currentLocationId)) continue;
+        goOff(w, undefined, ctx.chat.participants.filter((x) => isPresent(x)).map((x) => ctx.characters[x.characterId]).filter(Boolean), ctx, push, events, true);
+      }
+    },
+  };
+}
 
 /** A blow tells on one thing they have on. Not in a match or a brawl: nobody means harm by those. */
 function takesBlow(target: Character, ctx: ResolveContext, push: (e: GameEvent) => void) {
@@ -1130,7 +1175,7 @@ function learnByUse(actor: Character, item: Item, ctx: ResolveContext, push: (e:
   if (item.veiled !== "all" || !veil.hides(item.name) || !oneOfUs(ctx, actor.id) || triedAlready(ctx.chat, actor.id, item.name, "use")) return;
   if (events.some((e) => e.type === "identify" && e.itemName === item.name)) return;
   const dc = inspectDc(item, true);
-  const won = rollCheck(actor, "int", `Work out the ${item.name}`, dc, ctx, events).total >= dc;
+  const won = rollCheck(actor, witsKey(rulesOf(ctx.world)), `Work out the ${item.name}`, dc, ctx, events).total >= dc;
   push({ type: "identify", actorId: actor.id, itemName: item.name, how: "use", won, as: veil.item(item).name });
 }
 
@@ -1239,7 +1284,7 @@ function gatherFrom(a: Extract<Action, { kind: "gather" }>, actor: Character, ct
   }
   push({ type: "gather", change: "go", actorId: actor.id, thingId, name, used: mostGoes(t.thing, type) - had + 1, at, left: had - 1, won, items: got.map(({ name, quantity }) => ({ name, quantity })), ...(tool && { tool: tool.item.name }), ...(roll && { roll }), ...(type.minutes > 0 && { minutes: type.minutes }) });
   for (const { quantity, ...item } of got) push({ type: "item", actorId: actor.id, itemName: item.name, delta: quantity, reason: GATHERED, item });
-  if (tool && goesUp(tool.item)) push({ type: "item", actorId: tool.who, itemName: tool.item.name, delta: -1, reason: "used up" });
+  if (tool && goesUp(tool.item)) push({ type: "item", actorId: tool.who, itemName: tool.item.name, delta: -1, reason: "used up gathering" });
   else if (tool && ctx.characters[tool.who]) wearDown(wearing(ctx.characters[tool.who], tool.item.name, ctx, push), "hit");
   if (type.minutes > 0) push(timeEvent(type.minutes, `gathering from ${theThing(name)}`));
 }
@@ -1736,6 +1781,109 @@ const spellBonus = (c: Character, spell: Spell) => {
 };
 /** An ordinary try at something they know how to do. */
 const KNOWN_DC = 10;
+const PLAIN_USE = "ia:use";
+
+const THROWN_OUT = /\b(drop\w*|toss\w*|thr(?:ow|ew)\w*|discard\w*|flung|flings?|abandon\w*|left behind|leaves? behind|hurl\w*)\b/i;
+/** Quest items and the like stay with whoever has them. */
+function mayDrop(item: Item | undefined) {
+  if (item && !canDrop(item)) throw new Error(`The ${item.name} can't be dropped`);
+}
+
+/** One of an item's actions, carried out. `meant`: said outright, so a bomb that is thrown was lit first. */
+function itemAct(a: Extract<Action, { kind: "item_action" }>, actor: Character, act: ItemAction, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[], meant = false): void {
+  const rules = rulesOf(ctx.world);
+  const has = () => ctx.states[actor.id].inventory.find((i) => i.name === a.item) ?? fuzzyFind(ctx.states[actor.id].inventory, a.item);
+  const item = has()!;
+  const before = item.quantity;
+  const called = veilOf(ctx.chat, ctx.characters, ctx.world).item(item).name;
+  const no = whyNot(meant ? { ...act, needs: undefined } : act, item, rules, !!fightOf(ctx.chat));
+  if (no) return push({ type: "note", text: act.does === "drop" ? `The ${called} can't be dropped` : `${act.name}, ${called}: ${no.charAt(0).toLowerCase()}${no.slice(1)}` });
+  if (act.does === "equip") return resolveOne({ kind: "equip", actor: actor.id, item: item.name, equipped: !item.equipped, slot: a.slot }, ctx, push, events);
+  if (act.does === "inspect" || act.does === "butcher") return resolveOne({ kind: act.does, actor: actor.id, item: item.name }, ctx, push, events);
+  if (act.does === "drop") return swapGoods({ kind: "swap", actor: actor.id, hold: groundOf(ctx.chat.currentLocationId), put: [{ name: item.name, quantity: Math.min(item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
+
+  const meantFor = a.target ? findParticipant(ctx, a.target) : undefined;
+  if (a.target && !meantFor) throw new NotInPartyError(`"${a.target}" isn't in this scene`);
+  const target = act.target === "other" ? (meantFor && meantFor.id !== actor.id ? meantFor : rivalOf(ctx, actor) ?? foeOf(ctx, actor)) : act.target || act.does === "use" ? (meantFor ?? actor) : actor;
+  if (!target || (act.target === "other" && target.id === actor.id)) return push({ type: "note", text: `${act.name} the ${called}: at whom?` });
+  if (target.id !== actor.id && ROMANTIC.test(`${act.name} ${act.verb ?? ""} ${called} ${a.how ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
+
+  // What it takes out of whoever does it.
+  const bars = (act.bars ?? []).map((b) => ({ b, on: forTarget({ effect: "utility", effects: act.effects }, b) ? target : actor }));
+  for (const { b, on } of bars) {
+    const def = on === actor && Number(b.amount) < 0 && b.key !== HP ? resourceDef(actor, b.key) : undefined;
+    if (def && (ctx.states[actor.id].resources[b.key] ?? 0) < -Number(b.amount)) return push({ type: "note", text: `${actor.name} lacks the ${def.name} to ${act.name.toLowerCase()} the ${called}` });
+  }
+  if (act.does !== "use" && nothingToLift(act.effects, !!(act.bars?.length || act.turns || act.gauges?.length), actor, target, a.on, ctx, push)) return;
+
+  const which = act.does === "burst" ? firstOn(item) : undefined;
+  const spend = (reason: string) => push({ type: "item", actorId: actor.id, itemName: item.name, delta: -1, reason, ...(which && { item: { name: item.name, description: item.description, kind: item.kind, pieces: [which] } }) });
+  const leaves = () => {
+    const name = act.into?.replace(/\{item\}/gi, called).replace(/\s+/g, " ").trim();
+    const gone = before - (has()?.quantity ?? 0);
+    if (!name || gone < 1) return;
+    const listed = catalogMatch(ctx.catalog ?? [], name);
+    push({ type: "item", actorId: actor.id, itemName: listed?.name ?? name, delta: gone, reason: `was ${called}`, item: listed ? copyFields(listed) : { name, description: `Left of the ${called}.`, kind: "misc", slot: "none", rarity: "common", value: 1, gauges: {} } });
+  };
+
+  if (act.resist && target.id !== actor.id) {
+    const won = contest(actor, act.ability ?? contestAbility(actor, act.resist), target, act.resist, `${act.name} the ${called}`, events, ctx);
+    // Thrown and missed, it's gone all the same.
+    if (!won) return act.does === "burst" ? (spend("missed"), leaves()) : undefined;
+  } else if (act.ability && rollCheck(actor, act.ability, `${act.name} the ${called}`, act.dc ?? KNOWN_DC, ctx, events).total < (act.dc ?? KNOWN_DC)) return;
+
+  for (const { b, on } of bars) if (!(childAbout(ctx) && ofDesire({ name: resourceDef(on, b.key)?.name ?? b.key }))) changeBar(b, on, called, push, events);
+  for (const g of act.gauges ?? []) changeItemBar(wearing(actor, item.name, ctx, push), g.key, g.amount, "used", undefined, true);
+  if (act.turns && has()) push({ type: "switch", actorId: actor.id, itemName: item.name, on: act.turns === "on", word: act.state?.trim() || act.turns });
+  if (act.does !== "burst") learnByUse(actor, item, ctx, push, events);
+  if (act.does === "use") useIt(has() ?? item, actor, target, a.on, ctx, push, events);
+  if (act.does === "burst") {
+    spend("went off");
+    goOff(item, actor, [target], ctx, push, events);
+  } else if (act.spend && act.does !== "use" && has()) spend("used");
+  takeHold(act.effects, "use", actor, target, { ...ctx, lifting: a.on }, push, events);
+  leaves();
+}
+
+/** Eats, drinks, reads or applies it: what it does by its rules, and what the world's bars make of its kind ("food"). */
+function useIt(item: Item, user: Character, target: Character, on: string | undefined, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]): void {
+  const rules = itemRules(item);
+  const uses = useBars(item, rulesOf(ctx.world));
+  const written = item.recipe && recipesOf(ctx.world).find((r) => r.id === item.recipe);
+  if (item.recipe) {
+    if (!written) return push({ type: "note", text: "Nobody can make sense of it any more" });
+    if (knownRecipes(ctx.chat, ctx.world).includes(written)) return push({ type: "note", text: `The group already knows how to make ${written.name}` });
+    push({ type: "recipe", change: "learn", actorId: user.id, recipeId: written.id, name: written.name, how: "read" });
+    return push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "read" });
+  }
+  if (item.out || uses.some((b) => valueOf(item, b) <= 0)) return push({ type: "note", text: `The ${item.name} is ${item.out ?? "empty"}` });
+  if (nothingToRestore(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, on, ctx, push)) return;
+  if (nothingToLift(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, on, ctx, push)) return;
+  const lesson = rules.teaches ? lessonsOf(rulesOf(ctx.world)).find((x) => x.id === rules.teaches) : undefined;
+  const pupil = isMonsterCharacter(target) ? user : target;
+  // Nothing to learn from it: it isn't used up for that.
+  if (lesson && !canLearn(pupil, ctx.states[pupil.id], lesson)) return push({ type: "note", text: knowsAction(pupil, ctx.states[pupil.id], lesson.name) ? `${pupil.name} already knows ${lesson.name}` : `${pupil.name} can't learn ${lesson.name}` });
+  if (lesson) teach(pupil, lesson, item.name, push);
+  learnByUse(user, item, ctx, push, events);
+  // Bread is food, whether or not anyone has said so.
+  const tags = rules.tags ?? tagsFrom(item.name, item.kind, rulesFor(target));
+  const burns = item.kind === "misc" && resourceDefs(target).some((r) => r.tags?.some((t) => tags?.some((x) => norm(x) === norm(t.tag))));
+  // One slice of the pie. Without portions, the whole of it.
+  if (uses.length) wearDown(wearing(user, item.name, ctx, push), "use");
+  else if (item.kind === "consumable" || burns) push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
+  for (const r of resourceDefs(target)) for (const t of r.tags ?? []) if (tags?.some((x) => norm(x) === norm(t.tag)) && !rules.bars?.some((b) => b.key === r.key)) changeBar({ key: r.key, amount: t.amount }, target, item.name, push, events);
+  for (const b of rules.bars ?? []) changeBar(b, target, item.name, push, events);
+  takeHold(rules.effects, "use", user, target, { ...ctx, lifting: on }, push, events);
+  if (rules.bars) return;
+  // Without: "Restores 10 mana", "+5 stamina" in its words, for any non-HP bar the target has.
+  for (const { key, amount } of otherBars(item, target)) push(resourceEvent(target.id, key, amount, item.name));
+  if (healsHp(item, target)) {
+    const amt = amountOf(item.dice!, `${item.name} healing`, target.id, events);
+    push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
+  }
+  return;
+}
+
 
 function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
   const who = (x?: string) => {
@@ -1751,7 +1899,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
   };
 
   // Held by something in a fight: the turn goes by.
-  if ((a.kind === "cast" || a.kind === "use_item" || a.kind === "contest" || a.kind === "grab" || a.kind === "snatch" || a.kind === "haul") && fightOf(ctx.chat)) {
+  if ((a.kind === "cast" || a.kind === "use_item" || (a.kind === "item_action" && !a.free) || a.kind === "contest" || a.kind === "grab" || a.kind === "snatch" || a.kind === "haul") && fightOf(ctx.chat)) {
     const me = findParticipant(ctx, a.actor);
     const held = me && heldBy(me, ctx.states[me.id]);
     if (held) return push({ type: "note", text: `${me.name} can't act: ${held.toLowerCase()}` });
@@ -1831,7 +1979,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         push({ type: "item", actorId: user.id, itemName: itemName(a.item), delta: 1, reason: "picked up", item: { name: itemName(a.item), description: "", ...guess } });
         item = fuzzyFind(ctx.states[user.id].inventory, a.item)!;
       }
-      const target = who(a.target) ?? user;
+      // What plainly using it comes to: a lantern is lit, a bomb is thrown.
+      const main = usualAction(item, rulesOf(ctx.world), !!a.target && findParticipant(ctx, a.target)?.id !== user.id);
+      if (main && (main.does === "burst" || (item.kind !== "weapon" && main.id !== PLAIN_USE))) return itemAct({ kind: "item_action", actor: user.id, item: item.name, action: main.id, target: a.target, on: a.on }, user, main, ctx, push, events, true);
 
       if (item.kind === "weapon") {
         const itemDice = realDice(item.dice);
@@ -1853,42 +2003,16 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         return;
       }
 
-      // By its rules: bars, and what the world's bars make of its kind ("food").
-      const rules = itemRules(item);
-      const uses = useBars(item, rulesOf(ctx.world));
-      const written = item.recipe && recipesOf(ctx.world).find((r) => r.id === item!.recipe);
-      if (item.recipe) {
-        if (!written) return push({ type: "note", text: "Nobody can make sense of it any more" });
-        if (knownRecipes(ctx.chat, ctx.world).includes(written)) return push({ type: "note", text: `The group already knows how to make ${written.name}` });
-        push({ type: "recipe", change: "learn", actorId: user.id, recipeId: written.id, name: written.name, how: "read" });
-        return push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "read" });
-      }
-      if (item.out || uses.some((b) => valueOf(item!, b) <= 0)) return push({ type: "note", text: `The ${item.name} is ${item.out ?? "empty"}` });
-      if (nothingToRestore(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
-      if (nothingToLift(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
-      const lesson = rules.teaches ? lessonsOf(rulesOf(ctx.world)).find((x) => x.id === rules.teaches) : undefined;
-      const pupil = isMonsterCharacter(target) ? user : target;
-      // Nothing to learn from it: it isn't used up for that.
-      if (lesson && !canLearn(pupil, ctx.states[pupil.id], lesson)) return push({ type: "note", text: knowsAction(pupil, ctx.states[pupil.id], lesson.name) ? `${pupil.name} already knows ${lesson.name}` : `${pupil.name} can't learn ${lesson.name}` });
-      if (lesson) teach(pupil, lesson, item.name, push);
-      learnByUse(user, item, ctx, push, events);
-      // Bread is food, whether or not anyone has said so.
-      const tags = rules.tags ?? tagsFrom(item.name, item.kind, rulesFor(target));
-      const burns = item.kind === "misc" && resourceDefs(target).some((r) => r.tags?.some((t) => tags?.some((x) => norm(x) === norm(t.tag))));
-      // One slice of the pie. Without portions, the whole of it.
-      if (uses.length) wearDown(wearing(user, item.name, ctx, push), "use");
-      else if (item.kind === "consumable" || burns) push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
-      for (const r of resourceDefs(target)) for (const t of r.tags ?? []) if (tags?.some((x) => norm(x) === norm(t.tag)) && !rules.bars?.some((b) => b.key === r.key)) changeBar({ key: r.key, amount: t.amount }, target, item.name, push, events);
-      for (const b of rules.bars ?? []) changeBar(b, target, item.name, push, events);
-      takeHold(rules.effects, "use", user, target, { ...ctx, lifting: a.on }, push, events);
-      if (rules.bars) return;
-      // Without: "Restores 10 mana", "+5 stamina" in its words, for any non-HP bar the target has.
-      for (const { key, amount } of otherBars(item, target)) push(resourceEvent(target.id, key, amount, item.name));
-      if (healsHp(item, target)) {
-        const amt = amountOf(item.dice!, `${item.name} healing`, target.id, events);
-        push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
-      }
-      return;
+      return useIt(item, user, who(a.target) ?? user, a.on, ctx, push, events);
+    }
+
+    case "item_action": {
+      const actor = who(a.actor)!;
+      const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+      if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
+      const act = actionNamed(actionsNow(item, rulesOf(ctx.world)), a.action);
+      if (!act) return push({ type: "note", text: `That can't be done with the ${veilOf(ctx.chat, ctx.characters, ctx.world).item(item).name} now` });
+      return itemAct(a, actor, act, ctx, push, events);
     }
 
     case "contest": {
@@ -1941,8 +2065,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "thing":
       return doDeed(a, who(a.actor)!, ctx, push, events);
 
-    case "swap":
-      return swapGoods(a, who(a.actor)!, ctx, push, events);
+    case "swap": {
+      const actor = who(a.actor)!;
+      if (isGround(a.hold)) for (const l of a.put ?? []) mayDrop(fuzzyFind(ctx.states[actor.id].inventory, l.name));
+      return swapGoods(a, actor, ctx, push, events);
+    }
 
     case "thing_now": {
       const t = sceneNow(ctx, events).things.find((x) => x.thing.id === a.thing);
@@ -2100,6 +2227,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
       if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}" to lose`);
       const how = a.reason?.trim() || "lost";
+      if (THROWN_OUT.test(how)) mayDrop(item);
       if ((a.quantity ?? 1) >= item.quantity && !/destr|torn|shatter|burn|broke|pieces|used/i.test(how)) mustComeOff(actor, item, ctx);
       if (isLeft(how)) {
         // Put down, not used up: it stays here, in the chest they name or on the ground.
@@ -2130,7 +2258,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (triedAlready(ctx.chat, actor.id, item.name, "inspect")) return push({ type: "note", text: `${actor.name} can look the ${item.name} over again after a long rest` });
       const veil = veilOf(ctx.chat, ctx.characters, ctx.world);
       const dc = inspectDc(item);
-      const won = rollCheck(actor, "int", `Inspect the ${item.name}`, dc, ctx, events).total >= dc;
+      const won = rollCheck(actor, witsKey(rulesOf(ctx.world)), `Inspect the ${item.name}`, dc, ctx, events).total >= dc;
       const curse = won ? curseNames(item, rulesOf(ctx.world)) : "";
       push({ type: "identify", actorId: actor.id, itemName: item.name, how: "inspect", won, ...(veil.hides(item.name) && { as: veil.item(item).name }), ...(curse && { curse }) });
       return;
@@ -2562,6 +2690,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       const whose = `${name}'s ${e.itemName}`;
       return e.say === "broken" ? `${whose} is broken` : e.say === "empty" ? `${whose} is empty` : `${whose}${e.say === "low" ? " is wearing out" : ""}: ${e.bar} ${e.left}/${e.max}`;
     }
+    case "switch":
+      return `${name}'s ${e.itemName}: ${e.word}`;
     case "rework": {
       const whose = e.by ? `${name}'s ${e.itemName}` : `the ${e.itemName}`;
       const who = e.by ?? name;

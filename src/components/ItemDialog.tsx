@@ -11,7 +11,7 @@ import { Modal } from "./PortraitGrid";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
 import { writeItemDescription, writeItemPicture } from "../lib/fieldgen";
 import { DiceInput } from "./CharacterEditor";
-import { ITEM_KINDS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
+import { ITEM_KINDS, MATERIALS, RARITIES, coins, iconPrompt, rarityOf } from "../lib/items";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
 import { resizeImage, saveImage, useImage } from "../lib/images";
 import { deleteImage } from "../lib/images";
@@ -251,10 +251,22 @@ function Editor({ original, onClose }: { original: CatalogItem; onClose: () => v
                 </label>
               </Field>
             </div>
-            <div className="grid grid-cols-3 gap-2">
+            <div className={`grid gap-2 ${d.kind === "misc" || d.kind === "consumable" ? "grid-cols-4" : "grid-cols-3"}`}>
               <Field label="Dice">
                 <DiceInput value={d.dice ?? ""} onChange={(v) => patch({ dice: v })} />
               </Field>
+              {(d.kind === "misc" || d.kind === "consumable") && (
+                <Field label="Material">
+                  <select className="field" value={d.material ?? ""} onChange={(e) => patch({ material: e.target.value || undefined })}>
+                    <option value="">None</option>
+                    {MATERIALS.map((x) => (
+                      <option key={x.key} value={x.key} title={x.says}>
+                        {x.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               <Field label="Effect" className="col-span-2">
                 <input className="field" value={d.effect ?? ""} placeholder='e.g. "+1 AC", "Restores 10 mana"' onChange={(e) => patch({ effect: e.target.value })} />
               </Field>

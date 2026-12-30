@@ -145,6 +145,8 @@ export interface CatalogItem {
   teaches?: ID;
   /** A weapon's kind, by key. Unset: read from its name. */
   weapon?: string;
+  /** What a raw material is, by key (lib/items.ts): any crystal will do. Not a tag: those can fill a bar. */
+  material?: string;
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Icon (an image ref). */

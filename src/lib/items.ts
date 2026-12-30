@@ -31,6 +31,22 @@ export const RARITIES: RarityInfo[] = [
   { key: "artifact", label: "Artifact", value: 100000, weight: 0.25, text: "text-amber-200", border: "border-amber-300/60", bg: "bg-amber-300/10", look: "ancient artifact, otherworldly, blazing with power" },
 ];
 
+/** What raw materials are, so one can stand in for another of its kind. */
+export const MATERIALS: { key: string; name: string; says: string }[] = [
+  { key: "hide", name: "Hide", says: "skin, fur, scales, feathers" },
+  { key: "bone", name: "Bone", says: "bone, horn, claw, fang, shell" },
+  { key: "meat", name: "Meat", says: "flesh, organs, eggs" },
+  { key: "plant", name: "Plant", says: "leaf, petal, root, seed, moss, mushroom" },
+  { key: "wood", name: "Wood", says: "wood, bark" },
+  { key: "cloth", name: "Cloth", says: "wool, thread, silk, fiber, sinew, paper" },
+  { key: "stone", name: "Stone", says: "stone, clay, sand, pottery" },
+  { key: "metal", name: "Metal", says: "metal, ore, scrap, machine parts" },
+  { key: "crystal", name: "Crystal", says: "crystal, gem, glass" },
+  { key: "powder", name: "Powder", says: "dust, ash, pollen, spores" },
+  { key: "liquid", name: "Liquid", says: "blood, oil, sap, venom, resin" },
+  { key: "essence", name: "Essence", says: "spirit, energy, light or shadow made solid" },
+];
+
 export const rarityOf = (r?: Rarity): RarityInfo => RARITIES.find((x) => x.key === r) ?? RARITIES[0];
 
 export const coins = (n: number) => `${Math.round(n).toLocaleString("en-US")} coin${Math.round(n) === 1 ? "" : "s"}`;

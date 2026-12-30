@@ -49,6 +49,7 @@ export const BUILDS: Record<BodyPlan, { label: string; slots: BodySlot[] }> = {
   shapeless: { label: "No parts", slots: [] },
 };
 
+const ANIMALS = "fox|wolf|hound|dog|jackal|cat|lynx|lion|lioness|tiger|panther|leopard|bear|badger|boar|pig|horse|mare|stallion|pony|unicorn|donkey|mule|deer|stag|doe|elk|moose|goat|ram|sheep|lamb|cow|bull|ox|hare|rabbit|rat|mouse|squirrel|weasel|otter|lizard|frog|toad|turtle|tortoise|elephant|camel";
 /** How a creature is built, when nobody has said: from its type, its name and its looks. */
 export function buildOf(m: Pick<Monster, "body" | "type" | "name" | "description">): BodyPlan {
   if (m.body && BUILDS[m.body]) return m.body;
@@ -57,7 +58,9 @@ export function buildOf(m: Pick<Monster, "body" | "type" | "name" | "description
   if (/dragon/i.test(m.type) || says(/\b(birds?|bats?|hawk|eagle|owl|crow|raven|gull|harpy|wyvern|griffin|gryphon|moth|wasp|winged)\b/i)) return "winged";
   if (says(/\b(snakes?|serpent|eel|fish|shark|worm|leech|slug|lamprey)\b/i)) return "serpent";
   if (says(/\b(spiders?|crabs?|scorpion|centipede|beetle|insect|ants?|lobster|octopus|squid|many-legged)\b/i)) return "crawler";
-  return /beast|monstrosity|aberration/i.test(m.type) ? "beast" : "person";
+  // An animal is one whatever else it is: a ghostly fox has no hands. "A man with a wolf's head" has.
+  const animal = !/humanoid/i.test(m.type) && (new RegExp(`\\b(${ANIMALS})$`, "i").test(m.name.trim()) || new RegExp(`^(an?|the|this)\\s+([\\w-]+,?\\s+){0,4}(${ANIMALS})\\b(?!['’-])`, "i").test(m.description.trim()));
+  return animal || /beast|monstrosity|aberration/i.test(m.type) ? "beast" : "person";
 }
 
 /** The races of a world: its own, or only people. */

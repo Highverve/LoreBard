@@ -20,7 +20,7 @@ import { iconOf, itemsForWorld } from "../lib/items";
 import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
-type Tile = TileItem & { price: number; /** What so many of them come to, one by one. */ each?: (n: number) => number; /** What it goes by in the basket, when not its name. */ id?: string; owner?: ID; /** Not enough to make it from. */ short?: boolean };
+type Tile = TileItem & { price: number; /** What so many of them come to, one by one. */ each?: (n: number) => number; /** What it goes by in the basket, when not its name. */ basket?: string; owner?: ID; /** Not enough to make it from. */ short?: boolean };
 
 /** Whether what's on this tab can be had for coins alone. */
 const shownCoins = (tab: string, made: boolean, raised: boolean) => (tab === "upgrade" ? raised : made);
@@ -70,7 +70,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const worn: Tile[] = ours.flatMap((id) =>
     (states[id]?.inventory ?? [])
       .filter((i) => toRepair(i, rules).length && !veil.hides(i.name) && repairs(merchant, i, world))
-      .map((i) => ({ ...i, quantity: 1, id: `${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: barText(i, rules), price: repairPrice(i, world, catalog, h), note: id !== buyer?.id ? characters[id]?.name : undefined })),
+      .map((i) => ({ ...i, quantity: 1, basket: `${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: barText(i, rules), price: repairPrice(i, world, catalog, h), note: id !== buyer?.id ? characters[id]?.name : undefined })),
   );
   // What they'd make to order: from what the group has with it, or from their own.
   const crafting = craftingOf(world);
@@ -79,7 +79,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const orders = (own: boolean): Tile[] =>
     trade.map(({ recipe, makes }) => {
       const most = own ? timesOver(recipe.parts, packs, catalog) : 9;
-      return { ...makes, quantity: Math.max(1, most), id: `${own ? "mine" : "all"}|${recipe.id}`, price: orderPrice(recipe, makes, crafting, own, h), as: recipe.count > 1 ? `${recipe.count} × ${makes.name}` : undefined, note: own ? partsLine(recipe.parts) : undefined, short: !most };
+      return { ...makes, quantity: Math.max(1, most), basket: `${own ? "mine" : "all"}|${recipe.id}`, price: orderPrice(recipe, makes, crafting, own, h), as: recipe.count > 1 ? `${recipe.count} × ${makes.name}` : undefined, note: own ? partsLine(recipe.parts) : undefined, short: !most };
     });
   const fromMine = orders(true);
   const allTheirs = crafting.merchants === "both" ? orders(false) : [];
@@ -87,7 +87,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const works = crafting.merchants !== "off";
   const rate = rates(h).buy;
   const theirs = ours.flatMap((id) => (states[id]?.inventory ?? []).filter((i) => i.veiled !== "all" && !i.out).map((i) => ({ id, i })));
-  const tileOf = ({ id, i }: (typeof theirs)[number], key: string, more: Pick<Tile, "price" | "note" | "short">): Tile => ({ ...i, quantity: 1, id: `${key}|${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: workText(i, rules), ...more, note: [id !== buyer?.id && characters[id]?.name, more.note].filter(Boolean).join("\n") || undefined });
+  const tileOf = ({ id, i }: (typeof theirs)[number], key: string, more: Pick<Tile, "price" | "note" | "short">): Tile => ({ ...i, quantity: 1, basket: `${key}|${id}|${i.name}`, owner: id, strip: tileBars(i, rules), state: workText(i, rules), ...more, note: [id !== buyer?.id && characters[id]?.name, more.note].filter(Boolean).join("\n") || undefined });
   const raises = works ? theirs.filter(({ i }) => nextUpgrade(i, crafting) && dealsIn(merchant, i, world)) : [];
   const ups = (own: boolean) => raises.map((x) => { const parts = upgradeParts(x.i, world, catalog); return tileOf(x, own ? "mine" : "all", { price: upgradePrice(x.i, world, catalog, own, rate), note: `To +${(x.i.upgrade ?? 0) + 1}${own ? `: ${partsLine(parts)}` : ""}`, short: own && !gather(parts, packs, catalog).ok }); });
   const gems = works && isEnchanter(merchant, crafting) ? theirs.filter(({ i }) => i.bears) : [];
@@ -96,7 +96,7 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const coinsToo = shownCoins(tab, allTheirs.length > 0, crafting.merchants === "both" && raises.length > 0);
   const own = mine || !coinsToo;
   const upgrades = ups(own);
-  const keyOf = (t: Tile) => t.id ?? t.name;
+  const keyOf = (t: Tile) => t.basket ?? t.name;
   const total = (list: Tile[], cart: Record<string, number>) => list.reduce((n, t) => n + (cart[keyOf(t)] ?? 0) * (t.each && cart[keyOf(t)] ? t.each(cart[keyOf(t)]) : t.price), 0);
   const cost = total(wares, buy);
   const gain = total(pack, sell);

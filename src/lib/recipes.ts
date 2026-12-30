@@ -7,7 +7,7 @@ import type { CatalogItem, Character, Chat, Crafting, ID, Item, Rarity, Recipe, 
 import { calendarOf, chatTime } from "./calendar";
 import { gemRecipes, worked } from "./enchant";
 import { missing, toRepair } from "./itembars";
-import { catalogMatch, MATERIALS, RARITIES, rarityOf } from "./items";
+import { catalogMatch, rawMaterial, MATERIALS, RARITIES, rarityOf } from "./items";
 import { fits, worldLoot } from "./loot";
 import { attributeOf, catalogOf, itemRules, rulesOf, tagsFrom } from "./rules";
 import { isPresent } from "./scene";
@@ -100,7 +100,7 @@ export function suits(p: RecipePart, i: Item | CatalogItem, catalog: CatalogItem
   if (p.itemId || p.name) return (!!p.itemId && from?.id === p.itemId) || (!!p.name && low(p.name) === low(i.name));
   if (i.kind === "quest" || rank(i.rarity) < rank(p.rarity)) return false;
   // A finished sword is no lump of metal.
-  if (p.material) return (i.kind === "misc" || i.kind === "consumable") && from?.material === p.material;
+  if (p.material) return (i.kind === "misc" || i.kind === "consumable") && (from ? from.material : rawMaterial(i.name)) === p.material;
   const tags = ("worldIds" in i ? i.tags : itemRules(i).tags) ?? tagsFrom(i.name, i.kind);
   return !!p.tag && !!tags?.some((t) => low(t) === low(p.tag!));
 }

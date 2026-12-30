@@ -4,7 +4,7 @@
  * message's active swipe, like HP and coins: deleting or regenerating a
  * message undoes whatever it did to a quest.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Location, MonsterInstance, Quest, QuestEvent, QuestStep, World } from "../types";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Item, Location, MonsterInstance, Quest, QuestEvent, QuestStep, World } from "../types";
 import type { Action } from "./mechanics";
 import { chatPlaces, isPresent, toldBy } from "./scene";
 import { tierInfo } from "./quests";
@@ -281,11 +281,48 @@ export function oldNews(q: ChatQuest, s: QuestStep, how: string | undefined): bo
   return done.some((n) => n >= 0.5 && n > toldBy(told, s.goal));
 }
 
+/** Said to be done, where nothing lately told has a word of it: neither of the goal nor of how it was done. */
+export function outOfNowhere(s: QuestStep, how: string | undefined, told: string): boolean {
+  const words = `${s.goal} ${how ?? ""}`.toLowerCase().match(/\p{L}{4,}/gu)?.filter((w) => !/^(with|from|that|this|them|they|their|have|been|into|about|where|what|when|source|area|place|find|found|done|investigat\w*|likely|other|more)$/.test(w)) ?? [];
+  const said = told.toLowerCase();
+  return words.length > 0 && !words.some((w) => new RegExp(`(?<!\\p{L})${w.slice(0, 5)}`, "u").test(said));
+}
+
 const CHANGES_HANDS = /\b(exchang|swap|trad|hand|gave|giv|return|deliver|brought|bring|took|tak|receiv|accept|pass|switch|replac|got|get|back)\w*\b/i;
 /** A step of handing something over or swapping it needs words of that; talking someone round is not it yet. */
 export function noHandover(s: QuestStep, how: string | undefined, text: string, events: GameEvent[]): boolean {
   if (isReport(s) || !/^\W*(exchange|swap|trade|deliver|hand|give|return|bring|pass)\b/i.test(s.goal) || events.some((e) => e.type === "item")) return false;
   return !CHANGES_HANDS.test(how?.trim() || text);
+}
+
+const HANDS_IN = /^\W*(leave|deliver|bring|hand|give|return|drop|turn in|take\b.+\bto)\b/i;
+const COUNTS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+/**
+ * What a step of bringing something in takes out of the packs, when the telling
+ * didn't: what they came by for this quest, and that the step (or, where it only
+ * says "it", an earlier one) names. What they had all along stays theirs.
+ */
+export function handsIn(q: ChatQuest, s: QuestStep, chat: Chat, states: Record<ID, { inventory: Item[] }>, events: GameEvent[]): Action[] {
+  const group = new Set(chat.participants.filter((p) => p.characterId === chat.playerCharacterId || p.status === "group").map((p) => p.characterId));
+  if (isReport(s) || !HANDS_IN.test(s.goal) || events.some((e) => e.type === "item" && e.delta < 0 && group.has(e.actorId))) return [];
+  const told = chat.messages.map((m) => m.swipes[m.activeSwipe]?.events ?? []);
+  const from = told.findIndex((es) => es.some((e) => e.type === "quest" && e.questId === q.quest.id));
+  if (from < 0) return [];
+  const got = [...told.slice(from).flat(), ...events].flatMap((e) => (e.type === "item" && e.delta > 0 && group.has(e.actorId) ? [e] : []));
+  const steps = q.quest.steps.filter((x) => !x.bonus);
+  const goals = [s.goal, ...(/\b(it|them|these|those)\b/i.test(s.goal) ? steps.slice(0, steps.findIndex((x) => x.id === s.id)).reverse().map((x) => x.goal) : [])];
+  const last = (name: string) => norm(name).replace(/\(.*?\)/g, "").replace(/\s+(from|of|in|with|on)\s.*$/, "").trim().split(/\s+/).pop()!.replace(/s$/, "");
+  for (const goal of goals) {
+    const words = goal.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
+    for (const e of [...got].reverse()) {
+      const at = words.findIndex((w) => w.replace(/s$/, "") === last(e.itemName));
+      const held = states[e.actorId]?.inventory.find((i) => norm(i.name) === norm(e.itemName) && !i.equipped);
+      if (at < 0 || !held) continue;
+      const asked = words.slice(Math.max(0, at - 3), at).map((w) => COUNTS[w] ?? Number(w)).filter((n) => n > 0).pop();
+      return [{ kind: "lose_item", actor: e.actorId, item: held.name, quantity: Math.min(held.quantity, asked ?? e.delta), reason: `for ${q.quest.title}` }];
+    }
+  }
+  return [];
 }
 
 /** Whether this message is from someone who can take a report: whoever asked, or the narrator telling of them. */

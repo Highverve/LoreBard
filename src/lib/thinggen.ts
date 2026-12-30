@@ -60,12 +60,20 @@ const NOT_THINGS = /\b(floor|wall|walls|ceiling|roof|sky|air|street|road|path|ro
 export const isBuilding = (name: string) =>
   /\b(house|hall|guildhall|inn|tavern|temple|shrine|church|chapel|cathedral|tower|shop|store|smithy|forge|workshop|warehouse|library|archives?|academy|school|barracks|keep|castle|palace|manor|mansion|lodge|mill|bathhouse|theat(?:er|re)|museum|hospital|clinic|station|office|hotel|bar|factory|building|quarters|bedroom|bedchamber|chambers?|attic|cellar|basement|kitchen|pantry|storeroom)$/i.test(name.trim()) && !/\b(bird|dog|doll|model|toy|chicken|hen)\b/i.test(name);
 
+/** Carried and used in a hand: nothing is ever kept in one, whatever the model says. */
+const IN_HAND = /\b(pick|pickaxe|axe|hatchet|sickle|scythe|hammer|mallet|chisel|saw|shovel|spade|trowel|crowbar|wrench|spanner|screwdriver|pliers|tongs|shears|scissors|knife|dagger|sword|spear|bow|staff|club|pistol|rifle|rope|chain|broom|whetstone|spyglass|compass|book|scroll|map|key|bell|flute|lute)s?$/i;
+
+/** Gives light, and keeps nothing: an oven or a fireplace may well. */
+const LAMPS = /\b(lantern|lamp|candle|candlestick|candelabra|torch|chandelier|flashlight|light)s?$/i;
+
 /** An object from what the model said, or null when it isn't one. */
 export function thingFrom(r: Partial<RawThing>): Thing | null {
   const name = (r.name ?? "").replace(/^(a|an|the)\s+/i, "").replace(/[.:;]+$/, "").trim();
   if (name.length < 2 || NOT_THINGS.test(name)) return null;
   const lock = r.opens && (r.container || !r.light || r.light === "no") ? LOCKS[r.lock ?? "not locked"] : undefined;
-  const holds = !!r.container;
+  // One that stands open or shut, or is too heavy to lift (a great bell), is no hand tool.
+  const inHand = !r.opens && IN_HAND.test(name) && !["heavy", "unbreakable"].includes(r.sturdy ?? "solid");
+  const holds = !!r.container && !inHand && !LAMPS.test(name);
   // A lantern has a little door, but nobody opens it for that.
   const opens = !!r.opens && (holds || !r.light || r.light === "no");
   return {
@@ -77,7 +85,7 @@ export function thingFrom(r: Partial<RawThing>): Thing | null {
     ...(lock && { lock }),
     ...(holds && { holds }),
     ...(r.light && r.light !== "no" && { light: r.light }),
-    ...(r.portable && !holds && !opens && { takes: true }),
+    ...((r.portable || (inHand && r.container)) && !holds && !opens && { takes: true }),
   };
 }
 

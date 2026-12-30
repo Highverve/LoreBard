@@ -1529,7 +1529,7 @@ export type GameEvent =
   /** A holiday is kept here today. `start` is the day it began (counted from year 1), so each time it comes round gets one card. */
   | { type: "holiday"; holidayId: ID; name: string; about: string; start: number; nth: number; days: number }
   /** A merchant shows their wares: what they have beyond their own inventory, fixed for this visit. */
-  | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[] }
+  | { type: "shop"; change: "open"; merchantId: ID; wares: Ware[]; /** How the haggling went on an earlier card of the same visit. */ haggled?: boolean }
   /** Haggling: won gets better prices for the rest of the visit, lost makes them worse. */
   | { type: "shop"; change: "haggle"; merchantId: ID; buyerId: ID; won: boolean }
   | { type: "shop"; change: "close"; merchantId: ID }

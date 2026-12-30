@@ -2055,6 +2055,8 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (found && "thing" in found) return doDeed({ kind: "thing", actor: actor.id, thing: found.thing.thing.id, deed: "take" }, actor, ctx, push, events);
       if (found) return swapGoods({ kind: "swap", actor: actor.id, hold: found.hold, take: [{ name: found.item.name, quantity: Math.min(found.item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
       if (ctx.told !== undefined && actor.id === ctx.chat.playerCharacterId && !spokenOf(a.item, ctx.told)) throw new Error(`There is no ${itemName(a.item)} here to take`);
+      // Looked for and not found: "pick it up if it's there" gets them nothing.
+      if (ctx.told !== undefined && actor.id === ctx.chat.playerCharacterId && events.some((e) => failedTry(e) && e.type === "roll" && e.actorId === actor.id && /\b(perception|search|investigat|look|find|notice|spot)/i.test(e.label))) throw new Error(`${actor.name} doesn't find the ${itemName(a.item)}`);
       const known = fuzzyFind(ctx.states[actor.id].inventory, a.item);
       const listed = !known || norm(known.name) !== norm(a.item) ? catalogMatch(ctx.catalog ?? [], a.item) : undefined;
       const name = listed ? listed.name : known && norm(known.name) === norm(a.item) ? known.name : itemName(a.item);
@@ -2386,7 +2388,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "trade": {
       const seller = who(a.actor);
-      if (!seller || openVisit(ctx.chat, seller.id, ctx.states)) return;
+      if (!seller) return;
+      const visit = openVisit(ctx.chat, seller.id, ctx.states);
+      if (visit) {
+        // Their card is right there. Further back, or a day old, it's laid out anew: what was left, or fresh goods.
+        if (ctx.chat.messages.length - visit.at <= 5) return;
+        const since = (ctx.now ?? chatTime(ctx.chat, ctx.world)) - chatTime(ctx.chat, ctx.world, visit.at + 1);
+        if (since < calendarOf(ctx.world).hoursPerDay * 60) return push({ type: "shop", change: "open", merchantId: seller.id, wares: visit.wares.filter((w) => !(w as { own?: boolean }).own), ...(visit.haggled !== undefined && { haggled: visit.haggled }) });
+      }
       // A merchant with an empty till gets one, so they can buy what you sell.
       if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
         push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });

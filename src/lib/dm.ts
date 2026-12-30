@@ -1726,6 +1726,8 @@ ${THING_GUIDE}`,
     if (!sharesWord(text, c.object)) continue;
     // Taking something from an apron opens no desk.
     if (c.now === "open" && !OPENS.test(text)) continue;
+    // A flicker isn't going out.
+    if (c.now === "out" && !/\b(out|dark\w*|die[sd]?|dying|dead|extinguish\w*|snuff\w*|dous\w*|smother\w*|gutters?|guttered|cold|unlit|quench\w*)\b/i.test(text)) continue;
     if (c.now === "changed" && !sharesWord(text, c.how ?? "")) continue;
     if (t) actions.push({ kind: "thing_now", thing: t.thing.id, now: c.now, state: c.how });
   }

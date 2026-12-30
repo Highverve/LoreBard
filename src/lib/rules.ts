@@ -155,8 +155,9 @@ function withClassic(abilities: Record<Ability, number>, rules: Rules): Record<A
 
 /** Every bar an action touches. */
 export const barsOf = (s: Spell): BarChange[] => s.bars ?? (s.manaCost > 0 ? [{ key: s.costKey || "mana", amount: `-${s.manaCost}` }] : []);
-/** Whether this change is for whoever the action is aimed at. A blow's gains stay with the one who strikes, unless it says otherwise. */
-export const forTarget = (s: Pick<Spell, "effect">, b: BarChange) => (b.on ? b.on === "target" : !b.amount.trim().startsWith("-") && s.effect !== "damage");
+/** Whether this change is for whoever the action is aimed at. A blow's gains stay with the one who strikes, and so do those of what works on yourself, unless it says otherwise. */
+export const forTarget = (s: Pick<Spell, "effect" | "effects">, b: BarChange) =>
+  b.on ? b.on === "target" : !b.amount.trim().startsWith("-") && s.effect !== "damage" && !(s.effects?.length && s.effects.every((u) => u.self));
 /** The bars an action touches: the user's, and those of whoever it's aimed at (the user again, aimed at nobody else). */
 export const barsFor = (s: Spell): { user: BarChange[]; target: BarChange[] } => ({ user: barsOf(s).filter((b) => !forTarget(s, b)), target: barsOf(s).filter((b) => forTarget(s, b)) });
 /** What it spends, as whole numbers. */

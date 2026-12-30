@@ -124,6 +124,22 @@ export function withCatalogIcons(inventory: Item[], catalog: Record<ID, CatalogI
 
 /** What an adventure keeps a carried item's icon under: its name, so every copy of it shows the same one. */
 export const iconKey = (name: string) => name.trim().toLowerCase();
+const RAW: [string, RegExp][] = [
+  ["crystal", /\b(crystals?|quartz|gems?|gemstones?|rub(?:y|ies)|sapphires?|emeralds?|diamonds?|amethysts?|topaz|opals?|garnets?)( (shards?|fragments?|splinters?|chunks?|clusters?))?$/],
+  ["metal", /\b(ore|ores|ingots?|nuggets?|scrap metal|metal scraps?|(iron|steel|copper|bronze|tin|lead|silver|gold) (bars?|scraps?))$/],
+  ["hide", /\b(hides?|pelts?|furs?|(raw|cured) leather|leather scraps?)$/],
+  ["wood", /\b(logs?|planks?|driftwood|firewood|timber|branch(es)?)$/],
+  ["plant", /\b(herbs?|roots?|moss|petals?|mushrooms?|seaweed|kelp)$/],
+  ["bone", /\b(bones?|antlers?|tusks?|fangs?|claws?)$/],
+  ["liquid", /\b(resin|sap|venom|ichor)$/],
+  ["cloth", /\b(raw silk|wool|thread|yarn)$/],
+];
+/** What a thing that only the story made is, when its name says it's raw stuff: "Crystal Shards From Viridis Depth". */
+export function rawMaterial(name: string): string | undefined {
+  const plain = name.toLowerCase().replace(/\(.*?\)/g, "").replace(/\s+(from|of|in|with|on)\s.*$/, "").trim();
+  return RAW.find(([, re]) => re.test(plain))?.[0];
+}
+
 /** Its picture: its own, or the one drawn in this adventure, also from before it was worked on. */
 export const iconOf = (i: { name: string; icon?: string; base?: string }, drawn?: Record<string, string>): string | undefined => i.icon ?? drawn?.[iconKey(i.name)] ?? (i.base ? drawn?.[iconKey(i.base)] : undefined);
 

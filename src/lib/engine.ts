@@ -42,7 +42,7 @@ import {
   offerableQuests,
   questChecks,
   rewardActions,
-  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
+  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, outOfNowhere, handsIn, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
   stepLine,
   withEvents,
   type QuestLog,
@@ -1037,6 +1037,10 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (a.kind === "wait" && movedLately && /\bway (to|there|back|here)\b/i.test(a.reason ?? "")) return false;
       // Naming your price isn't being paid it: coins come to you from what's here, a sale, or someone else's telling.
       if (a.kind === "coins" && msg.role === "user" && !String(a.amount).trim().startsWith("-") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && !coinsHere(lying, chat.currentLocationId) && !actions.some((b) => b.kind === "lose_item")) return false;
+      // Nobody pays without a word of it: that's an older payment, read again.
+      if (a.kind === "coins" && msg.role === "user" && !paysIn(said, String(a.amount), a.reason) && !AGREES.test(said) && !/\b(pay|paid|buy|tip|bet|wager|donat|bribe|fine|toll|fee|bill|steal|rob)\w*/i.test(said)) return false;
+      // Held up for a buyer to see, it isn't used.
+      if (a.kind === "use_item" && msg.role === "character" && actions.some((b) => b.kind === "gain_item" && sameThing(b.item, a.item))) return false;
       // What was paid a while ago isn't paid again.
       if (a.kind === "coins" && msg.role !== "user" && !paysIn(said, String(a.amount), a.reason)) return false;
       // "Say, twenty for both?" has cost nobody anything yet.
@@ -1360,7 +1364,11 @@ async function questStage(
       const telling = chat.messages[idx].role === "user";
       const paid = !telling && events.some((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
       if (s && isReport(s) && paid && heardReport(q, s, chat.messages[idx], chat) && p.step !== "failed") p.step = "done";
-      if (s && p.step === "done" && !said && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) add([stepDone(q, s, p.how?.trim() || undefined)]);
+      const nowhere = !!s && outOfNowhere(s, p.how, `${activeText(chat.messages[idx])} ${chat.messages[idx - 1] ? activeText(chat.messages[idx - 1]) : ""}`);
+      if (s && p.step === "done" && !said && !nowhere && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) {
+        add([stepDone(q, s, p.how?.trim() || undefined)]);
+        extra.push(...handsIn(q, s, chat, states, events));
+      }
       else if (s && p.step === "failed")
         add([
           {
@@ -1388,7 +1396,9 @@ async function questStage(
       }
       if (log[q.quest.id]?.status !== "active") continue;
       if (p.ended === "failed") add([{ type: "quest", change: "fail", questId: q.quest.id, title: q.quest.title, reason: p.why?.trim() || "it can't be done now" }]);
-      else if (p.ended === "completed" && !said && !(s && (notYet(s, p.how) || notYet(s, p.why))) && !(telling && (events.some(cameToNothing) || log[q.quest.id].quest.steps.filter((x) => !x.bonus && !log[q.quest.id].steps[x.id]).length > 1)) && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events, world)))) {
+      else if (p.ended === "completed" && !said && !nowhere && !(s && (notYet(s, p.how) || notYet(s, p.why))) && !(telling && (events.some(cameToNothing) || log[q.quest.id].quest.steps.filter((x) => !x.bonus && !log[q.quest.id].steps[x.id]).length > 1)) && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events, world)))) {
+        // The last thing to bring in goes with it, when the step itself was never ticked off.
+        if (s && !log[q.quest.id].steps[s.id]) extra.push(...handsIn(q, s, chat, states, events));
         add([{ type: "quest", change: "complete", questId: q.quest.id, title: q.quest.title }]);
         extra.push(...rewardActions(q.quest, chat, characters, catalog));
       }

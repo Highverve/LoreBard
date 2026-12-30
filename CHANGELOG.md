@@ -481,6 +481,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Tools and lamps in a place, such as a pick or a lantern, could be looked into like a chest, and stayed there after you took them.
+- Finishing a quest step of bringing something in left the thing in your pack. It is now handed in along with the step.
+- What an action that works on yourself gives now stays with you when it is used in a fight or contest.
+- Raw materials that the story made up, such as Crystal Shards or Iron Ore, now count as that material when crafting.
+- Selling things from your pack at a merchant's card failed with "doesn't have" and an odd name.
+- Asking a merchant for their wares again, or pressing Trade, showed nothing while an earlier trade card was still open further up. The card now comes back at the bottom, with what was left, or with new goods after a day.
+- A quest step no longer counts as done when nothing in the latest messages tells of it.
+- Coins from an earlier message are no longer paid back when yours doesn't mention any payment.
+- Goods someone holds up to show you no longer count as used.
+- Picking something up "if it is there" gives nothing when the search fails.
+- A lantern that only flickers no longer goes out.
 - An action used on someone in a contest or a fight changed your own bars instead of theirs. What it gives now goes to the one it's used on, only if you win, and its cost stays yours. Its effects take hold of them too.
 - In a friendly match, actions aimed at someone were set to yourself unless you changed it.
 - A failed try, such as heaving at something too heavy, no longer completes an errand, and your own message can't finish several steps at once.

@@ -82,7 +82,7 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
   const merchantId = opened.merchantId;
   const left = opened.wares.map((w) => ({ ...w }));
   const trades: ShopVisit["trades"] = [];
-  let haggled: boolean | undefined;
+  let haggled = opened.haggled;
   let open = true;
   let closedBy: string | undefined;
   const stop = (why: string) => {

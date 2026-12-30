@@ -47,6 +47,7 @@ export const defaultSettings = (): Settings => ({
   dmModel: null,
   dmResolveActions: true,
   decideFirst: true,
+  companionsLoot: true,
   contestRounds: [3, 5, 7],
   dmDecideTurns: true,
   furnish: true,

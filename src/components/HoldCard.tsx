@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { Archive, Check, Coins, DoorClosed, Footprints, PackageOpen, Skull, X } from "lucide-react";
+import { Archive, Check, Coins, DoorClosed, Footprints, PackageOpen, Skull, Users, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
 import { deriveStates, reach } from "../lib/mechanics";
 import { bodyIn, deriveThings, isGround } from "../lib/things";
 import { iconKey } from "../lib/items";
+import { coinShares, picksFrom } from "../lib/share";
+import { fightOf } from "../lib/combat";
 import { playerOf } from "../lib/prompt";
-import { swapWith, useThing as actOn } from "../lib/engine";
+import { letOthersPick, swapWith, useThing as actOn } from "../lib/engine";
 import { ItemTile, type TileItem } from "./ItemTile";
 import { Modal } from "./PortraitGrid";
 import { useVeil } from "./useVeil";
@@ -49,6 +51,9 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
       return none;
     }
   }, [chat, characters, world, settings, holdId]);
+
+  /** What the others would take now. */
+  const theirs = useMemo(() => (chat && from && !fightOf(chat) ? [...picksFrom({ chat, characters, world }, holdId, true).map((p) => ({ who: p.who.name, what: p.item })), ...coinShares({ chat, characters, world }, holdId, true).map((x) => ({ who: x.who.name, what: `${x.coins} coins` }))] : []), [chat, characters, world, holdId, from]);
 
   if (!from) return null;
   // Nothing lies there: you came to leave something.
@@ -98,6 +103,11 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
             onClick={() => settle(Object.fromEntries(from.items.map((i) => [i.name, i.quantity])), {}, from.coins)}
           >
             Take everything
+          </button>
+        )}
+        {theirs.length > 0 && (
+          <button className="btn-ghost border border-white/8 px-2 py-1 text-xs" title={theirs.map((p) => `${p.who}: ${veil.hide(p.what)}`).join("\n")} disabled={busy} onClick={() => letOthersPick(chatId, holdId)}>
+            <Users size={13} /> Others pick
           </button>
         )}
         {closes && (

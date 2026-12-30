@@ -1624,6 +1624,8 @@ export interface Settings {
   decideFirst: boolean;
   /** How many rounds a contest may last: one of these, at random. */
   contestRounds: number[];
+  /** Companions take what suits them of the loot, once the player is done with it. */
+  companionsLoot: boolean;
   /** The DM decides which "contextual" characters reply (otherwise: a name-mention heuristic). */
   dmDecideTurns: boolean;
   /** A place with no objects of its own is given some when a story first arrives there. */

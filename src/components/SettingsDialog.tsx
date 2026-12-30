@@ -224,6 +224,19 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       ),
     },
     {
+      id: "companions-loot",
+      section: "dm",
+      words: "companions party group loot take items chest gear potions share",
+      render: () => (
+        <ToggleRow
+          title="Companions take loot"
+          hint="Once you're done with a chest, a body or the ground, your companions take better gear that suits them, a potion if they have none, and an even share of the coins."
+          checked={draft.companionsLoot}
+          onChange={(v) => setDraft((d) => ({ ...d, companionsLoot: v }))}
+        />
+      ),
+    },
+    {
       id: "contest-rounds",
       section: "dm",
       words: "contest rounds sparring match debate trial length random",

@@ -28,6 +28,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Each raw material has a Material, such as Hide, Crystal or Plant, also in the item editor, so recipes can later ask for any of a kind.
   - Generated materials reuse what the world already has, amounts and prices stay fair for the creature's threat, and food restores a set amount of health.
   - Foxes, wolves, stags and other animals count as four-legged whatever their type, so they carry no weapons.
+- **Companions take loot**: once you're done with a chest, a body or the ground, your companions pick what suits them from what's left.
+  - They take a weapon or armor that beats their own and put it on, a healing potion if they have none, and one for a bar their actions use. Two things each at most, and they take turns.
+  - Coins you leave are split evenly between them.
+  - They leave unidentified and quest items, raw materials, known defects and whatever you put there yourself.
+  - It happens when you write about something else or travel on. Others pick, in the window of what you're looking at, does it right away; hover over it to see who would take what.
+  - Characters on Manual wait for the button. Switch it off under Settings with Companions take loot.
 - **Aiming at your own side** in contests and fights: click yourself or an ally on the card, and your next action goes to them, also one that is usually meant for an opponent. The button shows who it's for. Attacks and the contest's own moves still go to opponents.
 - **Loot tables** (Items > Loot), for each world: one list of tables for containers, creatures and merchants.
   - Tags say where a table counts: words in a container's name (or "locked"), a creature's name or type, a merchant's trade. Creatures can also go by threat. The table with the most fitting tags is used, the higher one if two fit equally, and one without tags is for everything else.

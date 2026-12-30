@@ -18,6 +18,7 @@ import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
+import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
 import { barredBy } from "./access";
 import { earned } from "./earned";
 import { xpRules } from "./levels";
@@ -1709,6 +1710,7 @@ async function exchange(chatId: ID, text: string) {
   }
 
   const from = context(chatId).chat?.currentLocationId;
+  if (trimmed) companionsLoot(chatId, trimmed);
   if (trimmed) {
     const { chat, characters, settings } = context(chatId);
     const player = playerOf(chat, characters, settings);
@@ -2372,6 +2374,32 @@ export function swapWith(chatId: ID, hold: ID, take: { name: string; quantity: n
   }
 }
 
+/** The companions take what suits them out of one thing: a line in the log, with whatever they put on. */
+export function letOthersPick(chatId: ID, hold: ID, asked = true) {
+  const { chat, characters, world } = context(chatId);
+  if (!chat || isBusy() || fightOf(chat)) return;
+  const picks = picksFrom({ chat, characters, world }, hold, asked);
+  const shares = coinShares({ chat, characters, world }, hold, asked);
+  if (!picks.length && !shares.length) return;
+  try {
+    const states = deriveStates(chat, characters);
+    const { name } = reach({ chat, characters, world, states }, deriveThings(chat, world), hold);
+    const events = resolveActions(picksAsActions(picks, hold, shares), { chat, characters, world, states, catalog: catalogFor(world?.id), round: roundsOf(chat) });
+    const lines = [...new Set([...picks, ...shares].map((p) => p.who))].map((who) => swapText(who.name, { hold, coins: shares.find((x) => x.who === who)?.coins, take: picks.filter((p) => p.who === who).map((p) => ({ name: p.item, quantity: 1 })) }, name));
+    if (events.some((e) => e.type === "item" || e.type === "coins")) appendMessage(chatId, "system", lines.join(" "), {}, events);
+  } catch (err) {
+    // Something came in between: the loot just stays where it is.
+    console.warn("Companions left the loot", err);
+  }
+}
+
+/** The player is done looting: with other words on their mind (`said`), or on their way out. Then it's the others' turn. */
+function companionsLoot(chatId: ID, said?: string) {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat || !settings.companionsLoot || fightOf(chat)) return;
+  for (const hold of doneWith({ chat, characters, world }, said)) letOthersPick(chatId, hold, false);
+}
+
 /** A present character shows their wares (the Trade button, /trade), then says something about them. */
 export async function openShop(chatId: ID, merchantId: ID) {
   if (isBusy()) return;
@@ -2777,6 +2805,7 @@ export async function travelTo(chatId: ID, locationId: ID) {
   const { chat, world } = context(chatId);
   const loc = placeOf(chat, world, locationId);
   if (!loc || locationId === chat.currentLocationId || isBusy() || barredBy(chat, world, locationId)) return;
+  companionsLoot(chatId);
   const from = placeOf(chat, world, chat.currentLocationId);
   const stop = nextStop(chat, world, locationId);
   if (stop && world) {

@@ -4,7 +4,7 @@
  */
 import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
-import { calledOut, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
+import { calledOut, withoutTalkOf, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
 import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, ParticipantState, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
 import { newId } from "./defaults";
@@ -16,7 +16,7 @@ import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, nature
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { barredBy } from "./access";
 import { earned } from "./earned";
@@ -29,7 +29,7 @@ import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMi
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
 import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
-import { saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
+import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -38,7 +38,7 @@ import {
   offerableQuests,
   questChecks,
   rewardActions,
-  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, oldNews, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
+  bonusReward, bonusSteps, comesToLight, hiddenSteps, spotted, isReport, moreToDo, noHandover, heardReport, notYet, oldNews, stepDone, searchedOut, seeksGoods, stillToDo, onlySaid, withReport,
   stepLine,
   withEvents,
   type QuestLog,
@@ -753,6 +753,27 @@ export function paysIn(told: string, amount: string, reason: string): boolean {
   return MONEY.test(said) && (!what.length || what.some((w) => said.includes(w.slice(0, 5))));
 }
 
+const AGREES = /\b(?:(?:i|we)(?:['’]ll| will)?\s+(?:gladly |happily |just )?(?:take|buy|pay|accept|have)\b(?! a look)|deal|agreed|sold|done|here(?:['’]s| is| are| you)|keep the change|yes|sure|very well|fair enough|al(?:l )?right|ok(?:ay)?|gladly)\b|\b(?:pay|paid|pays|count(?:s|ed)?|hand(?:s|ed)?|give|gives|gave|toss(?:es|ed)?|slides?|slid|put|puts|drop|drops|press|presses)\b[^.!?"]{0,50}\b(?:coins?|money|gold|silver|copper|price|sum)\b/i;
+const ASKS_PRICE = /\b(?:how much|what (?:do|does|would|will|is|are|did)\b[^.!?]*\b(?:ask|cost|want|price|charge|worth)|what['’]s (?:the|your) price|(?:the|your) prices?\?)/i;
+const TAKES_MONEY = /\b(?:tak(?:es?|ing)|took|pocket(?:s|ed|ing)?|count(?:s|ed|ing)?|collect(?:s|ed|ing)?|accept(?:s|ed|ing)?|sweep(?:s|ing)?|swept|snatch\w*|steal\w*|stole|receiv\w*|slip(?:s|ped)|scoop\w*|part with|hand(?:s|ed)? over|you (?:pay|paid|hand|give|count))\b[^.!?]{0,40}\b(?:coins?|money|payment|gold|silver|copper|purse|sum)\b/i;
+/** Someone else's reply takes the player's coins: only if the player agreed to it, or the telling shows the money being taken. A price named is just a price. */
+export const costsThem = (before: string, told: string): boolean => TAKES_MONEY.test(unspoken(told)) || (AGREES.test(before) && !ASKS_PRICE.test(before));
+
+/** Something of a trade settled at the card a while ago, told once more: the same coins or goods, going the same way. */
+export function tradedBefore(before: Chat["messages"], a: Action, who: ID | undefined, said: string): boolean {
+  if (!who || (a.kind !== "coins" && a.kind !== "gain_item" && a.kind !== "lose_item")) return false;
+  return before.slice(-10).some((m) =>
+    m.swipes[m.activeSwipe]?.events?.some((e) => {
+      if (e.type !== "trade" || (e.buyerId !== who && e.merchantId !== who)) return false;
+      const buyer = e.buyerId === who;
+      if (a.kind === "coins") return Number(String(a.amount).replace(/[^\d-]/g, "")) === (buyer ? e.net : -e.net) && !paysIn(said, String(a.amount), a.reason);
+      const came = buyer ? e.bought : e.sold;
+      const went = buyer ? e.sold : e.bought;
+      return (a.kind === "gain_item" ? came : went).some((x) => sameThing(x.name, a.item));
+    }),
+  );
+}
+
 /** Trying it takes a turn; being told it can't be done doesn't. */
 const spends = (a: Action) => ATTEMPT_KINDS.has(a.kind) && !(a.kind === "stunt" && a.refused);
 
@@ -892,6 +913,12 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
         if (own) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
       }
+    // Held out to someone, and they take it: it's theirs now.
+    const prior = chat.messages[idx - 1];
+    if (chat.messages[idx].role !== "user" && chat.messages[idx].characterId !== chat.playerCharacterId && prior?.role === "user" && prior.characterId === chat.playerCharacterId && prior.characterId && states[prior.characterId])
+      for (const { item, quantity } of handedOver(activeText(prior), activeText(chat.messages[idx]), states[prior.characterId].inventory))
+        if (!mechanics.some((a) => a.kind === "lose_item" && sameThing(a.item, item.name)) && !prior.swipes[prior.activeSwipe]?.events?.some((e) => e.type === "item" && e.delta < 0 && sameName(e.itemName, item.name)))
+          mechanics.push({ kind: "lose_item", actor: prior.characterId, item: item.name, quantity, reason: "handed over" });
     const [people = [], things = [], access = []] = await scenery;
     // A reply about a closed door isn't a way through it: it takes them in only if it lets them in, or they're hauled there.
     const hauled = turn?.plan.action?.kind === "haul";
@@ -901,7 +928,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const bar = to && barredBy(chat, world, to.id);
       return !bar || access.some((x) => x.kind === "access" && x.open && (x.place === bar.id || x.place === to.id));
     };
-    const read = [...access, ...mechanics.filter(through), ...people, ...things];
+    // Both may have noticed what was put into the player's hands.
+    const read = [...access, ...mechanics.filter(through), ...people, ...things.filter((t) => t.kind !== "gain_item" || !mechanics.some((a) => a.kind === "gain_item" && sameThing(a.item, t.item)))];
     // On a move, whoever and whatever they came past first is left behind.
     const goes = read.find((a) => a.kind === "move");
     if (goes?.kind === "move") for (const a of read) if (a.kind === "crowd_add" || a.kind === "thing_add") a.behind = passedBy(activeText(chat.messages[idx]), goes.location, a.kind === "crowd_add" ? a.name : a.thing.name);
@@ -917,6 +945,9 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
         .flatMap((e) => (e.type === "item" && e.delta > 0 ? [`${e.actorId}|${e.itemName.toLowerCase()}`] : [])),
     );
+    // A dozen apples picked a while ago aren't picked again because someone speaks of them.
+    const sameLot = (who: ID, item: string, n: number) =>
+      n > 1 && chat.messages.slice(Math.max(0, idx - 12), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "item" && e.actorId === who && e.delta === n && sameName(e.itemName, item)));
     // Drop a feeling change the DM already recorded for this pair in the last few messages (it re-reads them).
     const recentFeelings = chat.messages
       .slice(Math.max(0, idx - 4), idx)
@@ -999,6 +1030,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (a.kind === "coins" && msg.role === "user" && !String(a.amount).trim().startsWith("-") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && !coinsHere(lying, chat.currentLocationId) && !actions.some((b) => b.kind === "lose_item")) return false;
       // What was paid a while ago isn't paid again.
       if (a.kind === "coins" && msg.role !== "user" && !paysIn(said, String(a.amount), a.reason)) return false;
+      // "Say, twenty for both?" has cost nobody anything yet.
+      if (a.kind === "coins" && msg.role !== "user" && String(a.amount).trim().startsWith("-") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && !costsThem(before?.role === "user" ? activeText(before) : "", said)) return false;
       // Warmer feelings aren't paid out in coins.
       if (a.kind === "coins" && FEELINGS.test(a.reason) && !MONEY.test(said)) return false;
       // What you try is yours to say: nobody else's words roll it for you.
@@ -1024,6 +1057,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const c = findParticipant({ chat, characters }, a.actor);
         if (c && traded.includes(c.id)) return false;
       }
+      if (tradedBefore(chat.messages.slice(0, idx), a, "actor" in a && a.actor ? findParticipant({ chat, characters }, a.actor)?.id : undefined, said)) return false;
       // Refused a moment ago, because it isn't here: the reply doesn't hand it over after all.
       if ((a.kind === "gain_item" || a.kind === "coins") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && refused.some((t) => (a.kind === "coins" ? t.includes("no coins here") : t.includes(`no ${a.item.toLowerCase().replace(/^(the|a|an)\s+/, "")} here`)))) return false;
       // Telling what's in the chest puts it in nobody's pack: that takes handing it over, or taking it (for you, your taking it).
@@ -1053,6 +1087,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       }
       if (a.kind !== "gain_item") return true;
       const c = findParticipant({ chat, characters }, a.actor);
+      if (c && msg.role !== "user" && sameLot(c.id, a.item, a.quantity ?? 1)) return false;
       return !c || ![...recentGains].some((k) => k.startsWith(`${c.id}|`) && (k.endsWith(a.item.toLowerCase()) || a.item.toLowerCase().includes(k.split("|")[1])));
     });
     for (const a of await layOut(dmCtx, idx, fresh, signal)) fresh.splice(fresh.indexOf(a), 1);
@@ -1145,7 +1180,10 @@ async function settleIn(chatId: ID): Promise<boolean> {
       // Something tucked away lies in a thing nobody has looked into yet.
       const boxes = [...thingsAt(scene, place.id).filter((t) => t.thing.holds && !t.filled && !t.broken).map((t) => t.thing), ...things.filter((t) => t.holds)];
       let left = room;
+      const had = new Set([...Object.values(log).map((q) => q.quest.title), ...plantedIn(chat).map((p) => p.title)].map((t) => t.trim().toLowerCase()));
       for (const e of errands) {
+        // Asked for something else, it may still write the same one again.
+        if (had.has(e.title.trim().toLowerCase())) continue;
         if (e.found === "person" && !crowd.some((n) => sameName(n, e.name)) && left-- <= 0) continue;
         events.push(...plant(e, { world, placeId: place.id, box: e.found === "item" ? boxes.shift() : undefined }));
       }
@@ -1313,7 +1351,7 @@ async function questStage(
       const telling = chat.messages[idx].role === "user";
       const paid = !telling && events.some((e) => e.type === "coins" && e.actorId === chat.playerCharacterId && e.delta > 0);
       if (s && isReport(s) && paid && heardReport(q, s, chat.messages[idx], chat) && p.step !== "failed") p.step = "done";
-      if (s && p.step === "done" && !said && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events)) add([stepDone(q, s, p.how?.trim() || undefined)]);
+      if (s && p.step === "done" && !said && !notYet(s, p.how) && !oldNews(q, s, p.how) && !noHandover(s, p.how, activeText(chat.messages[idx]), events) && heardReport(q, s, chat.messages[idx], chat) && !(telling && isReport(s)) && !stillToDo(q, s, chat, events, world)) add([stepDone(q, s, p.how?.trim() || undefined)]);
       else if (s && p.step === "failed")
         add([
           {
@@ -1335,13 +1373,13 @@ async function questStage(
       if (seen && (chat.messages[idx].role !== "user" || seen.goal === p.bonus)) add([comesToLight(q, seen)]);
       const extraDone = log[q.quest.id] && bonusSteps(log[q.quest.id]).find((x) => x.goal === p.bonus);
       const missed = chat.messages[idx].role === "user" ? events : missedBefore(chat, idx);
-      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events)) {
+      if (extraDone && !(missed && onlySaid(extraDone, [...missed, ...events.filter((e) => e.type === "item")], chat.playerCharacterId)) && !stillToDo(q, extraDone, chat, events, world)) {
         add([stepDone(q, extraDone, p.how?.trim() || undefined)]);
         extra.push(...bonusReward(q, extraDone, chat, characters, catalog));
       }
       if (log[q.quest.id]?.status !== "active") continue;
       if (p.ended === "failed") add([{ type: "quest", change: "fail", questId: q.quest.id, title: q.quest.title, reason: p.why?.trim() || "it can't be done now" }]);
-      else if (p.ended === "completed" && !said && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events)))) {
+      else if (p.ended === "completed" && !said && !(s && (notYet(s, p.how) || notYet(s, p.why))) && !(telling && (events.some(cameToNothing) || log[q.quest.id].quest.steps.filter((x) => !x.bonus && !log[q.quest.id].steps[x.id]).length > 1)) && !log[q.quest.id].quest.steps.some((x) => !x.bonus && !log[q.quest.id].steps[x.id] && ((telling && isReport(x)) || !heardReport(log[q.quest.id], x, chat.messages[idx], chat) || stillToDo(log[q.quest.id], x, chat, events, world)))) {
         add([{ type: "quest", change: "complete", questId: q.quest.id, title: q.quest.title }]);
         extra.push(...rewardActions(q.quest, chat, characters, catalog));
       }
@@ -1379,8 +1417,8 @@ async function questStage(
 /** What the player rolled just before, if it failed: telling of a failed search finds nothing either. */
 function missedBefore(chat: Chat, idx: number): GameEvent[] | undefined {
   const m = chat.messages[idx - 1];
-  const events = m?.role === "user" ? m.swipes[m.activeSwipe]?.events?.filter((e) => e.type === "roll" && e.actorId === chat.playerCharacterId) : undefined;
-  return events?.some(failedTry) ? events : undefined;
+  const events = m?.role === "user" ? m.swipes[m.activeSwipe]?.events?.filter((e) => (e.type === "roll" || e.type === "stunt") && e.actorId === chat.playerCharacterId) : undefined;
+  return events?.some(cameToNothing) ? events : undefined;
 }
 
 /** What there is to ask about quests in a message: those under way, those its speaker could offer, and a favour of their own. */
@@ -1543,7 +1581,7 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // The unconscious and the dead don't answer.
   const states = deriveStates(chat, characters);
   const npcs = chat.participants.filter(
-    (p) => isPresent(p) && p.characterId !== chat.playerCharacterId && !(characters[p.characterId] && states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
+    (p) => isPresent(p) && !!characters[p.characterId] && p.characterId !== chat.playerCharacterId && !(states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
   );
   // Monsters act after everyone else.
   const always = [...npcs.filter((p) => p.turnMode === "always" && !p.monster), ...npcs.filter((p) => p.turnMode === "always" && p.monster)].map((p) => charRef(p.characterId));
@@ -1560,7 +1598,8 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   if (!teller.length && npcs.length === 1 && contextual.length === 1 && crowd.length === 0) return contextual.map(charRef);
 
   const last = chat.messages[chat.messages.length - 1];
-  const text = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
+  const whole = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
+  const text = last?.role === "user" ? withoutTalkOf(whole, [...crowdHere(chat).map((m) => m.name), ...contextual.map((id) => callName(characters[id]?.name ?? ""))]) : whole;
   // Someone a game-log action names (a spell cast on them, an item used on them) answers.
   const firstName = (id: ID) => callName(characters[id]?.name ?? "").toLowerCase();
   // So does someone the player speaks to or of by name.

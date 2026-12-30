@@ -398,10 +398,10 @@ export function LootPage({ world }: { world: World }) {
           Finds with a defect
         </span>
         <NumberField min={0} max={100} className="field w-16 px-2 py-1 text-center" aria-label="Finds with a defect" value={loot.curses ?? CURSE_CHANCE} onChange={(curses) => change(() => ({ curses }))} />%
-        <span className="ml-4" title="Hours the item is worn or held before its defect shows by itself">
-          Defect shows after
+        <span className="ml-4" title="Hours of wearing it between rolls to notice its defect">
+          Defect check every
         </span>
-        <NumberField integer min={1} max={9999} className="field w-20 px-2 py-1 text-center" aria-label="Defect shows after" value={curseHours(world)} onChange={(h) => change(() => ({ curseHours: h }))} />
+        <NumberField integer min={1} max={9999} className="field w-20 px-2 py-1 text-center" aria-label="Defect check every" value={curseHours(world)} onChange={(h) => change(() => ({ curseHours: h }))} />
         hours
         {world.loot && (
           <span className="ml-auto">

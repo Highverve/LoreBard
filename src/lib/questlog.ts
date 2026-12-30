@@ -217,6 +217,8 @@ export function questChecks(log: QuestLog, chat: Chat, events: GameEvent[], ctx:
 /** Words for being rid of creatures, and for going back to whoever asked. */
 const CLEARS = /\b(clear\w*|kill\w*|slay\w*|eliminat\w*|exterminat\w*|destroy\w*|defeat\w*|rid|hunt\w*|cull\w*|purg\w*|wip\w+ out|driv\w+ (?:out|off|away)|chas\w+ (?:out|off|away)|deal\w* with|put down)\b/i;
 const REPORTS = /\b(report(?:s|ing)? (?:back|to|completion|success)|return(?:s|ing)? to|(?:go|come|get) back to|let \S+(?: \S+)? know|tell (?:the|them|her|him))\b/i;
+/** "Grab any that look good and return quickly": it isn't done until they are back with it. */
+const COMES_BACK = /\breturn(?:s|ing)?\b(?=\s*(?:$|[.,;!]|(?:quickly|soon|swiftly|promptly|safely|at once|before|with)\b))|\b(?:come|get|hurry|head|bring|take|carry)\b[^.]*\bback\b(?=\s*(?:$|[.,;!]|(?:quickly|soon|before|with|safely)\b))/i;
 /** Going back to tell whoever asked. */
 export const isReport = (s: QuestStep) => REPORTS.test(s.goal);
 const ANY_CREATURE = /\b(creatures?|monsters?|beasts?|vermin|pests?|infestation)\b/i;
@@ -230,7 +232,7 @@ function wanted(s: QuestStep, chat: Chat): MonsterInstance[] {
   return (chat.monsters ?? []).filter((m) => words.has(oneOf(m.sheet.name.split(/\s+/).pop() ?? "").toLowerCase()));
 }
 
-const FINDS = /\b(recover\w*|retriev\w*|find\w*|locat\w*|fetch\w*|collect\w*|gather\w*|search\w*|discover\w*|uncover\w*|learn\w*|investigat\w*)\b/i;
+const FINDS = /\b(recover\w*|retriev\w*|find\w*|locat\w*|fetch\w*|collect(?:s|ed|ing)?|gather\w*|search\w*|discover\w*|uncover\w*|learn\w*|investigat\w*)\b/i;
 /** How many steps the story may add to a quest. */
 const EXTRAS = 2;
 
@@ -258,6 +260,17 @@ export function seeksGoods(q: ChatQuest, s: QuestStep, chat: Chat, world?: World
   const target = s.locationId ?? places.filter((l) => l.name.length > 3 && s.goal.toLowerCase().includes(l.name.toLowerCase())).pop()?.id ?? places.filter((l) => l.name.length > 3 && said.includes(l.name.toLowerCase())).pop()?.id ?? q.quest.locationId;
   return within(places, chat.currentLocationId, target);
 }
+const GETS = /^\W*(?:retrieve|recover|fetch|collect|grab|get|pick up|obtain|acquire|take|steal|bring)\b/i;
+const LEARNS = /^\W*(?:\p{L}\S*\s+){0,2}?(?:learn\w*|heard|told|was told|asked|found out|knows?|discover\w*\s+(?:where|that|its|the location)|confirm\w*)\b/iu;
+const PROMISES = /\b(?:will|would|going to|promis\w*|offer(?:s|ed)? to|agree[sd]? to|plans? to|intends? to|about to)\b/i;
+const BY_TALK = /\b(?:ask|convince|persuade|agree\w*|promise|offer|arrange|negotiate|talk|speak|permission|secure|help|learn|find out|hear|listen|warn|tell)\b/i;
+/** Knowing where it is isn't having it, and someone who will do it hasn't yet. */
+export function notYet(s: QuestStep, how: string | undefined): boolean {
+  const told = how?.trim();
+  if (!told) return false;
+  return (GETS.test(s.goal) && LEARNS.test(told) && !/\b(?:and|then)\b/i.test(told)) || (PROMISES.test(told) && !BY_TALK.test(s.goal));
+}
+
 /** What shows a step done tells of one that was done already ("found the merchant", for handing him the cloth). */
 export function oldNews(q: ChatQuest, s: QuestStep, how: string | undefined): boolean {
   const told = how?.trim();
@@ -306,7 +319,7 @@ const BRINGS = /\b(deliver\w*|bring\w*|give\w*|hand\w*|take\w* .+ to|return\w*)\
  * dice, and for whoever answers.
  */
 export function onlySaid(s: QuestStep, events: GameEvent[], you: ID | undefined): boolean {
-  const mine = events.flatMap((e) => (e.type === "roll" && e.actorId === you && /: (success|failure|hit|miss)/.test(e.label) ? [/: (success|hit)/.test(e.label)] : e.type === "contest" && e.actorId === you ? [e.won] : []));
+  const mine = events.flatMap((e) => (e.type === "roll" && e.actorId === you && /: (success|failure|hit|miss)/.test(e.label) ? [/: (success|hit)/.test(e.label)] : (e.type === "contest" || e.type === "stunt") && e.actorId === you ? [e.won] : []));
   if (mine.length) return !mine.some(Boolean) && !events.some((e) => e.type === "item" && e.delta > 0);
   return FINDS.test(s.goal) && !events.some((e) => e.type === "item" && e.delta > 0);
 }
@@ -325,9 +338,17 @@ const standing = (s: QuestStep, chat: Chat, events: GameEvent[]) => {
  * one rat down isn't the cellar cleared, and nobody has reported back while
  * they're still in the cellar. `chat` is the scene after the message, `events` what the message brought.
  */
-export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[]): boolean {
+export function stillToDo(q: ChatQuest, s: QuestStep, chat: Chat, events: GameEvent[], world?: World): boolean {
+  // "Leave it at the Guild House" takes being there.
+  if (/^\W*(?:leave|drop|put|place|deposit|go|travel|head|walk)\b/i.test(s.goal)) {
+    const places = chatPlaces(chat, world);
+    const goal = s.goal.toLowerCase();
+    const to = places.filter((l) => l.name.length > 3 && new RegExp(`\\b(?:at|to|in|into|inside)\\s+(?:the\\s+)?${l.name.toLowerCase().replace(/^the\s+/, "").replace(/[^\p{L}\p{N} ]/gu, ".")}(?!\\p{L})`, "u").test(goal));
+    const now = events.flatMap((e) => (e.type === "move" ? [e.locationId] : [])).pop() ?? chat.currentLocationId;
+    if (to.length && !to.some((l) => within(places, now, l.id))) return true;
+  }
   if (standing(s, chat, events)) return true;
-  if (!REPORTS.test(s.goal)) return false;
+  if (!REPORTS.test(s.goal) && !COMES_BACK.test(s.goal)) return false;
   const giver = q.quest.giverId;
   return !!q.quest.locationId && chat.currentLocationId !== q.quest.locationId && !(giver && presentIn(chat, giver));
 }

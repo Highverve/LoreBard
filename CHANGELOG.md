@@ -15,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Each world has its own list under Rules > Effects, with eight to begin with (Unequippable, Bloodthirst, Leaden limbs, Cold heart, Whispers, Wasting, Recklessness, Fogged mind). Change them, delete them or add your own. Existing worlds get them too.
   - + Defect in the item editor gives an item one, from the list or its own.
   - 5 in 100 Rare or finer finds have one, set on Items > Loot. Merchants never sell them.
-  - A defect shows when an Inspect roll succeeds, or after the item has been worn for 24 hours, also set there.
+  - A defect shows when an Inspect roll succeeds. Wearing the item also gives an Intelligence roll to notice it every 24 hours, also set there. A miss isn't shown.
   - An item with Unequippable can't be taken off, dropped or sold.
   - The new effect Defects removed, for an item or action, takes the defects off one item whose defect is known. With several, pick one under Defect in the party panel, or name it in your message. Nothing is used up while there is none, or none picked.
   - Set to Everything carried, it takes every defect off all they carry, known or not.
@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Filters say which items a table draws from, each by kind, by type (weapon types, or where it's worn) and by words in the item's name or tags. Where nothing fits, there is less, never something else.
   - Specific items can be added to a table, each with its own amount and chance.
   - Each table shows how many of the world's items fit it, and Generate makes more of what it's short of.
-  - Merchants by trade: blacksmiths, weaponsmiths, armorers, bowyers, tailors, hatters, cobblers, jewelers, taverns, alchemists, provisioners, arcanists (staves, wands and scrolls) and curios. Their role and tags decide.
+  - Merchants by trade: blacksmiths, weaponsmiths, armorers, bowyers, tailors, hatters, cobblers, jewelers, taverns, grocers (spices, produce, fish and meat), alchemists, provisioners, arcanists (staves, wands and scrolls) and curios. Their role and tags decide.
   - Rarity goes by the table alone, no longer by the character's level. Harmless creatures can leave something too.
   - Loot settings made before are carried over.
 - **New finds**: now and then something found in a container or by searching is newly made up, as fine as the item it stands in for, and joins the world's items. Never, Rarely, Sometimes (the start) or Often, on the same page.
@@ -406,6 +406,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- A failed try, such as heaving at something too heavy, no longer completes an errand, and your own message can't finish several steps at once.
+- Prying at a barrel or moving something no longer starts a fight with a creature nearby, unless you mean it for them.
+- Creatures that are only heard, or still somewhere else, don't appear until they come into sight.
+- When someone's name comes up, the figure who does that work gets it, instead of becoming a second person.
+- Undoing the arrival of a creature that had already acted no longer leaves its empty place behind, after which nobody answered you. Adventures with such a leftover are mended when opened.
+- An errand that ends in coming back with something isn't complete before you are back.
+- What the story puts into your hands goes into your pack, instead of being listed as an object nearby.
+- Found things are sorted by whole words, so a calendar is no longer taken for ale or a bowl for a bow, and nothing you carry is used up unless your words say so.
+- What you hold out to someone leaves your pack once they take it, and a lot you picked up earlier isn't given to you again because someone mentions it.
+- Someone you only speak about ("Margit asks for cider") no longer answers in place of the one you are speaking to.
+- New faces are only pictured as thieves, barkeeps or beggars when the story says so.
+- A merchant naming a price no longer takes your coins: you pay once you agree, or when the story shows the money being taken.
+- A trade settled at the merchant's card isn't paid a second time a few messages later.
+- Learning where something is no longer counts as having it, and an errand isn't complete because someone says they will do it.
+- Doorways are no longer turned into places of their own, and someone's quarters no longer show up as an object.
+- A new place no longer comes with an errand you already have.
+- Finding something no longer also completes the step of leaving it somewhere: that takes going there.
+- What lies in an opened container is no longer listed as objects of its own, and the storyteller knows what each thing in it is.
+- A bar that is already full or empty no longer reports changes.
+- **Children in the scene**: bars and effects about desire stand still while a child is there, whatever time does to them otherwise. "Youths" count as children too.
 - An effect set off by a bar reaching a mark now happens once: it changes the bars as it should and wears off after its time. Before, it stayed for as long as the bar was full and never changed it. Effects without a bar change of their own still hold while the bar is past the mark.
 - Someone first seen as "Approaching person" or "hooded figure" becomes the guard they turn out to be, instead of a second person.
 - Reporting back only counts with whoever asked, not in the reply of someone else nearby, and handing over or swapping something isn't done by talking about it.

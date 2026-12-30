@@ -416,26 +416,26 @@ export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinu
 const SHAKE = 12;
 /** Why a bar changed by itself. Not worth a line each time. */
 export const WITH_TIME = "with time";
-export const quiet = (e: GameEvent) => e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+export const quiet = (e: GameEvent) => (e.type === "identify" && e.how === "held" && !e.won) || e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
 
 /**
  * Carries the rules forward to now: bars drift, effects do what they do each
  * round, hour or day, get shaken off, and run out. Changes `states` as it goes.
  */
-export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; dayMinutes: number }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
+export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; dayMinutes: number; /** What time does nothing to now. */ still?: (x: { name: string; text?: string }) => boolean }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
   const { chat, characters, states, dayMinutes } = ctx;
   let last: Extract<GameEvent, { type: "clock" }> | undefined;
   for (let i = chat.messages.length - 1; i >= 0 && !last; i--)
     for (const e of chat.messages[i].swipes[chat.messages[i].activeSwipe]?.events ?? []) if (e.type === "clock") last = e;
   const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId] && states[p.characterId]);
   const ours = here.filter((p) => p.status === "group" || p.characterId === chat.playerCharacterId);
-  const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0).map((r) => r.key)))].sort();
+  const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0 && !ctx.still?.(r)).map((r) => r.key)))].sort();
   /** What someone's bars have brought to a head, with these values. */
   const reached = (c: Character, value: (r: Resource) => number, st: ParticipantState) =>
     resourceDefs(c).flatMap((r) =>
       marksOf(r, value(r), barMax(r, st)).flatMap((m) => {
         const effect = rulesFor(c).effects.find((e) => e.id === m.effect);
-        return effect && happens(effect) ? [{ id: `${c.id}|${r.key}|${effect.id}`, effect }] : [];
+        return effect && happens(effect) && !ctx.still?.(r) && !ctx.still?.(effect) ? [{ id: `${c.id}|${r.key}|${effect.id}`, effect }] : [];
       }),
     );
   const heads = (c: Character) => reached(c, (r) => states[c.id].resources[r.key] ?? barStart(r), states[c.id]);
@@ -463,7 +463,7 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
     };
     if (ours.includes(p))
       for (const r of resourceDefs(c)) {
-        if (!r.drift?.amount || !(r.drift.hours > 0) || !from.bars.includes(r.key)) continue;
+        if (!r.drift?.amount || !(r.drift.hours > 0) || !from.bars.includes(r.key) || ctx.still?.(r)) continue;
         const n = crossed(r.drift.hours * 60, from.at);
         if (n) change(r.key, n * r.drift.amount, WITH_TIME);
       }
@@ -473,7 +473,7 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
       const since = Math.max(from.at, h.at ?? 0);
       const passed = Math.max(0, Math.min(now.round, endsRound(h)) - Math.max(from.round, h.round ?? 0));
       const times = e.every === "round" ? passed : e.every ? crossed(e.every === "hour" ? 60 : dayMinutes, since, Math.min(now.at, endsAt(h, dayMinutes))) : 0;
-      if (times)
+      if (times && !ctx.still?.(e))
         for (const b of e.bars ?? []) {
           const sign = b.amount.startsWith("-") ? -1 : 1;
           let sum = 0;

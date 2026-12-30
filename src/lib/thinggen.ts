@@ -55,7 +55,7 @@ const NOT_THINGS = /\b(floor|wall|walls|ceiling|roof|sky|air|street|road|path|ro
 
 /** Something one goes into rather than up to: a place on the map, not an object in one. */
 export const isBuilding = (name: string) =>
-  /\b(house|hall|guildhall|inn|tavern|temple|shrine|church|chapel|cathedral|tower|shop|store|smithy|forge|workshop|warehouse|library|archives?|academy|school|barracks|keep|castle|palace|manor|mansion|lodge|mill|bathhouse|theat(?:er|re)|museum|hospital|clinic|station|office|hotel|bar|factory|building)$/i.test(name.trim()) && !/\b(bird|dog|doll|model|toy|chicken|hen)\b/i.test(name);
+  /\b(house|hall|guildhall|inn|tavern|temple|shrine|church|chapel|cathedral|tower|shop|store|smithy|forge|workshop|warehouse|library|archives?|academy|school|barracks|keep|castle|palace|manor|mansion|lodge|mill|bathhouse|theat(?:er|re)|museum|hospital|clinic|station|office|hotel|bar|factory|building|quarters|bedroom|bedchamber|chambers?|attic|cellar|basement|kitchen|pantry|storeroom)$/i.test(name.trim()) && !/\b(bird|dog|doll|model|toy|chicken|hen)\b/i.test(name);
 
 /** An object from what the model said, or null when it isn't one. */
 export function thingFrom(r: Partial<RawThing>): Thing | null {

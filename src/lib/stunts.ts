@@ -122,7 +122,9 @@ export function settleStunt(r: Judged, a: { chat: Chat; world?: World; upto: num
   const foe = (o: Character) => a.foes.has(o.id) || (!a.foes.size && isMonsterCharacter(o));
   const meant = a.others.filter((o) => (r.hits.includes(o.name) && (foe(o) || calls(o))) || (calls(o) && foe(o) && !r.hits.length));
   const foes = a.others.filter(foe);
-  const targets = (meant.length ? meant : foes.length === 1 ? foes : []).sort((x, y) => Number(calls(y)) - Number(calls(x))).slice(0, 3);
+  // Outside a fight it takes words for whom it is meant: prying at a barrel is no attack on the rat behind it.
+  const aims = a.foes.size > 0 || /\b(them|him|her|those|these|creatures?|beasts?|monsters?|enem(?:y|ies)|foes?|attackers?)\b/i.test(a.done);
+  const targets = (aims ? (meant.length ? meant : foes.length === 1 ? foes : []) : meant.filter(calls)).sort((x, y) => Number(calls(y)) - Number(calls(x))).slice(0, 3);
   if (!targets.length) return null;
 
   // What wasn't mentioned can't be the thing that wins the fight.

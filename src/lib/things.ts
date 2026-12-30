@@ -358,6 +358,12 @@ export function holdText(h: { items: { name: string; quantity: number }[]; coins
   return parts.length ? (parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`) : "nothing";
 }
 
+/** The same for the storyteller, who has to know that Terra's Whisper is a scroll. */
+const toldText = (h: Hold) => {
+  const brief = (i: Hold["items"][number]) => (i.veiled === "all" ? "" : (i.description ?? "").split(/(?<=[.!?])\s/)[0].split(/\s+/).slice(0, 9).join(" ").replace(/[.,;:]+$/, ""));
+  return holdText({ ...h, items: h.items.map((i, n) => ({ ...i, name: n < 6 && brief(i) ? `${i.name} (${brief(i)})` : i.name })) });
+};
+
 export function describeThing(e: ThingEvent): string {
   if (e.change === "add" && e.where) return `Heard of: ${e.things.map((t) => t.name).join(", ")} (${e.where})`;
   if (e.change === "add") return e.arrival ? "" : `${e.things.map((t) => t.name).join(", ")} ${e.things.length === 1 ? "is" : "are"} here`;
@@ -379,7 +385,7 @@ export function thingBriefing(scene: SceneThings, placeId: ID | undefined): stri
   const here = thingsAt(scene, placeId);
   const lines = here.slice(0, 12).map((t) => {
     const state = [...stateWords(t).map((w) => w.toLowerCase()), !t.broken && t.left !== undefined && t.left < (t.thing.durability ?? 0) ? "damaged" : ""].filter(Boolean).join(", ");
-    const inside = !t.thing.holds || t.broken ? "" : !t.open ? " Nobody knows yet what's inside: don't say." : t.filled ? ` It holds ${holdText(scene.holds[t.thing.id] ?? { items: [] })}.` : " Nobody has looked through it yet.";
+    const inside = !t.thing.holds || t.broken ? "" : !t.open ? " Nobody knows yet what's inside: don't say." : t.filled ? ` It holds ${toldText(scene.holds[t.thing.id] ?? { items: [] })}. Nothing else of worth is in it.` : " Nobody has looked through it yet.";
     return `- ${t.thing.name}${state ? ` (${state})` : ""}${t.thing.text ? `: ${t.thing.text.replace(/\.?$/, ".")}` : ""}${inside}`;
   });
   const loose = scene.holds[groundOf(placeId)];

@@ -12,7 +12,7 @@ import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
 import { isInterior, skyText } from "./climate";
 import { holidayText } from "./culture";
-import { childHere, ROMANTIC } from "./minors";
+import { childHere, ofDesire, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { peopleHere } from "./population";
 import { neededHere } from "./errands";
@@ -407,6 +407,8 @@ function sceneNow(ctx: Pick<ResolveContext, "chat" | "world">, events: GameEvent
 /** What is said when the way is closed; told apart by these words. */
 export const offLimits = (name: string) => `${name} is off-limits`;
 export const keptOut = (events: GameEvent[]) => events.flatMap((e) => (e.type === "note" && e.text.endsWith(" is off-limits") ? [e.text.slice(0, -" is off-limits".length)] : []))[0];
+/** A try of any kind that came to nothing, moving something too heavy among them. */
+export const cameToNothing = (e: GameEvent) => failedTry(e) || (e.type === "stunt" && !e.won);
 export const failedTry = (e: GameEvent) => e.type === "roll" && / vs DC \d+: failure/.test(e.label);
 
 /** Whether the story has spoken of such a thing lately. */
@@ -713,19 +715,19 @@ export const conditionWord = (c: string) => {
 /** "a rusty dagger" -> "Rusty Dagger". */
 const itemName = (s: string) => tidyName(s.replace(/^(a|an|the|some|her|his|their|my|your)\s+/i, ""));
 
-/** Guesses what a found item is, so a picked-up dagger can be fought with. */
+/** Guesses what a found item is, so a picked-up dagger can be fought with. Whole words: a bowl is no bow, and a calendar no ale. */
 const WEAPON_DICE: [RegExp, string][] = [
-  [/great ?(sword|axe)|maul|halberd/, "2d6"],
-  [/longsword|battleaxe|warhammer|longbow|rapier/, "1d8"],
-  [/sword|axe|hammer|mace|spear|staff|club|cudgel|shortbow|bow|scimitar|sabre|saber|trident|flail/, "1d6"],
-  [/dagger|knife|dirk|stiletto|shiv|sling|whip|blade/, "1d4"],
+  [/\bgreat ?(sword|axe)s?\b|\b(maul|halberd)s?\b/, "2d6"],
+  [/\b(longsword|battleaxe|warhammer|longbow|rapier)s?\b/, "1d8"],
+  [/(sword|axe)s?\b|\b(hammer|mace|spear|(quarter)?staff|club|cudgel|(short|cross)?bow|scimitar|sabre|saber|trident|flail)s?\b/, "1d6"],
+  [/\b(dagger|knife|dirk|stiletto|shiv|sling(shot)?|whip|\w*blade)s?\b|\bknives\b/, "1d4"],
 ];
 const WEARABLE = /\b(shirt|blouse|dress|gown|cloak|robe|boots?|gloves?|hat|coat|tunic|trousers|pants|breeches|skirt|corset|bodice|stockings|belt|hood|scarf|jacket|vest|leathers|armou?r|mail|helm|helmet|bracers|gauntlets|shield|mask|veil|sash|lingerie|chemise|smallclothes|underclothes|sandals|shoes)\b/i;
 export function guessItem(name: string): { kind: Item["kind"]; dice?: string } {
   const n = name.toLowerCase();
   for (const [re, dice] of WEAPON_DICE) if (re.test(n)) return { kind: "weapon", dice };
   if (WEARABLE.test(n)) return { kind: "armor" };
-  if (/potion|elixir|draught|tonic|salve|ration|bread|wine|ale|scroll/.test(n)) return { kind: "consumable" };
+  if (/\b(potion|elixir|draught|tonic|salve|ration|\w*bread|wine|ale|scroll)s?\b/.test(n)) return { kind: "consumable" };
   return { kind: "misc" };
 }
 
@@ -951,7 +953,7 @@ export function catchUp(ctx: ResolveContext): GameEvent[] {
     events.push(e);
     applyEvent(ctx.states, e, ctx.characters);
   };
-  passTime({ ...ctx, dayMinutes: calendarOf(ctx.world).hoursPerDay * 60 }, { at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: roundsOf(ctx.chat) }, push);
+  passTime({ ...ctx, dayMinutes: calendarOf(ctx.world).hoursPerDay * 60, still: childAbout(ctx) ? ofDesire : undefined }, { at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: roundsOf(ctx.chat) }, push);
   fallen(ctx, events, push);
   for (const e of notices(ctx.chat, ctx.characters, ctx.states, ctx.world, ctx.now ?? chatTime(ctx.chat, ctx.world))) push(e);
   return events;
@@ -1621,7 +1623,10 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // What people eat and drink does to them is the engine's to say: the model takes Hunger down for a meal.
       if (def.tags?.length) return;
       const amt = amountOf(a.amount, `${def.name} (${a.reason})`, target.id, events);
-      if (amt) push(resourceEvent(target.id, def.key, amt, a.reason));
+      // A bar that is full or empty already goes no further.
+      const have = ctx.states[target.id]?.resources[def.key] ?? barStart(def);
+      const to = Math.max(barMin(def), Math.min(barMax(def, ctx.states[target.id]), have + amt));
+      if (to !== have) push(resourceEvent(target.id, def.key, to - have, a.reason));
       return;
     }
 
@@ -2075,6 +2080,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "equip":
       return `${name} ${e.equipped ? "equips" : "unequips"} ${e.itemName}`;
     case "identify": {
+      if (!e.won && e.how === "held") return "";
       if (!e.won) return `${name} can't tell more about the ${e.itemName}`;
       const wrong = e.curse ? `Its defect: ${e.curse}` : "";
       if (e.how === "held") return `${name} feels something wrong with the ${e.itemName}. ${wrong}`.trim();

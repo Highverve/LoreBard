@@ -7,7 +7,7 @@ import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
-import { genderIn, isDim, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
+import { genderIn, goesByName, isDim, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
 import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter } from "./monsters";
 import { ASKS_TO_TRADE, HOURS, JOINS, MONEY as PAYS, RESTS, SUM } from "./cues";
@@ -28,7 +28,7 @@ import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
 import { isInterior } from "./climate";
 import { lineage, placesOn } from "./map";
-import { childHere } from "./minors";
+import { childHere, ofDesire } from "./minors";
 import { checkInside, guessInside } from "./travel";
 import type { Option } from "./gameai";
 
@@ -375,6 +375,8 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
     .filter((a) => a.kind !== "cast" || monsters.has(norm(a.actor)) || namesSpell(text, a.spell))
     // Only the speaker casts, and only what they know ("coercive magic" in Voss's mouth isn't Voss casting Bram's spell).
     .filter((a) => a.kind !== "cast" || (sameName(a.actor, speaker) && knows(ctx, a.actor, a.spell)))
+    // Desire moves a bar only when the words have it.
+    .filter((a) => a.kind !== "resource" || !ofDesire({ name: a.resource }) || ofDesire({ name: text }))
     // No second contest for what was just rolled between the same two (the reply only plays out the result).
     .filter((a) => a.kind !== "contest" || !justContested(ctx, messageIndex, a.actor, a.target))
     // A lesson has to be about something there is, named in the text, and new to them.
@@ -498,7 +500,7 @@ function justContested(ctx: Ctx, idx: number, a: string, b: string): boolean {
  * the current place, not somewhere to travel to.
  */
 /** A piece of furniture or a corner of a room: "Older Diver's Card Table". Nobody travels there. */
-export const isSpot = (name: string) => /\b(table|booth|stool|bench|chair|armchair|couch|sofa|bedside|desk|fireside|windowsill|seat|rug)s?$/i.test(name.trim());
+export const isSpot = (name: string) => /\b(table|booth|stool|bench|chair|armchair|couch|sofa|bedside|desk|fireside|windowsill|seat|rug|doorway|threshold|doorstep)s?$/i.test(name.trim());
 
 export function isPosition(name: string): boolean {
   const n = norm(name).replace(/^the\s+/, "");
@@ -923,11 +925,15 @@ const sharesWord = (text: string, about: string) => {
   const want = stems(about);
   return [...stems(text)].some((w) => want.has(w));
 };
+/** Words of using something up, whatever they call it. */
+const USES_UP = /\b(heal\w*|cur(e|es|ing)|drink\w*|drank|sip\w*|swallow\w*|quaff\w*|gulp\w*|swig\w*|eat\w*|ate|bit(e|es|ing)|chew\w*|nibble\w*|munch\w*|appl(y|ies|ied|ying)|smear\w*|rub\w*|us(e|es|ed|ing)|read\w*|unroll\w*|recit\w*|uncork\w*|pour\w*|sprinkl\w*|burn\w*|light\w*|crush\w*|throw\w*|hurl\w*|toss\w*|break\w*|smash\w*|inhal\w*|sniff\w*|activat\w*|trigger\w*)\b/i;
 /** "a mana elixir" isn't their healing potion; "the vial" may well be. */
-function meansItem(text: string, about: string): boolean {
+export function meansItem(text: string, about: string): boolean {
   const m = /\b([a-z']+) (?:potion|elixir|vial|flask|bottle|draught|tonic|salve|scroll|philter)s?\b/i.exec(text);
   const plain = /^(a|an|the|his|her|their|my|one|last|small|little|another|its|this|that|old|glass)$/i;
-  return !m || plain.test(m[1]) || about.toLowerCase().includes(m[1].toLowerCase());
+  // Picking apples uses up nothing they carry.
+  if (!m) return USES_UP.test(text) || sharesWord(text, about);
+  return plain.test(m[1]) || about.toLowerCase().includes(m[1].toLowerCase());
 }
 
 const EVERYTHING = /\b(everything|anything|whatever|all of (it|them)|(it|them) all|take all|the lot|contents|loot|empt(y|ies)|clear|ransack)\b/i;
@@ -1009,6 +1015,24 @@ export function setsDown<T extends { name: string; quantity: number }>(done: str
     }
   }
   return out;
+}
+const HOLDS_OUT = /\b(?:giv(?:e|es|ing)|gave|hand(?:s|ed|ing)?|pass(?:es|ed|ing)?|offer(?:s|ed|ing)?|present(?:s|ed|ing)?|hold(?:s|ing)?\b[^.!?"]*\bout|held\b[^.!?"]*\bout|deliver\w*)\b/i;
+/** Someone taking what is held out to them, and keeping it. */
+const TAKES_IT = /(?<!\b(?:you|not|never)\s)\b(?:snatch\w*|tak(?:es|ing)|took|accept\w*|grab\w*|receiv\w*|seiz\w*|pluck\w*|collect\w*|relieves you of)\s+([^.!?"]{0,60})/gi;
+const LOOKS_AT_IT = /\b(examin\w*|inspect\w*|stud(?:y|ies|ying)|apprais\w*|squint\w*|weigh\w*|turn(?:s|ing) (?:it|them) (?:over|in)|(?:hand|giv|pass|slid)\w* (?:it|them) back|coins?|price|worth)\b/i;
+/** What the player held out that the reply shows being taken. Only shown for a price, or for a look, stays theirs. */
+export function handedOver<T extends { name: string; quantity: number }>(offer: string, reply: string, pack: T[]): { item: T; quantity: number }[] {
+  if (LOOKS_AT_IT.test(reply) || /\b(sell|buy|price|worth|how much|trade|have a look|take a look|look at)\b/i.test(offer)) return [];
+  const parts = saidAndDone(offer).done.split(/[.!?;]+\s*/).filter((p) => HOLDS_OUT.test(p) && !NOT_NOW.test(p));
+  const taken = [...reply.matchAll(TAKES_IT)].map((m) => m[1].toLowerCase());
+  return pack.flatMap((item) => {
+    const last = item.name.toLowerCase().replace(/\s*\([^)]*\)/g, "").match(/[\p{L}'-]+/gu)?.pop();
+    if (!last || last.length < 3) return [];
+    const word = `(?<![\\p{L}])${last.replace(/s$/, "")}s?(?![\\p{L}])`;
+    const part = parts.find((p) => new RegExp(word, "iu").test(p));
+    if (!part || !taken.some((t) => new RegExp(word, "iu").test(t) || /^(it|them|these|those|both)\b/.test(t))) return [];
+    return [{ item, quantity: new RegExp(`\\b(?:a|an|one)\\s+(?:[\\p{L}'-]+\\s+){0,2}${word}`, "iu").test(part) ? 1 : item.quantity }];
+  });
 }
 const FORCE = /\b(shov\w*|push\w*|grab\w*|grappl\w*|wrestl\w*|tackl\w*|trip(s|ped|ping)?|pin(s|ned|ning)?|restrain\w*|drag\w*|yank\w*|haul\w*|seiz\w*|throw\w*|threw|hurl\w*|slam\w*|forc\w*|wrench\w*|tear\w*|rip(s|ped|ping)?|overpower\w*|twist\w*|knock\w*|block\w*|chok\w*|strangl\w*|jerk\w*|pull\w*|catch\w*|tie(s|d)?|bind\w*|bound|kick\w*|shoulder(s|ed|ing)|ram(s|med|ming)?|charg\w*|bowl(s|ed|ing)? over|sweep\w*|lung\w*|hold(s|ing)? \S+( \S+)? (down|back|still|fast)|struggl\w*|against (his|her|their) will)\b/i;
 /** Taking someone's hand, or drawing them close, is no wrestling hold. */
@@ -1329,6 +1353,13 @@ interface RawPerson {
 export const saysTheirName = (text: string, name: string) =>
   /^\p{Lu}/u.test(name) && new RegExp(`(?:\\bname['’]?s|\\bname is|\\bcalls? me|\\bI['’]m|\\bI am|\\bgo by)\\s+(?:the name of\\s+)?${callName(name).replace(/[^\p{L}\p{N} ]/gu, ".")}(?![\\p{L}])`, "iu").test(text);
 
+/** What it takes to look the part: a baker isn't dressed as a thief for want of a better word. */
+const TELLS: Record<string, RegExp> = {
+  thief: /\b(thie(f|ves)|rogue|steal\w*|pickpocket|cutpurse|burglar|robber|bandit|smuggler|outlaw|hooded|shady|furtive)\b/i,
+  barkeep: /\b(bar|barkeep\w*|barmaid|bartender|barman|inn|innkeep\w*|tavern|serv(es|er|ing)|landlord|landlady|publican|host(ess)?|kitchen|cook|bak(er|es|ing))\b/i,
+  beggar: /\b(beg\w*|ragged|rags|destitute|homeless|vagrant|poor)\b/i,
+};
+
 export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: AbortSignal): Promise<Action[]> {
   const msg = ctx.chat.messages[messageIndex];
   if (!msg || msg.role === "system") return [];
@@ -1361,7 +1392,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const dim = crowd.filter((m) => isDim(m.name));
   const NEW = "someone else";
   const bestiary = ctx.bestiary ?? [];
-  const result = await completeJSON<{ people: (RawPerson & { was?: string })[]; creatures: { name: string; count: number; threat: Threat; looks: string }[] }>({
+  const result = await completeJSON<{ people: (RawPerson & { was?: string })[]; creatures: { name: string; count: number; threat: Threat; looks: string; in_sight?: boolean }[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "people_in_scene",
@@ -1398,8 +1429,9 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
               count: { type: "integer" },
               threat: { type: "string", enum: THREATS.map((t) => t.key) },
               looks: { type: "string", maxLength: 110 },
+              in_sight: { type: "boolean" },
             },
-            required: ["name", "count", "threat", "looks"],
+            required: ["name", "count", "threat", "looks", "in_sight"],
           },
         },
       },
@@ -1417,7 +1449,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
           (dim.length ? `${dim.map((m) => m.name).join(" and ")} (under KNOWN) could not be made out before. was = that exact name for whoever the LATEST message now shows them to be, else "${NEW}". ` : "") +
           "Ignore animals and crowds without a single person singled out. Someone from a group under KNOWN (\"Guards\") uses that group's name rather than a new entry (\"a guard\", \"the guard's companion\"). Return an empty list if no one qualifies.\n\n" +
           "creatures: monsters, hostile beasts or enemies who arrive ready to fight or threaten in the LATEST message (attacking, charging, emerging, surrounding), and are NOT already under IGNORE. Not people who are merely rude or armed. " +
-          "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. " +
+          "name = the exact name from BESTIARY if one fits, else a short kind name (\"Wolf\", \"Ash Wraith\"); count = how many are in the fight; threat = how dangerous (harmless, minion, standard, elite, boss, legendary); looks = a short description. in_sight = true when it is where the group is and can be seen; false when it is only heard, guessed at, or still somewhere else (noises below, a howl far off). " +
           "A creature listed under creatures is not also listed under people. Usually creatures is empty.\n\n" +
           `IGNORE (already tracked, also when the text calls them by their work): ${present.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`).join(", ") || "nobody"}\n` +
           `KNOWN: ${[...near.map((c) => `${c.name} (${[c.stats.className, ...wasCalled(c).map((l) => `also called "${l}"`)].join(", ")})`), ...crowd.map((m) => m.name)].join(", ") || "nobody"}\n` +
@@ -1457,6 +1489,11 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
       if (speaker.name !== name) actions.push({ kind: "crowd_note", name: speaker.name, detail: `named ${name}` });
       continue;
     }
+    const nameless = known || member || !p.present ? undefined : goesByName(crowd, name, fact ?? "", p.gender);
+    if (nameless) {
+      actions.push({ kind: "crowd_note", name: nameless.name, detail: `named ${name}` });
+      continue;
+    }
     if (known) {
       if (p.present) actions.push({ kind: "enter", who: known.name });
     } else if (member) {
@@ -1474,11 +1511,13 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
       // The rest of the crowd is scenery: two new figures a message, and one group of people.
       const fresh = actions.flatMap((a) => (a.kind === "crowd_add" ? [a.name] : []));
       if (fresh.length >= 2 || (isGroup(name) && (fresh.some(isGroup) || crowd.filter((m) => isGroup(m.name)).length >= 2))) continue;
-      actions.push({ kind: "crowd_add", name, detail: fact || undefined, tags: [p.gender, p.age, p.ancestry, p.role].filter((t) => t && t !== "unknown" && t !== "other") });
+      actions.push({ kind: "crowd_add", name, detail: fact || undefined, tags: [p.gender, p.age, p.ancestry, p.role].filter((t) => t && t !== "unknown" && t !== "other" && !(TELLS[t] && !TELLS[t].test(`${name} ${fact ?? ""}`))) });
     }
   }
   for (const m of result.creatures ?? []) {
-    const name = m.name?.trim();
+    // "Rats or small creature": the first will do.
+    const name = m.name?.split(/\s+or\s+|\s*\/\s*/i)[0].trim();
+    if (m.in_sight === false) continue;
     if (!name || presentNames.some((n) => n === name.toLowerCase() || n.replace(/ \d+$/, "") === name.toLowerCase())) continue;
     if (isGone(ctx.chat, name)) continue;
     actions.push({ kind: "monster_add", name, count: m.count, threat: m.threat, detail: m.looks?.trim() || undefined });
@@ -1561,6 +1600,18 @@ ${near.map((l) => `- ${l.name}: ${closed.has(l.id) ? "CLOSED to them" : "open to
  * weren't known. Never asked of the player's own messages: their words don't
  * put things in the world.
  */
+/** "Fresh apples tumble into your palms": what is in the player's hands is theirs, not lying about. */
+export function inHands(text: string, name: string, player: string): boolean {
+  const last = name.toLowerCase().split(/\s+/).pop() ?? "";
+  const whose = `(?:your|${callName(player).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".")}['’]s)`;
+  const holds = new RegExp(`\\b(?:in|into|to|onto|fills?|filling)\\s+${whose}\\s+(?:\\p{L}+\\s+)?(?:hands?|palms?|arms|grasp|fingers)\\b`, "iu");
+  return !!last && text.toLowerCase().split(/(?<=[.!?])\s+/).some((s) => {
+    const at = holds.exec(s)?.index;
+    // It has to come before the hands: "in your hand the lantern shows a chest" gives nobody a chest.
+    return at !== undefined && s.slice(0, at).includes(last) && !/\b(not?|never|almost|nearly|if|would|could|out of|from)\b/.test(s.slice(0, at));
+  });
+}
+
 export async function detectThings(ctx: Ctx, messageIndex: number, signal?: AbortSignal): Promise<Action[]> {
   const msg = ctx.chat.messages[messageIndex];
   if (!msg || msg.role === "system" || msg.role === "user") return [];
@@ -1602,7 +1653,7 @@ ${here.map((t) => `- ${t.thing.name}: ${stateWords(t).join(", ").toLowerCase() |
 - changes: known objects that the latest message shows ending up in ANOTHER state than the one listed. now = open, closed, unlocked, lit, out (no longer lit), damaged (struck, but holding), broken (of no more use), gone (carried away or destroyed without a trace), changed (anything else that lasts). how = for "changed", the new state in 1-3 words ("overturned", "soaked"); else "". Only what really happens in it: not plans, tries, orders, or an object being looked at or mentioned. Usually empty.
 ` : ""}
 - new_objects: objects standing or lying in the scene that the latest message describes and that aren't known yet, which someone could walk up to and open, light, break, search or pick up. At most two, the ones that matter most. Usually empty.
-  Never: anything someone wears, holds, plays, carries, eats or drinks, or that is theirs ("his lute", "the guard's spear"); furniture mentioned in passing; parts of the building; people, animals, plants, food; things only talked about or remembered.
+  Never: what lies inside a container that is opened or looked into; anything someone wears, holds, plays, carries, eats or drinks, or that is theirs ("his lute", "the guard's spear"); furniture mentioned in passing; parts of the building; people, animals, plants, food; things only talked about or remembered.
   where = "here" if it stands where the group is, or where they arrive in the message. If someone only points to it or tells of it in another place they could go to, the short name of that place ("Textile Quarter").
 ${THING_GUIDE}`,
       },
@@ -1642,7 +1693,17 @@ ${THING_GUIDE}`,
     // "The bard strums his lute": it's the bard's, not the room's.
     if (((thing.takes || (thing.durability ?? 9) <= 2) && /\p{L}['’]s\s/u.test(r.name)) || (thing.takes || ON_THEM.test(thing.name)) && (/\p{L}['’]s\s/u.test(r.name) || belongs(text, last) || crowdHere(ctx.chat).some((m) => m.details.some((d) => d.toLowerCase().includes(last))))) continue;
     const at = r.where?.trim() ?? "";
+    // What lies in the barrel is the barrel's, and counted there.
+    const within = at.match(/^(?:inside|in|within)\s+(?:of\s+)?(?:the\s+|an?\s+)?(.+)$/i)?.[1];
+    if (named(here, within ?? at, (t) => t.thing.name) && at) continue;
+    const tells = text.toLowerCase().split(/(?<=[.!?])\s+/).find((x) => x.includes(last)) ?? "";
+    if (/\b(inside|contents|within|contain(?:s|ing)|holds|filled with)\b/.test(tells) && here.some((x) => x.open && x.thing.holds && sharesWord(tells, x.thing.name))) continue;
     const away = at && !/\b(paces?|steps?|meters?|metres?|feet|yards?|away|near|beside|behind|corner|middle|center|centre|table|stall|floor|wall|ground)\b/i.test(at) && !/^(here|there|over there|nearby|unknown|none|scene|this place|same)$/i.test(at) && !sharesWord(place.name, at) ? at : undefined;
+    const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
+    if (player.character && thing.takes !== false && (thing.durability ?? 9) <= 3 && inHands(text, thing.name, player.name)) {
+      actions.push({ kind: "gain_item", actor: player.name, item: thing.name });
+      continue;
+    }
     actions.push({ kind: "thing_add", thing, ...(away && { at: away }) });
   }
   return actions;

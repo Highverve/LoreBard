@@ -11,11 +11,11 @@ export const ADULT = 18;
 /** The youngest someone can be and still be played. */
 export const YOUNGEST_PLAYED = 12;
 
-const YOUNG = "child|children|kids?|toddlers?|infants?|bab(?:y|ies)|newborns?|boys?|girls?|urchins?|youngsters?|lads?|lass(?:es)?|schoolboys?|schoolgirls?|teens?|teenagers?|adolescents?";
+const YOUNG = "child|children|kids?|toddlers?|infants?|bab(?:y|ies)|newborns?|boys?|girls?|urchins?|youngsters?|lads?|lass(?:es)?|schoolboys?|schoolgirls?|teens?|teenagers?|adolescents?|youths?|younglings?";
 /** Words that end a description of someone and begin one of somebody else: "a guard WITH a child", "a woman WHO lost a boy". */
 const ONTO = "with|who|whose|whom|of|for|to|from|that|which|in|on|at|by|and|or|but|near|beside|behind|like|as|raising|searching|seeking|guarding|protecting|woman|women|man|men|mother|father|teacher|nurse|guard|keeper";
 /** The one described, as a child: "A barefoot street child", "Pip is a clever boy", "Village children". Not a child they have, lost or look after. */
-const IS_YOUNG = new RegExp(`^\\W*(?:[^.!?]{0,60}?\\b(?:is|are)\\s+|[^.,!?]{1,40},\\s+)?(?:(?:an?|the|this|that|some|two|three|a group of|a pack of|a gang of)\\s+)?(?:(?!(?:${ONTO})\\b)[\\p{L}'’-]+,?\\s+){0,4}?(?:${YOUNG})\\b(?!\\s+(?:of\\b|at heart))(?!['’]s)`, "iu");
+const IS_YOUNG = new RegExp(`^\\W*(?:[^.!?]{0,60}?\\b(?:is|are)\\s+|[^.,!?]{1,40},\\s+)?(?:(?:an?|the|this|that|some|two|three|(?:an?\\s+)?(?:small\\s+|little\\s+|noisy\\s+)?(?:group|pack|gang|band|crowd|bunch|pair|trio|handful|cluster|couple)\\s+of)\\s+)?(?:(?!(?:${ONTO})\\b)[\\p{L}'’-]+,?\\s+){0,4}?(?:${YOUNG})\\b(?!\\s+(?:of\\b|at heart))(?!['’]s)`, "iu");
 /** Named by whose they are: "the baker's boy". */
 const SOMEONES = new RegExp(`^\\W*(?:the\\s+)?[\\p{L} -]+['’]s\\s+(?:${YOUNG})\\W*$`, "iu");
 const TEENAGE = /\b(?:teen-?aged?|underage|prepubescent|pre-?teen|adolescent)\b/i;
@@ -79,6 +79,9 @@ export const ROMANTIC = /\b(seduc\w*|flirt\w*|kiss\w*|romanc\w*|romantic\w*|lust
 /** Plainly sexual words. Few and unmistakable, so a kiss goodnight or a naked flame is not among them. */
 const SEXUAL =
   /\b(sex(?! (?:of|at birth))|sexual\w*|sexy|erotic\w*|orgasm\w*|arous(?:ed|al)(?! (?:\w+ )?(?:suspicions?|curiosity|interest|anger|from))|genitals?|nipples?|(?:her|your|my|bare) breasts|cleavage|grop(?:e|es|ed|ing) (?:her|him|his|you|your|them|me|my)|fondl(?:e|es|ed|ing)|undress\w*|seduc\w*|lustful\w*|(?:make|makes|making|made) love|(?:is|are|was|were|stands?|lies?|lying|completely|fully|stark|half|gets?|strips?|strip) (?:naked|nude)(?! (?:steel|blade|flame)))\b/i;
+/** A bar or effect that is about desire: it stands still while a child is there. */
+export const ofDesire = (x: { name: string; text?: string }) => ROMANTIC.test(`${x.name} ${x.text ?? ""}`) || SEXUAL.test(`${x.name} ${x.text ?? ""}`);
+
 /** Words for a child that mean nothing else. */
 const A_CHILD = /\b(?:child|children|toddlers?|underage|preteens?|schoolgirls?|schoolboys?|little (?:girl|boy)s?|teen-?aged?|teenagers?)\b/i;
 

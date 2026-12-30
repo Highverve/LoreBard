@@ -1,7 +1,7 @@
 // Who gets a word in after the player's message, when only so many may answer.
 
 import type { Character, Chat, ID } from "../types";
-import { calledOut } from "./alike";
+import { calledOut, withoutTalkOf } from "./alike";
 import { callName } from "./callname";
 import { isPresent } from "./scene";
 
@@ -15,7 +15,8 @@ export function calledOn(chat: Chat, characters: Record<ID, Character>, crowd: N
   let at = from;
   while (at > 0 && chat.messages[at - 1].role === "system") at--;
   if (at > 0 && chat.messages[at - 1].role === "user") at--;
-  const text = chat.messages.slice(at, from).map((m) => m.swipes[m.activeSwipe]?.content ?? "").join("\n").toLowerCase();
+  const whole = chat.messages.slice(at, from).map((m) => m.swipes[m.activeSwipe]?.content ?? "").join("\n").toLowerCase();
+  const text = withoutTalkOf(whole, [...crowd.map((m) => m.name), ...chat.participants.map((p) => callName(characters[p.characterId]?.name ?? ""))]);
   if (!text) return [];
   const words = new Set(text.match(/[\p{L}\p{N}'’-]+/gu)?.map((w) => w.replace(/['’]s$/, "")) ?? []);
   const named = chat.participants

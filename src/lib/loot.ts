@@ -46,6 +46,7 @@ const TABLES: LootTable[] = [
   shop("cobblers", "Cobblers", "cobbler, shoemaker, bootmaker, leatherworker", "armor/feet", ": leather, belt"),
   shop("jewelers", "Jewelers", "jeweler, jeweller, jewelry, jewellery, goldsmith, silversmith", "armor/accessory", "misc/accessory", ": ring, ringlet, necklace, pendant, bracelet, amulet, brooch, earring, gem"),
   shop("taverns", "Taverns", "tavern, inn, innkeeper, barkeep, brewer, baker, cook, food", "consumable: food, drink, ale, beer, wine, mead, cider, spirits, nectar, tea, coffee, bread, cheese, meat, pie, stew, soup, fruit, ration"),
+  shop("grocers", "Grocers", "grocer, greengrocer, spice, produce, fruit, butcher, fishmonger, fish, salt, tea", "consumable: food, spice, herb, salt, pepper, saffron, cinnamon, cardamom, sugar, honey, oil, tea, coffee, nectar, bread, cheese, meat, fish, fruit, berry, vegetable, mushroom, root, seed, leaves, ration", ": spice, herb, salt, pepper, incense, resin, honey, tea"),
   shop("alchemists", "Alchemists", "alchemist, apothecary, herbalist, herb, potion, healer", "consumable: potion, elixir, tonic, draught, tincture, vial, salve, balm, ointment, poultice, antidote, remedy, oil, herb, tea"),
   shop("provisioner", "Provisioners", "provisioner, chandler, quartermaster", "consumable", "misc"),
   shop("arcanists", "Arcanists", "arcanist, arcane, enchanter, enchantress, enchantment, wandmaker, staff, stave, magical", "weapon/focus", ": staff, stave, wand, rod, scepter, sceptre, orb, focus, grimoire, scroll"),
@@ -61,7 +62,7 @@ export const KINDS_LOOTED: ItemKind[] = ["weapon", "armor", "consumable", "misc"
 const WERE: { id: string; name: string; tags: string; now: string[] }[] = [
   { id: "smiths", name: "Smiths", tags: "smith,blacksmith,weaponsmith,armorer,armourer,fletcher,bowyer,weapon,blade,forge", now: ["blacksmiths", "weaponsmiths", "armorers", "bowyers"] },
   { id: "clothiers", name: "Clothiers", tags: "tailor,haberdasher,outfitter,clothier,clothing,garment,seamstress,leatherworker", now: ["tailors", "hatters", "cobblers"] },
-  { id: "provisioners", name: "Provisioners", tags: "alchemist,apothecary,herbalist,herb,potion,healer,tavern,inn,innkeeper,barkeep,provisioner,chandler", now: ["taverns", "alchemists", "provisioner"] },
+  { id: "provisioners", name: "Provisioners", tags: "alchemist,apothecary,herbalist,herb,potion,healer,tavern,inn,innkeeper,barkeep,provisioner,chandler", now: ["taverns", "grocers", "alchemists", "provisioner"] },
   { id: "curios", name: "Curios", tags: "jeweler,jeweller,curio,antique,antiquarian,fence,tinker", now: ["jewelers", "arcanists", "trinkets"] },
 ];
 /** A table saved when it only knew kinds: one of the first merchants nobody changed becomes those it stood for, any other keeps its kinds as filters. */

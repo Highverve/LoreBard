@@ -94,7 +94,7 @@ function planNote({ plan, chat }: BuildArgs, name: string, characters: Record<st
   const mind = p.intent ? ` On ${name}'s mind: ${p.intent}` : "";
   if (p.kind === "talk") return ` This turn ${name} doesn't attack, cast or use anything: words, looks and small movements only.${mind}`;
   if (p.kind === "call") return ` This turn ${name} does this: ${p.label}. No attack, spell or item.${mind}`;
-  if (p.kind === "flee" && !events.some((e) => e.type === "scene" && e.change === "leave")) return ` This turn is settled. Write one or two sentences: ${name} bolts for a way out, finds it blocked, and backs up, alive, unhurt by it and cornered. Nobody strikes, catches or kills ${name} in this reply, and ${name} strikes nobody.${mind}`;
+  if (p.kind === "flee" && !events.some((e) => e.type === "scene" && e.change === "leave")) return ` This turn is settled. Write one or two sentences: ${name} bolts for a way out, finds it blocked, and backs up, alive, unhurt by it and cornered. The one who runs is ${name}, nobody else. Nobody strikes, catches or kills ${name} in this reply, and ${name} strikes nobody.${mind}`;
   if (p.kind === "flee") return ` This turn ${name} flees, and gets away: by the end of the reply ${name} is gone from the scene.${mind}`;
   if (p.kind === "truce") return ` This turn ${name} ${events.some((e) => e.type === "combat") ? "holds back and offers a truce, in words. No attack, spell or item, and nobody has answered yet" : "falters, torn between fighting on and giving way. No attack, spell or item"}.${mind}`;
   const outcome = outcomeNote(chat, p.action, events, characters, states);
@@ -133,7 +133,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => ["condition", "effect", "item", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");

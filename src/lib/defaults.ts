@@ -125,6 +125,9 @@ export function migrateCharacter(c: Character): Character {
 }
 
 export function migrateChat(chat: Chat): Chat {
+  // A creature that was taken back once left its place in the scene behind.
+  const lost = (p: Chat["participants"][number]) => !!p.monster && !chat.monsters?.some((m) => m.id === p.characterId);
+  if (chat.participants.some(lost)) chat = { ...chat, participants: chat.participants.filter((p) => !lost(p)) };
   if (chat.participants.every((p) => p.state.resources && p.status && p.status !== "dead")) return chat;
   return {
     ...chat,

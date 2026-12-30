@@ -8,6 +8,7 @@
  */
 import type { Character, Chat, GameEvent, ID, Message, World } from "../types";
 import { newId } from "./defaults";
+import { isMonsterCharacter } from "./monsters";
 import { applySceneEvents, chatPlaces, findCrowd, isGone, withGone, withoutGone } from "./scene";
 
 const textOf = (m: Message) => m.swipes[m.activeSwipe]?.content ?? "";
@@ -61,7 +62,8 @@ function sceneAt(chat: Chat, kept: Message[], characters: Record<ID, Character>,
 
   for (const m of kept) {
     // Speaks without having entered: a background figure since made into a character. They're here from now on.
-    if (m.role === "character" && m.characterId && !c.participants.some((p) => p.characterId === m.characterId) && characters[m.characterId])
+    // A creature whose coming was taken back isn't.
+    if (m.role === "character" && m.characterId && !c.participants.some((p) => p.characterId === m.characterId) && characters[m.characterId] && !isMonsterCharacter(characters[m.characterId]))
       c = applySceneEvents(c, [{ type: "scene", change: "enter", characterId: m.characterId }], characters);
     c = applySceneEvents(c, eventsOf(m), characters);
     if (m.role !== "system") continue;

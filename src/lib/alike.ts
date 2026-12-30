@@ -57,6 +57,7 @@ const TRADES = [
   /^(blacksmith|smith)$/,
   /^(priest|priestess|cleric)$/,
   /^(sailor|seaman|deckhand)$/,
+  /^(baker|bread-?maker)$/,
 ];
 const join = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/\b(bar|tavern|inn|shop|serving|stall) (keep(?:er)?|tender|maid|man|girl|woman|boy)\b/g, "$1$2");
 const trade = (word: string) => {
@@ -104,6 +105,17 @@ export function formerLabels(chat: Chat): { label: string; name: string }[] {
   });
 }
 
+/** The nameless one here whom a new name belongs to, going by the work both are said to do: Margit "works as a baker", and a harried bread-maker stands in the kitchen. */
+export function goesByName<T extends { name: string; tags?: string[]; details: string[] }>(crowd: T[], name: string, fact: string, gender?: string): T | undefined {
+  if (!/^\p{Lu}/u.test(name) || readLabel(name).head.startsWith("#") || isGroup(name)) return undefined;
+  const does = new Set(join(fact).split(/[^\p{L}'-]+/u).filter(Boolean).map(trade).filter((t) => t.startsWith("#")));
+  const fits = crowd.filter((m) => {
+    const theirs = genderIn(m.tags);
+    return does.has(readLabel(m.name).head) && !isGroup(m.name) && !m.details.some((d) => /\bnamed? (?:is )?\p{Lu}/u.test(d)) && !(theirs && genderIn([gender ?? ""]) && theirs !== gender);
+  });
+  return fits.length === 1 ? fits[0] : undefined;
+}
+
 /** The gender among the looks kept with a background figure. */
 export const genderIn = (tags?: string[]) => tags?.find((t) => t === "man" || t === "woman");
 
@@ -138,6 +150,20 @@ export function isDim(label: string): boolean {
   if (isGroup(label)) return false;
   const main = join(label).replace(/[^\p{L}\s'-]/gu, " ").trim().split(/\s+(?:with|in|at|of|by|from|on|behind|near|wearing)\s+/)[0];
   return /^(person|figure|stranger|someone|somebody|newcomer|visitor|silhouette|shape|shadow|voice|individual|arrival|passer-?by|presence)$/.test(main.split(/\s+/).pop() ?? "");
+}
+
+/**
+ * The words without the names of those only talked about: "Margit asks if there
+ * is cider" is said to somebody else. Names outside of speech stay, and so does
+ * "Margit, is there cider?".
+ */
+export function withoutTalkOf(text: string, names: string[]): string {
+  const all = names.map((n) => n.trim().replace(/^(the|an?)\s+/i, "").replace(/[^\p{L}\p{N} ]/gu, ".")).filter((n) => n.length > 2);
+  if (!all.length) return text;
+  const who = `(?:the\\s+)?(?:${all.sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`;
+  const does = "(?:asks?|asked|says?|said|told|tells|needs?|needed|wants?|wanted|sent|sends|seems|thinks|knows|gave|gives|promised|mentioned|(?:is|was|has|had|will|would)(?!\\s+(?:you|there|it|this|that)\\b))";
+  const only = new RegExp(`(?<!\\p{L})(?:(?:for|from|about|of|with)\\s+${who}|${who}['’]s|${who}(?=\\s+${does}(?!\\p{L})))`, "giu");
+  return text.replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, (speech) => speech.replace(only, " "));
 }
 
 /** Which of these background figures a text speaks of: by name, or by what they are when that fits only one. */

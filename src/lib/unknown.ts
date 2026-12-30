@@ -11,7 +11,8 @@ import { fitOf } from "./body";
 import { chatTime } from "./calendar";
 import { rarityOf } from "./items";
 import { worldLoot } from "./loot";
-import { deriveStates, isDead, type States } from "./mechanics";
+import { roll } from "./dice";
+import { abilityMod, deriveStates, fmtMod, isDead, type States } from "./mechanics";
 import { asTheyAre, attributesOf, effectOf, itemRules, rulesFor, rulesOf } from "./rules";
 import { isMonsterCharacter } from "./monsters";
 import { isPresent } from "./scene";
@@ -26,7 +27,7 @@ const low = (s: string) => s.trim().toLowerCase();
 /** The Intelligence that knows a thing of each rarity on sight; null: nobody does. */
 export const SIGHT: Record<Rarity, number | null> = { common: 0, uncommon: 12, rare: 17, very_rare: 20, legendary: null, artifact: null };
 export const sightOf = (world?: Pick<World, "loot">): Record<Rarity, number | null> => ({ ...SIGHT, ...worldLoot(world).sight });
-/** Hours something cursed is worn or held before it shows. */
+/** Hours of wearing or holding something cursed between two chances to notice. */
 export const curseHours = (world?: Pick<World, "loot">) => worldLoot(world).curseHours ?? 24;
 
 export const recognizes = (wits: number, rarity: Rarity | undefined, world?: Pick<World, "loot">) => {
@@ -269,7 +270,20 @@ export function toldPlainly(chat: Chat, veil: Veil): Chat {
 /** The attribute that looks things over, by this world's name for it. */
 export const witsName = (c: Character) => attributesOf(rulesFor(c)).find((a) => a.as.includes("int"))?.name ?? "Intelligence";
 
-/** What the group notices by itself as time goes on: what someone among them knows, and what has been wrong with something worn for too long. */
+/** Days they have worn it without noticing anything. */
+function missed(chat: Chat, who: ID, item: Item): number {
+  let n = 0;
+  for (const m of chat.messages)
+    for (const e of m.swipes[m.activeSwipe]?.events ?? []) {
+      if (!("itemName" in e) || !("actorId" in e) || e.actorId !== who || low(e.itemName) !== low(item.name)) continue;
+      if (e.type === "identify" && e.how === "held" && !e.won) n++;
+      // Taken off, the days start over.
+      else if ((e.type === "equip" && !e.equipped) || (e.type === "item" && e.delta < 0 && !fitOf(item))) n = 0;
+    }
+  return n;
+}
+
+/** What the group notices by itself as time goes on: what someone among them knows, and what is wrong with something they wear. */
 export function notices(chat: Chat, characters: Record<ID, Character>, states: States, world: World | undefined, now: number): GameEvent[] {
   const out: GameEvent[] = [];
   const held = chat.participants.filter((p) => isPresent(p) && (p.status === "group" || p.characterId === chat.playerCharacterId)).flatMap((p) => (states[p.characterId]?.inventory ?? []).filter((i) => i.veiled).map((i) => ({ who: p.characterId, i })));
@@ -281,7 +295,21 @@ export function notices(chat: Chat, characters: Record<ID, Character>, states: S
       out.push({ type: "identify", actorId: wise.c.id, itemName: i.name, how: "sight", won: true, as: veilName(chat, i.name) });
     if (!cursesOf(i).some((u) => u.when === "worn")) continue;
     const since = wornSince(chat, who, i, world);
-    if (since !== undefined && now - since >= curseHours(world) * 60) out.push({ type: "identify", actorId: who, itemName: i.name, how: "held", won: true, curse: curseNames(i, rulesOf(world)), ...(veil.hides(i.name) && { as: veil.item(i).name }) });
+    const c = characters[who];
+    if (since === undefined || !c) continue;
+    // One roll for each day of it. A miss is kept but never told: it would give the curse away.
+    let days = Math.floor((now - since) / (curseHours(world) * 60)) - missed(chat, who, i);
+    const mod = abilityMod(asTheyAre(c, states[who]).stats.abilities.int ?? 10);
+    const dc = inspectDc(i, true);
+    let r: ReturnType<typeof roll> | undefined;
+    for (; days > 0; days--) {
+      r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
+      if (r.total >= dc) break;
+      out.push({ type: "identify", actorId: who, itemName: i.name, how: "held", won: false });
+    }
+    if (days <= 0 || !r) continue;
+    out.push({ type: "roll", actorId: who, label: `Notice something about the ${veil.item(i).name} (${attributesOf(rulesFor(c)).find((a) => a.as.includes("int"))?.short ?? "INT"}) vs DC ${dc}: success`, expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
+    out.push({ type: "identify", actorId: who, itemName: i.name, how: "held", won: true, curse: curseNames(i, rulesOf(world)), ...(veil.hides(i.name) && { as: veil.item(i).name }) });
   }
   return out;
 }

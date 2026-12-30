@@ -10,6 +10,7 @@
  */
 import { meantPlace } from "./scene";
 import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
+import { joined, without } from "./itembars";
 import { copyFields, rarityOf } from "./items";
 import { RESOURCE, between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
 import { carriesThings } from "./monsters";
@@ -100,6 +101,7 @@ export function applyThing(scene: SceneThings, e: GameEvent) {
     h.coins = Math.max(0, h.coins + (e.coins ?? 0));
     for (const w of e.items) {
       const has = h.items.find((x) => same(x.name, w.name));
+      if (has && (has.pieces || w.pieces)) has.pieces = w.quantity < 0 ? without(has, -w.quantity, w.pieces) : joined(has, w.quantity, w.pieces);
       if (has) has.quantity += w.quantity;
       else if (w.quantity > 0) h.items.push({ ...w });
     }

@@ -11,6 +11,7 @@ import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Lo
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
 import { activeQuests, currentStep, isReport, questBriefing, type ChatQuest, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
+import { stateOf } from "./itembars";
 import { isMonsterCharacter } from "./monsters";
 import { SNEAK, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
@@ -133,7 +134,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -318,7 +319,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
   const now = asTheyAre(c, st);
   const rules = rulesFor(c);
   const items = st?.inventory ?? c.inventory;
-  const label = (i: (typeof items)[number]) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}`;
+  const label = (i: (typeof items)[number]) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}${stateOf(i, rules) ? ` (${stateOf(i, rules)})` : ""}`;
   // What they have on matters: undressed characters should know it.
   const worn = items.filter((i) => i.equipped && !isHeld(i)).map(label);
   const off = items.filter((i) => i.kind === "armor" && !i.equipped).map(label);

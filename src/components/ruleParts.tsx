@@ -45,7 +45,7 @@ export function AmountInput({ value, onChange, className = "w-20", title }: { va
   );
 }
 
-const addBtn = "inline-flex items-center gap-1 rounded-full border border-dashed border-white/15 px-2.5 py-1 text-xs text-muted transition hover:border-white/30 hover:text-parchment";
+export const addBtn = "inline-flex items-center gap-1 rounded-full border border-dashed border-white/15 px-2.5 py-1 text-xs text-muted transition hover:border-white/30 hover:text-parchment";
 
 /** Any number of bars, each with how much it changes. */
 export function BarChanges({ value, onChange, options, start = "+10", add = "Bar" }: { value: BarChange[]; onChange: (v: BarChange[]) => void; options: BarOption[]; /** The amount a new one starts with. */ start?: string; add?: string }) {
@@ -273,6 +273,22 @@ export function EffectForm({ effect: e, onChange, rules, worn = false, shared = 
           <option value="">One item</option>
           <option value="all">Everything carried</option>
         </select>
+      )}
+
+      {!worn && !!rules.itemBars?.length && (
+        <Field label="Repairs or refills">
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="field w-44 px-2 py-1" aria-label="Item bar" value={e.restores?.key ?? ""} onChange={(ev) => patch({ restores: ev.target.value ? { key: ev.target.value, amount: e.restores?.amount ?? 10 } : undefined })}>
+              <option value="">Nothing</option>
+              {rules.itemBars.map((b) => (
+                <option key={b.key} value={b.key}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            {e.restores && <NumberField className="field w-20 py-1" integer min={1} max={9999} value={e.restores.amount} onChange={(amount) => patch({ restores: { ...e.restores!, amount } })} />}
+          </div>
+        </Field>
       )}
 
       <Field label="Changes bars">

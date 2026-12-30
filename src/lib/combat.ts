@@ -284,7 +284,7 @@ export const freeAction = (actor: ID, target: ID, f: FreeMove): Action => ({ kin
 /** "Blades, rank 2. +1 against wolves": its kind, their skill at it, and what it does. */
 function aboutWeapon(me: Character, st: ParticipantState, i: Item): string {
   const { kind, rank } = wield(me, st, i, undefined);
-  return [`${kind.name}${rank ? `, rank ${rank}` : ""}`, i.effect || i.description].filter(Boolean).join(". ");
+  return [i.out && (i.out === "broken" ? "Broken" : "Empty"), `${kind.name}${rank ? `, rank ${rank}` : ""}`, i.effect || i.description].filter(Boolean).join(". ");
 }
 
 /** Everything a character can do with a turn: weapons, actions, then what they carry. */
@@ -317,7 +317,7 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
   if (!brawl) strike(BARE_HANDS, fists(me, st, false).damage);
   for (const i of st.inventory)
     if (i.kind === "consumable" && i.quantity > 0)
-      moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+      moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", blocked: i.out && "Empty", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
   const held = heldBy(me, st);
   return held ? moves.map((m) => ({ ...m, blocked: held })) : moves;
 }

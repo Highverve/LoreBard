@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { Archive, Check, Coins, DoorClosed, Footprints, PackageOpen, Skull, Users, X } from "lucide-react";
-import type { ID } from "../types";
+import type { ID, Item, Ware } from "../types";
+import { rulesOf } from "../lib/rules";
+import { barText, tileBars } from "./ItemBars";
 import { useStore } from "../store";
 import { deriveStates, reach } from "../lib/mechanics";
 import { bodyIn, deriveThings, isGround } from "../lib/things";
@@ -32,7 +34,7 @@ export function HoldCard({ chatId, holdId, fresh, onClose }: { chatId: ID; holdI
   const body = bodyIn(holdId);
   const veil = useVeil(chatId);
   /** As it may be shown; it stays itself underneath. */
-  const shown = <T extends TileItem>(i: T): T => (veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : i);
+  const shown = (i: Item | Ware): TileItem => (veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : { ...i, strip: tileBars(i, rulesOf(world)), state: barText(i, rulesOf(world)) });
   const [picked, setTab] = useState<"there" | "pack" | null>(null);
   const [take, setTake] = useState<Record<string, number>>({});
   const [put, setPut] = useState<Record<string, number>>({});

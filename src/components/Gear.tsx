@@ -8,6 +8,7 @@ import { useImage } from "../lib/images";
 import { iconKey, rarityOf } from "../lib/items";
 import { effectDoes, rulesFor } from "../lib/rules";
 import { boundTo, cursesOf, curseNames, triedAlready, witsName } from "../lib/unknown";
+import { barText, BarStrip, tileBars } from "./ItemBars";
 import { useVeil } from "./useVeil";
 
 const SLOT_ICONS: Record<string, typeof Shirt> = { head: HardHat, chest: Shirt, back: PersonStanding, hands: Hand, hand: Hand, legs: PersonStanding, feet: Footprints, accessory: Gem };
@@ -44,7 +45,7 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect }: { onIn
   const veil = useVeil(chatId);
   const rules = rulesFor(c);
   /** What the tile says of it: its plain name while nobody knows it, and what's wrong with it once that's found out. */
-  const say = (i: Item, first?: string) => about(veil.item(i), [!i.veiled && cursesOf(i).length > 0 && `Defects: ${curseNames(i, rules)}`, first].filter(Boolean).join("\n"));
+  const say = (i: Item, first?: string) => about(veil.item(i), [barText(i, rules), !i.veiled && cursesOf(i).length > 0 && `Defects: ${curseNames(i, rules)}`, first].filter(Boolean).join("\n"));
   const look = (i: Item) => {
     if (!i.veiled || !chat) return null;
     const tried = triedAlready(chat, c.id, i.name, "inspect");
@@ -93,7 +94,7 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect }: { onIn
                 onClick={() => (i ? (setPicking(null), onWear(i, false)) : setPicking(picking === s.key ? null : s.key))}
                 corner={(wound || bound) && <span className="absolute right-0.5 bottom-0.5 flex rounded bg-ink-950/80">{wound && <Bandage size={12} className="text-rose-300" />}{bound && <Link2 size={12} className="text-sky-300" />}</span>}
               >
-                {i ? <Picture item={i} icon={icon(i)} /> : bad.has(s.key) ? <X size={16} className={wound ? "text-rose-300/70" : "text-sky-300/70"} /> : <Glyph size={15} className="text-muted/35" />}
+                {i ? <><Picture item={i} icon={icon(i)} /><BarStrip bars={tileBars(i, rules)} /></> : bad.has(s.key) ? <X size={16} className={wound ? "text-rose-300/70" : "text-sky-300/70"} /> : <Glyph size={15} className="text-muted/35" />}
               </Tile>
               {i && look(i)}
               </div>
@@ -128,6 +129,7 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect }: { onIn
               <div key={i.id} className="relative min-w-0">
               <Tile label={veil.item(i).name} title={say(i, locked ? undefined : todo)} tone={rarityOf(i.rarity).border} disabled={locked || (!!fit && (!goes || !!i.equipped))} onClick={() => (setPicking(null), fit ? onWear(i, true) : onUse(i))} corner={n > 1 && <span className="absolute top-0.5 left-1 rounded bg-ink-950/80 px-0.5 text-[10px] tabular-nums">×{n}</span>}>
                 <Picture item={i} icon={icon(i)} />
+                {!i.equipped && <BarStrip bars={tileBars(i, rules)} />}
               </Tile>
               {look(i)}
               </div>

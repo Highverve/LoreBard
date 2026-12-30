@@ -1,11 +1,13 @@
 import { SlotSelect } from "./SlotSelect";
 import { useEffect, useState } from "react";
-import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Trash2, Upload, X } from "lucide-react";
-import type { CatalogItem, ItemKind, Rarity, Rules } from "../types";
+import { Clock, Coins, Globe2, Loader2, Package, Paintbrush, Plus, Trash2, Upload, X } from "lucide-react";
+import type { CatalogItem, ItemKind, ItemBar, Rarity, Rules } from "../types";
 import { rulesOf, signed } from "../lib/rules";
 import { lessonsOf } from "../lib/skills";
 import { guessWeapon, weaponKindsOf } from "../lib/weapons";
-import { BarChanges, EffectUses, TagsInput, barOptions, type BarOption } from "./ruleParts";
+import { hasOfItself, usualMax } from "../lib/itembars";
+import { NumberField } from "./NumberField";
+import { BarChanges, EffectUses, TagsInput, Tick, addBtn, barOptions, type BarOption } from "./ruleParts";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { ConfirmButton, DeleteIcon, Field, GenerateButton, TextArea } from "./form";
@@ -55,7 +57,60 @@ function countsAs(item: Pick<CatalogItem, "bars" | "tags">, rules: Rules): strin
   return does.length ? `${does.join(". ")}.` : "What kind of thing it is, for bars that go by it: food for Hunger.";
 }
 
-export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags" | "teaches" | "weapon"> & { kind?: CatalogItem["kind"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches" | "weapon">) => void; rules: Rules; bars?: BarOption[] }) {
+/** Which bars the item itself has, and how much they hold. Untouched ones go by the world's rules. */
+function Gauges({ item, rules, onChange }: { item: Pick<CatalogItem, "tags" | "gauges" | "unrepairable"> & { kind?: CatalogItem["kind"]; rarity?: CatalogItem["rarity"] }; rules: Rules; onChange: (p: Pick<CatalogItem, "gauges" | "unrepairable">) => void }) {
+  const bars = (rules.itemBars ?? []).filter((b) => !b.off);
+  if (!bars.length) return null;
+  const like = { kind: item.kind ?? "misc", tags: item.tags, rarity: item.rarity };
+  // Only what differs from the rules is kept: another highest value, or 0 for one it doesn't have.
+  const save = (g: Record<string, number>) => onChange({ gauges: Object.keys(g).length ? g : undefined });
+  const without = (key: string) => {
+    const { [key]: _was, ...rest } = item.gauges ?? {};
+    return rest;
+  };
+  const byKind = bars.filter((b) => hasOfItself(b, like));
+  const drop = (key: string) => (byKind.some((b) => b.key === key) ? { ...without(key), [key]: 0 } : without(key));
+  const put = (g: Record<string, number>, b: ItemBar, n = usualMax(b, like)) => {
+    const { [b.key]: _was, ...rest } = g;
+    return byKind.includes(b) && n === usualMax(b, like) ? rest : { ...rest, [b.key]: n };
+  };
+  const added = Object.keys(item.gauges ?? {}).flatMap((k) => bars.filter((b) => b.key === k && !byKind.includes(b)));
+  const has = [...byKind, ...added].map((b) => ({ b, n: item.gauges?.[b.key] ?? usualMax(b, like) })).filter((x) => x.n > 0);
+  const free = bars.filter((b) => !has.some((x) => x.b === b));
+  return (
+    <Field label="Item bars">
+      <div className="flex flex-wrap items-center gap-2">
+        {has.map(({ b, n }) => (
+          <span key={b.key} className="flex items-center gap-1 rounded-xl bg-white/3 p-1" title={b.text}>
+            <NumberField className="field w-20 px-2 py-1 font-mono text-xs" aria-label={`Most ${b.name}`} integer min={1} max={9999} value={n} onChange={(v) => save(put(item.gauges ?? {}, b, v))} />
+            <select className="field w-32 px-2 py-1" aria-label="Item bar" value={b.key} onChange={(e) => save(put(drop(b.key), bars.find((x) => x.key === e.target.value)!))}>
+              {[b, ...free].map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+            <button className="icon-btn size-6" title="Remove" onClick={() => save(drop(b.key))}>
+              <X size={12} />
+            </button>
+          </span>
+        ))}
+        {free.length > 0 && (
+          <button className={addBtn} onClick={() => save(put(item.gauges ?? {}, free[0]))}>
+            <Plus size={11} /> Bar
+          </button>
+        )}
+      </div>
+      {has.some((x) => x.b.repair) && (
+        <div className="mt-2">
+          <Tick on={!!item.unrepairable} label="Unrepairable" title="Gone once it breaks" onChange={(v) => onChange({ unrepairable: v || undefined })} />
+        </div>
+      )}
+    </Field>
+  );
+}
+
+export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogItem, "name" | "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable"> & { kind?: CatalogItem["kind"]; rarity?: CatalogItem["rarity"] }; onChange: (p: Pick<CatalogItem, "bars" | "effects" | "tags" | "teaches" | "weapon" | "gauges" | "unrepairable">) => void; rules: Rules; bars?: BarOption[] }) {
   const lessons = lessonsOf(rules);
   return (
     <div className="space-y-3 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
@@ -72,6 +127,7 @@ export function ItemRules({ item, onChange, rules, bars }: { item: Pick<CatalogI
       <Field label="Counts as" hint={countsAs(item, rules)}>
         <TagsInput value={item.tags ?? []} rules={rules} onChange={(v) => onChange({ tags: v.length ? v : undefined })} />
       </Field>
+      <Gauges item={item} rules={rules} onChange={onChange} />
       {item.kind === "weapon" && (
         <Field label="Weapon type">
           <select className="field" value={weaponKindsOf(rules).some((k) => k.key === item.weapon) ? item.weapon : ""} onChange={(e) => onChange({ weapon: e.target.value })}>

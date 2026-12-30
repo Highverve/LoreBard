@@ -5,7 +5,9 @@
  * bystanders picks a side; feelings and the rules here keep it honest.
  */
 import { boundTo } from "./unknown";
-import { rulesOf } from "./rules";
+import { handed } from "./itembars";
+import { rulesFor, rulesOf } from "./rules";
+import { wareFields } from "./things";
 import type { Ability, Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, Message, ParticipantState } from "../types";
 import { BARE_HANDS, HP, barMax, isDown, resourceDef, type States } from "./mechanics";
 import { scoreOf } from "./relations";
@@ -147,7 +149,7 @@ export function takeEvents(from: Character, to: Character, loot: { item?: Item; 
   const [lost, got] = [`${STOLEN}${to.name}`, `stolen from ${from.name}`];
   if (loot.coins) return [{ type: "coins", actorId: from.id, delta: -loot.coins, reason: lost }, { type: "coins", actorId: to.id, delta: loot.coins, reason: got }];
   if (!loot.item) return [];
-  const { id: _id, quantity: _n, equipped: _on, at: _at, ...item } = loot.item;
+  const item = handed(loot.item, 1, rulesFor(from), wareFields);
   return [
     { type: "item", actorId: from.id, itemName: loot.item.name, delta: -1, reason: lost, item },
     { type: "item", actorId: to.id, itemName: loot.item.name, delta: 1, reason: got, item },

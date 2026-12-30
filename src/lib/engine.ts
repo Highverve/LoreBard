@@ -29,7 +29,8 @@ import { freeCellNear, layout, lineage, placesOn } from "./map";
 import { calendarOf, chatTime, spanLabel, TALK_MINUTES, timeOfDayLabel, travelMinutes } from "./calendar";
 import { skyChange } from "./climate";
 import { holidayChange, turnText } from "./culture";
-import { buyPrice, lineList, openVisit, sellPrice, shopVisit } from "./shop";
+import { buyPrice, lineList, openVisit, repairPrice, repairs, sellPrice, shopVisit } from "./shop";
+import { changeItemBar, handed, toRepair, worthLeft } from "./itembars";
 import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
@@ -152,7 +153,7 @@ function syncRules(chatId: ID) {
   const { chat, characters, world } = context(chatId);
   const last = chat?.messages[chat.messages.length - 1];
   if (!chat || !last) return;
-  const events = catchUp({ chat, characters, world, states: deriveStates(chat, characters) });
+  const events = catchUp({ chat, characters, world, catalog: itemsForWorld(Object.values(state().items), world?.id), states: deriveStates(chat, characters) });
   if (!events.length) return;
   patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
   applyMoves(chatId, events);
@@ -1022,6 +1023,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const good = effectNamed(rulesOf(world), a.condition);
         if (good?.good && (msg.role === "user" || !said.includes(good.name.toLowerCase().replace(/(ing|ed)$/, "")))) return false;
       }
+      // A slice eaten isn't the pie lost.
+      if (a.kind === "lose_item" && (!a.reason || /\b(us(e|ed|es|ing)|eat\w*|ate|dr[aiu]nk\w*|consum\w*|finish\w*)\b/i.test(a.reason)) && chat.messages.slice(Math.max(0, idx - 2), idx + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "wear" && e.reason === "used" && sameThing(e.itemName, a.item)))) return false;
       // Handed to someone: it's in their hands, not lying about as well.
       if (a.kind === "thing_add" && actions.some((b) => b.kind === "gain_item" && sameName(b.item, a.thing.name))) return false;
       // A rubbing of the plate isn't the plate.
@@ -2432,13 +2435,15 @@ function visitAt(chatId: ID, openMessageId: ID) {
 }
 
 /** Settles a trade from the shop card: coins and items both ways, then the merchant answers. */
-export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: string; quantity: number }[], sell: { name: string; quantity: number }[]) {
+export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: string; quantity: number }[], sell: { name: string; quantity: number }[], mend: { who: ID; name: string }[] = []) {
   if (isBusy()) return;
   const found = visitAt(chatId, openMessageId);
   const buyer = shopper(chatId);
   if (!found || !buyer) return;
-  const { v, states, characters } = found;
+  const { v, states, characters, chat } = found;
   const merchant = characters[v.merchantId];
+  const world = context(chatId).world;
+  const rules = rulesOf(world);
   const mine = states[buyer.id]?.inventory ?? [];
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   const bought: TradeLine[] = [];
@@ -2448,21 +2453,33 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
   for (const b of buy) {
     const w = v.wares.find((x) => same(x.name, b.name));
     if (!w || b.quantity < 1 || b.quantity > w.quantity) return state().setError(`${merchant.name} doesn't have ${b.quantity} ${b.name}.`);
-    bought.push({ name: w.name, quantity: b.quantity, price: buyPrice(w, v.haggled) });
-    events.push({ type: "item", actorId: buyer.id, itemName: w.name, delta: b.quantity, reason: `bought from ${merchant.name}`, item: fields(w) });
-    if (w.own) events.push({ type: "item", actorId: merchant.id, itemName: w.name, delta: -b.quantity, reason: `sold to ${buyer.name}` });
+    bought.push({ name: w.name, quantity: b.quantity, price: buyPrice(w, v.haggled, worthLeft(w, b.quantity, rules)) });
+    events.push({ type: "item", actorId: buyer.id, itemName: w.name, delta: b.quantity, reason: `bought from ${merchant.name}`, item: handed(w, b.quantity, rules, fields) });
+    if (w.own) events.push({ type: "item", actorId: merchant.id, itemName: w.name, delta: -b.quantity, reason: `sold to ${buyer.name}`, item: handed(w, b.quantity, rules, fields) });
   }
   for (const s of sell) {
     const it = mine.find((x) => same(x.name, s.name));
     if (!it || s.quantity < 1 || s.quantity > it.quantity) return state().setError(`${buyer.name} doesn't have ${s.quantity} ${s.name}.`);
     if (it.kind === "quest") return state().setError(`${merchant.name} won't buy ${it.name}.`);
     if (it.equipped && s.quantity >= it.quantity) return state().setError(`Take it off first: ${veilFor(chatId).hide(it.name)}.`);
-    sold.push({ name: it.name, quantity: s.quantity, price: sellPrice(it, v.haggled) });
+    sold.push({ name: it.name, quantity: s.quantity, price: sellPrice(it, v.haggled, worthLeft(it, s.quantity, rules)) });
     events.push({ type: "item", actorId: buyer.id, itemName: it.name, delta: -s.quantity, reason: `sold to ${merchant.name}` });
-    events.push({ type: "item", actorId: merchant.id, itemName: it.name, delta: s.quantity, reason: `bought from ${buyer.name}`, item: { ...fields(it), veiled: undefined } });
+    events.push({ type: "item", actorId: merchant.id, itemName: it.name, delta: s.quantity, reason: `bought from ${buyer.name}`, item: { ...handed(it, s.quantity, rules, fields), veiled: undefined } });
   }
-  if (!bought.length && !sold.length) return;
-  const net = sold.reduce((n, l) => n + l.price * l.quantity, 0) - bought.reduce((n, l) => n + l.price * l.quantity, 0);
+  let fee = 0;
+  const done: string[] = [];
+  for (const { who, name } of mend) {
+    const item = () => states[who]?.inventory.find((x) => same(x.name, name));
+    const it = item();
+    const ours = who === buyer.id || chat.participants.some((p) => p.characterId === who && p.status === "group" && isPresent(p));
+    if (!it || !ours || !repairs(merchant, it, world)) return state().setError(`${merchant.name} can't repair that.`);
+    fee += repairPrice(it, rules, v.haggled);
+    done.push(who === buyer.id ? `the ${it.name}` : `${characters[who].name}'s ${it.name}`);
+    const push = (e: GameEvent) => void (events.push(e), applyEvent(states, e, characters));
+    for (const b of toRepair(it, rules)) changeItemBar({ item, who, rules, push }, b.key, b.max, "repaired", "all");
+  }
+  if (!bought.length && !sold.length && !done.length) return;
+  const net = sold.reduce((n, l) => n + l.price * l.quantity, 0) - bought.reduce((n, l) => n + l.price * l.quantity, 0) - fee;
   const purse = states[buyer.id]?.coins ?? 0;
   const till = states[merchant.id]?.coins ?? 0;
   if (net < 0 && -net > purse) return state().setError(`${buyer.name} has ${purse} coins, not ${-net}.`);
@@ -2473,7 +2490,7 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
       { type: "coins", actorId: merchant.id, delta: -net, reason: net < 0 ? `paid by ${buyer.name}` : `paid ${buyer.name}` },
     );
   events.push({ type: "trade", merchantId: merchant.id, buyerId: buyer.id, bought, sold, net });
-  const what = [bought.length ? `buys ${lineList(bought)} from ${merchant.name}` : "", sold.length ? `sells ${lineList(sold)} to ${bought.length ? "them" : merchant.name}` : ""].filter(Boolean).join(" and ");
+  const what = [bought.length ? `buys ${lineList(bought)} from ${merchant.name}` : "", sold.length ? `sells ${lineList(sold)} to ${bought.length ? "them" : merchant.name}` : "", done.length ? `has ${merchant.name} repair ${done.join(", ")}` : ""].filter(Boolean).join(" and ");
   const pay = net < 0 ? `, paying ${-net} coin${net === -1 ? "" : "s"}` : net > 0 ? ` for ${net} coin${net === 1 ? "" : "s"}` : ", an even swap";
   appendMessage(chatId, "system", `${buyer.name} ${what}${pay}.`, {}, events);
   stopRequested = false;

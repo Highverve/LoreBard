@@ -6,6 +6,7 @@
 import type { Character, Chat, ID, Item, ParticipantState, Ware, World } from "../types";
 import { averageDice } from "./dice";
 import { fitOf, inTheWay, placeFor } from "./body";
+import { settled } from "./itembars";
 import { rarityOf, RARITIES } from "./items";
 import { RESOURCE } from "./loot";
 import { HP, abilityMod, asMeant, barMax, deriveStates, healsHp, isDead, isDown, reach, resourceDef, type Action, type States } from "./mechanics";
@@ -61,7 +62,7 @@ const spotFor = (c: Character, st: ParticipantState, i: Item) => placeFor(c, st,
 function wants(c: Character, st: ParticipantState, i: Item): { score: number; wear: boolean } {
   const no = { score: 0, wear: false };
   // What nobody can name is for the player to find out about, and nobody picks up trouble they can see.
-  if (i.kind === "quest" || i.veiled === "all" || (!i.veiled && cursesOf(i).length)) return no;
+  if (i.out || i.kind === "quest" || i.veiled === "all" || (!i.veiled && cursesOf(i).length)) return no;
   const raw = (x: Item) => !!itemRules(x).tags?.includes(RESOURCE);
   if (i.kind === "consumable") {
     if (raw(i)) return no;
@@ -134,7 +135,7 @@ export function picksFrom(ctx: Ctx, hold: ID, asked = false): Pick[] {
       const had = out.filter((p) => p.who.id === who.id).length;
       if (had >= EACH) continue;
       for (const ware of left) {
-        const w = wants(who, states[who.id], { ...ware, id: ware.name, quantity: 1 });
+        const w = wants(who, states[who.id], settled({ ...ware, id: ware.name, quantity: 1 }, rulesFor(who)));
         // Whoever has something already lets the others go first, unless it means a lot more to them.
         const score = w.score - had * 15;
         if (w.score && score > (best?.score ?? 0)) best = { who, ware, ...w, score };

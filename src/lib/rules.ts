@@ -11,7 +11,8 @@ import { grownAbilities } from "./levels";
 import { fitOf, raceOf } from "./body";
 import { lessonsIn, withLessons, type Lessons } from "./skills";
 import { describeThing } from "./things";
-import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
+import type { Ability, ActiveEffect, AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemBar, ParticipantState, Race, Resource, Rules, Spell, World } from "../types";
+import { barsOn, changeItemBar, valueOf } from "./itembars";
 import { callName } from "./callname";
 import { roll } from "./dice";
 import { isMonsterCharacter, withMonsters } from "./monsters";
@@ -68,6 +69,9 @@ export const BUILT_IN_EFFECTS: Effect[] = [
   fx("shielded", "Shielded", "Guarded by something blows glance off", { n: 10, unit: "minutes" }, { good: true, armor: 3 }),
   fx("mending", "Mending", "Wounds closing as you watch", rounds(3), { good: true, bars: [{ key: "hp", amount: "+1d4" }], every: "round" }),
   fx("curse-lifted", "Defects removed", "What was wrong with it is gone", "once", { good: true, lifts: true }),
+  fx("repaired", "Repaired", "Set right again", "once", { good: true, restores: { key: "durability", amount: 15 } }),
+  fx("blunted", "Worn weapon", "Their weapon is worn and lands less surely", "cured", { hit: -1 }),
+  fx("battered", "Worn gear", "What they wear is battered and gives less cover", "cured", { armor: -1 }),
   fx("inspired", "Inspired", "Heartened, and carrying it in their bearing", { n: 1, unit: "hours" }, { good: true, hit: 1, abilities: { cha: 2 } }),
 ];
 
@@ -94,14 +98,24 @@ export const BAR_PRESETS: BarRule[] = [
   { key: "mana", name: "Mana", max: 20, color: "#8b5cf6", who: "people", text: "Power to spend on magic" },
 ];
 
-export const DEFAULT_RULES: Rules = { bars: [], attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
+/** Bars on items to start from. Weapons and armor have durability; the others are for items that say so. */
+export const ITEM_BARS: ItemBar[] = [
+  { key: "durability", name: "Durability", color: "#94a3b8", text: "How much wear it can still take", max: 30, finer: 10, hit: 1, struck: 1, empty: "broken", repair: true, kinds: ["weapon", "armor"], marks: [{ at: 25, side: "below", effect: "fx:blunted", kind: "weapon" }, { at: 25, side: "below", effect: "fx:battered", kind: "armor" }] },
+  { key: "portions", name: "Portions", color: "#f59e0b", text: "How many servings or uses are left", max: 6, use: 1, empty: "gone" },
+  { key: "charges", name: "Charges", color: "#8b5cf6", text: "Power that comes back by itself", max: 5, use: 1, drift: { amount: 5, hours: 24 }, empty: "nothing" },
+  { key: "freshness", name: "Freshness", color: "#a3e635", text: "Days until it spoils", max: 5, drift: { amount: -1, hours: 24 }, empty: "turns", turns: "Spoiled {item}" },
+  { key: "fuel", name: "Fuel", color: "#fb923c", text: "Hours it can still burn or run", max: 12, drift: { amount: -1, hours: 1 }, held: true, empty: "nothing" },
+];
 
+export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
+
+const WEAR = new Set(["fx:repaired", "fx:blunted", "fx:battered"]);
 const whole = new WeakMap<Rules, Rules>();
-/** Rules saved before there were defects get the built-in ones, and what removes them. Once saved again they keep their own lists. */
+/** Rules saved before there were defects, or bars on items, get the built-in ones and the effects that go with them. Once saved again they keep their own lists. */
 function completed(r: Rules): Rules {
-  if (r.defects) return r;
+  if (r.defects && r.itemBars) return r;
   let out = whole.get(r);
-  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => e.lifts && !r.effects.some((x) => x.id === e.id))], defects: BUILT_IN_DEFECTS }));
+  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: r.itemBars ?? ITEM_BARS }));
   return out;
 }
 export const rulesOf = (world?: Pick<World, "rules">): Rules => (world?.rules ? completed(world.rules) : DEFAULT_RULES);
@@ -206,6 +220,7 @@ export function effectDoes(e: Effect, rules: Rules): string {
     e.held && "can't act",
     e.calm && "won't strike whoever did it",
     e.stuck && "can't be taken off",
+    e.restores && `${signed(`${e.restores.amount}`)} ${rules.itemBars?.find((b) => b.key === e.restores!.key)?.name ?? e.restores.key} on one item`,
     e.lifts && (e.liftsAll ? "removes every defect" : "removes one item's defects"),
   ].filter(Boolean);
   return out.length ? out.join(", ") : e.text.trim() ? "a note the story follows" : "nothing yet";
@@ -323,6 +338,16 @@ export function effectsOn(c: Character, st: ParticipantState | undefined): Holdi
   for (const i of st.inventory) {
     // A cord, a relic, a keepsake: nobody puts those on, so having it is enough. What has a slot has to be in it.
     if (!i.equipped && ((i.kind !== "misc" && i.kind !== "quest") || fitOf(i))) continue;
+    // Worn gear hinders once, however much of it there is.
+    if (i.equipped && i.pieces && !i.out)
+      for (const b of barsOn(i, rules)) {
+        const share = (valueOf(i, b) / b.max) * 100;
+        const [low, high] = [(b.marks ?? []).filter((m) => m.side === "below" && share <= m.at).sort((x, y) => x.at - y.at), (b.marks ?? []).filter((m) => m.side === "above" && share >= m.at).sort((x, y) => y.at - x.at)].map((l) => l.find((m) => !m.kind || m.kind === i.kind));
+        for (const m of [low, high]) {
+          const effect = m && find(m.effect);
+          if (effect && !happens(effect) && !out.some((h) => h.from === "item" && h.effect === effect)) out.push({ effect, from: "item" });
+        }
+      }
     for (const u of itemRules(i).effects ?? []) {
       const effect = u.when === "worn" && suits(u, i, c) ? effectOf(u, rules) : undefined;
       if (effect) out.push({ effect, from: "item", ...((i.veiled === "all" || (i.veiled && u.curse)) && { hidden: true }) });
@@ -416,20 +441,24 @@ export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinu
 const SHAKE = 12;
 /** Why a bar changed by itself. Not worth a line each time. */
 export const WITH_TIME = "with time";
-export const quiet = (e: GameEvent) => (e.type === "identify" && e.how === "held" && !e.won) || e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+export const quiet = (e: GameEvent) => (e.type === "identify" && e.how === "held" && !e.won) || e.type === "clock" || e.type === "hours" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
 
+/** Marks an item's bar among those that drift. */
+const ITEM = "item:";
 /**
  * Carries the rules forward to now: bars drift, effects do what they do each
  * round, hour or day, get shaken off, and run out. Changes `states` as it goes.
  */
-export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; dayMinutes: number; /** What time does nothing to now. */ still?: (x: { name: string; text?: string }) => boolean }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
+export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; states: States; catalog?: CatalogItem[]; dayMinutes: number; /** What time does nothing to now. */ still?: (x: { name: string; text?: string }) => boolean }, now: { at: number; round: number }, push: (e: GameEvent) => void): void {
   const { chat, characters, states, dayMinutes } = ctx;
   let last: Extract<GameEvent, { type: "clock" }> | undefined;
   for (let i = chat.messages.length - 1; i >= 0 && !last; i--)
     for (const e of chat.messages[i].swipes[chat.messages[i].activeSwipe]?.events ?? []) if (e.type === "clock") last = e;
   const here = chat.participants.filter((p) => isPresent(p) && characters[p.characterId] && states[p.characterId]);
   const ours = here.filter((p) => p.status === "group" || p.characterId === chat.playerCharacterId);
-  const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0 && !ctx.still?.(r)).map((r) => r.key)))].sort();
+  const drifting = [...new Set(ours.flatMap((p) => resourceDefs(characters[p.characterId]).filter((r) => r.drift?.amount && r.drift.hours > 0 && !ctx.still?.(r)).map((r) => r.key)))];
+  for (const p of ours) for (const i of states[p.characterId].inventory) for (const b of barsOn(i, rulesFor(characters[p.characterId]))) if (b.drift?.amount && b.drift.hours > 0 && !drifting.includes(ITEM + b.key)) drifting.push(ITEM + b.key);
+  drifting.sort();
   /** What someone's bars have brought to a head, with these values. */
   const reached = (c: Character, value: (r: Resource) => number, st: ParticipantState) =>
     resourceDefs(c).flatMap((r) =>
@@ -467,6 +496,14 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
         const n = crossed(r.drift.hours * 60, from.at);
         if (n) change(r.key, n * r.drift.amount, WITH_TIME);
       }
+    if (ours.includes(p))
+      for (const { name } of [...st.inventory])
+        for (const b of barsOn(st.inventory.find((i) => i.name === name) ?? { name, kind: "misc", description: "", quantity: 0 }, rulesFor(c))) {
+          if (!b.drift?.amount || !(b.drift.hours > 0) || !from.bars.includes(ITEM + b.key)) continue;
+          const n = crossed(b.drift.hours * 60, from.at);
+          const item = () => states[c.id].inventory.find((i) => i.name === name);
+          if (n && item() && (!b.held || item()!.equipped)) changeItemBar({ item, who: c.id, rules: rulesFor(c), catalog: ctx.catalog, push }, b.key, n * b.drift.amount, WITH_TIME, b.held ? undefined : "all");
+        }
     const kept = asTheyAre(c, st);
     for (const h of effectsOn(c, st)) {
       const e = h.effect;

@@ -25,6 +25,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   mana: { icon: Droplet, cls: "text-violet-400" },
   resource: { icon: Gauge, cls: "text-violet-400" },
   item: { icon: Backpack, cls: "text-sky-400" },
+  wear: { icon: Gauge, cls: "text-slate-400" },
   coins: { icon: Coins, cls: "text-yellow-400" },
   xp: { icon: Star, cls: "text-amber-400" },
   grow: { icon: TrendingUp, cls: "text-amber-400" },

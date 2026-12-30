@@ -623,6 +623,7 @@ export interface ItemDraft {
   effects?: EffectUse[];
   tags?: string[];
   weapon?: string;
+  gauges?: Record<string, number>;
 }
 
 /** For an item's icon: the object alone, in everyday words, since made-up names mislead the picture model. */
@@ -659,6 +660,10 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   // Slots the people of this world have, their own kinds too.
   const fits = [...new Set([...FITS.map((f) => f.key), ...racesOf(rulesOf(world)).flatMap((r) => r.slots.map((s) => s.fits))]), "none"];
   const lessons = lessonsOf(rulesOf(world)).map((a) => a.name).slice(0, 30);
+  // Bars an item may have; the ones its kind brings along need no saying.
+  const itemBars = (rulesOf(world).itemBars ?? []).filter((b) => !b.off && b.name.trim());
+  const extras = itemBars.filter((b) => !b.kinds?.length && !b.tags?.length);
+  const mended = itemBars.filter((b) => b.repair || extras.includes(b));
   const arms = weaponKindsOf(rulesOf(world)).filter((k) => k.name.trim());
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
@@ -666,7 +671,7 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
     const avoid = [...taken].slice(-80);
     // First words only: "Cloak" or "Blade" may repeat, "Terraweave" and "Settler's" on everything may not.
     const overused = overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
-    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string; weapon_type?: string })[] }>({
+    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string; weapon_type?: string; item_bar?: string; bar_max?: number })[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "items",
@@ -691,9 +696,10 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
                 value: int,
                 dice: str,
                 effect: str,
+                ...(extras.length && { item_bar: { type: "string", enum: ["none", ...extras.map((b) => b.name)] }, bar_max: int }),
                 picture: str,
               },
-              required: ["name", "description", "kind", "worn_on", "weapon_type", "rarity", "value", "dice", "effect", "picture"],
+              required: ["name", "description", "kind", "worn_on", "weapon_type", "rarity", "value", "dice", "effect", ...(extras.length ? ["item_bar", "bar_max"] : []), "picture"],
             },
           },
         },
@@ -714,7 +720,10 @@ Field guide:
 - value in coins, near the usual worth for its rarity: ${rarityGuide}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
 - effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} Common items rarely have one.${lessons.length ? ` At most one item in the batch, a book, scroll, manual or relic that isn't worn, may teach whoever uses it one of these: then effect is exactly "Teaches " and its name: ${lessons.join(", ")}.` : ""}
-- ${ITEM_PICTURE_RULE}
+${extras.length ? `- item_bar: a bar the item itself has, where how it's used calls for one: ${extras.map((b) => `${b.name} (${b.text || b.name}; usually ${b.max})`).join(", ")}. "none" for most items, and for whatever is used up in one go. With one, effect and dice are what a single use does.
+- bar_max: how much that bar holds, 0 for "none".
+` : ""}${mended.length ? `- Something made to repair or refill other things (a repair kit, a flask of oil) says so in its effect, in exactly this form: ${mended.map((b) => `"${b.repair ? "Repairs" : "Refills"} ${Math.max(1, Math.round(b.max / 2))} ${b.name.toLowerCase()}"`).join(" or ")}, with its own number.
+` : ""}- ${ITEM_PICTURE_RULE}
 ${kind ? `- kind: always ${kind}.` : ""}
 ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
             overused.length ? `\nMany names already start with these words; start no new name with them: ${overused.join(", ")}.` : ""
@@ -752,6 +761,11 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
       // The name is surer than the model where it speaks for itself.
       const arm = made.kind === "weapon" && guessWeapon(name, rulesOf(world)) === "other" ? arms.find((k) => k.name === r.weapon_type) : undefined;
       if (arm) made.weapon = arm.key;
+      const bar = extras.find((b) => b.name === r.item_bar);
+      const holds = bar && r.bar_max && r.bar_max > 0 ? Math.min(bar.max * 5, Math.round(r.bar_max)) : 0;
+      // A flask of oil is never held to burn: what is used up fills such a bar on something else.
+      if (bar?.held && holds && made.kind === "consumable") made.effect = `Refills ${holds} ${bar.name.toLowerCase()}`;
+      else if (bar && holds) made.gauges = { [bar.key]: holds };
       Object.assign(fresh[fresh.length - 1], readItem(fresh[fresh.length - 1], rulesOf(world)));
     }
     // A batch of only repeats twice running: the model has run out of ideas.

@@ -9,7 +9,7 @@ import type { Ability, BarRule, Character, Home, Item, ItemKind, Resource, Spell
 import { useStore } from "../store";
 import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
 import { HP, abilityMod, barStart, fmtMod, toKey } from "../lib/mechanics";
-import { attributesOf, barsOf, costsOf, hasRules, itemRules, rulesOf, scoreIn, withBars } from "../lib/rules";
+import { attributesOf, barsOf, catalogOf, costsOf, hasRules, itemRules, rulesOf, scoreIn, withBars } from "../lib/rules";
 import { draftText } from "../lib/rulesgen";
 import { BarChanges, EffectUses, barOptions } from "./ruleParts";
 import { isDiceExpression } from "../lib/dice";
@@ -602,7 +602,7 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                         </button>
                         {rulesOfItem === i.id && (
                           <div className="mt-2">
-                            <ItemRules item={{ name: i.name, kind: i.kind, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? []])) : p)} />
+                            <ItemRules item={{ name: i.name, kind: i.kind, rarity: i.rarity, gauges: i.gauges ?? catalogOf(i)?.gauges, unrepairable: i.unrepairable ?? catalogOf(i)?.unrepairable, ...itemRules(i) }} rules={rules} bars={resources} onChange={(p) => updateItem(i.id, i.catalogId ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, v ?? (k === "gauges" ? {} : k === "unrepairable" ? false : [])])) : p)} />
                           </div>
                         )}
                       </div>

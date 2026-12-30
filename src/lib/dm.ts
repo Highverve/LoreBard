@@ -5,10 +5,11 @@
  */
 import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
+import { stateOf, toRepair } from "./itembars";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
 import { genderIn, goesByName, isDim, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
-import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Monster, Settings, Spell, Threat, World } from "../types";
+import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Item, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter } from "./monsters";
 import { ASKS_TO_TRADE, HOURS, JOINS, MONEY as PAYS, RESTS, SUM } from "./cues";
 import { completeJSON } from "./llm";
@@ -60,6 +61,9 @@ function transcript(ctx: Ctx, upto: number, count: number, timeless = false): st
     .join("\n\n");
 }
 
+/** " (broken)", " (4/6 portions)". */
+const inState = (i: Item, c: Character) => (stateOf(i, rulesFor(c)) ? ` (${stateOf(i, rulesFor(c))})` : "");
+
 function partySheet(ctx: Ctx, states: States): string {
   return ctx.chat.participants
     .filter(isPresent)
@@ -71,7 +75,7 @@ function partySheet(ctx: Ctx, states: States): string {
       // What they have on: undressing is read against it.
       const inv =
         s.inventory
-          .map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}${i.equipped ? wornAs(i) : ""}`)
+          .map((i) => `${i.name}${i.quantity > 1 ? ` x${i.quantity}` : ""}${i.equipped ? wornAs(i) : ""}${inState(i, c)}`)
           .join(", ") || "nothing";
       const bars = resourceDefs(c).map((r) => `${r.name} ${s.resources[r.key] ?? barMax(r, s)}/${barMax(r, s)}`).join(", ") || "no tracked bars";
       const role = p.characterId === ctx.chat.playerCharacterId ? " [the player]" : p.monster ? " [monster]" : p.status === "group" ? " [in the group]" : " [here, not in the group]";
@@ -162,6 +166,7 @@ const ACTION_KINDS = [
   "equip_item",
   "unequip_item",
   "lift_curse",
+  "repair_item",
   "add_condition",
   "remove_condition",
   "resource",
@@ -249,6 +254,8 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
     trade: ctx.chat.messages.slice(Math.max(0, messageIndex - 4), messageIndex + 1).some((m) => m.role === "user" && ASKS_TO_TRADE.test(activeText(m))),
     join: JOINS.test(words),
     // Never by the player's own word: it takes an action, an item or someone in the story.
+    // Nor what a repair just paid for, or done with a kit, already did.
+    mend: msg.role !== "user" && MENDS.test(words) && worn.some((i) => i.pieces && toRepair(i, rules).length) && !ctx.chat.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "wear" && e.delta > 0)),
     lift: msg.role !== "user" && LIFTS.test(words) && worn.some((i) => cursesOf(i).length),
   };
   const ruledOut = new Set<string>([
@@ -261,6 +268,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
     ...(may.trade ? [] : ["trade"]),
     ...(may.join ? [] : ["join_group"]),
     ...(may.lift ? [] : ["lift_curse"]),
+    ...(may.mend ? [] : ["repair_item"]),
   ]);
   const result = await completeJSON<{ actions: RawAction[]; feelings?: RawFeeling[] }>({
     profile: dmProfile(ctx.settings),
@@ -318,7 +326,7 @@ ${may.contest ? `- contest: someone in the scene TRIES to force something on ano
   A party member who attacks, parries, dodges or blocks is NOT damaged. Attacks that miss or are deflected deal no damage. If unsure whether an attack lands, use enemy_attack instead of damage.
 - gain_item: actor clearly receives, buys, takes or picks up an item. name = item (short noun, e.g. "Dagger"), quantity.
 - lose_item: actor gives away, drops, sells, uses up or has stolen an item, or it is DESTROYED (shredded, torn to pieces, shattered, burned up). name = item, detail = how ("torn to pieces", "given to Mira"). The actor is the one who had it, never the receiver.
-${may.lift ? `- lift_curse: someone in the story has just ENDED a curse or defect on what the actor wears or carries: lifted, cleansed, repaired. Not a promise, a price or a try. actor = whose item it is, name = that item.\n` : ""}${may.coins ? `- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.\n` : ""}${may.equip ? `- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
+${may.lift ? `- lift_curse: someone in the story has just ENDED a curse or defect on what the actor wears or carries: lifted, cleansed, repaired. Not a promise, a price or a try. actor = whose item it is, name = that item.\n` : ""}${may.mend ? `- repair_item: someone in the story has just FINISHED repairing a damaged thing: mended, sharpened, fixed. Not a promise, a price or a try. actor = whose item it is, name = that item, one of: ${[...new Set(worn.filter((i) => i.pieces && toRepair(i, rules).length).map((i) => i.name))].join(", ")}.\n` : ""}${may.coins ? `- coins: coins clearly change hands: paid, paying, buying, selling, a bribe, a tip, loot, a reward, theft. actor = whose purse, amount = signed whole number ("+20" received, "-5" paid), name = what for ("bought a dagger", "paid the ferryman"). Coins passed between two present characters (a payment, a share, a sale) are two entries: the giver's "-N" and the receiver's "+N". Coins are never items: never gain_item or lose_item for coins, gold or money. Buying an item is coins (-price) plus gain_item; selling is coins (+price) plus lose_item. Only exact sums the text makes clear; no coins for prices merely mentioned or haggled over.\n` : ""}${may.equip ? `- equip_item / unequip_item: actor puts on or takes off clothing or armor, or readies or stows a weapon. They still have it. name = item from their inventory. Clothing removed or pulled off but not ruined is unequip_item, not lose_item and not damage.
   Being told, asked or ordered to dress or undress ("Get dressed", "Take that off") is not equip_item or unequip_item for anyone: only someone actually doing it. Talking about undressing isn't undressing.
   Undressing in general terms counts piece by piece, against what the inventory marks (worn): "strips down to her lingerie" takes off every worn piece except the lingerie; "strips naked" or "takes everything off" takes off every worn piece. One unequip_item per piece, by its inventory name, even when the text doesn't name it. Setting a weapon down is unequip_item for the weapon.\n` : ""}- add_condition / remove_condition: actor gains/loses a lasting condition. A body part the text plainly says is broken, crushed or useless is one too, named with its part: "broken left arm", "crushed foot". So is a part tied up or held fast ("bound hands", "bound feet", "pinned right arm"); remove_condition with the same words once it is freed. name = an adjective or state, e.g. poisoned, frightened, traumatized, exhausted, drunk, invisible (never a noun like "trauma"). When one of these fits, use its exact name: ${rules.effects.filter((e) => e.lasts !== "once" && !e.stuck).map((e) => e.name.toLowerCase()).join(", ")}.${kinds.length ? `\n- consume: someone present eats, drinks or uses up something that is NOT in their inventory: a meal at an inn, water from a stream. Only as the latest message shows it happen: not a meal already over, offered or talked about. actor = who, name = what ("bowl of stew"), detail = what kind of thing it is, one of: ${kinds.join(", ")}. The game works out what it does to them: never add a resource for it.` : ""}
 ${lessons.length ? `- learn: someone present has now MASTERED an action new to them: a teacher's lesson that ends in success, a secret handed on and understood. Not for a lesson offered, begun, promised or only talked about, and never for watching someone use it. actor = who learned it, target = who taught it, name = the action, exactly one of: ${lessons.join(", ")}.\n` : ""}- resource: a party member's bar other than HP clearly changes for a reason other than their own spell/item${customBars.length ? ` (bars in play: ${customBars.join(", ")})` : ""}. target = party member, name = bar name, amount = signed number or dice ("-5" spent/drained, "+3" or "1d4" recovered).
@@ -429,6 +437,7 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+const MENDS = /\b(mend\w*|repair\w*|fix(es|ed)?|sharpen\w*|re-?forg\w*|patch(es|ed)?|whetstone|restor\w*|good as new)\b/i;
 const LIFTS = /\b(curses?|cursed|hex(es|ed)?|jinx(ed)?|malice|bound|binding|defects?|mend\w*|repair\w*|fix(es|ed)?|cleans\w*|purif\w*|exorci\w*)\b/i;
 
 /** -1 for a reason that's plainly bad feeling, +1 for plainly good, 0 when mixed or unclear. */
@@ -523,7 +532,7 @@ function forWhich(actions: Action[], said: string, ctx: Ctx, states: States): Ac
     const st = states[whose] ?? states[Object.values(ctx.characters).find((c) => states[c.id] && sameName(c.name, whose))?.id ?? ""];
     const all = (st?.inventory ?? []).filter((i) => a.kind !== "use_item" || norm(i.name) !== norm(a.item));
     if (a.kind === "lift_curse") a.item = thingNamed(text, all.filter((i) => cursesOf(i).length)) ?? a.item;
-    else a.on = thingNamed(text, knownDefects(st)) ?? thingNamed(aimedAt, all);
+    else a.on = thingNamed(text, knownDefects(st)) ?? thingNamed(aimedAt, all) ?? thingNamed(text, all.filter((i) => i.pieces));
   }
   return actions;
 }
@@ -702,6 +711,8 @@ function toAction(r: RawAction): Action | null {
       return name && !isPosition(name) ? { kind: "move", location: name, detail: r.detail } : null;
     case "lift_curse":
       return actor ? { kind: "lift_curse", actor, item: name || undefined } : null;
+    case "repair_item":
+      return actor ? { kind: "mend", actor, item: name || undefined } : null;
     case "join_group":
     case "leave_group": {
       const who = name || actor || r.target || "";

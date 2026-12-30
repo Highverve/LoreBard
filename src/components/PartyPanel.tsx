@@ -34,6 +34,7 @@ import { activeQuests, deriveQuestLog } from "../lib/questlog";
 import { useChatCharacters } from "./useChatCharacters";
 import { fitOf } from "../lib/body";
 import { Gear } from "./Gear";
+import { inNeed, restoring } from "../lib/itembars";
 import { knownDefects, liftsOne, toLift } from "../lib/unknown";
 import { ambienceFor, SILENT } from "../lib/ambience";
 import { ambiencesOf } from "../lib/audio";
@@ -424,8 +425,13 @@ function MemberCard({
   const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
   const flawed = knownDefects(states[target.id]);
   const mends = flawed.length > 1 && (tab === "spells" ? c.spells.some((s) => liftsOne(s.effects, rules)) : tab === "items" && st.inventory.some((i) => liftsOne(itemRules(i).effects, rules)));
+  /** What of theirs could do with the repairs or refills at hand. */
+  const short = (uses: EffectUse[] | undefined) => { const r = restoring(uses, rules); return r ? inNeed(states[target.id]?.inventory ?? [], r.key, rules) : []; };
+  const worn = [...new Map((tab === "spells" ? c.spells.map((s) => s.effects) : tab === "items" ? st.inventory.map((i) => itemRules(i).effects) : []).flatMap(short).map((i) => [i.name, i])).values()];
+  const [fix, setFix] = useState("");
   /** The item it's for, or false when that isn't settled yet. */
   const aimed = (uses: EffectUse[] | undefined): string | undefined | false => {
+    if (restoring(uses, rules)) return (short(uses).find((i) => i.name === fix) ?? short(uses)[0])?.name;
     if (!liftsOne(uses, rules)) return undefined;
     const { item, problem } = toLift(target, states[target.id], flawed.some((i) => i.name === mend) ? mend : undefined);
     if (item || (!flawed.length && uses!.length > 1)) {
@@ -597,6 +603,19 @@ function MemberCard({
                   <select className="field py-1 text-xs" title="Which item to remove defects from" value={flawed.some((i) => i.name === mend) ? mend : ""} onChange={(e) => setMend(e.target.value)}>
                     <option value="">Pick an item…</option>
                     {flawed.map((i) => (
+                      <option key={i.id} value={i.name}>
+                        {i.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {worn.length > 1 && canAct && (
+                <label className="mb-1 flex items-center gap-2 text-[11px] text-muted">
+                  Repair
+                  <select className="field py-1 text-xs" value={worn.some((i) => i.name === fix) ? fix : ""} onChange={(e) => setFix(e.target.value)}>
+                    <option value="">Most worn</option>
+                    {worn.map((i) => (
                       <option key={i.id} value={i.name}>
                         {i.name}
                       </option>

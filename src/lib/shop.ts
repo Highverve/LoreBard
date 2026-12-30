@@ -5,9 +5,10 @@
  * beyond their own inventory (picked from the world's catalog to suit their
  * trade). What's left, prices and haggling are worked out from the events.
  */
-import type { CatalogItem, Character, Chat, GameEvent, ID, Item, LootTable, Ware, World } from "../types";
+import type { CatalogItem, Character, Chat, GameEvent, ID, Item, LootTable, Rules, Ware, World } from "../types";
+import { asWhole, missing, toRepair } from "./itembars";
 import { rarityOf } from "./items";
-import { between, rollItems, tableFor, worldLoot } from "./loot";
+import { between, fits, rollItems, tableFor, worldLoot } from "./loot";
 import type { States } from "./mechanics";
 import { rulesOf } from "./rules";
 import { isPresent } from "./scene";
@@ -43,9 +44,17 @@ export const worth = (i: { value?: number; rarity?: Item["rarity"] }) => Math.ma
 export function rates(haggled?: boolean) {
   return haggled === true ? { buy: 0.85, sell: 0.6 } : haggled === false ? { buy: 1.1, sell: 0.4 } : { buy: 1, sell: 0.5 };
 }
-export const buyPrice = (i: { value?: number; rarity?: Item["rarity"] }, haggled?: boolean) => Math.max(1, Math.round(worth(i) * rates(haggled).buy));
-export const sellPrice = (i: { value?: number; rarity?: Item["rarity"]; kind?: Item["kind"] }, haggled?: boolean) =>
-  i.kind === "quest" ? 0 : Math.max(1, Math.floor(worth(i) * rates(haggled).sell));
+export const buyPrice = (i: { value?: number; rarity?: Item["rarity"] }, haggled?: boolean, /** What wear has left of its worth. */ left = 1) => Math.max(1, Math.round(worth(i) * left * rates(haggled).buy));
+export const sellPrice = (i: { value?: number; rarity?: Item["rarity"]; kind?: Item["kind"] }, haggled?: boolean, left = 1) =>
+  i.kind === "quest" ? 0 : Math.max(1, Math.floor(worth(i) * left * rates(haggled).sell));
+/** Half its worth for a thing in ruins, and less the less there is to do. */
+export const repairPrice = (i: Item, rules: Rules, haggled?: boolean) => Math.max(1, Math.round(worth(i) * missing(i, rules) * 0.5 * rates(haggled).buy));
+
+/** Whether they can repair this: someone whose trade is in such things, and whose trade is not in everything. */
+export function repairs(merchant: Character, i: Item, world?: Pick<World, "loot" | "rules">): boolean {
+  const table = isMerchant(merchant) ? waresTable(merchant, worldLoot(world).tables) : undefined;
+  return !!table?.from?.length && toRepair(i, rulesOf(world)).length > 0 && fits(i, table, rulesOf(world));
+}
 
 export interface ShopVisit {
   /** Index of the message that opened it. */
@@ -106,6 +115,7 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
   const st = states[merchantId];
   const own = (st?.inventory ?? [])
     .filter((i) => !i.equipped && i.kind !== "quest" && !cursesOf(i).length && !left.some((w) => w.quantity > 0 && same(w.name, i.name)))
+    .map(asWhole)
     .map(({ id: _id, veiled: _v, ...rest }) => ({ ...rest, own: true }));
   return { at, merchantId, open, closedBy, haggled, wares: [...left.filter((w) => w.quantity > 0), ...own], trades };
 }

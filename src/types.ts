@@ -145,6 +145,10 @@ export interface CatalogItem {
   teaches?: ID;
   /** A weapon's kind, by key. Unset: read from its name. */
   weapon?: string;
+  /** The most each of its bars holds, by key; 0: it doesn't have that one. Unset: as the world's rules say for its kind (lib/itembars.ts). */
+  gauges?: Record<string, number>;
+  /** Once broken, it's gone. */
+  unrepairable?: boolean;
   /** What a raw material is, by key (lib/items.ts): any crystal will do. Not a tag: those can fill a bar. */
   material?: string;
   /** Worlds that use it; empty = any world. */
@@ -179,6 +183,15 @@ export interface Item {
   teaches?: ID;
   /** A weapon's kind, by key. Unset: read from its name. */
   weapon?: string;
+  /** The most each of its bars holds, by key; 0: it doesn't have that one. Unset: as the world's rules say for its kind (lib/itembars.ts). */
+  gauges?: Record<string, number>;
+  /** Once broken, it's gone. */
+  unrepairable?: boolean;
+  /** Bars that aren't as they came, one entry for each of the stack, the one in use first. The rest of the stack is whole. */
+  pieces?: Record<string, number>[];
+  /** Only in play: it's broken or has run out, and what it was before that. */
+  out?: "broken" | "empty";
+  whole?: { dice?: string; effects?: EffectUse[] };
   /** Found, and not known for sure. "all": what it is; "curse": only whether something is wrong with it. */
   veiled?: "all" | "curse";
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
@@ -231,6 +244,44 @@ export interface BarMark {
   at: number;
   side: "below" | "above";
   effect: ID;
+}
+
+/** A level of an item's bar, and what it does to whoever has the item on. */
+export interface ItemMark extends BarMark {
+  /** Only on this kind of item. */
+  kind?: ItemKind;
+}
+
+/** A bar on items: durability, portions, charges (lib/itembars.ts). */
+export interface ItemBar {
+  key: string;
+  name: string;
+  color: string;
+  text?: string;
+  max: number;
+  /** This much more for each rarity above Common. */
+  finer?: number;
+  /** Unset: full. */
+  start?: number;
+  drift?: { amount: number; hours: number };
+  /** Time only tells on it while it's worn or held. */
+  held?: boolean;
+  /** What one use takes, a blow that lands with it, and a blow that whoever has it on takes. */
+  use?: number;
+  hit?: number;
+  struck?: number;
+  /** At nothing: of no use until it's repaired or refilled, gone, or turned into something else. */
+  empty: "broken" | "gone" | "turns" | "nothing";
+  /** What it turns into. "{item}" stands for its name. */
+  turns?: string;
+  /** Things that have it without being told to. None: only items that say so. */
+  kinds?: ItemKind[];
+  tags?: string[];
+  marks?: ItemMark[];
+  /** Can be repaired, by whoever deals in such things. */
+  repair?: boolean;
+  /** Not used in this world. */
+  off?: boolean;
 }
 
 /** What each new level adds to a bar's most: so much, plus an attribute's modifier. Both empty: nothing. */
@@ -332,6 +383,8 @@ export interface Effect {
   lifts?: boolean;
   /** Of everything they carry instead, known or not. */
   liftsAll?: boolean;
+  /** Fills a bar of one item they carry: a repair, a refill. */
+  restores?: { key: string; amount: number };
   /** They won't strike whoever did this to them. */
   calm?: boolean;
   /** Being hurt ends it. */
@@ -407,6 +460,8 @@ export interface Rules {
   /** Unset: only people, with a person's slots. */
   races?: Race[];
   bars: BarRule[];
+  /** Bars on items. Unset in worlds saved before there were any: the built-in ones. */
+  itemBars?: ItemBar[];
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
@@ -1214,6 +1269,8 @@ export type GameEvent =
   | { type: "mana"; actorId: ID; delta: number; reason: string }
   /** delta > 0 adds (creating the item from `item` if new), delta < 0 removes. */
   | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity"> }
+  /** A bar of an item goes up or down: of the one in use, the most worn one, or the whole stack. `say`: worth telling. */
+  | { type: "wear"; actorId: ID; itemName: string; key: string; bar: string; delta: number; left: number; max: number; reason: string; on?: "all" | "worst"; say?: "now" | "low" | "broken" | "empty" }
   | { type: "condition"; actorId: ID; condition: string; add: boolean }
   /** Coins gained (delta > 0) or spent. */
   | { type: "coins"; actorId: ID; delta: number; reason: string }

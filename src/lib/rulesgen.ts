@@ -439,6 +439,12 @@ export function readItem(i: Pick<CatalogItem, "name" | "kind" | "dice" | "effect
       if (key && !bars.some((b) => b.key === key)) bars.push({ key, amount: `+${m[1]}` });
     }
   }
+  // "Repairs 10 durability", "Refills 6 fuel".
+  if (i.kind === "consumable" || i.kind === "misc")
+    for (const m of text.matchAll(/(?:repairs?|restores?|refills?|recharges?|mends?|adds?)\s+(\d+)\s+(?:points? of )?([a-z]+)/gi)) {
+      const bar = rules.itemBars?.find((b) => !b.off && same(b.name, m[2]));
+      if (bar && Number(m[1]) && !effects.length) effects.push({ effect: "own", when: "use", is: { ...own(i.name, { restores: { key: bar.key, amount: Number(m[1]) } }), lasts: "once", good: true } });
+    }
   // "+1 against creatures from the deep" on a weapon: a harder blow, when it is one of those.
   const against = i.kind === "weapon" && /^\+(\d+)\s+(?:(?:bonus |extra )?damage\s+)?against\s+([^;.]+)$/i.exec(text.trim().replace(/[.!]$/, ""));
   if (against) return { effects: [{ effect: "own", when: "hit", is: { ...own(i.name, { bars: [{ key: HP, amount: `-${against[1]}` }] }), lasts: "once" }, only: `the target is one of these: ${against[2].trim()}` }] };

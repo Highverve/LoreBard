@@ -8,6 +8,7 @@ import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect
 import { beastName, bestiaryMatch, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { catalogMatch, copyFields } from "./items";
+import { asWhole, barsOn, changeItemBar, fewer, handed, inNeed, more, restoring, settled, toRepair, useBars, valueOf, wearDown, wornBy } from "./itembars";
 import { isDiceExpression, realDice, roll } from "./dice";
 import { newId } from "./defaults";
 import { isInterior, skyText } from "./climate";
@@ -123,13 +124,18 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     }
     case "item": {
       const existing = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
-      if (existing) {
-        existing.quantity += e.delta;
+      const put = (next: Item) => (s.inventory = s.inventory.map((i) => (i === existing ? next : i)));
+      if (existing && e.delta < 0) {
+        const next = fewer(existing, -e.delta, rulesFor(c), e.item?.pieces);
+        if (next.quantity > 0) put(next);
+        else s.inventory = s.inventory.filter((i) => i !== existing);
+      } else if (existing) {
+        const next = { ...asWhole(existing) };
         // One among them is cursed: they can't be told apart, so all of them are.
-        if (e.delta > 0 && e.item?.effects?.some((u) => u.curse) && !existing.effects?.some((u) => u.curse)) Object.assign(existing, { effects: e.item.effects, veiled: e.item.veiled });
-        if (existing.quantity <= 0) s.inventory = s.inventory.filter((i) => i !== existing);
+        if (e.delta > 0 && e.item?.effects?.some((u) => u.curse) && !next.effects?.some((u) => u.curse)) Object.assign(next, { effects: e.item.effects, veiled: e.item.veiled });
+        put(more(next, e.delta, rulesFor(c), e.item?.pieces));
       } else if (e.delta > 0) {
-        s.inventory.push({
+        s.inventory.push(settled({
           // The same every time the story is replayed: a new one each time would redraw its row, and its picture, with every word written.
           id: `story:${e.itemName.toLowerCase()}`,
           kind: "misc",
@@ -137,10 +143,13 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
           ...e.item,
           name: e.itemName,
           quantity: e.delta,
-        });
+        }, rulesFor(c)));
       }
       break;
     }
+    case "wear":
+      s.inventory = s.inventory.map((i) => (i.name.toLowerCase() === e.itemName.toLowerCase() ? wornBy(i, e, rulesFor(c)) : i));
+      break;
     case "equip": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
       if (!it) break;
@@ -161,8 +170,9 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     case "lift": {
       const it = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
       if (!it) break;
-      it.effects = (itemRules(it).effects ?? []).filter((u) => !u.curse);
-      if (it.veiled === "curse") it.veiled = undefined;
+      const sound = asWhole(it);
+      const next = settled({ ...sound, effects: (itemRules(sound).effects ?? []).filter((u) => !u.curse), veiled: it.veiled === "curse" ? undefined : it.veiled }, rulesFor(c));
+      s.inventory = s.inventory.map((i) => (i === it ? next : i));
       break;
     }
     case "coins":
@@ -284,6 +294,8 @@ export type Action =
   | { kind: "inspect"; actor: string; item: string }
   /** Someone in the story takes the defects off one of their things: the one they brought, or the one picked out. */
   | { kind: "lift_curse"; actor: string; item?: string }
+  /** Somebody has repaired a thing of theirs. */
+  | { kind: "mend"; actor: string; item?: string }
   /** Puts on / takes off clothing or armor, readies / stows a weapon. */
   | { kind: "equip"; actor: string; item: string; equipped: boolean; /** The slot picked for it, when it fits more than one. */ slot?: string }
   /** by: who brought it on them, when that matters (a charm). */
@@ -578,7 +590,8 @@ export function reach(ctx: Pick<ResolveContext, "chat" | "characters" | "states"
     if (!c || !bodiesAt(ctx.chat, place, (id) => isDead(ctx.states[id])).includes(body)) throw new Error("They aren't lying here");
     return { name: c.name, items: (ctx.states[body]?.inventory ?? []).map((i) => ({ ...wareFields(i), quantity: i.quantity })), coins: ctx.states[body]?.coins ?? 0 };
   }
-  const has = scene.holds[hold] ?? { items: [], coins: 0 };
+  const lies = scene.holds[hold] ?? { items: [], coins: 0 };
+  const has = { ...lies, items: lies.items.map((w) => settled(w, rulesOf(ctx.world))) };
   if (isGround(hold)) {
     if (hold !== groundOf(place)) throw new Error("That lies somewhere else");
     return { ...has, name: "the ground" };
@@ -598,22 +611,27 @@ function swapGoods(a: Extract<Action, { kind: "swap" }>, actor: Character, ctx: 
   const coins = a.all ? from.coins : (a.coins ?? 0) > 0 ? Math.min(a.coins!, from.coins) : (a.coins ?? 0);
   const where = isGround(a.hold) ? "" : from.name;
   const moved: Ware[] = [];
+  const rules = rulesOf(ctx.world);
   for (const l of take) {
     const w = from.items.find((i) => norm(i.name) === norm(l.name));
     if (!w || l.quantity < 1 || l.quantity > w.quantity) throw new Error(`There is no ${l.quantity > 1 ? `${l.quantity} × ` : ""}${l.name} ${where ? "in" : "on"} ${from.name}`);
-    moved.push({ ...w, quantity: -l.quantity });
+    // Whoever helps themselves takes the best of them.
+    const source = (body && ctx.states[body]?.inventory.find((i) => norm(i.name) === norm(w.name))) || w;
+    const given = handed(source, l.quantity, rules, wareFields, true);
+    moved.push({ ...given, quantity: -l.quantity });
     // Someone knows it on sight: only whether it's sound is still open.
     const seen = w.veiled === "all" && !veilOf(ctx.chat, ctx.characters, ctx.world).hides(w.name) && !events.some((e) => e.type === "thing" && e.change === "hold" && e.fill);
-    push({ type: "item", actorId: actor.id, itemName: w.name, delta: l.quantity, reason: where ? `from ${where}` : "picked up", item: { ...wareFields(w), ...(seen && { veiled: "curse" as const }) } });
-    if (body) push({ type: "item", actorId: body, itemName: w.name, delta: -l.quantity, reason: `taken by ${actor.name}` });
+    push({ type: "item", actorId: actor.id, itemName: w.name, delta: l.quantity, reason: where ? `from ${where}` : "picked up", item: { ...given, ...(seen && { veiled: "curse" as const }) } });
+    if (body) push({ type: "item", actorId: body, itemName: w.name, delta: -l.quantity, reason: `taken by ${actor.name}`, item: given });
   }
   for (const l of a.put ?? []) {
     const i = ctx.states[actor.id]?.inventory.find((x) => norm(x.name) === norm(l.name));
     if (!i || l.quantity < 1 || l.quantity > i.quantity) throw new Error(`${actor.name} has no ${l.quantity > 1 ? `${l.quantity} × ` : ""}${l.name}`);
     if (l.quantity >= i.quantity) mustComeOff(actor, i, ctx);
-    moved.push({ ...wareFields(i), quantity: l.quantity });
+    const given = handed(i, l.quantity, rules, wareFields);
+    moved.push({ ...given, quantity: l.quantity });
     push({ type: "item", actorId: actor.id, itemName: i.name, delta: -l.quantity, reason: where ? `left with ${where}` : "dropped" });
-    if (body) push({ type: "item", actorId: body, itemName: i.name, delta: l.quantity, reason: `from ${actor.name}`, item: wareFields(i) });
+    if (body) push({ type: "item", actorId: body, itemName: i.name, delta: l.quantity, reason: `from ${actor.name}`, item: given });
   }
   if (coins) {
     if (coins < 0 && -coins > (ctx.states[actor.id]?.coins ?? 0)) throw new Error(`${actor.name} has only ${ctx.states[actor.id]?.coins ?? 0} coins`);
@@ -972,6 +990,12 @@ function layOn(effect: Effect, target: Character, by: ID | undefined, ctx: Resol
     const one = effect.liftsAll ? undefined : toLift(target, ctx.states[target.id], ctx.lifting).item;
     if (effect.liftsAll || one) liftCurses(target, ctx, push, one);
   }
+  if (effect.restores) {
+    const { key, amount } = effect.restores;
+    const items = inNeed(ctx.states[target.id].inventory, key, rulesOf(ctx.world));
+    const one = (ctx.lifting && fuzzyFind(items, ctx.lifting)) || items[0];
+    if (one) changeItemBar(wearing(target, one.name, ctx, push), key, amount, effect.name, "worst");
+  }
   if (!effect.every) for (const b of effect.bars ?? []) changeBar(b, target, effect.name, push, events);
   if (effect.lasts === "once") return;
   push({ type: "effect", change: "start", actorId: target.id, effect, by: by === target.id ? undefined : by, at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: ctx.round ?? roundsOf(ctx.chat) });
@@ -1006,6 +1030,30 @@ function nothingToLift(uses: EffectUse[] | undefined, more: boolean, from: Chara
   if (!problem || ((more || uses!.length > 1) && !on && !knownDefects(ctx.states[whom.id]).length)) return false;
   push({ type: "note", text: problem });
   return true;
+}
+
+/** The same for what repairs or refills one thing. */
+function nothingToRestore(uses: EffectUse[] | undefined, more: boolean, from: Character, target: Character, on: string | undefined, ctx: ResolveContext, push: (e: GameEvent) => void): boolean {
+  const rules = rulesOf(ctx.world);
+  const r = restoring(uses, rules);
+  if (!r || more || uses!.length > 1) return false;
+  const whom = uses!.some((u) => u.self) ? from : target;
+  const items = inNeed(ctx.states[whom.id].inventory, r.key, rules);
+  if (on ? fuzzyFind(items, on) : items.length) return false;
+  const bar = rules.itemBars?.find((b) => b.key === r.key);
+  push({ type: "note", text: on ? `The ${on} doesn't need that` : `${whom.name} carries nothing that is short of ${bar?.name.toLowerCase() ?? r.key}` });
+  return true;
+}
+
+/** Someone's item, for its bars to change. */
+const wearing = (c: Character, name: string, ctx: ResolveContext, push: (e: GameEvent) => void) => ({ item: () => ctx.states[c.id]?.inventory.find((i) => i.name === name), who: c.id, rules: rulesOf(ctx.world), catalog: ctx.catalog, push });
+
+/** A blow tells on one thing they have on. Not in a match or a brawl: nobody means harm by those. */
+function takesBlow(target: Character, ctx: ResolveContext, push: (e: GameEvent) => void) {
+  if (["spar", "brawl"].includes(fightOf(ctx.chat)?.intent?.aim ?? "")) return;
+  const on = (ctx.states[target.id]?.inventory ?? []).filter((i) => i.equipped && !i.out && barsOn(i, rulesOf(ctx.world)).some((b) => b.struck) && i.kind !== "weapon");
+  const one = on[Math.floor(Math.random() * on.length)];
+  if (one) wearDown(wearing(target, one.name, ctx, push), "struck");
 }
 
 /** Ends the defects of one thing someone carries, or of everything. */
@@ -1238,6 +1286,7 @@ function strike(
   label: string,
   push: (e: GameEvent) => void,
   events: GameEvent[],
+  ctx: ResolveContext,
   onHit?: (target: Character) => void,
 ): boolean {
   if (!target || target.id === attacker.id || !resourceDef(target, HP)) return false;
@@ -1257,6 +1306,7 @@ function strike(
     const amt = Math.max(1, amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events) + (attacker.stats.bonus?.damage ?? 0));
     push({ type: "hp", actorId: target.id, delta: -amt, reason: label });
     onHit?.(target);
+    takesBlow(target, ctx, push);
   }
   return true;
 }
@@ -1410,7 +1460,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         return;
       }
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
-      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster, spell), spell.dice, spell.name, push, events, land)) return;
+      if (spell.dice && spell.effect === "damage" && strike(caster, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, caster), spellBonus(caster, spell), spell.dice, spell.name, push, events, ctx, land)) return;
       if (spell.dice) {
         const r = roll(spell.dice);
         const label = `${spell.name} ${spell.effect === "healing" ? "healing" : spell.effect === "damage" ? "damage" : ""}`.trim();
@@ -1429,7 +1479,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const st = ctx.states[user.id];
       if (a.item === BARE_HANDS) {
         const { mod, damage } = fists(user, st, ["brawl", "spar"].includes(fightOf(ctx.chat)?.intent?.aim ?? ""));
-        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, "Unarmed strike", push, events)) {
+        if (!strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, "Unarmed strike", push, events, ctx)) {
           const r = roll(`1d20${fmtMod(mod + 2)}`);
           events.push({ type: "roll", actorId: user.id, label: "Unarmed strike", expression: r.expression, rolls: r.rolls, modifier: r.modifier, total: r.total });
         }
@@ -1456,7 +1506,10 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         }
         const arm = item;
         learnByUse(user, arm, ctx, push, events);
-        if (damage && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, item.name, push, events, (hit) => takeHold(itemRules(arm).effects, "hit", user, hit, ctx, push, events))) return;
+        if (damage && strike(user, a.target ? findParticipant(ctx, a.target) : foeOf(ctx, user), mod + 2, damage, item.name, push, events, ctx, (hit) => {
+          takeHold(itemRules(arm).effects, "hit", user, hit, ctx, push, events);
+          if (fightOf(ctx.chat)?.intent?.aim !== "spar") wearDown(wearing(user, arm.name, ctx, push), "hit");
+        })) return void wearDown(wearing(user, arm.name, ctx, push), "use");
         const atk = roll(`1d20${fmtMod(mod)}`);
         events.push({ type: "roll", actorId: user.id, label: `${item.name} attack`, expression: atk.expression, rolls: atk.rolls, modifier: atk.modifier, total: atk.total });
         if (damage) amountOf(damage, `${item.name} damage`, user.id, events);
@@ -1465,6 +1518,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       // By its rules: bars, and what the world's bars make of its kind ("food").
       const rules = itemRules(item);
+      const uses = useBars(item, rulesOf(ctx.world));
+      if (item.out || uses.some((b) => valueOf(item!, b) <= 0)) return push({ type: "note", text: `The ${item.name} is ${item.out ?? "empty"}` });
+      if (nothingToRestore(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
       if (nothingToLift(rules.effects, !!(rules.bars || rules.teaches || item.dice), user, target, a.on, ctx, push)) return;
       const lesson = rules.teaches ? lessonsOf(rulesOf(ctx.world)).find((x) => x.id === rules.teaches) : undefined;
       const pupil = isMonsterCharacter(target) ? user : target;
@@ -1475,7 +1531,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // Bread is food, whether or not anyone has said so.
       const tags = rules.tags ?? tagsFrom(item.name, item.kind, rulesFor(target));
       const burns = item.kind === "misc" && resourceDefs(target).some((r) => r.tags?.some((t) => tags?.some((x) => norm(x) === norm(t.tag))));
-      if (item.kind === "consumable" || burns) push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
+      // One slice of the pie. Without portions, the whole of it.
+      if (uses.length) wearDown(wearing(user, item.name, ctx, push), "use");
+      else if (item.kind === "consumable" || burns) push({ type: "item", actorId: user.id, itemName: item.name, delta: -1, reason: "used" });
       for (const r of resourceDefs(target)) for (const t of r.tags ?? []) if (tags?.some((x) => norm(x) === norm(t.tag)) && !rules.bars?.some((b) => b.key === r.key)) changeBar({ key: r.key, amount: t.amount }, target, item.name, push, events);
       for (const b of rules.bars ?? []) changeBar(b, target, item.name, push, events);
       takeHold(rules.effects, "use", user, target, { ...ctx, lifting: a.on }, push, events);
@@ -1740,6 +1798,15 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       // The one the story names, whether or not its defect was known. Unnamed: a known one, what they wear first.
       const it = (a.item && fuzzyFind(bad, a.item)) || known.find((i) => i.equipped) || known[0] || (bad.length === 1 ? bad[0] : undefined);
       if (it) liftCurses(c, ctx, push, it.name);
+      return;
+    }
+
+    case "mend": {
+      const c = who(a.actor)!;
+      const rules = rulesOf(ctx.world);
+      const worn = (ctx.states[c.id]?.inventory ?? []).filter((i) => toRepair(i, rules).length);
+      const it = (a.item && fuzzyFind(worn, a.item)) || (worn.length === 1 ? worn[0] : undefined);
+      if (it) for (const b of toRepair(it, rules)) changeItemBar(wearing(c, it.name, ctx, push), b.key, b.max, "repaired", "all");
       return;
     }
 
@@ -2099,6 +2166,11 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       if (e.how === "held") return `${name} feels something wrong with the ${e.itemName}. ${wrong}`.trim();
       const what = e.how === "sight" ? `${name} recognizes ${e.as ? `the ${e.as}: it is the ${e.itemName}` : `the ${e.itemName}`}` : e.as ? `${e.as} is known now: ${e.itemName}` : wrong ? "" : `${name} finds nothing wrong with the ${e.itemName}`;
       return [what, wrong && (what ? wrong : `The ${e.itemName} has a defect: ${e.curse}`)].filter(Boolean).join(". ");
+    }
+    case "wear": {
+      if (!e.say) return "";
+      const whose = `${name}'s ${e.itemName}`;
+      return e.say === "broken" ? `${whose} is broken` : e.say === "empty" ? `${whose} is empty` : `${whose}${e.say === "low" ? " is wearing out" : ""}: ${e.bar} ${e.left}/${e.max}`;
     }
     case "lift":
       return `Nothing is wrong with ${name}'s ${e.itemName} any more`;

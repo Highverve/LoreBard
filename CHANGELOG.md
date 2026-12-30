@@ -28,6 +28,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Each raw material has a Material, such as Hide, Crystal or Plant, also in the item editor, so recipes can later ask for any of a kind.
   - Generated materials reuse what the world already has, amounts and prices stay fair for the creature's threat, and food restores a set amount of health.
   - Foxes, wolves, stags and other animals count as four-legged whatever their type, so they carry no weapons.
+- **Item bars** (Rules > Item bars), for each world: bars that items have, much like a character's.
+  - Each has a highest value, more for finer items if you like, where it starts, how it changes as time passes, and what makes it go down: using the item, landing a blow, or its wearer being hit.
+  - At zero an item breaks, is gone, turns into another item, or stays empty until refilled. Low or high levels can bring an effect.
+  - Five to begin with: Durability, Portions, Charges, Freshness and Fuel. Change them, switch them off, delete them or add your own. Existing worlds get them too, and everything starts full.
+  - A bar goes by kind of item or by tag. In the item editor any item can have more bars, its own highest value, or none.
+  - An item with Portions, such as a pie of six slices, does its work once per use. A stack stays one entry and remembers which of them are started.
+- **Durability**: weapons and armor wear out. A common one has 30, and 10 more for each rarity.
+  - A weapon loses 1 for each blow it lands, and one worn piece loses 1 when its wearer is hit. Friendly matches and brawls wear nothing.
+  - At a quarter or less a weapon has -1 to hit and armor gives 1 less. At zero it's broken: no armor, no effects, and a weapon hits for 1d2. With a spare in the stack, that one comes to hand.
+  - Tick Unrepairable on an item and it's gone once it breaks.
+  - Merchants whose trade fits repair things in a new Repairs tab when trading, yours and your companions'. A full repair costs half the item's price. Worn items also sell for less.
+  - An item, spell or action can repair or refill, set as Repairs or refills on an effect. Repaired is a new built-in one. With several worn things, pick one under Repair in the party panel.
+  - Someone in the story can repair things too, when their message tells of it.
+- Generated items can come with a bar, such as a lantern with fuel, and there are repair kits and refills, also in Generate a world.
 - **Companions take loot**: once you're done with a chest, a body or the ground, your companions pick what suits them from what's left.
   - They take a weapon or armor that beats their own and put it on, a healing potion if they have none, and one for a bar their actions use. Two things each at most, and they take turns.
   - Coins you leave are split evenly between them.

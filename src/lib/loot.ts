@@ -1,6 +1,6 @@
 /**
- * Loot tables: what turns up in containers, on slain creatures and with
- * merchants. A table says who or what it's for with tags, and how many items
+ * Loot tables: what turns up in containers, on slain creatures, with
+ * merchants and now and then while gathering. A table says who or what it's for with tags, and how many items
  * of each rarity it brings. The items themselves come from the world's
  * catalog. A world without its own tables goes by the ones here.
  */
@@ -23,6 +23,8 @@ const any = (...lines: string[]): LootFilter[] =>
 const foe = (threat: Threat, name: string, coins: [number, number], rows: LootRow[]): LootTable => ({ id: threat, name, for: "creature", tags: [], threats: [threat], rows, coins });
 const WARES = [row("common", 4, 6), row("uncommon", 2, 4), row("rare", 1, 2, 60), row("very_rare", 1, 1, 15)];
 const shop = (id: string, name: string, words: string, ...from: string[]): LootTable => ({ id, name, for: "merchant", tags: tags(words), ...(from.length && { from: any(...from) }), coins: [0, 0], rows: WARES.map((r) => ({ ...r })) });
+
+const pick = (id: string, name: string, rows: LootRow[], from: LootFilter[]): LootTable => ({ id, name, for: "gathering", tags: [], from, rows, coins: [0, 0] });
 
 const TABLES: LootTable[] = [
   box("treasure", "Treasure", "treasure, hoard, strongbox, coffer, vault, safe, royal, gilded, jewel, jeweled, jewelled", [12, 36], [row("common", 1, 2), row("uncommon", 1, 2), row("rare", 1, 1, 35), row("very_rare", 1, 1, 6), row("legendary", 1, 1, 1)]),
@@ -52,6 +54,8 @@ const TABLES: LootTable[] = [
   shop("arcanists", "Arcanists", "arcanist, arcane, enchanter, enchantress, enchantment, wandmaker, staff, stave, magical", "weapon/focus", ": staff, stave, wand, rod, scepter, sceptre, orb, focus, grimoire, scroll"),
   shop("trinkets", "Curios", "curio, antique, antiquarian, fence, tinker, compass", "misc"),
   shop("traders", "Any merchant", ""),
+  pick("gemstones", "Gemstones", [row("uncommon", 1, 1), row("rare", 1, 1, 20), row("very_rare", 1, 1, 4)], any("misc: gem, gemstone, jewel, emerald, sapphire, ruby, diamond, amethyst, topaz, opal, garnet, pearl, jade, quartz, amber, crystal")),
+  pick("writings", "Writings", [row("common", 1, 1), row("uncommon", 1, 1, 20), row("rare", 1, 1, 4)], any(": book, tome, scroll, grimoire, manual, journal, diary, map, treatise, volume, codex, letter, manuscript")),
 ];
 
 /** How often one of the things found is newly made up, in percent. */
@@ -126,12 +130,13 @@ const isOld = (l: object): l is OldLoot => "creatures" in l || "wares" in l || !
 export function worldLoot(world: Pick<World, "loot"> | undefined): Loot {
   const own = world?.loot;
   if (own && isOld(own)) return fromOld(own);
-  return { fresh: "sometimes", ...own, tables: own?.tables?.flatMap(narrowed) ?? TABLES };
+  const more = own?.gathers ? [] : TABLES.filter((t) => t.for === "gathering" && !own?.tables?.some((x) => x.id === t.id));
+  return { fresh: "sometimes", ...own, tables: own?.tables ? [...own.tables.flatMap(narrowed), ...more] : TABLES };
 }
 
 const spoken = new Map<string, RegExp>();
 /** Whether a word is in there, whole: "hat" is in "Hats" and "Old Hat", not in "Hatchet". */
-const says = (text: string, tag: string) => {
+export const says = (text: string, tag: string) => {
   let re = spoken.get(tag);
   if (!re) {
     const word = tag.trim().toLowerCase().replace(/[^\p{L}\p{N} '-]/gu, ".");

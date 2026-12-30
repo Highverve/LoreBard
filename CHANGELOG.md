@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Gathering**: trees, veins, herb patches, fishing spots, bookshelves and more, in a new Gathering tab on the Items page. Each world has its own.
+  - Types say how it works: the tools that will do, the roll and its difficulty (harder for rarer finds), the time it takes, how many chances there are, when it grows back, and loot tables with a chance, such as Gemstones 5%. Six to begin with.
+  - Spots are what's out there, such as an Oak Tree or a Mithril Vein: what they give, how much and how often, what can be had by hand, the places they're found in, and the chance that one turns up. Give them a picture too.
+  - The card at the top shows how much of each type the world has, to adjust at a glance. Places roll for their spots once, along with their objects, and hold two at most. Add to places is for places that already have objects, and Reroll rolls all of them again.
+  - In an adventure, spots are listed first under Objects, with the chances left. Gather opens a card in the chat, where anyone in your group can do the work. Writing that you mine the vein goes by the same rules.
+  - A failed roll uses up a chance and gives nothing; Can fail turns that off. Tools go by an item's name, tags or weapon type, a companion's tool counts, and tools wear down. Explosives are used up.
+  - Generate writes new spots along with the items they give. Also in Generate a world.
+  - Loot tables have a fourth kind, Gathering, with Gemstones and Writings to begin with.
+  - Fish and other small catches are items. If the world has the creature, Butcher on the item gives that creature's own parts.
+  - A spot's description and picture words have a Generate button.
+  - Generated plant creatures are only plants that act by themselves. Ones that just grow are for gathering.
+- **Everyday items**: Generate items can make plain things such as an Oak Log, Copper Ore or Sheep Wool.
+  - Asking for logs, ore, resources or ordinary things now gives everyday names. Names sets it yourself: Everyday or Unusual.
+  - Kind has Material, for raw materials only. They get their material, the resource tag and a fair price, so recipes can use them. Also a category in Generate a world.
 - **Unidentified items**: something found in a container, on a slain creature or by searching may be unknown, such as "Unknown cloak".
   - Whether it's recognized goes by Intelligence against its rarity, and the best in the group counts. The Intelligence for each rarity is set per world on Items > Loot: Uncommon 12, Rare 17, Very Rare 20, Legendary and Artifact never.
   - Name, description, effect, dice and value stay hidden; rarity shows. It still works as it really is. The story doesn't know the name either, so it can't give it away.

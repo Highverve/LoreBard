@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Anvil, Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Search, Skull } from "lucide-react";
+import { Anvil, Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Pickaxe, Search, Skull } from "lucide-react";
 import type { ID, Workstation } from "../types";
 import { useStore } from "../store";
-import { useThing } from "../lib/engine";
+import { goGather, useThing } from "../lib/engine";
+import { chatTime } from "../lib/calendar";
+import { gatheringOf, goesLeft, mostGoes, PICKED_CLEAN, spotOf } from "../lib/gathering";
 import { deriveStates, isDead } from "../lib/mechanics";
 import { bodiesAt, bodyOf, deedRoll, deedsFor, deriveThings, groundOf, stateWords, thingsAt, type Deed, type ThingNow } from "../lib/things";
 import { useImage } from "../lib/images";
@@ -42,15 +44,23 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   const crafting = craftingOf(world);
 
   const place = chat?.currentLocationId;
-  const { here, loose, bodies } = useMemo(() => {
-    if (!chat) return { here: [], loose: undefined, bodies: [] };
+  const { here, loose, bodies, now } = useMemo(() => {
+    if (!chat) return { here: [], loose: undefined, bodies: [], now: 0 };
     const scene = deriveThings(chat, world);
     const states = deriveStates(chat, characters);
-    return { here: thingsAt(scene, place), loose: scene.holds[groundOf(place)], bodies: bodiesAt(chat, place, (id) => isDead(states[id])).map((id) => characters[id]).filter(Boolean) };
+    // What can be worked at comes first.
+    const g = gatheringOf(world);
+    const use = (t: ThingNow) => (t.broken ? 2 : spotOf(t.thing, g) ? 0 : stationOf(t.thing, craftingOf(world)) ? 1 : 2);
+    return { now: chatTime(chat, world), here: thingsAt(scene, place).sort((a, b) => use(a) - use(b)), loose: scene.holds[groundOf(place)], bodies: bodiesAt(chat, place, (id) => isDead(states[id])).map((id) => characters[id]).filter(Boolean) };
   }, [chat, world, characters, place]);
   if (!chat || !place) return <p className="text-xs text-muted">This adventure isn't in any place on the map, so there is nothing to list.</p>;
   const player = chat.playerCharacterId ? characters[chat.playerCharacterId] : undefined;
   const items = loose?.items ?? [];
+  /** What there is to gather from it. */
+  const spot = (t: ThingNow): Spot | undefined => {
+    const it = t.broken ? undefined : spotOf(t.thing, gatheringOf(world));
+    return it && { label: it.type.name, icon: it.spot.icon, left: goesLeft(t, it.type, now, world), most: mostGoes(t.thing, it.type), onGather: () => goGather(chatId, t.thing.id) };
+  };
   const lying = items.length + (loose?.coins ? 1 : 0) + bodies.length;
 
   return (
@@ -62,7 +72,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
               {here.map((t) => (
-                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} spot={spot(t)} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -119,10 +129,18 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
   );
 }
 
-function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, onCraft }: { station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+interface Spot {
+  label: string;
+  icon?: string;
+  left: number;
+  most: number;
+  onGather: () => void;
+}
+
+function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, onCraft, spot }: { spot?: Spot; station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
-  const url = useImage(picture);
-  const Icon = t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
+  const url = useImage(spot?.icon ?? picture);
+  const Icon = spot ? Pickaxe : t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
   return (
     <motion.div layout="position" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/30" : "border-white/5"}`}>
       <button className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left" onClick={onOpen}>
@@ -137,13 +155,19 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, o
           <span className={`block truncate text-sm ${t.broken ? "text-muted line-through" : "text-parchment"}`}>{name}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1">
             {station && !t.broken && !name.toLowerCase().includes(station.name.toLowerCase()) && <span className="rounded-full bg-ember/10 px-1.5 py-px text-[10px] text-ember">{station.name}</span>}
-            {stateWords(t).map((w) => (
+            {spot && !name.toLowerCase().includes(spot.label.toLowerCase()) && <span className="rounded-full bg-ember/10 px-1.5 py-px text-[10px] text-ember">{spot.label}</span>}
+            {[...(spot && spot.left <= 0 ? [PICKED_CLEAN] : []), ...stateWords(t)].map((w) => (
               <span key={w} className={`rounded-full px-1.5 py-px text-[10px] ${w === "Lit" ? "bg-amber-300/15 text-amber-200" : w === "Broken" || w === "Lock jammed" ? "bg-rose-500/15 text-rose-200" : w === "Locked" ? "bg-sky-400/10 text-sky-200" : "bg-white/6 text-muted"}`}>
                 {w}
               </span>
             ))}
           </span>
         </span>
+        {spot && (
+          <span className="shrink-0 text-[11px] tabular-nums text-muted" title="How often it still gives something">
+            {spot.left}/{spot.most}
+          </span>
+        )}
         {!t.broken && !!x.durability && (
           <span className="shrink-0 text-[11px] tabular-nums text-muted" title="Durability: the blows it still stands">
             {t.left}/{x.durability}
@@ -156,6 +180,11 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, o
             <div className="space-y-2 px-2.5 pb-2.5">
               {x.text && <p className="font-serif text-xs text-parchment/80">{x.text}</p>}
               <div className="flex flex-wrap gap-1.5">
+                {spot && (
+                  <button disabled={disabled || spot.left <= 0} onClick={spot.onGather} className="flex items-center gap-1.5 rounded-lg border border-ember/30 bg-ember/10 px-2 py-1 text-xs text-ember transition hover:bg-ember/20 disabled:opacity-40">
+                    <Pickaxe size={12} /> Gather
+                  </button>
+                )}
                 {station && !t.broken && (
                   <button disabled={disabled} onClick={() => onCraft(station.key)} className="flex items-center gap-1.5 rounded-lg border border-ember/30 bg-ember/10 px-2 py-1 text-xs text-ember transition hover:bg-ember/20 disabled:opacity-40">
                     <Anvil size={12} /> Craft
@@ -179,7 +208,7 @@ function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, o
                     </button>
                   );
                 })}
-                {deedsFor(t).length === 0 && !(station && !t.broken) && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
+                {deedsFor(t).length === 0 && !spot && !(station && !t.broken) && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
               </div>
             </div>
           </motion.div>

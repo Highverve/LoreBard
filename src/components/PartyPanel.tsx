@@ -691,6 +691,7 @@ function MemberCard({
                     act({ kind: "equip", actor: c.id, item: i.name, equipped: on, slot }, `${c.name} ${held ? (on ? "readies" : "puts away") : on ? "puts on" : "takes off"} the ${i.name}.`);
                   }}
                   onCraft={() => setCrafts(true)}
+                  onButcher={(i) => act({ kind: "butcher", actor: c.id, item: i.name }, `${c.name} butchers the ${i.name}.`)}
                   onInspect={(i) => act({ kind: "inspect", actor: c.id, item: i.name }, `${c.name} looks the ${i.name} over closely.`)}
                   onUse={(i) => {
                     const on = i.kind === "weapon" ? undefined : aimed(itemRules(i).effects);

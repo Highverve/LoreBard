@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Bandage, BookOpen, Search, FlaskConical, Footprints, Gem, Hammer, Hand, HardHat, Link2, Package, PersonStanding, Shirt, Swords, X } from "lucide-react";
+import { Bandage, BookOpen, Search, FlaskConical, Footprints, Gem, Hammer, Hand, HardHat, Link2, Package, PersonStanding, Shirt, Slice, Swords, X } from "lucide-react";
 import type { BodySlot, Character, Item, ParticipantState } from "../types";
 import { useStore } from "../store";
 import { fitLabel, fitOf, partsOf, PART_STATES, placeFor, ruined, slotsOf, tied } from "../lib/body";
 import { iconFor } from "../lib/library";
 import { useImage } from "../lib/images";
 import { iconKey, rarityOf } from "../lib/items";
-import { effectDoes, rulesFor } from "../lib/rules";
+import { catalogOf, effectDoes, rulesFor } from "../lib/rules";
 import { boundTo, cursesOf, curseNames, triedAlready, witsName } from "../lib/unknown";
 import { barText, BarStrip, tileBars } from "./ItemBars";
 import { useVeil } from "./useVeil";
@@ -39,7 +39,7 @@ function Tile({ label, title, tone = "", disabled, onClick, corner, children }: 
 }
 
 /** What someone has on, slot by slot, and under it their pack. Click a thing in the pack to put it on or use it, one that's on to take it off, and an empty slot to see what fits. */
-export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onCraft }: { onCraft: () => void; onInspect: (item: Item) => void; chatId: string; c: Character; st: ParticipantState; /** They can't be told what to do now. */ locked: boolean; onWear: (item: Item, on: boolean, slot?: string) => void; onUse: (item: Item) => void }) {
+export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onButcher, onCraft }: { onCraft: () => void; onButcher: (item: Item) => void; onInspect: (item: Item) => void; chatId: string; c: Character; st: ParticipantState; /** They can't be told what to do now. */ locked: boolean; onWear: (item: Item, on: boolean, slot?: string) => void; onUse: (item: Item) => void }) {
   const icons = useStore((s) => s.chats[chatId]?.itemIcons);
   const chat = useStore((s) => s.chats[chatId]);
   const veil = useVeil(chatId);
@@ -47,6 +47,19 @@ export function Gear({ chatId, c, st, locked, onWear, onUse, onInspect, onCraft 
   /** What the tile says of it: its plain name while nobody knows it, and what's wrong with it once that's found out. */
   const say = (i: Item, first?: string) => about(veil.item(i), [barText(i, rules), !i.veiled && cursesOf(i).length > 0 && `Defects: ${curseNames(i, rules)}`, first].filter(Boolean).join("\n"));
   const look = (i: Item) => {
+    if (!i.veiled && catalogOf(i)?.creature)
+      return (
+        <button
+          type="button"
+          aria-label={`Butcher ${i.name}`}
+          title="Butcher"
+          disabled={locked}
+          onClick={() => onButcher(i)}
+          className="absolute top-0.5 right-0.5 z-10 grid size-5 place-items-center rounded-full bg-ink-950/85 text-amber-200 transition enabled:hover:bg-ember enabled:hover:text-ink-950 disabled:text-muted/50"
+        >
+          <Slice size={11} />
+        </button>
+      );
     if (!i.veiled || !chat) return null;
     const tried = triedAlready(chat, c.id, i.name, "inspect");
     return (

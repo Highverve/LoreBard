@@ -18,13 +18,14 @@ import { activeText, authorName, contentRules, playerOf, purpose, spellCost } fr
 import { AIM_KEYS, OVERPOWER, STANCES, fitRolls, freeMoves, type Weighed } from "./intent";
 import { PLAYER, scoreOf, tierOf } from "./relations";
 import { isSlow, typeNote, typeOf } from "./actiontypes";
-import { JOBS, attributeOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
+import { JOBS, attributeOf, catalogOf, WITH_TIME, attributesOf, quiet, rulesFor, rulesOf } from "./rules";
 import { canLearn, knowsAction, lessonsOf } from "./skills";
 import { craftingOf, repairable, unknownRecipes } from "./recipes";
 import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
-import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed } from "./things";
+import { gatheringOf, GATHERS, PLAINLY, spotOf } from "./gathering";
+import { deedsFor, deriveThings, groundOf, named, stateWords, theThing, thingsAt, type Deed, type ThingNow } from "./things";
 import { THING_GUIDE, THING_SCHEMA, isBuilding, thingFrom, type RawThing } from "./thinggen";
 import { LOOKS } from "./library";
 import { calendarOf } from "./calendar";
@@ -441,6 +442,7 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 
 const norm = (s: string) => s.trim().toLowerCase();
 const MAKES = /\b(craft\w*|forg(?:e|es|ing)|smith\w*|brew\w*|mak(?:e|es|ing)|bak(?:e|es|ing)|cook\w*|sew\w*|weav\w*|build\w*|carv\w*|mix\w*|distil\w*|fletch\w*|assembl\w*|prepar\w*|stitch\w*|construct\w*|whittl\w*|hammer\w*|shap(?:e|es|ing)|smelt\w*|melt\w*|boil\w*|knit\w*|tailor\w*|mou?ld\w*|into (?:an?|the|some|my|our|new|\d+|two|three))\b/i;
+const CUTS_UP = /\b(butcher\w*|gut(?:s|ting)?|fillet\w*|clean\w*|carv\w*|cut\w*|skin\w*|scal(?:e|es|ing)|dress(?:es|ing)?|prepar\w*)\b/i;
 const PONDERS = /\b(recipe|deduc\w*|(?:work|figur|puzzl)\w* out|use for|uses for|could be made|can be made|could make|can make|made (?:of|with|from) (?:it|this|these)|experiment\w*)\b/i;
 const TEACHES = /\b(recipe|formula|teach\w*|taught|how to|show(?:s|ed|n)? (?:you|them|him|her)|method|secret of)\b/i;
 const MENDS = /\b(mend\w*|repair\w*|fix(es|ed)?|sharpen\w*|re-?forg\w*|patch(es|ed)?|whetstone|restor\w*|good as new)\b/i;
@@ -1113,6 +1115,7 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
     }
   }
   let things = false;
+  let spots: ({ t: ThingNow } & NonNullable<ReturnType<typeof spotOf>>)[] = [];
   // Words alone don't strike, cast or climb.
   if (match) {
     for (const f of free) menu.set(`${FREE}${f.name}`, (t) => { const target = rival(t); return target ? freeAction(me.id, target, f) : null; });
@@ -1138,7 +1141,10 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
   }
   if (!fight && MENDS.test(done)) for (const i of repairable(st.inventory, rulesOf(ctx.world))) if (says(i.name)) menu.set(`Repair their ${i.name}`, () => ({ kind: "fix", actor: me.id, item: i.name }));
   if (!fight && PONDERS.test(done)) for (const i of st.inventory) if (says(i.name) && i.veiled !== "all") menu.set(`Study the ${i.name} to work out what could be made with it`, () => ({ kind: "discover", actor: me.id, item: i.name }));
+  spots = fight || !GATHERS.test(done) ? [] : here.flatMap((t) => { const s = spotOf(t.thing, gatheringOf(ctx.world)); return s && !t.broken ? [{ t, ...s }] : []; });
+  if (!fight && CUTS_UP.test(done)) for (const i of st.inventory) if (says(i.name) && catalogOf(i)?.creature) menu.set(`Butcher the ${i.name} for its meat and parts`, () => ({ kind: "butcher", actor: me.id, item: i.name }));
   const before = menu.size;
+  for (const { t, type } of spots) menu.set(`Gather from ${theThing(t.thing.name)} (${type.name.toLowerCase()}): set to work on it for what it gives`, () => ({ kind: "gather", actor: me.id, thing: t.thing.id }));
   for (const t of here)
     for (const deed of deedsFor(t)) menu.set(deedLabel(t.thing.name, deed), () => ({ kind: "thing", actor: me.id, thing: t.thing.id, deed, ...(deed === "break" && { item: st.inventory.find((i) => i.kind === "weapon" && done.toLowerCase().includes(i.name.toLowerCase().split(" ").pop()!))?.name }) }));
   for (const [hold, where] of [[groundOf(place), "off the ground"], ...here.filter((t) => t.open && t.thing.holds).map((t) => [t.thing.id, `in ${theThing(t.thing.name)}`])])
@@ -1201,7 +1207,7 @@ ${menu.has(STUNT) ? `- "${STUNT}" is for hurting or hindering someone with somet
 - A blow struck now${match ? " outside the match" : ", meant to hurt,"} is an attack, however it's worded. Use the weapon that fits best, whatever the player calls it, unless the blow is plainly one of their actions. Fists, kicks and headbutts are ${BARE_HANDS}.
 - Drinking, applying or breaking open something they carry from the list is using it up, not ordinary. If it isn't on the list they don't have it: ordinary.
 - Casting, invoking or speaking a spell's or action's name, or doing plainly what it describes, is using that action. Don't pick an action the message neither names nor describes.
-${things ? `- Opening, searching, lighting, putting out, breaking or carrying off an object from the list is that entry, not ordinary, and not an attack. An object that isn't on the list isn't here: ordinary. Picking up one thing among others, or putting something down, is ordinary too.
+${things ? `- Opening, searching, lighting, putting out, breaking, gathering from or carrying off an object from the list is that entry, not ordinary, and not an attack. An object that isn't on the list isn't here: ordinary. Picking up one thing among others, or putting something down, is ordinary too.
 ` : ""}${match ? "- Speaking counts as much as doing here: a claim, an answer, an argument, a taunt or a confession aimed at the contest is a Move." : "- Look at what they do before what they say. If they only speak, it is almost always no dice."}
 - A threat, lie or charm needs dice only when it's meant to move someone against their will, now. Friendly talk, teasing and requests don't.
 - Looking at someone, or out of a window, is ordinary. Searching for what's hidden needs dice.
@@ -1270,6 +1276,9 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
   // Taking it takes words of taking: a rubbing of the plate leaves the plate on the wall.
   const kept = a?.kind === "thing" && a.deed === "take" && !carriesOff(done);
   if (meant && (kept || (!sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)))) return attemptIn(ctx, messageIndex, me, states, signal, true, noStunt);
+  // Nor is a tree felled that nobody spoke of.
+  const worked = a?.kind === "gather" ? spots.find((x) => x.t.thing.id === (a as { thing: string }).thing) : undefined;
+  if (worked && !sharesWord(done, `${worked.t.thing.name} ${worked.t.thing.text} ${worked.type.name} ${worked.type.words.join(" ")} ${worked.spot.gives.map((x) => catalogOf({ catalogId: x.itemId })?.name ?? "").join(" ")}`) && !/\b(it|its|them)\b/i.test(done) && !(spots.length === 1 && PLAINLY.test(done))) return attemptIn(ctx, messageIndex, me, states, signal, true, noStunt);
   // A try on an object by another name: working at the only lock here, or pocketing something that lies there, not someone's.
   if (a?.kind === "check" && locked.length && /\b(lock\w*|pick(s|ing|ed)?|tumblers?)\b/i.test(done) && a.label === "Sleight of hand") {
     const t = locked.length === 1 ? locked[0] : locked.find((x) => done.toLowerCase().includes(x.thing.name.toLowerCase().split(" ").pop()!));
@@ -1305,7 +1314,7 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
 }
 
 /** What readAttempt answers for: the broad pass leaves these to it. */
-export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "discover"]);
+export const ATTEMPT_KINDS: ReadonlySet<Action["kind"]> = new Set(["cast", "use_item", "stunt", "check", "contest", "thing", "swap", "inspect", "craft", "fix", "discover", "gather", "butcher"]);
 
 // ---------------------------------------------------------------------------
 // What a character does on their turn

@@ -43,6 +43,9 @@ export interface ThingNow {
   state?: string;
   /** What's in it is settled (drawn, or set by hand). */
   filled: boolean;
+  /** Goes had at it since it was whole, and when the last one was (lib/gathering.ts). */
+  used?: number;
+  usedAt?: number;
 }
 
 export interface SceneThings {
@@ -88,6 +91,11 @@ function start(scene: SceneThings, thing: Thing, placeId: ID) {
 }
 
 export function applyThing(scene: SceneThings, e: GameEvent) {
+  if (e.type === "gather" && e.change === "go") {
+    const t = scene.things.find((x) => x.thing.id === e.thingId);
+    if (t) Object.assign(t, { used: e.used, usedAt: e.at });
+    return;
+  }
   if (e.type !== "thing") return;
   if (e.change === "add") {
     if (e.arrival) scene.furnished.add(e.placeId);
@@ -388,12 +396,13 @@ export function describeThing(e: ThingEvent): string {
 }
 
 /** What stands and lies here, for the story: the storyteller keeps to it. */
-export function thingBriefing(scene: SceneThings, placeId: ID | undefined): string {
+export function thingBriefing(scene: SceneThings, placeId: ID | undefined, also: (t: ThingNow) => string = () => ""): string {
   const here = thingsAt(scene, placeId);
   const lines = here.slice(0, 12).map((t) => {
     const state = [...stateWords(t).map((w) => w.toLowerCase()), !t.broken && t.left !== undefined && t.left < (t.thing.durability ?? 0) ? "damaged" : ""].filter(Boolean).join(", ");
     const inside = !t.thing.holds || t.broken ? "" : !t.open ? " Nobody knows yet what's inside: don't say." : t.filled ? ` It holds ${toldText(scene.holds[t.thing.id] ?? { items: [] })}. Nothing else of worth is in it.` : " Nobody has looked through it yet.";
-    return `- ${t.thing.name}${state ? ` (${state})` : ""}${t.thing.text ? `: ${t.thing.text.replace(/\.?$/, ".")}` : ""}${inside}`;
+    const more = also(t);
+    return `- ${t.thing.name}${state ? ` (${state})` : ""}${t.thing.text ? `: ${t.thing.text.replace(/\.?$/, ".")}` : more ? "." : ""}${inside}${more && ` ${more}`}`;
   });
   const loose = scene.holds[groundOf(placeId)];
   if (loose && (loose.items.length || loose.coins)) lines.push(`- Lying about: ${holdText(loose)}.`);

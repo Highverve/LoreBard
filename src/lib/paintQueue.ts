@@ -17,6 +17,8 @@ export type Spec = {
   kind: LibraryKind;
   /** A catalog item that gets this picture as its icon. */
   itemId?: ID;
+  /** A gathering spot of the world that gets this picture. */
+  spotId?: ID;
   /** A bestiary monster that gets this picture as its portrait (not kept in the Gallery). */
   monsterId?: ID;
   /** For a monster: what to keep out of its picture. */
@@ -62,7 +64,7 @@ export const usePaintQueue = create<{
 /** Adds pictures to the queue (a repaint already waiting isn't added twice) and starts it if idle. */
 export function runBatch(specs: Spec[]) {
   const job = usePaintQueue.getState();
-  const keyOf = (s: Spec) => s.replaces ?? (s.itemId && `item:${s.itemId}`) ?? (s.monsterId && `monster:${s.monsterId}`);
+  const keyOf = (s: Spec) => s.replaces ?? (s.itemId && `item:${s.itemId}`) ?? (s.spotId && `spot:${s.spotId}`) ?? (s.monsterId && `monster:${s.monsterId}`);
   const waiting = new Set([job.current, ...job.queue].map((s) => s && keyOf(s)).filter(Boolean));
   const add = specs.filter((s) => !keyOf(s) || !waiting.has(keyOf(s)));
   if (!add.length) return;
@@ -72,6 +74,15 @@ export function runBatch(specs: Spec[]) {
   }
   usePaintQueue.setState({ queue: add, total: add.length, done: 0, failed: 0, error: null, current: null, abort: new AbortController() });
   void work();
+}
+
+/** Gives a gathering spot its picture; the one it had goes, if nothing else shows it. */
+export function setSpotIcon(worldId: ID | undefined, spotId: ID, icon: string) {
+  const w = worldId ? useStore.getState().worlds[worldId] : undefined;
+  const old = w?.gathering?.spots?.find((s) => s.id === spotId);
+  if (!w || !old) return deleteImage(icon);
+  useStore.getState().saveWorld({ ...w, gathering: { ...w.gathering, spots: w.gathering!.spots!.map((s) => (s.id === spotId ? { ...s, icon } : s)) }, updatedAt: Date.now() });
+  if (old.icon && !pictureInUse(old.icon)) deleteImage(old.icon);
 }
 
 async function work() {
@@ -94,6 +105,13 @@ async function work() {
           const ref = await saveImage(image);
           const m = useStore.getState().monsters[spec.monsterId];
           if (m) useStore.getState().saveMonster({ ...m, image: ref });
+          timed();
+          usePaintQueue.setState((s) => ({ done: s.done + 1 }));
+          continue;
+        }
+        if (spec.spotId) {
+          const { image } = await generateImage(styled(settings, world, "items"), { kind: "icon", prompt: spec.prompt, signal: abort.signal });
+          setSpotIcon(spec.worldId, spec.spotId, await saveImage(image));
           timed();
           usePaintQueue.setState((s) => ({ done: s.done + 1 }));
           continue;

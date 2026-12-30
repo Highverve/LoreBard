@@ -279,12 +279,13 @@ export async function placesInside(args: { settings: Settings; world: World; par
 // Items
 // ---------------------------------------------------------------------------
 
-export const ITEM_CATEGORIES: { label: string; kind?: ItemKind; ask: string }[] = [
+export const ITEM_CATEGORIES: { label: string; kind?: ItemKind; raw?: boolean; ask: string }[] = [
   { label: "Weapons", kind: "weapon", ask: "weapons" },
   { label: "Armor & clothing", kind: "armor", ask: "armor and the clothing people here wear" },
   { label: "Consumables", kind: "consumable", ask: "potions, food, drink, remedies and other things that get used up" },
   { label: "Trinkets & jewelry", kind: "misc", ask: "trinkets, jewelry and charms" },
   { label: "Tools", kind: "misc", ask: "tools and gear for work and travel" },
+  { label: "Materials", raw: true, ask: "raw materials to craft with: wood, ore, hides, herbs, cloth" },
   { label: "Quest items", kind: "quest", ask: "story items: relics, keys, documents, things worth a journey" },
 ];
 
@@ -322,10 +323,11 @@ export async function generateItemSet(args: {
     await generateItems({
       settings: args.settings,
       world: withFeel(args.world),
-      direction: `${cat?.ask ?? label} that belong in this world.${args.rarity ? "" : ` Rarity: ${RARITY_MIX[args.mix].ask}.`}`,
+      direction: `${cat?.ask ?? label}${cat?.raw ? "." : " that belong in this world."}${args.rarity ? "" : ` Rarity: ${RARITY_MIX[args.mix].ask}.`}`,
       rarity: args.rarity,
       count: counts[i],
       kind: cat?.kind,
+      raw: cat?.raw,
       existingNames: names,
       signal: args.signal,
       onBatch: (got) => {

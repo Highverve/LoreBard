@@ -32,6 +32,8 @@ import { daysAgo, memoriesForPrompt, memoryTime } from "./memory";
 import { skyBriefing } from "./climate";
 import { journeyOf, travelOf } from "./travel";
 import { deriveThings, thingBriefing } from "./things";
+import { chatTime } from "./calendar";
+import { goesText, spotBrief } from "./gathering";
 import { historyBriefing, holidayBriefing, turnText } from "./culture";
 
 /** Length preset (instruction + token cap) for a speaker. */
@@ -134,7 +136,7 @@ function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[]
   const shape = part < 0.3 ? "badly hurt" : part < 0.7 ? "hurt" : "barely slowed";
   const out: string[] = [];
   // What else changed: conditions, items, someone leaving.
-  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "recipe", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
+  out.push(...events.filter((e) => !quiet(e) && ["condition", "effect", "item", "craft", "gather", "recipe", "wear", "equip", "identify", "lift", "scene"].includes(e.type) && !(e.type === "scene" && e.change === "die")).map((e) => describeEvent(e, characters)));
   if (action?.kind === "thing" || action?.kind === "swap") {
     const tried = events.find((e): e is Extract<GameEvent, { type: "roll" }> => e.type === "roll" && / vs DC \d+/.test(e.label));
     if (tried && /: failure/.test(tried.label)) out.push("It FAILS: it holds");
@@ -419,7 +421,7 @@ function sceneSections(args: BuildArgs): string[] {
   const barred = shut.size ? placesAbout(chat, world).filter((l) => shut.has(l.id)) : [];
   if (barred.length)
     out.push(`## Closed to the group\n${barred.map((l) => `- ${l.name}${l.id === location?.id ? " (they are in here all the same)" : ""}`).join("\n")}\nThey can't simply walk in: something or someone keeps them out. Only someone in charge of the place can let them in.`);
-  const things = location && thingBriefing(deriveThings(chat, world, history.length), location.id);
+  const things = location && thingBriefing(deriveThings(chat, world, history.length), location.id, (t) => spotBrief(t, world, chatTime(chat, world, history.length)));
   if (things) out.push(`## Things here (the game keeps how they stand)\n${things}\nBring them up where they fit, exactly as they stand: don't open, unlock, light or break them on your own say, and never add to what they hold.`);
   const names = nameGuide(world?.names, chatPlaces(chat, world), chat.currentLocationId);
   if (names) out.push(`## How people here are named (when someone new gives a name)\n${names}`);
@@ -630,7 +632,11 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     // What came of trying something on an object: the roll, the lock, or why it couldn't be done.
-    if (["thing", "inspect", "craft", "fix", "discover"].includes(m.action?.kind ?? "")) {
+    if (m.action?.kind === "gather") {
+      const came = goesText(m.swipes[m.activeSwipe]?.events ?? []);
+      if (came) return `${text} (${came}.)`;
+    }
+    if (["thing", "inspect", "craft", "fix", "discover", "gather", "butcher"].includes(m.action?.kind ?? "")) {
       const came = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => ["roll", "thing", "note", "item", "identify", "craft", "recipe", "wear"].includes(e.type)).map((e) => describeEvent(e, characters)).filter(Boolean);
       if (came.length) return `${text} (${came.join("; ")})`;
     }

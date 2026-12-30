@@ -258,6 +258,7 @@ export function pictureInUse(ref: string, s: Pick<AppState, "library" | "worlds"
   return (
     Object.values(s.library).some((e) => e.image === ref || e.backdrop === ref) ||
     Object.values(s.worlds).some((w) => [w, ...w.locations].some((l) => l.image === ref || l.backdrop === ref)) ||
+    Object.values(s.worlds).some((w) => w.gathering?.spots?.some((x) => x.icon === ref)) ||
     Object.values(s.items).some((i) => i.icon === ref) ||
     Object.values(s.monsters).some((m) => m.image === ref) ||
     Object.values(s.characters).some((c) => c.avatar === ref || c.inventory.some((x) => x.icon === ref)) ||

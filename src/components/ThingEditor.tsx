@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Box, ChevronRight, DoorClosed, Flame, Gem, Lock, Package, Plus, Sparkles, X } from "lucide-react";
+import { Box, ChevronRight, DoorClosed, Flame, Gem, Lock, Package, Pickaxe, Plus, Sparkles, X } from "lucide-react";
 import type { ID, Location, Thing, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
@@ -12,6 +12,7 @@ import { GenerateButton } from "./form";
 import { ItemIconBox } from "./ItemDialog";
 import { ItemPickerDialog } from "./ItemPickerDialog";
 import { NumberField } from "./NumberField";
+import { gatheringOf, mostGoes, NO_SPOT, spotOf } from "../lib/gathering";
 import { craftingOf, NO_STATION, stationOf } from "../lib/recipes";
 
 type Change = (fn: (list: Thing[]) => Thing[]) => void;
@@ -54,7 +55,7 @@ export function PlaceThings({ world, loc, onChange, startOpen = false }: { world
               disabled={!loc.name.trim()}
               title={things.length ? "Write two more objects for this place" : "Write a few objects that would stand here"}
               run={async () => {
-                const made = await generateThings({ settings: useStore.getState().settings, world, places: world.locations, place: loc, count: things.length ? 2 : 4, avoid: things.map((t) => t.name) });
+                const made = await generateThings({ settings: useStore.getState().settings, world, places: world.locations, place: loc, count: things.length ? 2 : 4, avoid: things.map((t) => t.name), spots: !things.length });
                 if (made.length) onChange((l) => [...l, ...made]);
               }}
             />
@@ -90,11 +91,13 @@ function ThingCard({ thing: t, world, open, onOpen, onChange, onRemove }: { thin
   const Icon = t.lock ? Lock : t.light ? Flame : t.holds ? Package : t.opens ? DoorClosed : Box;
   const inside = t.contents ?? [];
   const crafting = craftingOf(world);
+  const gathering = gatheringOf(world);
+  const it = spotOf(t, gathering);
   return (
     <section className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/25" : "border-white/5"}`}>
       <div className="flex items-center pr-1.5">
         <button className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left" onClick={onOpen}>
-          <Icon size={14} className="shrink-0 text-muted" />
+          {it ? <Pickaxe size={14} className="shrink-0 text-ember" /> : <Icon size={14} className="shrink-0 text-muted" />}
           <span className="shrink-0 text-sm text-parchment">{t.name || "Unnamed"}</span>
           <span className="min-w-0 flex-1 truncate text-xs text-muted">{t.text}</span>
           {pills(t).map((w) => (
@@ -172,6 +175,20 @@ function ThingCard({ thing: t, world, open, onOpen, onChange, onRemove }: { thin
                     ))}
                   </select>
                 </label>
+                {gathering.spots.length > 0 && (
+                  <label className="flex items-center gap-1.5 text-xs text-muted">
+                    Gathering
+                    <select className="field w-40 px-2 py-1 text-xs" value={it?.spot.id ?? ""} onChange={(e) => { const s = gathering.spots.find((x) => x.id === e.target.value); onChange({ spot: s?.id ?? (spotOf({ name: t.name }, gathering) ? NO_SPOT : undefined), goes: undefined, ...(s && !t.name.trim() && { name: s.name, text: s.description, durability: undefined }) }); }}>
+                      <option value="">None</option>
+                      {gathering.spots.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name || "Unnamed"}
+                        </option>
+                      ))}
+                    </select>
+                    {it && <NumberField className="field w-16 px-2 py-1 text-center text-xs tabular-nums" integer min={1} max={99} title="How many goes it's good for" value={mostGoes(t, it.type)} onChange={(goes) => onChange({ goes })} />}
+                  </label>
+                )}
                 <label className="flex items-center gap-1.5 text-xs text-muted" title="Any other word on how it is. The story reads it, and can change it">
                   Also
                   <input className="field w-40 px-2 py-1 text-xs" maxLength={40} placeholder="Humming" value={t.state ?? ""} onChange={(e) => onChange({ state: e.target.value || undefined })} />

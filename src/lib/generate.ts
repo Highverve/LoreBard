@@ -10,7 +10,8 @@ import { BUILDS, FITS, guessFit, racesOf } from "./body";
 import { loreOf } from "./lore";
 import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
-import { RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
+import { MATERIALS, RARITIES, catalogMatch, copyFields, rarityOf } from "./items";
+import { RESOURCE } from "./loot";
 import { completeJSON } from "./llm";
 import { genderOf, withPerson, type Gender } from "./looks";
 import { callName } from "./callname";
@@ -624,6 +625,8 @@ export interface ItemDraft {
   tags?: string[];
   weapon?: string;
   gauges?: Record<string, number>;
+  /** What a raw material is (see MATERIALS). */
+  material?: string;
 }
 
 /** For an item's icon: the object alone, in everyday words, since made-up names mislead the picture model. */
@@ -640,6 +643,10 @@ export interface GenerateItemsArgs {
   /** Pinned instead of left to the direction. */
   rarity?: Rarity;
   kind?: ItemKind;
+  /** Only raw materials: logs, ore, hides. */
+  raw?: boolean;
+  /** Everyday things by everyday names, or names of this world's own. Left out: as the request sounds. */
+  names?: "everyday" | "unusual";
   /** Names already in the catalog, so the model doesn't repeat them. */
   existingNames: string[];
   signal?: AbortSignal;
@@ -647,13 +654,25 @@ export interface GenerateItemsArgs {
   onBatch?: (items: ItemDraft[]) => void;
 }
 
+/** A request for ordinary things. */
+const ORDINARY = /\b(plain|ordinary|every ?day|normal|basic|simple|mundane|generic|regular|raw|logs?|planks?|lumber|timber|ores?|ingots?|hides?|pelts?|fabrics?|materials?|resources?|ingredients?|vegetables?|fruits?|staples?)\b/i;
+const SPECIAL = /\b(rare|legendary|magic(?:al)?|enchanted|unusual|exotic|strange|unique|mythic(?:al)?|artifacts?)\b/i;
+/** What a raw material may be worth: small change when common, under half of a finished thing when finer. */
+const rawWorth = (r: Rarity): [number, number] => (r === "common" ? [1, 10] : [Math.round(rarityOf(r).value * 0.25), Math.round(rarityOf(r).value * 0.45)]);
+/** Whether these should be everyday things by everyday names. */
+export const everyday = (a: Pick<GenerateItemsArgs, "direction" | "rarity" | "raw" | "names">) =>
+  a.names ? a.names === "everyday" : (!a.rarity || a.rarity === "common" || (!!a.raw && a.rarity === "uncommon")) && !SPECIAL.test(a.direction) && (!!a.raw || ORDINARY.test(a.direction));
+
 /**
  * "Generate items": text only, in batches of five (larger batches repeat
  * names or break the JSON). Values are kept within half to double of the
  * rarity's usual worth.
  */
 export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[]> {
-  const { settings, direction, count, world, rarity, kind, signal } = args;
+  const { settings, direction, count, world, rarity, signal } = args;
+  const raw = args.raw || (!args.kind && /\b(resources?|(raw|crafting) materials?)\b/i.test(direction));
+  const kind = raw ? undefined : args.kind;
+  const plain = everyday({ ...args, raw });
   const out: ItemDraft[] = [];
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
   const rarityGuide = RARITIES.map((r) => `${r.label} ~${r.value} coins`).join(", ");
@@ -668,10 +687,11 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   let failures = 0;
   while (out.length < count && !signal?.aborted) {
     const n = Math.min(ITEM_BATCH, count - out.length);
-    const avoid = [...taken].slice(-80);
+    // (Beside everyday names, the grand ones would only set the tone.)
+    const avoid = [...taken].filter((x) => !plain || (x.split(" ").length < 3 && !/['’-]/.test(x))).slice(-80);
     // First words only: "Cloak" or "Blade" may repeat, "Terraweave" and "Settler's" on everything may not.
-    const overused = overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
-    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string; weapon_type?: string; item_bar?: string; bar_max?: number })[] }>({
+    const overused = plain ? [] : overusedWords([...taken].map((n) => n.replace(/^the\s+/i, "").split(/\s+/)[0] ?? ""));
+    const res = await completeJSON<{ items: (Omit<ItemDraft, "rarity"> & { rarity: string; worn_on?: string; weapon_type?: string; item_bar?: string; bar_max?: number; raw_material?: string })[] }>({
       profile: settings.chatModel,
       signal,
       schemaName: "items",
@@ -689,7 +709,8 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
               properties: {
                 name: str,
                 description: str,
-                kind: { type: "string", enum: KINDS },
+                kind: { type: "string", enum: raw ? ["misc"] : KINDS },
+                raw_material: { type: "string", enum: [...(raw ? [] : ["none"]), ...MATERIALS.map((m) => m.key)] },
                 worn_on: { type: "string", enum: fits },
                 weapon_type: { type: "string", enum: ["none", ...arms.map((k) => k.name)] },
                 rarity: { type: "string", enum: RARITIES.map((r) => r.key) },
@@ -699,7 +720,7 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
                 ...(extras.length && { item_bar: { type: "string", enum: ["none", ...extras.map((b) => b.name)] }, bar_max: int }),
                 picture: str,
               },
-              required: ["name", "description", "kind", "worn_on", "weapon_type", "rarity", "value", "dice", "effect", ...(extras.length ? ["item_bar", "bar_max"] : []), "picture"],
+              required: ["name", "description", "kind", "raw_material", "worn_on", "weapon_type", "rarity", "value", "dice", "effect", ...(extras.length ? ["item_bar", "bar_max"] : []), "picture"],
             },
           },
         },
@@ -708,18 +729,20 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
       messages: [
         {
           role: "system",
-          content: `You design items for a tabletop-style fantasy roleplay game. Invent ${n} distinct items that match the request${world ? " and belong in the world below: names, materials, makers and uses should come from its lore and tone" : ""}.
+          content: `You design items for a tabletop-style fantasy roleplay game. Invent ${n} distinct ${raw ? "raw materials that people craft with and" : "items that"} match the request${world && plain ? " and could be found in the world below" : world ? " and belong in the world below: names, materials, makers and uses should come from its lore and tone" : ""}.
 
 Field guide:
-- name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
-- description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.
+${plain ? `- name: 1-3 words, simply what people call it, as on a market list: "Oak Log", "Iron Ore", "Wool Blanket", "Loaf of Bread". Title Case. Each is a different everyday thing that also exists in the real world, unless the request names something else.
+- description: 1-2 sentences: what it looks like, then what people use it for.` : `- name: 1-4 words, specific and evocative, each one different from the others (not just a new adjective on the same thing). Vary how names are made: plain names ("Tinker's Knife"), a maker or place from this world ("<Place> Shiv"), a nickname, an old-tongue word; at most one hyphenated name per batch, and no word reused from another name. Title Case.
+- description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.`}
 - kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
+- raw_material: for something raw that is made into other things (a log, ore, a hide, thread, a herb), what it is: ${MATERIALS.map((m) => `${m.key} (${m.says})`).join("; ")}.${raw ? "" : " \"none\" for anything finished: a tool, a meal, a garment."}
 - worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; none = not worn or held (potions, food, goods), and underwear.
 - weapon_type: for a weapon, which of these it is: ${arms.map((k) => k.name).join(", ")}. "none" for anything else.
-- rarity: ${rarity ? `always ${rarity}` : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
-- value in coins, near the usual worth for its rarity: ${rarityGuide}.
+- rarity: ${rarity ? `always ${rarity}` : plain ? "common, unless the request says otherwise" : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
+- value in coins, near the usual worth for its rarity: ${rarityGuide}. One piece of a raw material is worth much less: ${raw && rarity ? rawWorth(rarity).join("-") : "1-10 for a common one, under half the usual for a finer one"}.
 - dice: damage for weapons, healing for potions, like "1d4" or "2d6+2"; "" if none.
-- effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} Common items rarely have one.${lessons.length ? ` At most one item in the batch, a book, scroll, manual or relic that isn't worn, may teach whoever uses it one of these: then effect is exactly "Teaches " and its name: ${lessons.join(", ")}.` : ""}
+- effect: a short mechanical note like "+1 AC", "+2 ${attributesOf(rulesOf(world))[1]?.name ?? "Dexterity"}", "Restores 10 mana"; "" if none.${world?.rules?.bars.length ? ` Bars people have here, which goods can restore: ${world.rules.bars.map((b) => `${b.name} (${b.min ?? 0} to ${b.max}${b.tags?.length ? `; ${b.tags.map((t) => `${t.tag} usually ${t.amount}`).join(", ")}` : ""})`).join(", ")}.` : ""} ${plain ? "Everyday things have none, except food that restores something." : "Common items rarely have one."}${lessons.length ? ` At most one item in the batch, a book, scroll, manual or relic that isn't worn, may teach whoever uses it one of these: then effect is exactly "Teaches " and its name: ${lessons.join(", ")}.` : ""}
 ${extras.length ? `- item_bar: a bar the item itself has, where how it's used calls for one: ${extras.map((b) => `${b.name} (${b.text || b.name}; usually ${b.max})`).join(", ")}. "none" for most items, and for whatever is used up in one go. With one, effect and dice are what a single use does.
 - bar_max: how much that bar holds, 0 for "none".
 ` : ""}${mended.length ? `- Something made to repair or refill other things (a repair kit, a flask of oil) says so in its effect, in exactly this form: ${mended.map((b) => `"${b.repair ? "Repairs" : "Refills"} ${Math.max(1, Math.round(b.max / 2))} ${b.name.toLowerCase()}"`).join(" or ")}, with its own number.
@@ -732,7 +755,7 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
         {
           role: "user",
           content:
-            (world ? `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}\n\n` : "") +
+            (world ? `${plain ? `## Setting (only for which age and technology it is: these things are the ones that exist in every land)\n${world.description.slice(0, 250)}` : `## World: ${world.name}\n${world.description}${loreOf(world) ? `\n\n${loreOf(world).slice(0, 2000)}` : ""}`}\n\n` : "") +
             `## Request\n${direction.trim() || "A varied handful of items an adventurer might find."}`,
         },
       ],
@@ -744,6 +767,12 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
       taken.add(name.toLowerCase());
       const rar = rarity ?? (RARITIES.some((x) => x.key === r.rarity) ? (r.rarity as Rarity) : "common");
       const base = rarityOf(rar).value;
+      const stuff = (raw || r.kind === "misc" || r.kind === "consumable") && !kind && MATERIALS.some((m) => m.key === r.raw_material) ? r.raw_material : undefined;
+      if (stuff) {
+        const [low, high] = rawWorth(rar);
+        fresh.push({ name, description: r.description?.trim() ?? "", kind: "misc", slot: "none", rarity: rar, value: Number.isFinite(r.value) ? Math.min(high, Math.max(low, Math.round(r.value))) : low, picture: r.picture?.trim() || undefined, material: stuff, tags: [RESOURCE] });
+        continue;
+      }
       const value = Number.isFinite(r.value) && r.value > 0 ? Math.min(base * 2, Math.max(Math.round(base / 2), Math.round(r.value))) : base;
       fresh.push({
         name,
@@ -904,7 +933,7 @@ ${avoid.length ? `Do not reuse these names: ${avoid.join(", ")}.` : ""}${
 
 /** What each creature type means, so a bat isn't filed as a Fiend or a moth as a Plant. */
 const TYPE_GUIDE =
-  "Beast: any animal, natural or magical (insects, fish, birds, bats, beasts that glow or are made of crystal). Plant: plants and fungi only, never an animal. Ooze: slimes, mud and living liquids. " +
+  "Beast: any animal, natural or magical (insects, fish, birds, bats, beasts that glow or are made of crystal). Plant: plants and fungi that act by themselves (they stalk, snare, lash out, lure or speak), never an animal; one that only grows, blooms or gives off light or scent is no creature at all. Ooze: slimes, mud and living liquids. " +
   "Elemental: a living mass of raw element (stone, fire, water, light, crystal). Construct: something made (statues, golems, animated objects). Fey: nature spirits and tricksy magical folk. " +
   "Fiend: evil spirits from beyond, demons and devils. Undead: the dead that move (ghosts, skeletons, the risen). Celestial: holy beings of light from above. " +
   "Aberration: alien things from outside reality. Monstrosity: unnatural predators that are none of these. Giant: huge people. Humanoid: people and folk who live like them. Dragon: dragons and their kin.";

@@ -10,7 +10,7 @@ import { readState, writeState } from "./storage";
 import { useModelStatus } from "./status";
 import { AT_ONCE, batchGain } from "./pool";
 
-export type TextKind = "world" | "place" | "objects" | "item" | "recipe" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest" | "picturePrompt";
+export type TextKind = "world" | "place" | "objects" | "item" | "recipe" | "spot" | "characterIdea" | "character" | "creatureIdea" | "creature" | "questIdea" | "quest" | "picturePrompt";
 export type PictureTimeKind = "pictureWorld" | "picturePlace" | "pictureCharacter" | "pictureCreature" | "pictureItem";
 
 /** Starting guesses, replaced as real runs are measured. */
@@ -21,6 +21,8 @@ const TOKENS: Record<TextKind, number> = {
   objects: 330,
   item: 170,
   recipe: 130,
+  /** A gathering spot, with what it gives that is new. */
+  spot: 420,
   characterIdea: 90,
   character: 800,
   creatureIdea: 90,

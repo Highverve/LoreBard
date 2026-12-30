@@ -6,6 +6,7 @@ import { newId } from "../lib/defaults";
 import { FITS, fitLabel, racesOf } from "../lib/body";
 import { itemsForWorld, RARITIES, rarityOf } from "../lib/items";
 import { fits, FRESH, KINDS_LOOTED, newTable, wants, worldLoot } from "../lib/loot";
+import { gatheringOf } from "../lib/gathering";
 import { THREATS, threatOf } from "../lib/monsters";
 import { attributesOf, rulesOf } from "../lib/rules";
 import { CURSE_CHANCE, curseHours, sightOf } from "../lib/unknown";
@@ -22,6 +23,7 @@ type For = LootTable["for"];
 const FORS: Record<For, { label: string; all: string; any: string; tags: string; hint: string }> = {
   container: { label: "Container", all: "Containers", any: "Any other container", tags: "Found in", hint: "Container names, e.g. chest, crate, locked" },
   creature: { label: "Creature", all: "Creatures", any: "Any other creature", tags: "Left by", hint: "Creature names or types, e.g. goblin, undead" },
+  gathering: { label: "Gathering", all: "Gathering", any: "Gathering types that use it", tags: "", hint: "" },
   merchant: { label: "Merchant", all: "Merchants", any: "Any other merchant", tags: "Sold by", hint: "Trades, e.g. smith, tavern" },
 };
 const FRESH_LABELS: Record<Loot["fresh"], string> = { never: "Never", rarely: "Rarely", sometimes: "Sometimes", often: "Often" };
@@ -135,7 +137,7 @@ function TableCard({ table: t, world, catalog, count, onGenerate, open, onOpen, 
   const lacks = short(t, count);
   const none = t.rows.length > 0 && !extras.length && ![...count.values()].some(Boolean);
   const free = RARITIES.find((r) => !t.rows.some((x) => x.rarity === r.key));
-  const who = [...(t.for === "creature" ? (t.threats ?? []).map((x) => threatOf(x).label) : []), ...t.tags].join(", ") || words.any;
+  const who = [...(t.for === "creature" ? (t.threats ?? []).map((x) => threatOf(x).label) : []), ...t.tags].join(", ") || (t.for === "gathering" ? gatheringOf(world).types.filter((g) => g.tables.some((x) => x.id === t.id)).map((g) => g.name).join(", ") || "Not used" : words.any);
   return (
     <div className="rounded-2xl border border-white/5 bg-ink-950/30">
       <div className="flex items-center gap-1 pr-3">
@@ -175,9 +177,11 @@ function TableCard({ table: t, world, catalog, count, onGenerate, open, onOpen, 
               </select>
             </div>
           </Line>
-          <Line label={words.tags}>
-            <TagInput tags={t.tags} onChange={(tags) => onChange({ tags })} suggestions={[]} placeholder={words.hint} />
-          </Line>
+          {t.for !== "gathering" && (
+            <Line label={words.tags}>
+              <TagInput tags={t.tags} onChange={(tags) => onChange({ tags })} suggestions={[]} placeholder={words.hint} />
+            </Line>
+          )}
           {t.for === "creature" && (
             <Line label="Threat">
               <Picks all={THREATS.map((x) => ({ key: x.key, label: x.label }))} value={t.threats} onChange={(threats) => onChange({ threats })} />
@@ -307,7 +311,7 @@ export function LootPage({ world }: { world: World }) {
     const kinds = new Set((t.from ?? []).map((f) => f.kind));
     const what = wants(t, rules);
     return {
-      direction: `${t.for === "merchant" ? "Goods sold by" : t.for === "creature" ? "Things left by" : "Things found in"}: ${t.name}${what ? `. Only: ${what}. Where words are given, use one of them in the name` : ""}`,
+      direction: `${t.for === "merchant" ? "Goods sold by" : t.for === "creature" ? "Things left by" : t.for === "gathering" ? "Things found while gathering" : "Things found in"}: ${t.name}${what ? `. Only: ${what}. Where words are given, use one of them in the name` : ""}`,
       count: Math.max(5, lack?.items[1] ?? 0),
       rarity: lack?.rarity,
       kind: kinds.size === 1 ? [...kinds][0] : undefined,
@@ -320,7 +324,7 @@ export function LootPage({ world }: { world: World }) {
     if (!w) return;
     // Whole, so what was kept the old way is replaced.
     const now = worldLoot(w);
-    saveWorld({ ...w, loot: fn && { ...now, ...fn(now) }, updatedAt: Date.now() });
+    saveWorld({ ...w, loot: fn && { ...now, ...fn(now), gathers: true }, updatedAt: Date.now() });
   };
   const tables = (fn: (l: LootTable[]) => LootTable[]) => change((l) => ({ tables: fn(l.tables) }));
   /** Past the next one of its type, wherever that is in the whole list. */
@@ -338,7 +342,7 @@ export function LootPage({ world }: { world: World }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="label mr-2">Tables</h2>
-        {(["all", "container", "creature", "merchant"] as const).map((k) => (
+        {(["all", "container", "creature", "merchant", "gathering"] as const).map((k) => (
           <button key={k} aria-pressed={show === k} onClick={() => setShow(k)} className={`rounded-full border px-2.5 py-1 text-xs transition ${show === k ? "border-ember/50 bg-ember/10 text-parchment" : "border-white/8 text-muted hover:text-parchment"}`}>
             {k === "all" ? "All" : FORS[k].all}
           </button>

@@ -157,6 +157,8 @@ export interface CatalogItem {
   icon?: string;
   /** What its icon shows, as plain visual words for the picture model; empty means its name and description. */
   picture?: string;
+  /** The creature it is, caught: butchering it gives what that one leaves. */
+  creature?: ID;
   createdAt: number;
   updatedAt: number;
 }
@@ -672,8 +674,65 @@ export interface Thing {
   coins?: number;
   /** The workstation it is, by key, or "none". Unset: read from its name. */
   station?: string;
+  /** The gathering spot it is, by id, and how many goes it's good for. */
+  spot?: ID;
+  goes?: number;
   /** Any other word on how it is: "Humming", "Rusted shut". */
   state?: string;
+}
+
+/** How one sort of gathering goes: felling trees, breaking rock, searching shelves. */
+export interface GatherType {
+  key: string;
+  name: string;
+  /** What else such a thing is called. */
+  words: string[];
+  /** Any one of these will do, by an item's name, its tags or its kind of weapon. None: bare hands. */
+  tools: string[];
+  ability: Ability;
+  /** What the roll has to reach for Common things, and how much more for each rarity above. */
+  dc: number;
+  step: number;
+  /** Takes a roll at all. */
+  fails: boolean;
+  minutes: number;
+  /** How many goes one is good for, from and to. */
+  chances: [number, number];
+  /** Days until it's all there again; 0: never. */
+  regrows: number;
+  where: "anywhere" | "outdoors" | "indoors";
+  /** Loot tables that may add something, by id. */
+  tables: { id: ID; chance: number }[];
+  /** What its spots usually give, for whoever writes them. */
+  gives: string;
+  /** How much of it there is: all its spots' chances times this, in percent. */
+  often: number;
+}
+
+/** Something out there to gather from: an Ironwood Tree, a Mithril Vein. */
+export interface GatherSpot {
+  id: ID;
+  /** Its type, by key. */
+  type: string;
+  name: string;
+  description: string;
+  /** What every good go brings, each rolled by itself. The first is the main one. `hand`: takes no tool. */
+  gives: (LootExtra & { hand?: boolean })[];
+  /** Where it's found, with all that lies inside. None: anywhere that suits its type. */
+  placeIds: ID[];
+  /** How often a place that could have it does, in percent. */
+  chance: number;
+  /** What the roll has to reach, when not as its type says. */
+  dc?: number;
+  icon?: string;
+  /** What its picture shows, as plain visual words. */
+  picture?: string;
+  createdAt: number;
+}
+
+export interface Gathering {
+  types: GatherType[];
+  spots: GatherSpot[];
 }
 
 /** Where things are made: an object counts as one by a word in its name. */
@@ -770,7 +829,7 @@ export interface Carry extends LootExtra {
 export interface LootTable {
   id: ID;
   name: string;
-  for: "container" | "creature" | "merchant";
+  for: "container" | "creature" | "merchant" | "gathering";
   /** Words in a container's name (or "locked"), a creature's name or type, or a merchant's trade. None: for whatever no other table fits. */
   tags: string[];
   /** Only creatures this dangerous. Unset: any. */
@@ -794,6 +853,8 @@ export interface Loot {
   curseHours?: number;
   /** The Intelligence that recognizes a rarity on sight; null: nobody. Unset: lib/unknown.ts. */
   sight?: Partial<Record<Rarity, number | null>>;
+  /** Saved since there are tables for gathering: a missing one was removed. */
+  gathers?: boolean;
 }
 
 /** landmark: something ordinary by the road. stopover: people and rest. dungeon: a way in to danger. */
@@ -896,6 +957,8 @@ export interface World {
   loot?: Partial<Loot>;
   /** What can be made, where and how (see lib/recipes.ts). What isn't set goes as usual. */
   crafting?: Partial<Crafting>;
+  /** What there is to gather, and how (see lib/gathering.ts). */
+  gathering?: Partial<Gathering>;
   createdAt: number;
   updatedAt: number;
 }
@@ -1430,6 +1493,9 @@ export type GameEvent =
   | { type: "trade"; merchantId: ID; buyerId: ID; bought: TradeLine[]; sold: TradeLine[]; net: number }
   /** Something of the surroundings used against someone (see lib/stunts.ts). When it worked, `what` is used up in that place. `result`: what comes of it, in words. */
   | { type: "stunt"; actorId: ID; what: string; thingId?: ID; placeId?: ID; targetIds: ID[]; won: boolean; weak?: boolean; result: string }
+  /** Someone sets about a place to gather, or has a go at it. `used`: goes it has had since it was whole. `at`: when. */
+  | { type: "gather"; change: "open"; actorId: ID; thingId: ID; name: string }
+  | { type: "gather"; change: "go"; actorId: ID; thingId: ID; name: string; used: number; at: number; left: number; won: boolean; items: { name: string; quantity: number }[]; tool?: string; roll?: { total: number; dc: number }; minutes?: number }
   /** Objects are found in a place: on arriving there, or because the story brings them up (see lib/things.ts). */
   /** `where`: spoken of as standing elsewhere. Without a `placeId` that place isn't on the map yet, and they wait there until it is. */
   | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean; where?: string }

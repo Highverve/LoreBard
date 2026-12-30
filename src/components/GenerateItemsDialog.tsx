@@ -4,7 +4,7 @@ import type { ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
 import { Modal } from "./PortraitGrid";
 import { Field } from "./form";
-import { ITEM_KINDS, RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
+import { ITEM_KINDS, MATERIALS, RARITIES, blankItem, coins, itemsForWorld, rarityOf } from "../lib/items";
 import { generateItems, type ItemDraft } from "../lib/generate";
 
 const MAX = 50;
@@ -19,7 +19,8 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
   const [count, setCount] = useState(10);
   const [worldId, setWorldId] = useState(defaultWorldId ?? "");
   const [rarity, setRarity] = useState<Rarity | "">("");
-  const [kind, setKind] = useState<ItemKind | "">("");
+  const [kind, setKind] = useState<ItemKind | "raw" | "">("");
+  const [names, setNames] = useState<"" | "everyday" | "unusual">("");
   const [drafts, setDrafts] = useState<ItemDraft[]>([]);
   const [keep, setKeep] = useState<Set<number>>(new Set());
   const [running, setRunning] = useState(false);
@@ -59,7 +60,9 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
         count: Math.max(1, Math.min(MAX, count)),
         world,
         rarity: rarity || undefined,
-        kind: kind || undefined,
+        kind: kind && kind !== "raw" ? kind : undefined,
+        raw: kind === "raw",
+        names: names || undefined,
         existingNames: [...itemsForWorld(Object.values(items), worldId || undefined).map((i) => i.name), ...drafts.map((d) => d.name)],
         signal: abort.current.signal,
         onBatch: (batch) => {
@@ -117,14 +120,14 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
             <input
               className="field"
               autoFocus
-              placeholder='e.g. "Common daggers", "Potions a hedge-mage would sell", "Cursed jewelry"'
+              placeholder='e.g. "Common daggers", "Logs of different trees", "Potions a hedge-mage would sell", "Cursed jewelry"'
               value={direction}
               disabled={running}
               onChange={(e) => setDirection(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && !running && direction.trim() && run()}
             />
           </Field>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-5 gap-2">
             <Field label="How many">
               <input
                 type="number"
@@ -148,7 +151,7 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
             </Field>
             <Field label="Rarity">
               <select className={`field ${rarity ? rarityOf(rarity).text : ""}`} value={rarity} disabled={running} onChange={(e) => setRarity(e.target.value as Rarity | "")}>
-                <option value="">From the description</option>
+                <option value="">Automatic</option>
                 {RARITIES.map((r) => (
                   <option key={r.key} value={r.key}>
                     {r.label}
@@ -157,17 +160,25 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
               </select>
             </Field>
             <Field label="Kind">
-              <select className="field" value={kind} disabled={running} onChange={(e) => setKind(e.target.value as ItemKind | "")}>
-                <option value="">From the description</option>
+              <select className="field" value={kind} disabled={running} onChange={(e) => setKind(e.target.value as ItemKind | "raw" | "")}>
+                <option value="">Automatic</option>
                 {ITEM_KINDS.map((k) => (
                   <option key={k} value={k}>
                     {k[0].toUpperCase() + k.slice(1)}
                   </option>
                 ))}
+                <option value="raw">Material</option>
+              </select>
+            </Field>
+            <Field label="Names">
+              <select className="field" value={names} disabled={running} onChange={(e) => setNames(e.target.value as typeof names)}>
+                <option value="">Automatic</option>
+                <option value="everyday">Everyday</option>
+                <option value="unusual">Unusual</option>
               </select>
             </Field>
           </div>
-          {worldId && <p className="text-xs text-muted">Names, makers and uses will draw on {worlds[worldId]?.name}'s lore, and the items are saved to that world.</p>}
+          {worldId && <p className="text-xs text-muted">Saved to {worlds[worldId]?.name}.{names !== "everyday" && " Unusual ones draw on its lore."}</p>}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
@@ -191,7 +202,7 @@ export function GenerateItemsDialog({ open, onClose, defaultWorldId, start, fits
                     <div className="flex items-baseline gap-2">
                       <span className="font-semibold text-parchment">{d.name}</span>
                       <span className={`text-xs ${r.text}`}>{r.label}</span>
-                      <span className="text-xs text-muted capitalize">{d.kind}</span>
+                      <span className="text-xs text-muted capitalize">{MATERIALS.find((m) => m.key === d.material)?.name ?? d.kind}</span>
                       {fits && !fits(d) && <span className="shrink-0 text-xs text-amber-300">Doesn't fit the table</span>}
                       {(d.dice || d.effect) && <span className="truncate text-xs text-muted">· {[d.dice, d.effect].filter(Boolean).join(" · ")}</span>}
                       <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-amber-200/80">

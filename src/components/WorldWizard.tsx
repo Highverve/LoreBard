@@ -56,6 +56,8 @@ import { WeaponsPage } from "./WeaponsPage";
 import { ActionList, AttributeList, BarList, EffectList } from "./RulesView";
 import { Tick as TickBox } from "./ruleParts";
 import { generateRules } from "../lib/rulesgen";
+import { spotsForWorld } from "../lib/gathergen";
+import { gatheringOf } from "../lib/gathering";
 import { recipesFor } from "../lib/recipegen";
 import { craftingOf } from "../lib/recipes";
 
@@ -383,7 +385,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
     if (!world) return;
     const st = useStore.getState();
     const now = Date.now();
-    const kept = items.filter((i) => i.keep).map((d, i) => ({ ...blankItem([world.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, picture: d.picture, createdAt: now + i, updatedAt: now + i }));
+    const kept = items.filter((i) => i.keep).map((d, i) => ({ ...blankItem([world.id]), name: d.name, description: d.description, kind: d.kind, rarity: d.rarity, value: d.value, dice: d.dice, effect: d.effect, picture: d.picture, ...(d.material && { material: d.material, tags: d.tags, slot: d.slot }), createdAt: now + i, updatedAt: now + i }));
     if (kept.length) st.saveItems(kept);
     // Saved items are in the catalog now (listed above the new ones); what's left was unticked.
     setItems([]);
@@ -556,6 +558,11 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
         const learn = tally("recipe");
         const left = (n: number) => { const secs = batchEstimate("recipe", itemOpts.recipes - n); return secs ? `, ${duration(secs)} left` : ""; };
         await work(`Writing recipes${left(0)}…`, async (signal) => learn(await recipesFor({ settings, worldId: world.id, count: itemOpts.recipes, signal, onProgress: (n) => setRunning(`Writing recipes (${n} of ${itemOpts.recipes})${left(n)}…`) })));
+      }
+      if (fresh && world && itemOpts.spots) {
+        const learn = tally("spot");
+        const left = (n: number) => { const secs = batchEstimate("spot", itemOpts.spots - n); return secs ? `, ${duration(secs)} left` : ""; };
+        await work(`Writing gathering spots${left(0)}…`, async (signal) => learn(await spotsForWorld({ settings, worldId: world.id, count: itemOpts.spots, signal, onProgress: (n) => setRunning(`Writing gathering spots (${n} of ${itemOpts.spots})${left(n)}…`) })));
       }
     }
     const writer = step.key === "characters" ? saveCharactersStep : step.key === "creatures" ? saveCreaturesStep : step.key === "quests" ? saveQuestsStep : null;
@@ -980,9 +987,10 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                       const [got] = await measured("item", () => generateItems({
                         settings,
                         world: withFeel(world),
-                        direction: `One of: ${cat?.ask ?? it.category}, that belongs in this world. Rarity: ${it.rarity.replace("_", " ")}.`,
+                        direction: `One of: ${cat?.ask ?? it.category}, ${cat?.raw ? "" : "that belongs in this world"}. Rarity: ${it.rarity.replace("_", " ")}.`,
                         count: 1,
                         kind: cat?.kind,
+                        raw: cat?.raw,
                         rarity: it.rarity,
                         existingNames: items.map((i) => i.name),
                         signal,
@@ -1511,8 +1519,10 @@ interface ItemOptions {
   count: number;
   /** How many get a recipe once they're saved. */
   recipes: number;
+  /** And how many gathering spots are written with them. */
+  spots: number;
 }
-const blankItemOpts = (): ItemOptions => ({ categories: ["Weapons", "Armor & clothing", "Consumables", "Trinkets & jewelry"], mix: "mixed", count: 3, recipes: 8 });
+const blankItemOpts = (): ItemOptions => ({ categories: ["Weapons", "Armor & clothing", "Consumables", "Trinkets & jewelry"], mix: "mixed", count: 3, recipes: 8, spots: 8 });
 /** Items one run makes: per category, times the categories (three if none are picked). */
 const itemTotal = (o: ItemOptions) => o.count * (o.categories.length || 3);
 type WizItem = ItemDraft & { category: string; key: string; keep: boolean };
@@ -1570,6 +1580,7 @@ function ItemsPage(p: {
           </Field>
           <Count label="How many in each category" value={opts.count} onChange={(n) => set({ count: n })} max={20} />
           <Count label="Recipes" value={opts.recipes} onChange={(n) => set({ recipes: n })} min={0} max={40} />
+          <Count label="Gathering spots" value={opts.spots} onChange={(n) => set({ spots: n })} min={0} max={40} />
           <p className="text-xs text-muted">
             {itemTotal(opts)} items. Characters made in the next step carry these where they fit. {cap(duration(secs))}.
           </p>
@@ -1823,7 +1834,7 @@ function DonePage({ world, times, onOpen }: { world: World; times: Record<string
     { key: "culture", label: "Culture", made: world.names?.length || world.history?.length || world.holidays?.length ? `${n(world.names?.length ?? 0, "kind")} of names, ${n(world.history?.length ?? 0, "event")} of history, ${n(world.holidays?.length ?? 0, "holiday")}` : "None" },
     { key: "travel", label: "Travel", made: `${n(travelOf(world).landmarks.length, "landmark")} (${travelOf(world).landmarks.filter((l) => !isBuiltIn(l)).length} its own); journeys: ${STOPS.find((s) => s.key === travelOf(world).stops)!.label.toLowerCase()}; ${n(world.locations.reduce((t, l) => t + (l.things?.length ?? 0), 0), "object")}` },
     { key: "rules", label: "Rules", made: world.rules ? `${n(world.rules.races?.length ?? 1, "race")}, ${n(world.rules.bars.length, "bar")}, ${n(world.rules.actions.length, "action")}, ${n(world.rules.effects.length, "effect")}; ${world.rules.attributes.length ? `its own ${world.rules.attributes.length} attributes` : "the classic six attributes"}` : "Built-in" },
-    { key: "items", label: "Items", made: `${n(items.length, "item")}, ${n(craftingOf(world).recipes.length, "recipe")}` },
+    { key: "items", label: "Items", made: `${n(items.length, "item")}, ${n(craftingOf(world).recipes.length, "recipe")}, ${n(gatheringOf(world).spots.length, "gathering spot")}` },
     { key: "characters", label: "Characters", made: n(people.length, "character") },
     { key: "creatures", label: "Creatures", made: n(beasts.length, "creature") },
     { key: "quests", label: "Quests", made: n(quests.length, "quest") },

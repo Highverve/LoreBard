@@ -95,20 +95,20 @@ function patchSwipe(chatId: ID, messageId: ID, swipeIndex: number, patch: { cont
   }));
 }
 
+/** These events, with what follows from them: quest steps, and what was earned. */
+function followed(chatId: ID, events: GameEvent[]): GameEvent[] {
+  events = [...events, ...questFollowUps(chatId, events)];
+  const c = context(chatId);
+  const more = c.chat ? earned(c.chat, c.characters, c.world, events) : [];
+  if (!c.chat || !more.length) return events;
+  const states = deriveStates(c.chat, c.characters);
+  for (const e of events) applyEvent(states, e, c.characters);
+  return [...events, ...resolveActions(more, { chat: c.chat, characters: c.characters, world: c.world, states, catalog: [] })];
+}
+
 function appendMessage(chatId: ID, role: MessageRole, content: string, extra: Partial<Message> = {}, events?: GameEvent[]): Message {
   const now = Date.now();
-  if (events?.length) {
-    events = [...events, ...questFollowUps(chatId, events)];
-    const c = context(chatId);
-    if (c.chat) {
-      const more = earned(c.chat, c.characters, c.world, events);
-      if (more.length) {
-        const states = deriveStates(c.chat, c.characters);
-        for (const e of events) applyEvent(states, e, c.characters);
-        events = [...events, ...resolveActions(more, { chat: c.chat, characters: c.characters, world: c.world, states, catalog: [] })];
-      }
-    }
-  }
+  if (events?.length) events = followed(chatId, events);
   const { world } = context(chatId);
   if (role === "system") content = veilFor(chatId).hide(content);
   // The message's own time (talk, a look around), at the world's time scale as it is now.
@@ -792,7 +792,7 @@ function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefin
   if (ATTEMPT_KINDS.has(a.kind)) return true;
   return attempt.some((t) => {
     // What they made came with its price in materials and time.
-    if (t.kind === "craft" || t.kind === "fix" || t.kind === "discover") return ["gain_item", "lose_item", "coins", "wait", "mend", "learn"].includes(a.kind);
+    if (["craft", "fix", "discover", "gather", "butcher"].includes(t.kind)) return ["gain_item", "lose_item", "coins", "wait", "mend", "learn"].includes(a.kind);
     // What they took is counted once; what else they picked up with it still counts.
     if (a.kind === "gain_item") {
       const names = t.kind === "thing" && t.deed === "take" ? [thing(t.thing) ?? t.thing] : t.kind === "swap" && !t.all ? (t.take ?? []).map((x) => x.name) : undefined;
@@ -2212,7 +2212,7 @@ function logAction(chatId: ID, action: Action, description: string, yes?: Resolv
   const states = deriveStates(chat, characters);
   // What you try uses your turn, unless the engine refused it.
   const mine = "actor" in action && findParticipant({ chat, characters }, action.actor)?.id === chat.playerCharacterId;
-  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), yes, round: roundsOf(chat) + (mine && ATTEMPT_KINDS.has(action.kind) ? 1 : 0) });
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), yes, round: roundsOf(chat) + (mine && ATTEMPT_KINDS.has(action.kind) ? 1 : 0) });
   const turn = mine && ATTEMPT_KINDS.has(action.kind) && events.some((e) => e.type !== "note");
   const line = appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
   syncFight(chatId);
@@ -2279,8 +2279,8 @@ async function withFresh(chatId: ID, events: GameEvent[], signal: AbortSignal, s
 export function canReroll(chat: Chat, messageId: ID): boolean {
   const k = chat.messages.findIndex((m) => m.id === messageId);
   const m = chat.messages[k];
-  // (A close look is had once, for better or worse.)
-  if (!m?.action || m.action.kind === "inspect" || m.action.kind === "discover") return false;
+  // (A close look is had once, for better or worse, and gathering has only so many goes.)
+  if (!m?.action || m.action.kind === "inspect" || m.action.kind === "discover" || m.action.kind === "gather") return false;
   const ev = m.swipes[m.activeSwipe]?.events ?? [];
   if (!ev.some((e) => e.type === "roll" || e.type === "contest")) return false;
   return chat.messages.slice(k + 1).every((x) => x.role !== "user" && !x.action);
@@ -2364,6 +2364,33 @@ export function useThing(chatId: ID, thingId: ID, deed: Deed) {
   if (!c || !t || isBusy()) return;
   const arm = deed === "break" ? breaker(deriveStates(chat, characters)[c.id]?.inventory ?? []) : undefined;
   performAction(chatId, { kind: "thing", actor: c.id, thing: thingId, deed, ...(deed === "break" && { item: arm?.name ?? BARE_HANDS }) }, deed === "open" && t.locked ? `${c.name} tries to open ${theThing(t.thing.name)}.` : deedText(c.name, t.thing, deed, arm?.name));
+}
+
+/** Goes up to something to gather from: its card opens in the story. */
+export function goGather(chatId: ID, thingId: ID) {
+  const c = shopper(chatId);
+  const { chat, world } = context(chatId);
+  const t = chat && deriveThings(chat, world).things.find((x) => x.thing.id === thingId);
+  if (!c || !t || isBusy()) return;
+  performAction(chatId, { kind: "gather", actor: c.id, thing: thingId, open: true }, `${c.name} sets to work at ${theThing(t.thing.name)}.`);
+}
+
+/** One go from the gathering card. It adds up on the card's own message while that's the latest, else it opens a new one. */
+export function gatherAt(chatId: ID, messageId: ID, thingId: ID, who: ID) {
+  if (isBusy()) return;
+  const { chat, characters, world } = context(chatId);
+  const last = chat?.messages[chat.messages.length - 1];
+  const t = chat && deriveThings(chat, world).things.find((x) => x.thing.id === thingId);
+  if (!chat || !last || !t || !characters[who]) return;
+  const action: Action = { kind: "gather", actor: who, thing: thingId };
+  if (last.id !== messageId || last.role !== "system") return performAction(chatId, action, `${characters[who].name} sets to work at ${theThing(t.thing.name)}.`);
+  const events = followed(chatId, resolveActions([action], { chat, characters, world, states: deriveStates(chat, characters), catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), round: roundsOf(chat) }));
+  const why = !events.some((e) => e.type === "gather") && events.find((e) => e.type === "note");
+  if (why) return state().setError(`${(why as { text: string }).text}.`);
+  patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...events] });
+  applyMoves(chatId, events);
+  syncSky(chatId);
+  syncRules(chatId);
 }
 
 /** Items and coins between your pack and something you can reach here: a chest, the ground, a body. */

@@ -7,6 +7,8 @@ import { deriveStates } from "./mechanics";
 import { chatPlaces, isPresent, placeOf } from "./scene";
 import { iconKey, iconPrompt, itemsForWorld } from "./items";
 import { deriveThings, thingsAt } from "./things";
+import { gatheringOf, spotOf, spotPrompt } from "./gathering";
+import { setSpotIcon } from "./paintQueue";
 import { characterLooks, drawCharacterPortrait, drawLocation, drawWorld, locationLooks, worldLooks } from "./imagegen";
 import { generateImage, holdGpu } from "./comfy";
 import { deleteImage, saveImage } from "./images";
@@ -53,6 +55,7 @@ export function missingInAdventure(chat: Chat): { places: ID[]; items: Item[]; c
   // An object taken along becomes an item of that name, and keeps its picture.
   for (const { thing, broken } of thingsAt(deriveThings(chat, world), chat.currentLocationId)) {
     const key = iconKey(thing.name);
+    if (spotOf(thing, gatheringOf(world))?.spot.icon) continue;
     if (key && !broken && !chat.itemIcons?.[key] && !items.has(key)) items.set(key, { id: thing.id, name: thing.name, description: thing.text, kind: "misc", quantity: 1 });
   }
   const kinds = new Map<string, Monster>();
@@ -72,7 +75,7 @@ export function missingPictures(world: World, ready = false) {
     places: world.locations.filter((l) => !l.image && (told(l) || namedPlace(l))).map((l) => l.id),
     characters: Object.values(s.characters).filter((c) => !c.avatar && told(c, c.picture) && c.homes?.some((h) => h.worldId === world.id)).map((c) => c.id),
     creatures: monstersForWorld(Object.values(s.monsters), world.id).filter((m) => !m.image && told(m, m.picture) && m.worldIds.includes(world.id)).map((m) => m.id),
-    items: itemsForWorld(Object.values(s.items), world.id).filter((i) => !i.icon && told(i, i.picture) && i.worldIds?.includes(world.id)).map((i) => i.id),
+    items: [...itemsForWorld(Object.values(s.items), world.id).filter((i) => !i.icon && told(i, i.picture) && i.worldIds?.includes(world.id)), ...gatheringOf(world).spots.filter((x) => !x.icon && told(x, x.picture))].map((i) => i.id),
   } satisfies Record<PictureKind, ID[]>;
 }
 
@@ -259,10 +262,17 @@ export async function drawPictures(args: {
     for (const id of todo.items)
       jobs.push({
         key: `item:${id}`,
-        label: st().items[id]?.name ?? "an item",
+        label: (st().items[id] ?? gatheringOf(world()).spots.find((x) => x.id === id))?.name ?? "an item",
         timed: "pictureItem",
         run: async () => {
           const it = st().items[id];
+          const spot = it ? undefined : gatheringOf(world()).spots.find((x) => x.id === id);
+          if (spot) {
+            const { image } = await generateImage(styled(st().settings, world(), "items"), { kind: "icon", prompt: spotPrompt(spot), signal });
+            const ref = await saveImage(image);
+            setSpotIcon(worldId, id, ref);
+            return ref;
+          }
           if (!it) return undefined;
           const { image } = await generateImage(styled(st().settings, world(), "items"), { kind: "icon", prompt: iconPrompt(it), signal });
           const ref = await saveImage(image);

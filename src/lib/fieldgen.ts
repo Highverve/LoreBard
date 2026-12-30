@@ -5,7 +5,7 @@
  * are kept and written out properly.
  */
 import { loreOf, loreText } from "./lore";
-import type { CatalogItem, Character, ID, Location, LoreEntry, Monster, Quest, QuestStep, Settings, World } from "../types";
+import type { CatalogItem, GatherSpot, Character, ID, Location, LoreEntry, Monster, Quest, QuestStep, Rarity, Settings, World } from "../types";
 import { completeJSON } from "./llm";
 import { rarityOf } from "./items";
 import { ITEM_PICTURE_RULE, PORTRAIT_PICTURE_RULE } from "./generate";
@@ -165,8 +165,22 @@ export function writeItemDescription(settings: Settings, item: Pick<CatalogItem,
   });
 }
 
+/** What a gathering spot looks like as it stands there. */
+export function writeSpotDescription(settings: Settings, spot: Pick<GatherSpot, "name" | "description" | "gives" | "placeIds">, type: string, gives: string[], rarity: Rarity, world: World, signal?: AbortSignal): Promise<string> {
+  const places = spot.placeIds.map((id) => world.locations.find((l) => l.id === id)?.name).filter(Boolean);
+  return writeText(settings, {
+    key: "description",
+    what: `description of "${spot.name}", something people gather from`,
+    rules: `1-2 full sentences: what it looks like as it stands there, and what ${rarity === "common" ? "tells it from others of its sort: bark, colour, shape, smell. An ordinary thing of nature with nothing magical about it" : "makes it special in this world"}. Say nothing of anyone gathering from it.`,
+    context: [rarity !== "common" && worldBlock(world), `## ${spot.name}\nSort: ${type}.${gives.length ? ` People get from it: ${gives.join(", ")}.` : ""}${places.length ? ` Found in: ${places.join(", ")}.` : ""}`].filter(Boolean).join("\n\n"),
+    draft: spot.description,
+    maxTokens: 160,
+    signal,
+  });
+}
+
 /** An item's picture words (see ITEM_PICTURE_RULE), from its name, kind and description. */
-export async function writeItemPicture(settings: Settings, item: Pick<CatalogItem, "name" | "kind" | "description">, signal?: AbortSignal): Promise<string> {
+export async function writeItemPicture(settings: Settings, item: { name: string; kind: string; description: string }, signal?: AbortSignal): Promise<string> {
   const r = await completeJSON<{ picture: string }>({
     profile: settings.chatModel,
     signal,

@@ -8,6 +8,8 @@ import type { ID, Location, Settings, Thing, World } from "../types";
 import { newId } from "./defaults";
 import { completeJSON } from "./llm";
 import { inParallel, AT_ONCE } from "./pool";
+import { gatheringOf, rollSpots } from "./gathering";
+import { says } from "./loot";
 import { craftingOf, stationOf, stationsFor } from "./recipes";
 import { withFeel } from "./worldgen";
 
@@ -80,9 +82,11 @@ export function thingFrom(r: Partial<RawThing>): Thing | null {
 }
 
 /** Objects for one place. `now`: what's going on there, when a story arrives. */
-export async function generateThings({ settings, world, places, place, count, avoid = [], idea = "", now = "", signal }: { settings: Settings; world: World; places: Location[]; place: Location; count: number; avoid?: string[]; idea?: string; now?: string; signal?: AbortSignal }): Promise<Thing[]> {
+export async function generateThings({ settings, world, places, place, count, avoid = [], idea = "", now = "", spots = true, signal }: { settings: Settings; world: World; places: Location[]; place: Location; count: number; avoid?: string[]; idea?: string; now?: string; /** Roll what there is to gather, too. */ spots?: boolean; signal?: AbortSignal }): Promise<Thing[]> {
   const parent = places.find((l) => l.id === place.parentId);
   const inside = places.filter((l) => l.parentId === place.id);
+  const gather = spots ? rollSpots(world, places, place).filter((t) => !avoid.some((x) => x.toLowerCase() === t.name.toLowerCase())) : [];
+  avoid = [...avoid, ...gather.map((t) => t.name)];
   const res = await completeJSON<{ objects: RawThing[] }>({
     profile: settings.chatModel,
     signal,
@@ -114,13 +118,16 @@ Choose different kinds: something that holds things, something that gives light 
     ],
   });
   const seen = new Set(avoid.map((x) => x.toLowerCase()));
+  // A second oak beside the Oak Tree would only be one nobody can fell.
+  const g = gatheringOf(world);
+  const likeSpot = spots ? [...new Set(gather.flatMap((t) => { const s = g.spots.find((x) => x.id === t.spot); return g.types.find((x) => x.key === s?.type)?.words ?? []; }))] : [];
   const made = (res.objects ?? []).flatMap((r) => {
     const t = thingFrom(r);
-    if (!t || seen.has(t.name.toLowerCase())) return [];
+    if (!t || seen.has(t.name.toLowerCase()) || (!t.holds && likeSpot.some((w) => says(t.name.split(" ").pop()!, w)))) return [];
     seen.add(t.name.toLowerCase());
     return [t];
   });
-  return [...missingStations(world, place, [...avoid, ...made.map((t) => t.name)]), ...made];
+  return [...gather, ...missingStations(world, place, [...avoid, ...made.map((t) => t.name)]), ...made];
 }
 
 /** A smithy has a forge, whether or not anyone thought of it. */

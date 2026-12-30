@@ -23,6 +23,7 @@ import { generateClimate } from "./climategen";
 import { generateHistory, generateHolidays } from "./culturegen";
 import { generateLandmarks, withLandmarks } from "./landmarkgen";
 import { generateRules } from "./rulesgen";
+import { spotsForWorld } from "./gathergen";
 import { recipesFor } from "./recipegen";
 import { barePlaces, furnishWorld, withThings } from "./thinggen";
 import { batchEstimate, estimate, left, measured, pictureEstimate, tally } from "./pace";
@@ -62,7 +63,7 @@ export function curatedTargets(places: number, top: number, feel: WorldFeel): No
   const companions = "Possible companions";
   return {
     itemsEach: clamp((places / 7) * rand(0.8, 1.25), 2, 5),
-    categories: ITEM_CATEGORIES.filter((c) => c.label !== "Quest items" && (places >= 15 || c.label !== "Tools")).map((c) => c.label),
+    categories: ITEM_CATEGORIES.filter((c) => c.label !== "Quest items" && (places >= 15 || (c.label !== "Tools" && !c.raw))).map((c) => c.label),
     mix: feel.magic < 30 ? "mundane" : feel.magic > 70 ? "magical" : "mixed",
     characters: clamp(places * rand(0.4, 0.6), 4, 30),
     roles: [...shuffle(ROLES.filter((r) => r !== companions)).slice(0, 3 + Math.floor(Math.random() * 3)), companions],
@@ -79,7 +80,7 @@ export function curatedSeconds(plan: CuratedPlan, feel: WorldFeel): [number, num
     const t = { ...curatedTargets(places, top, feel), itemsEach: clamp(places / 7, 2, 5), characters: clamp(places / 2, 4, 30), quests: clamp(places * 0.35, 3, 14) };
     const items = t.itemsEach * t.categories.length;
     const text =
-      estimate([["world", 2], ["item", items], ["recipe", items / 3], ["characterIdea", t.characters], ["creatureIdea", t.creatures], ["questIdea", t.quests]]) +
+      estimate([["world", 2], ["item", items], ["recipe", items / 3], ["spot", items / 4], ["characterIdea", t.characters], ["creatureIdea", t.creatures], ["questIdea", t.quests]]) +
       batchEstimate("place", places) + (plan.noThings ? 0 : batchEstimate("objects", places - (plan.depth > 1 ? top : 0))) + batchEstimate("character", t.characters) + batchEstimate("creature", t.creatures) + batchEstimate("quest", t.quests);
     const pics = plan.pictures
       ? batchEstimate("picturePrompt", 1 + places + t.characters) + pictureEstimate([["pictureWorld", 1], ["picturePlace", places], ["pictureCharacter", t.characters], ["pictureCreature", t.creatures], ["pictureItem", items]])
@@ -302,6 +303,12 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
     r.onProgress(`Writing ${count} recipes…`);
     await recipesFor({ settings, worldId: w.id, count, signal, onProgress: (n) => r.onProgress(`Writing recipes (${n} of ${count})…`) }).catch((err) => {
       if (!signal.aborted) console.warn("Writing recipes failed", err);
+    });
+    if (signal.aborted) return;
+    const spots = Math.max(6, Math.min(20, Math.round(items.length / 4)));
+    r.onProgress(`Writing ${spots} gathering spots…`);
+    await spotsForWorld({ settings, worldId: w.id, count: spots, signal, onProgress: (n) => r.onProgress(`Writing gathering spots (${n} of ${spots})…`) }).catch((err) => {
+      if (!signal.aborted) console.warn("Writing gathering spots failed", err);
     });
   });
 

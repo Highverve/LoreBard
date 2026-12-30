@@ -21,7 +21,7 @@ import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, 
 import { foundPlace, guessInside } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeShort, attributesOf, barName, barsOf, catalogOf, costsOf, effectNamed, effectOf, idOfUse, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
 import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
@@ -29,8 +29,10 @@ import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, tr
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { craftingOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
+import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
+import { between, RESOURCE, rollItems, worldLoot } from "./loot";
 import { isMerchant, lineList, openVisit, pickWares } from "./shop";
-import { boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
+import { asLeft, boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
@@ -301,6 +303,10 @@ export type Action =
   | { kind: "fix"; actor: string; item: string; of?: string }
   /** Sits down over an item to work out what could be made with it. */
   | { kind: "discover"; actor: string; item: string }
+  /** Sets to work on something that gives something (lib/gathering.ts), by id or name. `open`: only goes up to it. */
+  | { kind: "gather"; actor: string; thing: string; open?: boolean }
+  /** Takes a caught creature apart for what it leaves. */
+  | { kind: "butcher"; actor: string; item: string }
   /** Somebody has repaired a thing of theirs. */
   | { kind: "mend"; actor: string; item?: string }
   /** Puts on / takes off clothing or armor, readies / stows a weapon. */
@@ -1144,6 +1150,76 @@ function craft(a: Extract<Action, { kind: "craft" }>, actor: Character, ctx: Res
   if (recipe.minutes) push(timeEvent(recipe.minutes * times, `making ${recipe.name}`));
 }
 
+/** Has one go at a gathering spot: a tool, a roll, and everything it gives rolled by itself. */
+function gatherFrom(a: Extract<Action, { kind: "gather" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
+  const g = gatheringOf(ctx.world);
+  const rules = rulesOf(ctx.world);
+  const catalog = ctx.catalog ?? [];
+  const here = thingsAt(sceneNow(ctx, events), ctx.chat.currentLocationId).filter((t) => !t.broken && spotOf(t.thing, g));
+  const t = here.find((x) => x.thing.id === a.thing) ?? named(here, a.thing, (x) => x.thing.name);
+  if (!t) throw new Error(`There is no ${a.thing} here to gather from`);
+  const { spot, type } = spotOf(t.thing, g)!;
+  const { id: thingId, name } = t.thing;
+  if (a.open) return push({ type: "gather", change: "open", actorId: actor.id, thingId, name });
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  const at = ctx.now ?? chatTime(ctx.chat, ctx.world);
+  const had = goesLeft(t, type, at, ctx.world);
+  if (had <= 0) throw new Error(`${cap(theThing(name))} is picked clean`);
+  const tool = type.tools.length ? toolFor(type, packsOf(ctx.chat, actor.id, ctx.states), rules) : undefined;
+  const byHand = type.tools.length > 0 && !tool;
+  const rows = byHand ? spot.gives.filter((x) => x.hand) : spot.gives;
+  if (byHand && !rows.length) throw new Error(`Getting anything out of ${theThing(name)} takes ${toolText(type.tools)}`);
+  let roll: { total: number; dc: number } | undefined;
+  if (type.fails && !byHand) {
+    const dc = gatherDc(spot, type, catalog);
+    roll = { dc, total: rollCheck(actor, gatherAbility(type, rules), `Gather from ${theThing(name)}`, dc, ctx, events).total };
+  }
+  const won = !roll || roll.total >= roll.dc;
+  const got: Ware[] = [];
+  if (won) {
+    for (const x of rows) {
+      const i = catalog.find((c) => c.id === x.itemId);
+      const n = i && Math.random() * 100 < x.chance ? between(x.items) : 0;
+      if (i && n > 0) got.push({ ...copyFields(i), quantity: n });
+    }
+    const { tables } = worldLoot(ctx.world);
+    for (const x of byHand ? [] : type.tables) {
+      const table = Math.random() * 100 < x.chance ? tables.find((l) => l.id === x.id) : undefined;
+      if (!table) continue;
+      const more = rollItems(table, catalog, `${name} ${spot.description}`, { rules, many: () => 1 });
+      const raw = (w: Ware) => !!catalog.find((i) => i.id === w.catalogId && (i.material || i.tags?.includes(RESOURCE)));
+      got.push(...more.filter(raw), ...asLeft(more.filter((w) => !raw(w)), ctx.world));
+    }
+  }
+  push({ type: "gather", change: "go", actorId: actor.id, thingId, name, used: mostGoes(t.thing, type) - had + 1, at, left: had - 1, won, items: got.map(({ name, quantity }) => ({ name, quantity })), ...(tool && { tool: tool.item.name }), ...(roll && { roll }), ...(type.minutes > 0 && { minutes: type.minutes }) });
+  for (const { quantity, ...item } of got) push({ type: "item", actorId: actor.id, itemName: item.name, delta: quantity, reason: GATHERED, item });
+  if (tool && goesUp(tool.item)) push({ type: "item", actorId: tool.who, itemName: tool.item.name, delta: -1, reason: "used up" });
+  else if (tool && ctx.characters[tool.who]) wearDown(wearing(ctx.characters[tool.who], tool.item.name, ctx, push), "hit");
+  if (type.minutes > 0) push(timeEvent(type.minutes, `gathering from ${theThing(name)}`));
+}
+
+const BUTCHER_MINUTES = 10;
+/** Takes a caught creature apart: it gives what that creature's body leaves. */
+function butcher(a: Extract<Action, { kind: "butcher" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void) {
+  const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+  if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
+  if (fightOf(ctx.chat)) throw new Error("Not in the middle of a fight");
+  const from = catalogOf(item)?.creature;
+  const parts = (from && ctx.bestiary?.find((m) => m.id === from)?.carries?.filter((x) => x.body !== false && x.itemId !== item.catalogId)) || [];
+  if (!parts.length) throw new Error(`There is nothing to be had from cutting up the ${item.name}`);
+  push({ type: "item", actorId: actor.id, itemName: item.name, delta: -1, reason: "butchered" });
+  let any = false;
+  for (const x of parts) {
+    const i = ctx.catalog?.find((c) => c.id === x.itemId);
+    const n = i && Math.random() * 100 < x.chance ? between(x.items) : 0;
+    if (!i || n <= 0) continue;
+    any = true;
+    push({ type: "item", actorId: actor.id, itemName: i.name, delta: n, reason: `from the ${item.name}`, item: copyFields(i) });
+  }
+  if (!any) push({ type: "note", text: "Nothing of it is of any use" });
+  push(timeEvent(BUTCHER_MINUTES, `butchering the ${item.name}`));
+}
+
 const REPAIR_MINUTES = 15;
 /** Repairs something with what it's made of: all of it, or as far as the materials go. */
 function fix(a: Extract<Action, { kind: "fix" }>, actor: Character, ctx: ResolveContext, push: (e: GameEvent) => void, events: GameEvent[]) {
@@ -1911,6 +1987,10 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return craft(a, who(a.actor)!, ctx, push, events);
     case "fix":
       return fix(a, who(a.actor)!, ctx, push, events);
+    case "gather":
+      return gatherFrom(a, who(a.actor)!, ctx, push, events);
+    case "butcher":
+      return butcher(a, who(a.actor)!, ctx, push);
     case "discover":
       return discover(a, who(a.actor)!, ctx, push, events);
 
@@ -2295,6 +2375,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "recipe":
       if (e.change === "tried") return `${name} finds no new use for the ${e.itemName}`;
       return `${name} learns the recipe for ${e.name}${e.from ? ` (${e.how === "discovered" ? `from the ${e.from}` : e.from})` : ""}`;
+    case "gather":
+      return e.change === "go" ? goText(name, e) : "";
     case "craft":
       if (!e.won) return `${name} fails to make ${e.name}`;
       return `${name} makes ${e.count > 1 ? `${e.count} ` : ""}${e.name}${e.fine ? ", and it comes out better than expected" : ""}`;

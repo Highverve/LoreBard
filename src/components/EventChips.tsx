@@ -15,7 +15,9 @@ import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
-import { GraduationCap, Hammer, Lock, Search, TrendingUp } from "lucide-react";
+import { GatherCard } from "./GatherCard";
+import { isGo } from "../lib/gathering";
+import { GraduationCap, Hammer, Pickaxe, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -50,6 +52,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   shop: { icon: Store, cls: "text-yellow-400" },
   identify: { icon: Search, cls: "text-amber-400" },
   recipe: { icon: ScrollText, cls: "text-amber-400" },
+  gather: { icon: Pickaxe, cls: "text-amber-400" },
   craft: { icon: Hammer, cls: "text-amber-400" },
   lift: { icon: Sparkles, cls: "text-emerald-400" },
   trade: { icon: Store, cls: "text-yellow-400" },
@@ -134,6 +137,8 @@ export function EventChips({
   if (!events.length) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
   // Everything after a fight's end came of it: it goes under that card.
+  const gathered = events.some(isGo);
+  const spots = [...new Set(events.flatMap((e) => (e.type === "gather" ? [e.thingId] : [])))];
   const over = events.findIndex((e) => e.type === "combat" && e.change === "end");
   const chips = (from: number, to: number, cls = "mt-2") => (
     <div className={`${cls} flex flex-wrap gap-x-4 gap-y-1`}>
@@ -147,6 +152,9 @@ export function EventChips({
         if (e.type === "contest" || (e.type === "combat" && (e.change === "start" || e.change === "end")) || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
         // The shop card shows the visit; a trade's coins and items have their own chips.
         if ((e.type === "shop" && e.change === "open" && chatId && messageId) || e.type === "trade") return null;
+        // The gathering card has the rolls, the time and what came of it.
+        if (e.type === "gather" && chatId && messageId) return null;
+        if (gathered && ((e.type === "roll" && e.label.startsWith("Gather from ")) || (e.type === "time" && e.reason.startsWith("gathering from ")))) return null;
         const { icon: Icon, cls } = STYLE[e.type];
         const text = veil.hide(describeEvent(e, characters));
         // Custom bars use their own color.
@@ -198,6 +206,7 @@ export function EventChips({
           <LookInside key={`look-${i}`} chatId={chatId} messageId={messageId} thingId={e.thingId} fresh={fresh} />
         ) : null,
       )}
+    {chatId && messageId && spots.map((id) => <GatherCard key={`gather-${id}`} chatId={chatId} messageId={messageId} thingId={id} events={events} fresh={fresh} />)}
     {events.map((e, i) =>
       e.type === "contest" ? (
         <ContestCard key={`contest-${i}`} event={e} characters={characters} fresh={fresh} delay={fresh ? i * 0.12 : 0} onRemove={onRemove ? () => onRemove(i) : undefined} />

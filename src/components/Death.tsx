@@ -94,7 +94,7 @@ function Screen({ chat, characters, e }: { chat: Chat; characters: Record<ID, Ch
   const [picking, setPicking] = useState(false);
   const me = characters[e.actorId];
   const dead = e.mode === "dead";
-  const rules = deathRules(world);
+  const rules = deathRules(world, chat);
 
   const stats = useMemo(() => {
     const out: [string, string][] = [];

@@ -18,11 +18,12 @@ import { ItemActionsPage } from "./ItemActions";
 import { LevelsPage } from "./LevelsPage";
 import { SpawnsPage } from "./SpawnParts";
 import { DeathPage } from "./DeathPage";
+import { DifficultyPage } from "./DifficultyPage";
 import { WeaponsPage } from "./WeaponsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns" | "death";
+type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns" | "difficulty" | "death";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "itembars", label: "Item bars" },
@@ -35,6 +36,7 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "levels", label: "Levels" },
   { key: "stations", label: "Workstations" },
   { key: "spawns", label: "Spawns" },
+  { key: "difficulty", label: "Difficulty" },
   { key: "death", label: "Death" },
 ];
 
@@ -52,7 +54,7 @@ export function RulesView() {
         <h1 className="font-display text-2xl text-parchment">Rules{world ? `: ${world.name}` : ""}</h1>
         <p className="text-sm text-muted">What the game keeps track of in each world: the bars everyone has, what they're measured by, what they can do, and what can take hold of them.</p>
       </header>
-      <div className="flex gap-1 px-6 pt-3">
+      <div className="flex flex-wrap gap-1 px-6 pt-3">
         {PAGES.map((p) => (
           <button key={p.key} onClick={() => setPage(p.key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
             {p.label}
@@ -64,7 +66,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "spawns" ? <SpawnsPage world={world} /> : page === "death" ? <DeathPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "spawns" ? <SpawnsPage world={world} /> : page === "difficulty" ? <DifficultyPage world={world} /> : page === "death" ? <DeathPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>

@@ -11,6 +11,7 @@ import { isSlow } from "./actiontypes";
 import { wield } from "./weapons";
 import { barsFor, costText, effectOf, heldBy, rulesFor, shortOf } from "./rules";
 import { opposed, recentBlows } from "./gameai";
+import { difficultyOf } from "./difficulty";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
 import { isPresent } from "./scene";
 import { OVERPOWER, lengthOf, canYield, isOut, raisedBy, raisedTo, theftsIn } from "./intent";
@@ -158,6 +159,9 @@ export function kinOf(chat: Chat, characters: Record<ID, Character>, states: Sta
 /** Who the latest message struck at. */
 export const struckNow = (chat: Chat, characters: Record<ID, Character>) => recentBlows({ chat, characters }, chat.messages.length, chat.messages.length - 1);
 
+/** Whether a fight can break out at all in this adventure. */
+export const fightsHere = (chat: Chat, characters: Record<ID, Character>) => difficultyOf(chat, rulesFor(characters[chat.playerCharacterId ?? ""] ?? Object.values(characters)[0])).combat;
+
 /**
  * What the latest message does to the fight: begins it with a blow, brings
  * someone into it, or ends it when one side is out. The end waits until your
@@ -171,6 +175,7 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
   const { party, foes } = sidesOf(chat, characters, fight);
   const up = standing(foes, states, fight?.intent);
   if (!fight) {
+    if (!fightsHere(chat, characters)) return null;
     if (!up.length || !standing(party, states).length || eventsOf(chat, last).some((e) => e.type === "combat")) return null;
     const sides = new Set([...party, ...foes].map((c) => c.id));
     const struck = recentBlows({ chat, characters }, chat.messages.length, last).some((b) => sides.has(b.from) && sides.has(b.to) && foes.some((f) => f.id === b.from || f.id === b.to));

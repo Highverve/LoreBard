@@ -14,6 +14,7 @@ import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld
 import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { averageDice } from "./dice";
+import { difficultyOf, fleeLean, inMind, inSight } from "./difficulty";
 import { rankBonus, wield } from "./weapons";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
@@ -148,6 +149,11 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   const isIn = (list: Character[] | undefined, id: ID) => !!list?.some((c) => c.id === id);
   const against = (a: ID, b: ID) => (sides ? (isIn(sides.party, a) && isIn(sides.foes, b)) || (isIn(sides.foes, a) && isIn(sides.party, b)) : opposed(ctx, a, b, blows));
   const { bold, caring } = natureOf(me);
+  const level = difficultyOf(chat, rulesFor(me));
+  // Where nobody fights, one that is on already is still fought to its end.
+  const peace = !level.combat && !fight;
+  // What the difficulty makes of them goes for creatures and whoever is against you, not for your friends.
+  const hard = !all && !peace && (beast || isIn(sides?.foes, actorId)) && fight?.intent?.aim !== "spar" ? level : undefined;
 
   const others = chat.participants.filter((p) => isPresent(p) && p.characterId !== actorId && characters[p.characterId] && states[p.characterId]).map((p) => characters[p.characterId]);
   const health = (c: Character) => {
@@ -170,7 +176,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   });
   // The same for as long as a charm lasts.
   for (const a of st.effects ?? []) if (a.effect.calm && a.by) swayed.push({ by: a.by, label: a.effect.name });
-  const enemies = others.filter((c) => !isOut(c, states[c.id], fight?.intent) && against(actorId, c.id));
+  const enemies = peace ? [] : others.filter((c) => !isOut(c, states[c.id], fight?.intent) && against(actorId, c.id));
   const foes = enemies.filter((c) => !swayed.some((s) => s.by === c.id));
   const caught = swayed.find((s) => enemies.some((c) => c.id === s.by));
   const friends = others.filter((c) => !against(actorId, c.id) && isMonsterCharacter(c) === beast && !states[c.id].conditions.some((x) => /^dead$/i.test(x)));
@@ -209,7 +215,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     if (mark && loot && !thefts.length) out.push({ kind: "hinder", label: `Snatch ${mark.name}'s ${lootName(loot)}`, score: 95, why: "it's what they came for", action: { kind: "snatch", actor: me.id, target: mark.id, what: fight?.intent?.detail } });
   }
   // Nobody has struck yet, but they might: a grudge, an arrest, a robbery. Never someone who travels with you.
-  if (!inFight && !beast && you && yours && !isDown(you, yours) && !chat.participants.some((p) => p.characterId === actorId && p.status === "group")) {
+  if (!inFight && !peace && !beast && you && yours && !isDown(you, yours) && !chat.participants.some((p) => p.characterId === actorId && p.status === "group")) {
     // Cowed or charmed by you just now: they don't dare.
     const cowed = (st.effects ?? []).some((a) => a.effect.calm && a.by === you.id) || then.messages.slice(mineLast + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "contest" && e.won && e.actorId === you.id && e.targetId === actorId));
     const calm = !blows.length && !cowed && calmSince(then) > QUIET;
@@ -253,8 +259,10 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     const struckMe = blows.filter((b) => b.to === actorId).pop()?.from;
     // Whoever came to seize or rob you goes about that first.
     const busy = out.some((o) => o.action?.kind === "grab" || o.action?.kind === "snatch");
-    const strikes = foes.filter((f) => all || !busy || f.id !== mark?.id).flatMap((f) =>
-      means.map((m) => {
+    const open = foes.filter((f) => all || !busy || f.id !== mark?.id);
+    const ways = hard ? inMind(means, hard) : means;
+    const strikes = (hard ? inSight(open, (id) => states[id].resources[HP] ?? Infinity, hard) : open).flatMap((f) =>
+      ways.map((m) => {
         const h = health(f);
         const finish = !!h && m.dice >= h.now;
         const like = beast ? 0 : scoreOf(states, me.id, f.id);
@@ -340,7 +348,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
         danger * 1.4 +
         (danger && !canMend ? 10 : 0) +
         (danger && !able.length ? 12 : 0) +
-        outnumbered * 4 -
+        outnumbered * 4 +
+        (hard && !timid ? fleeLean(hard) : 0) -
         bold * 25 -
         (leader ? 15 + Math.max(0, scoreOf(states, me.id, chat.playerCharacterId ?? "")) / 5 : 0);
       out.push({ kind: "flee", label: "Flee the scene", score, why: [mine && part < 0.4 && `they are ${hurtWord(mine)}`, !able.length && "no one is left to help"].filter(Boolean).join(", ") || undefined, action: { kind: "leave", who: me.id } });

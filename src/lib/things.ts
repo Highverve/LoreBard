@@ -337,15 +337,15 @@ const richer = (level: number) => (1 + level) / 2;
 const asFound = (i: CatalogItem) => (i.kind === "consumable" ? rand(1, 2) : 1);
 
 /** What's in something nobody has looked into yet, by the world's loot tables. */
-export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number, world?: Pick<World, "loot" | "rules">): Hold {
+export function drawContents(thing: Thing, place: Location | undefined, catalog: CatalogItem[], level: number, world?: Pick<World, "loot" | "rules">, luck = 1): Hold {
   const table = containerTable(thing, worldLoot(world).tables);
   if (!table) return { items: [], coins: 0 };
   const about = `${thing.name} ${thing.text} ${place?.name ?? ""} ${place?.description ?? ""}`;
-  return { items: asLeft(rollItems(table, catalog, about, { rules: rulesOf(world), many: asFound }), world), coins: Math.round(between(table.coins) * richer(level)) };
+  return { items: asLeft(rollItems(table, catalog, about, { rules: rulesOf(world), luck, many: asFound }), world), coins: Math.round(between(table.coins) * richer(level) * luck) };
 }
 
 /** What a slain creature leaves on the ground: what it still carried, what its body leaves, and what its loot table adds. */
-export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules" | "crafting">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }): Hold {
+export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules" | "crafting">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }, luck = 1): Hold {
   const s = m.sheet;
   const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
   const ware = (i: Item): Ware => ({ ...wareFields(i), quantity: i.quantity });
@@ -358,7 +358,7 @@ export function drawSpoils(m: MonsterInstance, place: Location | undefined, cata
   // Nor does anything leave the hide of something else, unless its table asks for such things.
   const more = catalog.filter((i) => !had.has(i.id) && (!!table.from?.length || !i.tags?.includes(RESOURCE)));
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  return { items: [...own, ...asLeft(rollItems(table, more, about, { suits: !carries, rules: rulesOf(world), many: asFound }), world)], coins: left.coins + (carries ? Math.round(between(table.coins) * richer(s.level)) : 0) };
+  return { items: [...own, ...asLeft(rollItems(table, more, about, { suits: !carries, rules: rulesOf(world), luck, many: asFound }), world)], coins: left.coins + (carries ? Math.round(between(table.coins) * richer(s.level) * luck) : 0) };
 }
 
 // ---------------------------------------------------------------------------

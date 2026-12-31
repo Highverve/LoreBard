@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { TriangleAlert, RefreshCw, BicepsFlexed, HandCoins, Medal, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
 import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
-import { fightOf, kinOf, movesOf, scoreIn, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
+import { fightOf, fightsHere, kinOf, movesOf, scoreIn, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
 import { AIMS, AIM_KEYS, lengthOf, freeMoves, isOut } from "../lib/intent";
 import { setIntent, otherMoves, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
@@ -79,6 +79,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
 
   // A foe is here, but nobody has struck yet.
   if (!fight) {
+    if (!fightsHere(chat, characters)) return null;
     const here = [...up, ...near];
     const against = here.filter((c) => up.includes(c) !== flipped.includes(c.id));
     // Leaving out others of the same kind: it has to go unseen.

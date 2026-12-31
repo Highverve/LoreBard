@@ -4,6 +4,7 @@
  * of each rarity it brings. The items themselves come from the world's
  * catalog. A world without its own tables goes by the ones here.
  */
+import { about as nearly } from "./difficulty";
 import type { CatalogItem, ItemKind, Loot, LootFilter, LootRow, LootTable, Rarity, Rules, Thing, Threat, Ware, World } from "../types";
 import { fitLabel, fitOf } from "./body";
 import { copyFields, RARITIES } from "./items";
@@ -198,11 +199,11 @@ export const words4 = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g)
  * does. A rarity nothing fitting has gives the next one below instead, and
  * where nothing fits at all there is less, never something else.
  */
-export function rollItems(table: LootTable, catalog: CatalogItem[], about: string, { suits = false, rules = rulesOf(undefined), many }: { suits?: boolean; rules?: Rules; /** How many of an item there are. */ many: (i: CatalogItem) => number }): Ware[] {
+export function rollItems(table: LootTable, catalog: CatalogItem[], about: string, { suits = false, rules = rulesOf(undefined), luck = 1, many }: { /** How much there is, against the usual. */ luck?: number; suits?: boolean; rules?: Rules; /** How many of an item there are. */ many: (i: CatalogItem) => number }): Ware[] {
   const near = words4(about);
   const own = (table.extras ?? []).flatMap((x) => {
     const i = catalog.find((c) => c.id === x.itemId);
-    const n = Math.random() * 100 < x.chance ? between(x.items) : 0;
+    const n = Math.random() * 100 < x.chance * luck ? between(x.items) : 0;
     return i && n > 0 ? [{ i, n }] : [];
   });
   const pool = catalog.flatMap((i) => {
@@ -215,7 +216,7 @@ export function rollItems(table: LootTable, catalog: CatalogItem[], about: strin
   // The finest first, so what stands in for them doesn't use up the plainer rows' own.
   for (const r of [...table.rows].sort((a, b) => rank(b.rarity) - rank(a.rarity))) {
     if (Math.random() * 100 >= r.chance) continue;
-    for (let n = between(r.items); n > 0 && pool.length; n--) {
+    for (let n = nearly(between(r.items) * luck); n > 0 && pool.length; n--) {
       const below = Math.max(-1, ...pool.map((p) => rank(p.i.rarity)).filter((x) => x <= rank(r.rarity)));
       // An animal's hide is its hide, however fine.
       const left = pool.filter((p) => (below < 0 ? suits : rank(p.i.rarity) === below));

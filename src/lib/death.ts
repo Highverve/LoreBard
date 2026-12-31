@@ -6,11 +6,12 @@ import type { Character, Chat, DeathRules, GameEvent, ID, Item, Location, Losses
 import { barredBy } from "./access";
 import { calendarOf, chatTime, dayMinutes, travelMinutes } from "./calendar";
 import { fightOf } from "./combat";
+import { difficultyOf } from "./difficulty";
 import { canDrop } from "./itemactions";
 import { barsOn, changeItemBar, handed } from "./itembars";
 import { HP, applyEvent, barMax, deriveStates, isDead, resourceDef, resourceDefs, resourceEvent, type States } from "./mechanics";
 import { isMonsterCharacter } from "./monsters";
-import { marksOf, rulesFor } from "./rules";
+import { marksOf, rulesFor, rulesOf } from "./rules";
 import { chatPlaces, isPresent } from "./scene";
 import { PLACE_THREATS, threatAt } from "./spawns";
 import { groundOf, wareFields } from "./things";
@@ -32,7 +33,11 @@ export const DEFAULT_DEATH: DeathRules = {
   helpYou: true,
   helpThem: true,
 };
-export const deathRules = (world: Pick<World, "rules"> | undefined): DeathRules => ({ ...DEFAULT_DEATH, ...world?.rules?.death });
+/** With an adventure, what its difficulty says of it counts first. */
+export const deathRules = (world: Pick<World, "rules"> | undefined, chat?: Pick<Chat, "difficulty">): DeathRules => {
+  const mode = chat && difficultyOf(chat, rulesOf(world)).death;
+  return { ...DEFAULT_DEATH, ...world?.rules?.death, ...(mode && { mode }) };
+};
 
 type FightEnd = Extract<GameEvent, { type: "combat" }>;
 export type DeathEvent = Extract<GameEvent, { type: "death" }>;

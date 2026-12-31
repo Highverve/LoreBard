@@ -21,10 +21,11 @@ import type { ChatMessage } from "./llm";
 import { storySoFar } from "./pages";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { typeNote, typeOf } from "./actiontypes";
-import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from "./rules";
+import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor, rulesOf } from "./rules";
 import { LENGTHS } from "./defaults";
 import { closedNow, placesAbout } from "./access";
 import { peopleHere } from "./population";
+import { PEACE_BRIEFING, difficultyOf } from "./difficulty";
 import { spawnBriefing, whereNow } from "./spawns";
 import { justBack } from "./visits";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
@@ -473,6 +474,7 @@ function sceneSections(args: BuildArgs): string[] {
     const at = settings.dmResolveActions ? whereNow(chat, world, args.bestiary ?? [], chatTime(chat, world)) : undefined;
     if (at) out.push(`## Creatures\n${spawnBriefing(at)}`);
   }
+  if (!difficultyOf(chat, rulesOf(world)).combat && !fightOf(chat)) out.push(PEACE_BRIEFING);
   return out;
 }
 

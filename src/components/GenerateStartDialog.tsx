@@ -3,6 +3,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { Check, Loader2, Sparkles, Square, Wand2, X } from "lucide-react";
 import { useStore } from "../store";
 import { startStory } from "../lib/engine";
+import { usualDifficulty } from "../lib/difficulty";
+import { rulesOf } from "../lib/rules";
+import { DifficultySelect } from "./DifficultyPage";
 import { worldCast } from "../lib/scene";
 import { HYPOTHETICALS, WEALTH, generatePlayer, suggestWhoYouAre, writeOpening, type StartAnswers } from "../lib/startgen";
 import { Avatar } from "./Avatar";
@@ -59,6 +62,10 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
   }, [open]);
 
   const world = worlds[a.worldId];
+  /** Picked here; until then the world's usual one. */
+  const [difficulty, setDifficulty] = useState<string>();
+  useEffect(() => setDifficulty(undefined), [a.worldId, open]);
+  const level = difficulty ?? usualDifficulty(rulesOf(world)).id;
   const cast = useMemo(() => worldCast(characters, a.worldId).sort((x, y) => x.name.localeCompare(y.name)), [characters, a.worldId]);
 
   const close = () => {
@@ -84,7 +91,7 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
       const saved = home?.locationIds.length || !opening.locationId ? player : { ...player, homes: [{ worldId: world.id, locationIds: [opening.locationId] }] };
       saveCharacter(saved);
       onClose();
-      await startStory({ world, locationId: opening.locationId, playerId: saved.id, companionIds: a.companionIds, scenario: opening.situation, startTime: startTime ?? undefined });
+      await startStory({ world, locationId: opening.locationId, playerId: saved.id, companionIds: a.companionIds, scenario: opening.situation, startTime: startTime ?? undefined, difficulty: level });
     } catch (err) {
       if (!ctrl.signal.aborted) setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -295,6 +302,11 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
                   </div>
                 ))}
               </section>
+
+              <label className="flex items-center gap-2 text-sm text-muted">
+                Difficulty
+                <DifficultySelect rules={rulesOf(world)} value={level} onChange={setDifficulty} className="field w-36 py-1.5" />
+              </label>
 
               {error && <p className="rounded-xl border border-blood/30 bg-blood/10 p-3 text-xs text-rose-200">{error}</p>}
             </fieldset>

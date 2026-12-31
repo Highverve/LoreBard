@@ -1,4 +1,7 @@
 import { XP_RATES } from "../lib/levels";
+import { usualDifficulty } from "../lib/difficulty";
+import { rulesOf } from "../lib/rules";
+import { DifficultySelect } from "./DifficultyPage";
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookOpen, Check, Crown, Dices, Loader2, Plus, Sparkles, Wand2, X } from "lucide-react";
@@ -34,6 +37,8 @@ export function NewChatDialog() {
   const [companions, setCompanions] = useState<string[]>([]);
   const [scenario, setScenario] = useState("");
   const [xpRate, setXpRate] = useState(1);
+  /** Picked here; until then the world's usual one. */
+  const [difficulty, setDifficulty] = useState<string>();
   /** When it starts; null = the world's present. */
   const [startTime, setStartTime] = useState<number | null>(null);
   /** A birthday picked here for who you play; saved to them once it begins. */
@@ -64,6 +69,8 @@ export function NewChatDialog() {
   const castIsWorld = worldCast(characters, worldId).length > 0;
 
   useEffect(() => setBorn(undefined), [playerId]);
+  useEffect(() => setDifficulty(undefined), [worldId, open]);
+  const level = difficulty ?? usualDifficulty(rulesOf(world)).id;
   const player = characters[playerId];
   const begins = startTime ?? calendarOf(world).present;
   const birthday = born ?? player?.born;
@@ -77,7 +84,7 @@ export function NewChatDialog() {
     setStarting(true);
     setError(null);
     try {
-      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario, startTime: startTime ?? undefined, xpRate });
+      const run = startStory({ world, locationId: locationId || undefined, playerId: playerId || undefined, companionIds: companions, scenario, startTime: startTime ?? undefined, xpRate, difficulty: level });
       close();
       await run;
     } catch (err) {
@@ -254,6 +261,11 @@ export function NewChatDialog() {
                   />
                 </div>
 
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <label className="flex items-center gap-2 text-sm text-muted">
+                  Difficulty
+                  <DifficultySelect rules={rulesOf(world)} value={level} onChange={setDifficulty} className="field w-36 py-1.5" />
+                </label>
                 <label className="flex items-center gap-2 text-sm text-muted">
                   XP multiplier
                   <select className="field w-20 py-1.5" value={xpRate} onChange={(e) => setXpRate(Number(e.target.value))}>
@@ -264,6 +276,7 @@ export function NewChatDialog() {
                     ))}
                   </select>
                 </label>
+                </div>
 
                 {error && <p className="rounded-xl border border-blood/30 bg-blood/10 p-3 text-xs text-rose-200">{error}</p>}
               </div>

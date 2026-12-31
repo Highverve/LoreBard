@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Difficulty**: each world has levels of difficulty to choose from, in Rules > Difficulty: Peaceful, Novice, Adept and Master to begin with. Add, copy, rename, reorder and delete them, and change every number.
+  - **Foes**: HP of creatures as they turn up, damage, to hit, whether they pick lighter or heavier attacks, whom they go for, and how readily they flee.
+  - **Encounters**: the chance of creatures turning up and of a rest being broken into, how many come at once, and how strong a place's strongest can be.
+  - **You**: XP, loot, a bonus or penalty on checks, and what death does.
+  - With combat off nobody comes to blows. Only harmless creatures turn up, and the errands found in play ask for no fighting. A fight that is already on is still fought out.
+  - Pick a level when an adventure starts, and change it any time on your own card. Adventures begun before this are on Adept, which changes nothing.
 - **Panels your way**: drag any section by its header, up or down, into the other panel, or out over the story.
   - Over the story it becomes a window. Move it by its header, resize it from the sides, the bottom or the lower corners (at least 240 by 120), and click the header to fold it. Double-click an edge to fit its height to what's in it. A map fills the window it's in. Windows stop a little short of the story's sides, so its scroll bar stays in reach.
   - The X puts it back where it was; dropped on a panel, it goes in there. Escape while dragging changes nothing.

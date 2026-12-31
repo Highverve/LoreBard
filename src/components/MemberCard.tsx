@@ -16,6 +16,8 @@ import { fightOf } from "../lib/combat";
 import { actionText } from "../lib/itemactions";
 import { iconOf } from "./ActionTypes";
 import { XP_RATES, atCap, xpToNext } from "../lib/levels";
+import { difficultyOf } from "../lib/difficulty";
+import { DifficultySelect } from "./DifficultyPage";
 import { PointsButton } from "./LevelUp";
 import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, itemRules, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
@@ -193,7 +195,8 @@ export function MemberCard({
       {/* Turn mode (not for the character the player plays: they speak through the composer) */}
       {isPlayer ? (
         <div className="mt-3 flex items-center gap-1.5 rounded-lg bg-ink-950/70 px-2 py-1.5 text-[11px] text-muted">
-          <Drama size={12} style={{ color: c.color }} /> You speak and act as {callName(c.name)}.
+          <Drama size={12} style={{ color: c.color }} /> <span className="min-w-0 flex-1 truncate">You speak and act as {callName(c.name)}.</span>
+          <DifficultyPick chatId={chatId} rules={rulesFor(c)} />
         </div>
       ) : (
       <div className="mt-3 flex items-center gap-2">
@@ -525,6 +528,13 @@ function Feelings({ chatId, c, st, party }: { chatId: string; c: Character; st: 
       })}
     </div>
   );
+}
+
+/** The adventure's difficulty, to change as you go. */
+function DifficultyPick({ chatId, rules }: { chatId: ID; rules: Rules }) {
+  const picked = useStore((s) => s.chats[chatId]?.difficulty);
+  const updateChat = useStore((s) => s.updateChat);
+  return <DifficultySelect rules={rules} value={difficultyOf({ difficulty: picked }, rules).id} onChange={(difficulty) => updateChat(chatId, (c) => ({ ...c, difficulty }))} className="max-w-24 shrink-0 cursor-pointer appearance-none truncate bg-transparent text-right text-ember/90 outline-none hover:text-amber-200" />;
 }
 
 /** Coins carried, and progress toward the next level. */

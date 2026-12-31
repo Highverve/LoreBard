@@ -92,6 +92,40 @@ export interface SpawnRules {
   ambush: boolean;
 }
 
+/** A level of difficulty (lib/difficulty.ts). Percentages are of what it would be otherwise; whole numbers are added. */
+export interface Difficulty {
+  id: ID;
+  name: string;
+  /** New adventures start on it. */
+  usual?: boolean;
+  /** Off: nobody comes to blows. */
+  combat: boolean;
+  /** HP of creatures as they turn up, in percent. */
+  hp: number;
+  /** What foes deal, in percent, and what they add to hit. */
+  damage: number;
+  hit: number;
+  /** Which attacks foes pick: -2 the lightest … 2 the heaviest. */
+  heavy: number;
+  /** Whom they go for: -1 anyone, 0 as they see fit, 1 the weakest. */
+  tactics: number;
+  /** How soon they run: 1 often … -2 never. */
+  flee: number;
+  /** Chance of creatures turning up, in percent; how many more come at once; steps the worst of a place moves. */
+  spawns: number;
+  group: number;
+  threat: number;
+  /** Chance that a rest is broken into, in percent. */
+  ambush: number;
+  /** XP and loot earned, in percent. */
+  xp: number;
+  loot: number;
+  /** Added to the checks of you and your group. */
+  checks: number;
+  /** What going down does. Unset: as the world has it. */
+  death?: DeathRules["mode"];
+}
+
 /** What going down does in a world (lib/death.ts). */
 export interface DeathRules {
   /** "out": you come round somewhere else. "back": the story goes back to before it. "dead": that's it for them. */
@@ -610,6 +644,8 @@ export interface Rules {
   spawns?: Partial<SpawnRules>;
   /** What differs from the usual: see DEFAULT_DEATH. */
   death?: Partial<DeathRules>;
+  /** Unset: the four built in (lib/difficulty.ts). */
+  difficulties?: Difficulty[];
   /** Unset: the ones built in. */
   actionTypes?: ActionType[];
   effects: Effect[];
@@ -1870,6 +1906,8 @@ export interface Chat {
   scenario?: string;
   /** What all XP in this adventure is multiplied by. Unset: 1. */
   xpRate?: number;
+  /** The level it's on (see lib/difficulty.ts). */
+  difficulty?: ID;
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
   /** What its weather is rolled from (see lib/climate.ts). Unset = its id; a fork keeps the weather of the adventure it came from. */

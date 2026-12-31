@@ -18,7 +18,8 @@ import { holidayText } from "./culture";
 import { childHere, ofDesire, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { peopleHere } from "./population";
-import { MOVED_ON, rollAmbush, whereNow } from "./spawns";
+import { difficultyOf, toughened } from "./difficulty";
+import { GROUPS, MOVED_ON, rollAmbush, whereNow } from "./spawns";
 import { neededHere } from "./errands";
 import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
@@ -460,11 +461,26 @@ function fairFor(ctx: ResolveContext, sheet: Monster, wanted: number): number {
  */
 export function turnUp(ctx: ResolveContext, { sheet, count }: { sheet: Monster; count: number }, leaving: ID[] = []): GameEvent[] {
   const here = ctx.chat.participants.filter((p) => p.monster && p.status === "scene" && !leaving.includes(p.characterId) && ctx.states[p.characterId] && ctx.characters[p.characterId] && !isDown(ctx.characters[p.characterId], ctx.states[p.characterId])).length;
-  const more = fairFor(ctx, sheet, count) - here;
-  return more <= 0 ? [] : newInstances(ctx.chat, sheet, more, [], "", ctx.catalog).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
+  const level = levelNow(ctx);
+  // After what the group can take on, or a harder level would bring no more than an easy one.
+  const extra = sheet.threat !== "harmless" && GROUPS[sheet.threat] > 1 ? level.group : 0;
+  const more = Math.max(1, fairFor(ctx, sheet, count) + extra) - here;
+  return more <= 0 ? [] : newInstances(ctx.chat, toughened(sheet, level), more, [], "", ctx.catalog).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+
+/** The adventure's difficulty. */
+const levelNow = (ctx: Pick<ResolveContext, "chat" | "world">) => difficultyOf(ctx.chat, rulesOf(ctx.world));
+/** Creatures, and whoever is against you in a fight: what the difficulty says of foes goes for them. */
+const isFoe = (ctx: Pick<ResolveContext, "chat">, c: Character | undefined) => !!c && (isMonsterCharacter(c) || !!fightOf(ctx.chat)?.foes?.has(c.id));
+/** What a blow of theirs comes to on this difficulty. */
+const dealtBy = (ctx: Pick<ResolveContext, "chat" | "world">, c: Character | undefined, amount: number) => (isFoe(ctx, c) ? Math.max(1, Math.round((amount * levelNow(ctx).damage) / 100)) : amount);
+/** Where nobody fights, no blow falls; a fight that is on already goes on. */
+function mayStrike(ctx: Pick<ResolveContext, "chat" | "world">) {
+  const level = levelNow(ctx);
+  if (!level.combat && !fightOf(ctx.chat)) throw new NotInPartyError(`Nobody comes to blows on ${level.name}`);
+}
 
 const itemText = (i: Item) => `${i.effect ?? ""} ${i.description}`.toLowerCase();
 
@@ -514,14 +530,17 @@ function spokenOf(item: string, told: string): boolean {
 /** A d20 with an ability against a difficulty, and what helps or hinders them counted in. */
 function rollCheck(actor: Character | undefined, ability: Ability | undefined, label: string, dc: number | undefined, ctx: ResolveContext, events: GameEvent[], extra = 0): { total: number; nat: number } {
   const { amount, help } = actor ? helpFor(actor, ctx.states[actor.id], label, ctx.yes) : { amount: 0, help: undefined };
-  const mod = (actor && ability ? abilityMod(actor.stats.abilities[ability] ?? 10) : 0) + amount + extra;
+  const level = levelNow(ctx);
+  // For you and yours only.
+  const eased = actor && !isFoe(ctx, actor) && (actor.id === ctx.chat.playerCharacterId || ctx.chat.participants.some((p) => p.characterId === actor.id && p.status === "group")) ? level.checks : 0;
+  const mod = (actor && ability ? abilityMod(actor.stats.abilities[ability] ?? 10) : 0) + amount + extra + eased;
   const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
   const verdict = dc !== undefined ? ` vs DC ${dc}: ${r.total >= dc ? "success" : "failure"}` : "";
   const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
   events.push({
     type: "roll",
     actorId: actor?.id,
-    label: `${label}${ability ? ` (${attributeShort(ability, rulesOf(ctx.world))})` : ""}${help ? `, ${fmtMod(amount)} from ${help}` : ""}${verdict}${nat}`,
+    label: `${label}${ability ? ` (${attributeShort(ability, rulesOf(ctx.world))})` : ""}${help ? `, ${fmtMod(amount)} from ${help}` : ""}${eased ? `, ${fmtMod(eased)} from ${level.name}` : ""}${verdict}${nat}`,
     expression: r.expression,
     rolls: r.rolls,
     modifier: r.modifier,
@@ -534,7 +553,7 @@ function rollCheck(actor: Character | undefined, ability: Ability | undefined, l
 function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => void) {
   if (t.filled || !t.thing.holds) return;
   const me = ctx.chat.playerCharacterId;
-  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, ctx.world);
+  const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, ctx.world, levelNow(ctx).loot / 100);
   if (!t.thing.contents) inside.items.push(...writtenDown(ctx));
   push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
 }
@@ -570,7 +589,7 @@ function pullOff(a: Extract<Action, { kind: "stunt" }>, actor: Character, ctx: R
   const amount = a.dice ? Math.max(1, amountOf(nat === 20 ? doubleDice(a.dice) : a.dice, `${cap(a.what)} damage`, actor.id, events)) : 0;
   targets.forEach((t, i) => {
     // The first bears the brunt of it.
-    if (amount && resourceDef(t, HP)) push({ type: "hp", actorId: t.id, delta: -Math.max(1, i ? Math.floor(amount / 2) : amount), reason: a.what });
+    if (amount && resourceDef(t, HP)) push({ type: "hp", actorId: t.id, delta: -dealtBy(ctx, actor, Math.max(1, i ? Math.floor(amount / 2) : amount)), reason: a.what });
     if (a.effect && (i === 0 || !amount) && !isDown(t, ctx.states[t.id])) takeHold([{ effect: a.effect, when: "use" }], "use", actor, t, ctx, push, events);
   });
   const t = a.thing && thingsAt(sceneNow(ctx, events), ctx.chat.currentLocationId).find((x) => x.thing.id === a.thing);
@@ -1176,7 +1195,7 @@ function goOff(i: Item | Ware, by: Character | undefined, reached: Character[], 
     if (isDead(ctx.states[c.id])) continue;
     if (clear && rollCheck(c, "dex", `Get clear of the ${i.name}`, CLEAR_DC, ctx, events).total >= CLEAR_DC) continue;
     const dice = realDice(i.dice);
-    if (dice && resourceDef(c, HP) && !rules.bars?.some((b) => b.key === HP) && !HEALING.test(i.effect ?? "")) push({ type: "hp", actorId: c.id, delta: -Math.max(1, Math.abs(amountOf(dice, `${i.name} damage`, c.id, events))), reason: i.name });
+    if (dice && resourceDef(c, HP) && !rules.bars?.some((b) => b.key === HP) && !HEALING.test(i.effect ?? "")) push({ type: "hp", actorId: c.id, delta: -dealtBy(ctx, by, Math.max(1, Math.abs(amountOf(dice, `${i.name} damage`, c.id, events)))), reason: i.name });
     for (const b of rules.bars ?? []) changeBar(b, c, i.name, push, events);
     for (const when of ["use", "hit"] as const) takeHold(rules.effects, when, by ?? c, c, ctx, push, events);
   }
@@ -1588,14 +1607,14 @@ function dropSpoils(ctx: Pick<ResolveContext, "chat" | "characters" | "world" | 
   if (!place) return;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
-    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world, { items: ctx.states[c.id]?.inventory ?? [], coins: ctx.states[c.id]?.coins ?? 0 });
+    const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world, { items: ctx.states[c.id]?.inventory ?? [], coins: ctx.states[c.id]?.coins ?? 0 }, levelNow(ctx).loot / 100);
     if (m && carriesThings(m.sheet)) loot?.items.push(...writtenDown(ctx));
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
 
 /** Everyone in the group shares in the victory, per their level: once for all of the slain. */
-function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, slain: Character[], fled: Character[]) {
+function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states" | "world">, push: (e: GameEvent) => void, slain: Character[], fled: Character[]) {
   const foes = [...slain.map((c) => ({ id: c.id, xp: worthOf(ctx.chat, c) })), ...fled.map((c) => ({ id: c.id, xp: fleeWorth(ctx.chat, c) }))]
     // Each one pays its worth once: what it brought when it ran off comes off the rest.
     .map((f) => ({ ...f, xp: f.xp - paidFor(ctx.chat, f.id) }))
@@ -1645,7 +1664,7 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
       events.push(e);
       applyEvent(states, e, characters);
     };
-    shareXp({ chat, characters, states }, push, slain, fled);
+    shareXp({ chat, characters, states, world }, push, slain, fled);
     dropSpoils({ chat, characters, world, catalog, states }, (e) => events.push(e), slain);
   }
   return events;
@@ -1655,12 +1674,12 @@ export function spoilsOf(chat: Chat, characters: Record<ID, Character>, from: nu
 const levelOf = (ctx: Pick<ResolveContext, "characters" | "states">, id: ID) => Math.max(1, ctx.states[id]?.level ?? ctx.characters[id]?.stats.level ?? 1);
 
 /** Experience for someone, marking the event when it takes them up a level. */
-function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string, foes?: { id: ID; xp: number }[], source?: string[]) {
+function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states" | "world">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string, foes?: { id: ID; xp: number }[], source?: string[]) {
   const c = ctx.characters[id];
   const st = ctx.states[id];
   if (!c || !st || amount <= 0 || isDead(st)) return;
-  // The adventure's own pace, on everything.
-  amount = Math.max(1, Math.round(amount * (ctx.chat.xpRate ?? 1)));
+  // The adventure's own pace and its difficulty, on everything.
+  amount = Math.max(1, Math.round((amount * (ctx.chat.xpRate ?? 1) * levelNow(ctx).xp) / 100));
   const up = riseBy(c, st, amount);
   push({ type: "xp", actorId: id, amount, reason, ...(foes && { foes }), ...(source && { source }), ...(up.levels && { levelTo: (st.level ?? c.stats.level) + up.levels }), up });
   // You choose for yourself; anyone else does as suits them. Pushing it has already played it out on `st`.
@@ -1714,7 +1733,8 @@ function strike(
   onHit?: (target: Character) => void,
 ): boolean {
   if (!target || target.id === attacker.id || !resourceDef(target, HP)) return false;
-  const atk = roll(`1d20${fmtMod(bonus + (attacker.stats.bonus?.hit ?? 0))}`);
+  mayStrike(ctx);
+  const atk = roll(`1d20${fmtMod(bonus + (attacker.stats.bonus?.hit ?? 0) + (isFoe(ctx, attacker) ? levelNow(ctx).hit : 0))}`);
   const nat = atk.rolls[0];
   const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
   events.push({
@@ -1727,7 +1747,7 @@ function strike(
     total: atk.total,
   });
   if (hit) {
-    const amt = Math.max(1, amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events) + (attacker.stats.bonus?.damage ?? 0));
+    const amt = dealtBy(ctx, attacker, Math.max(1, amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events) + (attacker.stats.bonus?.damage ?? 0)));
     push({ type: "hp", actorId: target.id, delta: -amt, reason: label });
     onHit?.(target);
     takesBlow(target, ctx, push);
@@ -1990,13 +2010,14 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const aimedAt = a.target ? findParticipant(ctx, a.target) : resist ? rivalOf(ctx, caster) : undefined;
       const contested = !!(resist && aimedAt && aimedAt.id !== caster.id);
       if (aimedAt && aimedAt.id !== caster.id && ROMANTIC.test(`${spell.name} ${spell.description} ${a.detail ?? ""}`) && childAbout(ctx)) throw new NotInPartyError("Not with a child");
+      if (contested && spell.dice && spell.effect === "damage") mayStrike(ctx);
       if (contested && !contest(caster, bestFor(caster, typeOf(spell, kinds)) ?? contestAbility(caster, resist!), aimedAt!, resist!, spell.name, events, ctx, spell.rank)) return;
       // Nobody resists, but it can go wrong.
       if (!contested && isTried(spell, kinds) && rollCheck(caster, bestFor(caster, typeOf(spell, kinds)), spell.name, KNOWN_DC, ctx, events, spell.rank).total < KNOWN_DC) return;
       // Won the opposed roll: that was the hit, so no armor roll on top. Straight to damage.
       if (contested && spell.dice && spell.effect === "damage" && resourceDef(aimedAt!, HP)) {
         const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
-        push({ type: "hp", actorId: aimedAt!.id, delta: -Math.max(1, Math.abs(amt) + (caster.stats.bonus?.damage ?? 0)), reason: spell.name });
+        push({ type: "hp", actorId: aimedAt!.id, delta: -dealtBy(ctx, caster, Math.max(1, Math.abs(amt) + (caster.stats.bonus?.damage ?? 0))), reason: spell.name });
         land(aimedAt!);
         return;
       }
@@ -2192,7 +2213,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
     case "enemy_attack": {
       const target = withHp(a.target);
-      const bonus = a.bonus ?? 4;
+      mayStrike(ctx);
+      const level = levelNow(ctx);
+      const bonus = (a.bonus ?? 4) + level.hit;
       const atk = roll(`1d20${fmtMod(bonus)}`);
       const nat = atk.rolls[0];
       const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
@@ -2208,7 +2231,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         // Critical hits double the dice, per D&D rules.
         const dmgExpr = nat === 20 ? a.damage.replace(/(\d*)d(\d+)/gi, (_, n, s) => `${(Number(n) || 1) * 2}d${s}`) : a.damage;
         const amt = amountOf(dmgExpr, `${a.attacker} damage`, target.id, events);
-        push({ type: "hp", actorId: target.id, delta: -Math.abs(amt), reason: a.attacker });
+        push({ type: "hp", actorId: target.id, delta: -Math.max(1, Math.round((Math.abs(amt) * level.damage) / 100)), reason: a.attacker });
       }
       return;
     }
@@ -2546,7 +2569,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         spawned.push(i); // its name is taken again
         n--;
       }
-      for (const instance of newInstances(ctx.chat, sheet, Math.max(0, n), spawned, a.detail, ctx.catalog)) push({ type: "monster", change: "spawn", instance });
+      for (const instance of newInstances(ctx.chat, toughened(sheet, levelNow(ctx)), Math.max(0, n), spawned, a.detail, ctx.catalog)) push({ type: "monster", change: "spawn", instance });
       return;
     }
 

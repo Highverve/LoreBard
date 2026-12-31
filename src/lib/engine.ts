@@ -12,7 +12,7 @@ import { newId } from "./defaults";
 import { coverWith, streamChat, type ChatMessage } from "./llm";
 import { asLeft, knownDefects, toldPlainly, veilOf, type Veil } from "./unknown";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
-import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
+import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, fightsHere, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
@@ -53,6 +53,7 @@ import { isNight } from "./climate";
 import { writeErrands } from "./errandgen";
 import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
 import { peopleHere } from "./population";
+import { difficultyOf, toughened } from "./difficulty";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
@@ -1250,7 +1251,7 @@ async function settleIn(chatId: ID): Promise<boolean> {
     const [things, errands] = await Promise.all([
       bare ? generateThings({ settings, world, places, place, count: 3, avoid: thingsAt(scene, place.id).map((t) => t.thing.name), now, signal: abort.signal }).catch(failed("Furnishing the place")) : [],
       quiet
-        ? writeErrands({ settings, world, places, place, count: kind.most >= 6 ? 2 : 1, people: room > 0 || crowd.length > 0, crowd, avoid: [...Object.values(log).map((q) => q.quest.title), ...plantedIn(chat).map((p) => p.title)], now, signal: abort.signal }).catch(failed("Writing errands for the place"))
+        ? writeErrands({ settings, world, places, place, count: kind.most >= 6 ? 2 : 1, people: room > 0 || crowd.length > 0, crowd, avoid: [...Object.values(log).map((q) => q.quest.title), ...plantedIn(chat).map((p) => p.title)], now, peace: !difficultyOf(chat, rulesOf(world)).combat, signal: abort.signal }).catch(failed("Writing errands for the place"))
         : [],
     ]);
     const last = context(chatId).chat?.messages.slice(-1)[0];
@@ -2106,7 +2107,7 @@ export async function endTurn(chatId: ID) {
 /** Starts a fight by hand, before anyone has struck. */
 export function startFight(chatId: ID, ids?: ID[]) {
   const { chat, characters } = context(chatId);
-  if (!chat || isBusy() || fightOf(chat)) return;
+  if (!chat || isBusy() || fightOf(chat) || !fightsHere(chat, characters)) return;
   const states = deriveStates(chat, characters);
   const { foes: hostile, bystanders } = sidesOf(chat, characters);
   let foes = hostile.filter((f) => !isDown(f, states[f.id]));
@@ -2493,7 +2494,7 @@ export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
   const { chat, world: sceneWorld } = context(chatId);
   const sheet = state().monsters[monsterId];
   if (!chat || !sheet) return;
-  const instances = newInstances(chat, sheet, Math.max(1, Math.min(8, count)), [], "", catalogFor(sceneWorld?.id));
+  const instances = newInstances(chat, toughened(sheet, difficultyOf(chat, rulesOf(sceneWorld))), Math.max(1, Math.min(8, count)), [], "", catalogFor(sceneWorld?.id));
   // You brought it back yourself: the DM may track it again.
   update(chatId, (c) => withoutGone(c, sheet.name));
   const names = instances.map((i) => i.name);
@@ -3214,7 +3215,7 @@ export async function checkFall(chatId: ID) {
     const fall = chat && settings.dmResolveActions ? fallOf(chat, characters) : undefined;
     if (!chat || !fall || isBusy()) return;
     const me = characters[chat.playerCharacterId!];
-    const rules = deathRules(world);
+    const rules = deathRules(world, chat);
     const states = deriveStates(chat, characters);
     const helper = rules.helpYou && !isDead(states[me.id]) ? helperOf(chat, characters, states, fall.end) : undefined;
     if (helper) return void appendMessage(chatId, "system", `${helper.name} gets ${me.name} up again.`, {}, [{ type: "hp", actorId: me.id, delta: 1, reason: `helped up by ${helper.name}` }]);
@@ -3247,7 +3248,7 @@ function relocate(chatId: ID, text: (place: string) => string, hours: number, wh
   // Only now: hunger and the rest have had their hours.
   const { chat: now, characters } = context(chatId);
   const states = deriveStates(now, characters);
-  const rules = deathRules(world);
+  const rules = deathRules(world, now);
   const at = { at: chatTime(now, world), round: roundsOf(now) };
   const events: GameEvent[] = [];
   const me = characters[now.playerCharacterId ?? ""];

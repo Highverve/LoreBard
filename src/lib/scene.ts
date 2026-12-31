@@ -8,6 +8,8 @@
  * at creation from their usual haunts and then moved by the story.
  */
 import { isGroup } from "./alike";
+import { usualDifficulty } from "./difficulty";
+import { rulesOf } from "./rules";
 import type { Character, Chat, CrowdMember, GameEvent, ID, Location, Participant, Road, SceneStatus, World } from "../types";
 import { layout, nearestRoads, placesOn } from "./map";
 import { newId, participantFrom } from "./defaults";
@@ -176,6 +178,8 @@ export interface NewStory {
   /** When it begins (minutes since year 1 on the world's calendar). Unset = the world's present. */
   startTime?: number;
   xpRate?: number;
+  /** Unset: the world's usual one. */
+  difficulty?: ID;
 }
 
 /**
@@ -214,6 +218,7 @@ export function buildChat(opts: NewStory, characters: Record<ID, Character>): Ch
     scenario: opts.scenario?.trim() || undefined,
     startTime: opts.startTime,
     ...(opts.xpRate && opts.xpRate !== 1 && { xpRate: opts.xpRate }),
+    difficulty: opts.difficulty ?? usualDifficulty(rulesOf(world)).id,
     start: { locationId, whereabouts: { ...whereabouts }, group: together.map((c) => c.id) },
     messages: [],
     notes: "",

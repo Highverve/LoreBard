@@ -3,12 +3,14 @@
  * live there, and the chances. The game rolls it as the group arrives, comes
  * back after some hours, or lies down to rest; the story only tells it.
  */
-import type { Chat, Density, Homes, ID, Location, Monster, PlaceThreat, SpawnRules, Threat, World } from "../types";
+import type { Chat, Density, Difficulty, Homes, ID, Location, Monster, PlaceThreat, SpawnRules, Threat, World } from "../types";
 import { calendarOf, chatTime } from "./calendar";
 import { climateFor, climateOf, isInterior, isNight } from "./climate";
 import { lineage } from "./map";
+import { difficultyOf, shiftedThreat } from "./difficulty";
 import { THREATS, isPeaceful, threatOf } from "./monsters";
 import { populationOf } from "./population";
+import { rulesOf } from "./rules";
 import { chatPlaces, isGone } from "./scene";
 
 export const DEFAULT_SPAWNS: SpawnRules = {
@@ -123,30 +125,38 @@ export interface Whereabouts {
   night: boolean;
   /** Sent away by the player, so it stays away. */
   gone?: (name: string) => boolean;
+  /** The adventure's difficulty. */
+  level: Difficulty;
 }
+/** The worst that can turn up here, with the difficulty counted in. */
+const worstAt = (at: Whereabouts): PlaceThreat | undefined => {
+  const t = threatAt(at.places, at.place.id);
+  return t && shiftedThreat(t, at.level);
+};
 
 /** What can turn up in a place now, weakest first. */
-export function dwellers({ world, places, place, bestiary, night, gone }: Whereabouts): Monster[] {
-  const most = threatAt(places, place.id);
+export function dwellers(at: Whereabouts): Monster[] {
+  const { world, places, place, bestiary, night, gone } = at;
+  const most = worstAt(at);
   if (!most || most === "none") return [];
   return bestiary.filter((m) => m.name.trim() && !gone?.(m.name) && rankOf(m.threat) <= rankOf(most) && isUp(m, night) && livesIn(m, world, places, place)).sort((a, b) => rankOf(a.threat) - rankOf(b.threat));
 }
 
-/** The chance of each threat in a place, in percent; nothing where none of it lives there. */
-export function chancesAt(at: Whereabouts): { threat: Threat; chance: number }[] {
+/** The chance of each threat in a place, in percent; nothing where none of it lives there. `rest`: of breaking into one. */
+export function chancesAt(at: Whereabouts, rest = false): { threat: Threat; chance: number }[] {
   const there = new Set(dwellers(at).map((m) => m.threat));
   const { chances } = spawnRules(at.world);
   const times = DENSITIES.find((d) => d.key === densityAt(at.places, at.place.id))!.times;
-  return THREATS.filter((t) => there.has(t.key)).map((t) => ({ threat: t.key, chance: Math.min(100, chances[t.key] * times) }));
+  return THREATS.filter((t) => there.has(t.key)).map((t) => ({ threat: t.key, chance: Math.min(100, chances[t.key] * times * (t.key === "harmless" ? 1 : (rest ? at.level.ambush : at.level.spawns) / 100)) }));
 }
 
 /** The most of each threat about at once, at normal density. The mighty are alone everywhere. */
-const GROUPS: Record<Threat, number> = { harmless: 3, minion: 4, standard: 3, elite: 2, boss: 1, legendary: 1 };
+export const GROUPS: Record<Threat, number> = { harmless: 3, minion: 4, standard: 3, elite: 2, boss: 1, legendary: 1 };
 
-/** Rolls what turns up, and how many creatures the place then holds in all: the strongest first, and the first that comes is all that does. `hostile`: only what would attack. */
-export function rollSpawn(at: Whereabouts, { hostile = false, times = 1 } = {}): { sheet: Monster; count: number } | undefined {
-  const pool = dwellers(at).filter((m) => !hostile || !isPeaceful(m));
-  for (const { threat, chance } of chancesAt(at).reverse()) {
+/** Rolls what turns up, and how many creatures the place then holds in all: the strongest first, and the first that comes is all that does. `rest`: only what would attack. */
+export function rollSpawn(at: Whereabouts, { rest = false, times = 1 } = {}): { sheet: Monster; count: number } | undefined {
+  const pool = dwellers(at).filter((m) => !rest || !isPeaceful(m));
+  for (const { threat, chance } of chancesAt(at, rest).reverse()) {
     const of = pool.filter((m) => m.threat === threat);
     if (!of.length || Math.random() * 100 >= chance * times) continue;
     const most = GROUPS[threat] === 1 ? 1 : Math.max(1, GROUPS[threat] + DENSITIES.find((d) => d.key === densityAt(at.places, at.place.id))!.more);
@@ -160,7 +170,7 @@ export function whereNow(chat: Chat, world: World | undefined, bestiary: Monster
   const places = chatPlaces(chat, world);
   const place = places.find((l) => l.id === chat.currentLocationId);
   if (!world || !place || !threatAt(places, place.id)) return undefined;
-  return { world, places, place, bestiary, night: isNight(calendarOf(world), now), gone: (name) => isGone(chat, name) };
+  return { world, places, place, bestiary, night: isNight(calendarOf(world), now), gone: (name) => isGone(chat, name), level: difficultyOf(chat, rulesOf(world)) };
 }
 
 /** Indoors with people about: nothing comes upon those who stay there. */
@@ -193,9 +203,9 @@ export const MOVED_ON = "moved on";
 
 /** What breaks into a rest, if anything. Nothing comes for those asleep in a house with people about. */
 export function rollAmbush(at: Whereabouts, long: boolean): { sheet: Monster; count: number } | undefined {
-  if (!spawnRules(at.world).ambush) return undefined;
+  if (!spawnRules(at.world).ambush || !at.level.combat) return undefined;
   if (isSheltered(at)) return undefined;
-  return rollSpawn(at, { hostile: true, times: long ? 1 : 0.5 });
+  return rollSpawn(at, { rest: true, times: long ? 1 : 0.5 });
 }
 
 /**
@@ -203,7 +213,7 @@ export function rollAmbush(at: Whereabouts, long: boolean): { sheet: Monster; co
  * strongest it can be. `sheet`: the one it is, when the world has it.
  */
 export function mayCome(at: Whereabouts, sheet: Monster | undefined, threat: Threat = "standard"): "yes" | "no" | Threat {
-  const most = threatAt(at.places, at.place.id)!;
+  const most = worstAt(at)!;
   if ((sheet?.threat ?? threat) === "harmless") return "yes";
   if (most === "none" || most === "harmless") return "no";
   if (!sheet) return rankOf(threat) > rankOf(most) ? most : "yes";
@@ -212,7 +222,7 @@ export function mayCome(at: Whereabouts, sheet: Monster | undefined, threat: Thr
 
 /** What the writer is told about it. */
 export function spawnBriefing(at: Whereabouts): string {
-  const most = threatAt(at.places, at.place.id)!;
+  const most = worstAt(at)!;
   const names = dwellers(at).slice(-10).map((m) => m.name);
   const known = "the ones already in this story";
   if (most === "none" || most === "harmless") return `Nothing dangerous lives here.${names.length ? ` Only ${names.join(", ")}.` : ""} Bring in no hostile creature besides ${known}.`;

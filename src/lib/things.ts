@@ -11,6 +11,7 @@
 import { meantPlace } from "./scene";
 import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, LootTable, MonsterInstance, Thing, Ware, World } from "../types";
 import { extraLoot } from "./enhance";
+import { gatheringOf, gathersAt, spotOf } from "./gathering";
 import { joined, without } from "./itembars";
 import { copyFields, rarityOf } from "./items";
 import { RESOURCE, between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
@@ -157,6 +158,12 @@ export function deriveThings(chat: Chat, world: World | undefined, upto = chat.m
     const place = e.type === "thing" && e.change === "add" && !e.placeId && e.where ? (meantPlace(places, e.where) ?? foundSince(chat, m)) : undefined;
     applyThing(scene, place ? { ...e, placeId: place.id } as GameEvent : e);
   }
+  // Nothing to gather where there shouldn't be any, whatever turned up there before.
+  const g = gatheringOf(world);
+  if (g.spots.length) scene.things = scene.things.filter((t) => {
+    const place = spotOf(t.thing, g) && places.find((l) => l.id === t.placeId);
+    return !place || gathersAt(world, places, place);
+  });
   return scene;
 }
 

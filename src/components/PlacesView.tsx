@@ -9,6 +9,8 @@ import { newId } from "../lib/defaults";
 import { InteriorSelect } from "./InteriorSelect";
 import { PopulationSelect } from "./PopulationSelect";
 import { PlaceDanger } from "./SpawnParts";
+import { gathersByItself } from "../lib/gathering";
+import { Tick } from "./ruleParts";
 import { judgeThreats, usualDensity } from "../lib/spawngen";
 import { PlaceThings } from "./ThingEditor";
 import { GenerateButton, TextArea } from "./form";
@@ -327,6 +329,7 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                         <InteriorSelect places={w.locations} loc={loc} onChange={(interior) => updateLoc(loc.id, { interior })} />
                         <PopulationSelect loc={loc} onChange={(population) => updateLoc(loc.id, { population })} />
                         <PlaceDanger places={w.locations} loc={loc} onChange={(p) => updateLoc(loc.id, p)} />
+                        <Tick label="Gathering" title="Whether there can be anything to gather here, such as trees, veins or bookshelves" on={loc.gathers ?? gathersByItself(w, w.locations, loc)} onChange={(on) => updateLoc(loc.id, { gathers: on === gathersByItself(w, w.locations, loc) ? undefined : on })} />
                       </div>
                       <div className="mt-1">
                         <div className="mb-1.5 flex items-center justify-end gap-2">

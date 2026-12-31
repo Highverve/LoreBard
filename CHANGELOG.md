@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Gathering** can be switched on or off for each place, right of its threat. To begin with it's on outside and in caves, and off in buildings.
+  - A building named for its shelves, such as an archive, still has them, and so does one a spot was picked for.
+  - Unticked, a place has nothing to gather, also in adventures that had something there already. Its other objects stay.
 - **Uses**: an action can have a limit on how often it's used before a rest, beside what it costs in bars.
   - Set the most uses, and the percent a short and a long rest give back (0% and 100% to begin with), in Rules > Actions or on a character's sheet. Without a limit nothing changes.
   - The action shows what is left, such as 2/3, and is greyed out at 0. Trying it anyway uses up nothing.
@@ -574,6 +577,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Veins and scrap heaps no longer turn up in taverns, shops and other buildings.
 - Weapons whose dice already have a bonus, such as 1d6+2, now add your attribute, skill ranks and upgrades to their damage. Until now only the first bonus counted.
 - Difficulty levels saved before a setting was added now get that level's own value for it. Master had missed out on Threat at night.
 - Words that only begin like a money word, such as "robes" or "feel", no longer let coins be taken from you.

@@ -7,13 +7,14 @@
  */
 import type { CatalogItem, GameEvent, Gathering, GatherSpot, GatherType, ID, Item, Location, Rarity, Rules, Thing, World } from "../types";
 import { calendarOf, dayMinutes } from "./calendar";
-import { isInterior } from "./climate";
+import { isInterior, ROOFED } from "./climate";
 import { newId } from "./defaults";
 import { RARITIES, rarityOf } from "./items";
 import { says } from "./loot";
 import { lineage } from "./map";
 import type { Pack } from "./recipes";
 import { attributeOf, catalogOf, itemRules } from "./rules";
+import { HABITATS } from "./spawns";
 import type { ThingNow } from "./things";
 import { weaponKind } from "./weapons";
 
@@ -115,13 +116,40 @@ export const toolText = (tools: string[]) => (tools.length > 1 ? `${tools.slice(
 
 export const MOST_SPOTS = 2;
 
+const CAVE = () => HABITATS.find((h) => h.key === "caves")!.words;
+/** Under the ground rather than in a building: by its name, else its description, else what it's part of. */
+function isCave(places: Location[], place: Location): boolean {
+  for (const l of [place, ...lineage(places, place.id).filter((x) => x.id !== place.id)]) {
+    // Out under the sky again: whatever this is, it was built there.
+    if (l !== place && !isInterior(places, l.id)) return false;
+    if (CAVE().test(l.name)) return true;
+    if (ROOFED.test(l.name)) return false;
+    if (CAVE().test(l.description ?? "")) return true;
+  }
+  return false;
+}
+/** Shelves in an archive: a building named for a type that's found indoors. */
+const namedFor = (type: GatherType, place: Location) => type.where === "indoors" && type.words.some((w) => says(place.name, w));
+
+/** Whether there's anything to gather in a place while nobody has said: outside, in caves, and in a building only what was put there or what it's named for. */
+export function gathersByItself(world: Pick<World, "gathering"> | undefined, places: Location[], place: Location): boolean {
+  if (!isInterior(places, place.id) || isCave(places, place)) return true;
+  const g = gatheringOf(world);
+  return g.spots.some((s) => s.placeIds.includes(place.id)) || !!place.things?.some((t) => spotOf(t, g)) || g.types.some((t) => namedFor(t, place));
+}
+export const gathersAt = (world: Pick<World, "gathering"> | undefined, places: Location[], place: Location): boolean => place.gathers ?? gathersByItself(world, places, place);
+
 /** Whether a spot can be in a place: it's ticked, or lies in one that is and has the right roof over it. None ticked: anywhere. */
 export function canBeAt(spot: GatherSpot, type: GatherType, places: Location[], place: Location): boolean {
+  if (place.gathers === false) return false;
   if (spot.placeIds.includes(place.id)) return true;
   const known = spot.placeIds.filter((id) => places.some((l) => l.id === id));
   // All its places are gone: it doesn't turn up everywhere for that.
   if (spot.placeIds.length && !lineage(places, place.id).some((l) => known.includes(l.id))) return false;
-  return type.where === "anywhere" || (type.where === "indoors") === isInterior(places, place.id);
+  const roof = isInterior(places, place.id);
+  if (type.where !== "anywhere" && (type.where === "indoors") !== roof) return false;
+  // Nobody asked for it in there: no ore in a tavern, and no shelves in a cave.
+  return !!place.gathers || !roof || (type.where === "indoors" ? namedFor(type, place) : isCave(places, place));
 }
 export const spotChance = (spot: GatherSpot, type: GatherType) => Math.max(0, Math.min(100, (spot.chance * type.often) / 100));
 

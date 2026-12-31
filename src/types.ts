@@ -913,6 +913,8 @@ export interface Location {
   threat?: PlaceThreat;
   /** How often they do. Unset: as the place around it. */
   density?: Density;
+  /** Whether there's anything to gather there. Unset: outside and in caves, not in buildings (see gathersAt in lib/gathering.ts). */
+  gathers?: boolean;
   /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
   /** `spot`: only where an ambush broke a journey off, so many minutes from `from`, on the way to `toward`. On no map once they've left it. */
   between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind; spot?: { gone: number; toward: ID } };

@@ -18,7 +18,7 @@ import { callName } from "./callname";
 import { roll } from "./dice";
 import { isMonsterCharacter, withMonsters } from "./monsters";
 import { isPresent } from "./scene";
-import { HP, abilityMod, barMax, barMin, barStart, isDead, resourceDef, resourceDefs, resourceEvent, type States } from "./mechanics";
+import { HP, abilityMod, barMax, barMin, barStart, isDead, isDown, resourceDef, resourceDefs, resourceEvent, type States } from "./mechanics";
 
 // ---------------------------------------------------------------------------
 // What comes built in
@@ -498,13 +498,26 @@ export function passTime(ctx: { chat: Chat; characters: Record<ID, Character>; s
   const struck = last ? (last.struck ?? []) : here.flatMap((p) => reached(characters[p.characterId], barStart, states[p.characterId]).map((x) => x.id));
   let still = struck.filter((x) => !here.some((p) => x.startsWith(`${p.characterId}|`)));
   const busy = struck.length > 0 || here.some((p) => heads(characters[p.characterId]).length) || here.some((p) => effectsOn(characters[p.characterId], states[p.characterId]).some((h) => h.from === "effect" || h.effect.every));
-  if (!drifting.length && !busy) return;
+  const mending = here.flatMap((p) => {
+    const c = characters[p.characterId];
+    const share = (chat.monsters?.find((m) => m.id === c.id)?.enhanced ?? []).reduce((n, e) => n + (e.heals ?? 0), 0);
+    return share > 0 && !isDead(states[c.id]) && !isDown(c, states[c.id]) ? [{ c, share }] : [];
+  });
+  if (!drifting.length && !busy && !mending.length) return;
   const stamp = () => push({ type: "clock", at: now.at, round: now.round, bars: drifting, ...(still.length && { struck: still }) });
   // The first time, there is nothing to catch up on.
   const from: { at: number; round: number; bars: string[] } = last ?? { ...now, bars: [] };
   const crossed = (minutes: number, since: number, until = now.at) => Math.max(0, Math.floor(until / minutes) - Math.floor(since / minutes));
 
   ctx.loose?.tick(now.round - from.round, from.bars.filter((k) => k.startsWith(ITEM)).map((k) => k.slice(ITEM.length)));
+  for (const { c, share } of mending) {
+    const def = resourceDef(c, "hp");
+    const rounds = now.round - from.round;
+    if (!def || rounds <= 0) continue;
+    const [have, most] = [states[c.id].resources.hp ?? barStart(def), barMax(def, states[c.id])];
+    const back = Math.min(most - have, rounds * Math.max(1, Math.round((most * share) / 100)));
+    if (back > 0) push({ type: "hp", actorId: c.id, delta: back, reason: "wounds close" });
+  }
   for (const p of here) {
     const c = characters[p.characterId];
     const st = states[c.id];

@@ -20,6 +20,7 @@ const PLAIN: Omit<Difficulty, "id" | "name"> = {
   threat: 0,
   dark: 0,
   ambush: 100,
+  enhanced: 100,
   xp: 100,
   loot: 100,
   checks: 0,
@@ -28,14 +29,14 @@ const PLAIN: Omit<Difficulty, "id" | "name"> = {
 /** The one adventures are on that were begun before there were any. */
 const FIRST = "adept";
 export const DEFAULT_DIFFICULTIES: Difficulty[] = [
-  { ...PLAIN, id: "peaceful", name: "Peaceful", combat: false, ambush: 0 },
-  { ...PLAIN, id: "novice", name: "Novice", hp: 70, damage: 75, hit: -1, heavy: -1, tactics: -1, flee: 1, spawns: 75, group: -1, ambush: 50 },
+  { ...PLAIN, id: "peaceful", name: "Peaceful", combat: false, ambush: 0, enhanced: 0 },
+  { ...PLAIN, id: "novice", name: "Novice", hp: 70, damage: 75, hit: -1, heavy: -1, tactics: -1, flee: 1, spawns: 75, group: -1, ambush: 50, enhanced: 50 },
   { ...PLAIN, id: FIRST, name: "Adept", usual: true },
-  { ...PLAIN, id: "master", name: "Master", damage: 115, hit: 1, heavy: 1, tactics: 1, flee: -1, spawns: 140, group: 1, threat: 1, dark: 1, ambush: 150, xp: 125, loot: 125 },
+  { ...PLAIN, id: "master", name: "Master", damage: 115, hit: 1, heavy: 1, tactics: 1, flee: -1, spawns: 140, group: 1, threat: 1, dark: 1, ambush: 150, enhanced: 200, xp: 125, loot: 125 },
 ];
 
-/** What a world has to choose from, never none. One saved before a setting existed goes by the plain value. */
-export const difficultiesOf = (rules: Pick<Rules, "difficulties">): Difficulty[] => (rules.difficulties?.length ? rules.difficulties.map((d) => ({ ...PLAIN, ...d })) : DEFAULT_DIFFICULTIES);
+/** What a world has to choose from, never none. One saved before a setting existed goes by what its built-in one has, else the plain value. */
+export const difficultiesOf = (rules: Pick<Rules, "difficulties">): Difficulty[] => (rules.difficulties?.length ? rules.difficulties.map((d) => ({ ...PLAIN, ...DEFAULT_DIFFICULTIES.find((x) => x.id === d.id), usual: undefined, ...d })) : DEFAULT_DIFFICULTIES);
 /** The one a new adventure starts on unless another is picked. */
 export const usualDifficulty = (rules: Pick<Rules, "difficulties">): Difficulty => {
   const all = difficultiesOf(rules);

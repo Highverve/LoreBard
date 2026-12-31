@@ -53,7 +53,8 @@ import { isNight } from "./climate";
 import { writeErrands } from "./errandgen";
 import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
 import { peopleHere } from "./population";
-import { difficultyOf, toughened } from "./difficulty";
+import { difficultyOf } from "./difficulty";
+import { comeForth } from "./enhance";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { comeUpon, unawares, waylaid } from "./ambush";
@@ -72,7 +73,7 @@ import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { blankItem, copyFields, itemsForWorld } from "./items";
 import { containerTable, fits, FRESH, wants, worldLoot } from "./loot";
-import { bestiaryMatch, isMonsterCharacter, monstersForWorld, newInstances, oneOf, withMonsters } from "./monsters";
+import { bestiaryMatch, isMonsterCharacter, monstersForWorld, oneOf, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -2546,7 +2547,7 @@ export function addMonsters(chatId: ID, monsterId: ID, count = 1) {
   const { chat, world: sceneWorld } = context(chatId);
   const sheet = state().monsters[monsterId];
   if (!chat || !sheet) return;
-  const instances = newInstances(chat, toughened(sheet, difficultyOf(chat, rulesOf(sceneWorld))), Math.max(1, Math.min(8, count)), [], "", catalogFor(sceneWorld?.id));
+  const instances = comeForth(chat, sceneWorld, sheet, Math.max(1, Math.min(8, count)), { catalog: catalogFor(sceneWorld?.id) });
   // You brought it back yourself: the DM may track it again.
   update(chatId, (c) => withoutGone(c, sheet.name));
   const names = instances.map((i) => i.name);

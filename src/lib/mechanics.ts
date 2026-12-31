@@ -5,7 +5,7 @@
 import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
 import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemAction, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
-import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, newInstances, threatOf } from "./monsters";
+import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { charged, drawable, enchantDc, enchanted, ENCHANT_MINUTES, extractDc, freeName, gemStock, gemWith, holderPart, isHolder, nextUpgrade, seat, slotsFor, upgradeDc, upgraded, upgradeMinutes, upgradeParts } from "./enchant";
 import { catalogMatch, copyFields, rarityOf } from "./items";
@@ -18,7 +18,8 @@ import { holidayText } from "./culture";
 import { childHere, ofDesire, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { peopleHere } from "./population";
-import { difficultyOf, toughened } from "./difficulty";
+import { difficultyOf } from "./difficulty";
+import { aimOf, bringsOn, comeForth, extraXp, mightOf, plainSheet } from "./enhance";
 import { GROUPS, MOVED_ON, rollAmbush, whereNow } from "./spawns";
 import { WATCH_REST, breather, metBy, watchOver, waylaid } from "./ambush";
 import { neededHere } from "./errands";
@@ -467,7 +468,7 @@ export function turnUp(ctx: ResolveContext, { sheet, count }: { sheet: Monster; 
   // After what the group can take on, or a harder level would bring no more than an easy one.
   const extra = sheet.threat !== "harmless" && GROUPS[sheet.threat] > 1 ? level.group : 0;
   const more = Math.max(1, fairFor(ctx, sheet, count) + extra) - here;
-  return more <= 0 ? [] : newInstances(ctx.chat, toughened(sheet, level), more, [], "", ctx.catalog).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
+  return more <= 0 ? [] : comeForth(ctx.chat, ctx.world, sheet, more, { catalog: ctx.catalog }).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -477,7 +478,7 @@ const levelNow = (ctx: Pick<ResolveContext, "chat" | "world">) => difficultyOf(c
 /** Creatures, and whoever is against you in a fight: what the difficulty says of foes goes for them. */
 const isFoe = (ctx: Pick<ResolveContext, "chat">, c: Character | undefined) => !!c && (isMonsterCharacter(c) || !!fightOf(ctx.chat)?.foes?.has(c.id));
 /** What a blow of theirs comes to on this difficulty. */
-const dealtBy = (ctx: Pick<ResolveContext, "chat" | "world">, c: Character | undefined, amount: number) => (isFoe(ctx, c) ? Math.max(1, Math.round((amount * levelNow(ctx).damage) / 100)) : amount);
+const dealtBy = (ctx: Pick<ResolveContext, "chat" | "world">, c: Character | undefined, amount: number) => (isFoe(ctx, c) ? Math.max(1, Math.round((amount * levelNow(ctx).damage * mightOf(ctx.chat, c!.id)) / 100)) : amount);
 /** Where nobody fights, no blow falls; a fight that is on already goes on. */
 function mayStrike(ctx: Pick<ResolveContext, "chat" | "world">) {
   const level = levelNow(ctx);
@@ -1634,7 +1635,7 @@ function shareXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states" | "w
 }
 
 /** What a creature is worth in all, per level of whoever beats it. */
-const worthOf = (chat: Chat, c: Character) => xpRules(rulesFor(c))[threatOf(chat.monsters?.find((m) => m.id === c.id)?.sheet.threat).key];
+const worthOf = (chat: Chat, c: Character) => Math.round(xpRules(rulesFor(c))[threatOf(chat.monsters?.find((m) => m.id === c.id)?.sheet.threat).key] * extraXp(chat, c.id, rulesFor(c)));
 
 /** One that ran: up to half of its worth, by how much it was hurt, and never nothing. */
 export function fleeWorth(chat: Chat, c: Character): number {
@@ -1738,7 +1739,7 @@ function strike(
 ): boolean {
   if (!target || target.id === attacker.id || !resourceDef(target, HP)) return false;
   mayStrike(ctx);
-  const atk = roll(`1d20${fmtMod(bonus + (attacker.stats.bonus?.hit ?? 0) + (isFoe(ctx, attacker) ? levelNow(ctx).hit : 0))}`);
+  const atk = roll(`1d20${fmtMod(bonus + (attacker.stats.bonus?.hit ?? 0) + (isFoe(ctx, attacker) ? levelNow(ctx).hit : 0) + aimOf(ctx.chat, attacker.id))}`);
   const nat = atk.rolls[0];
   const hit = nat === 20 || (nat !== 1 && atk.total >= target.stats.armorClass);
   events.push({
@@ -1754,6 +1755,7 @@ function strike(
     const amt = dealtBy(ctx, attacker, Math.max(1, amountOf(nat === 20 ? doubleDice(dice) : dice, `${label} damage`, attacker.id, events) + (attacker.stats.bonus?.damage ?? 0)));
     push({ type: "hp", actorId: target.id, delta: -amt, reason: label });
     onHit?.(target);
+    takeHold(bringsOn(ctx.chat, attacker.id), "hit", attacker, target, ctx, push, events);
     takesBlow(target, ctx, push);
   }
   return true;
@@ -2023,6 +2025,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const amt = amountOf(spell.dice, `${spell.name} damage`, caster.id, events);
         push({ type: "hp", actorId: aimedAt!.id, delta: -dealtBy(ctx, caster, Math.max(1, Math.abs(amt) + (caster.stats.bonus?.damage ?? 0))), reason: spell.name });
         land(aimedAt!);
+        takeHold(bringsOn(ctx.chat, caster.id), "hit", caster, aimedAt, ctx, push, events);
         return;
       }
       // A damaging action aimed at someone with HP (a monster, or a party member a monster attacks).
@@ -2561,7 +2564,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "monster_add": {
       // Sent away by the player: it doesn't come back on the DM's say.
       if (isGone(ctx.chat, a.name)) return;
-      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? (ctx.chat.monsters ?? []).find((i) => sameBeast(a.name, a.detail ?? "", i))?.sheet ?? improvisedMonster(oneOf(a.name), a.threat && swarmThreat(a.threat, a.count ?? 1), a.detail);
+      const sheet = bestiaryMatch(ctx.bestiary ?? [], a.name) ?? ((ctx.chat.monsters ?? []).filter((i) => sameBeast(a.name, a.detail ?? "", i)).map(plainSheet)[0]) ?? improvisedMonster(oneOf(a.name), a.threat && swarmThreat(a.threat, a.count ?? 1), a.detail);
       // Only the ones not already here: "three goblins" with two in the scene brings one more.
       const spawned = events.flatMap((e) => (e.type === "monster" ? [e.instance] : []));
       const alive = (ctx.chat.monsters ?? []).filter((i) => {
@@ -2578,7 +2581,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         spawned.push(i); // its name is taken again
         n--;
       }
-      for (const instance of newInstances(ctx.chat, toughened(sheet, levelNow(ctx)), Math.max(0, n), spawned, a.detail, ctx.catalog)) push({ type: "monster", change: "spawn", instance });
+      for (const instance of comeForth(ctx.chat, ctx.world, sheet, Math.max(0, n), { already: spawned, told: a.detail, catalog: ctx.catalog })) push({ type: "monster", change: "spawn", instance });
       return;
     }
 
@@ -2855,7 +2858,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "access":
       return `${e.name} is ${e.open ? "open to the group" : "off-limits"} now${e.reason ? ` (${e.reason})` : ""}`;
     case "monster":
-      return `${e.instance.name} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
+      return `${e.instance.name}${e.instance.title ? `, ${e.instance.title},` : ""} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
     case "hours":
     case "spawn":
       return "";

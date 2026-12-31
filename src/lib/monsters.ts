@@ -162,21 +162,23 @@ function belongings(sheet: Monster, catalog: CatalogItem[]): Pick<MonsterInstanc
 }
 
 /** What sets apart several of a kind. Words that suit any creature, and read well in a story. */
-const MARKS = ["Scarred", "Lean", "Hulking", "Pale", "Dark", "Limping", "Restless", "Old", "Ragged", "Squat", "Quick", "Quiet"];
+const MARKS = ["Scarred", "Lean", "Pale", "Dark", "Limping", "Restless", "Old", "Ragged", "Squat", "Quick", "Quiet"];
 
 /**
  * New instances of a monster for a chat. When there's more than one of its
  * kind they're told apart by looks, not numbers: "Goblin", "Scarred Goblin",
  * "Lean Goblin". Every name differs, as the rules and the model go by name.
  */
-export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = [], told = "", catalog: CatalogItem[] = []): MonsterInstance[] {
+export function newInstances(chat: Chat, sheet: Monster, count: number, already: MonsterInstance[] = [], told = "", catalog: CatalogItem[] = [], /** How the first of them stands out (lib/enhance.ts). */ best?: Pick<MonsterInstance, "enhanced" | "title" | "plain" | "sheet">, /** Words that mean something else in this world. */ not: string[] = []): MonsterInstance[] {
   // The slain and those cleared away free their name; one that may come back keeps it.
   const dead = new Set(chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "scene" && e.change === "die" ? [e.characterId] : [])));
   const status = new Map(chat.participants.map((p) => [p.characterId, p.status]));
   const holds = (i: MonsterInstance) => !dead.has(i.id) && status.get(i.id) !== "dead" && !(status.get(i.id) === "away" && isGone(chat, i.name));
   const taken = new Set([...(chat.monsters ?? []).filter(holds), ...already].map((i) => i.name));
-  const marks = MARKS.filter((m) => !sheet.name.toLowerCase().includes(m.toLowerCase()));
+  const marks = MARKS.filter((m) => !not.some((x) => x.toLowerCase() === m.toLowerCase()) && !sheet.name.toLowerCase().includes(m.toLowerCase()));
   const names: string[] = [];
+  const leader = best?.enhanced?.length && count > 0 ? `${best.enhanced.map((e) => e.name.trim()).join(" ")} ${sheet.name}` : "";
+  if (leader) names.push(["", ...marks.map((m) => `${m} `)].map((m) => m + leader).find((x) => !taken.has(x)) ?? leader);
   for (let n = 0; names.length < count; n++) {
     // Past the marks (a dozen of a kind at once): two of them together.
     const mark = n === 0 ? "" : n <= marks.length ? `${marks[n - 1]} ` : `${marks[n % marks.length]}, ${marks[Math.floor(n / marks.length) % marks.length]} `;
@@ -188,7 +190,8 @@ export function newInstances(chat: Chat, sheet: Monster, count: number, already:
     id: newId(),
     monsterId: sheet.id,
     name: names[k],
-    ...asMet(sheet, told),
+    ...asMet(k === 0 && best ? best.sheet : sheet, told),
+    ...(k === 0 && best && { ...(best.enhanced && { enhanced: best.enhanced }), ...(best.plain && { plain: best.plain }), ...(best.title && { title: best.title }) }),
     ...belongings(sheet, catalog),
     createdAt: Date.now(),
   }));
@@ -247,7 +250,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
     name: i.name,
     avatar: s.image,
     color: s.color,
-    description: `${s.description}${s.type ? ` (${threatOf(s.threat).label.toLowerCase()} ${s.type.toLowerCase()})` : ""}${i.wound ? ` This one was already hurt when the story met it: ${i.wound}. It shows in how it moves and fights.` : ""}`,
+    description: `${s.description}${s.type ? ` (${threatOf(s.threat).label.toLowerCase()} ${s.type.toLowerCase()})` : ""}${i.title ? ` This one has a name for itself: ${i.title}.` : ""}${(i.enhanced ?? []).map((e) => (e.text.trim() ? ` Unlike others of its kind, it is ${e.name.toLowerCase()}: ${e.text.trim().replace(/\.$/, "")}.` : "")).join("")}${i.wound ? ` This one was already hurt when the story met it: ${i.wound}. It shows in how it moves and fights.` : ""}`,
     personality:
       `${s.behavior || (s.threat === "harmless" ? "Timid: it keeps its distance and flees if threatened." : "Hostile.")} ` +
       (s.threat === "harmless" ? "It is no threat: it never starts a fight, and only bites or kicks to get away. " : "") +

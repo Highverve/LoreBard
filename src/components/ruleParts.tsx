@@ -92,7 +92,7 @@ const OWN = "own";
 export const blankEffect = (name: string): Effect => ({ id: newId(), name, text: "", lasts: { n: 3, unit: "rounds" } });
 
 /** The effects an item or action brings: which, when, on whom, and only if what. */
-export function EffectUses({ value, onChange, rules, action = false, carried = false, plain = false, name }: { /** Always, and on whoever it happens to: nothing to pick there. Defects can be picked too. */ plain?: boolean; /** On a thing nobody puts on: having it is enough. */ carried?: boolean; value: EffectUse[]; onChange: (v: EffectUse[]) => void; rules: Rules; /** On an action, which has no "worn" or "blow lands". */ action?: boolean; /** The thing's name, for an effect of its own. */ name: string }) {
+export function EffectUses({ value, onChange, rules, action = false, carried = false, plain = false, odds = false, name }: { /** How often it comes can be set. */ odds?: boolean; /** Always, and on whoever it happens to: nothing to pick there. Defects can be picked too. */ plain?: boolean; /** On a thing nobody puts on: having it is enough. */ carried?: boolean; value: EffectUse[]; onChange: (v: EffectUse[]) => void; rules: Rules; /** On an action, which has no "worn" or "blow lands". */ action?: boolean; /** The thing's name, for an effect of its own. */ name: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const set = (i: number, p: Partial<EffectUse>) => onChange(value.map((u, n) => (n === i ? { ...u, ...p } : u)));
   /** What it can be, and what it already is. */
@@ -136,6 +136,11 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
                 </select>
               )}
               {!plain && <input className="field min-w-24 flex-1 px-2 py-1" value={u.only ?? ""} placeholder="Always, or only if: the wearer is Celestine" title="Left empty, it always works. Written in, the model answers yes or no to it in play." onChange={(ev) => set(i, { only: ev.target.value || undefined })} />}
+              {odds && (
+                <label className="flex items-center gap-1.5 text-xs text-muted">
+                  <NumberField className="field w-20 py-1" aria-label="Chance" integer min={1} max={100} value={u.chance ?? 100} onChange={(n) => set(i, { chance: n < 100 ? n : undefined })} />%
+                </label>
+              )}
               <button className={`icon-btn size-7 ${plain ? "ml-auto" : ""}`} title="Remove" onClick={() => onChange(value.filter((_, n) => n !== i))}>
                 <X size={13} />
               </button>

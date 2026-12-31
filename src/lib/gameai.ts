@@ -15,6 +15,7 @@ import { fightOf, freeAction, SNEAK, SPOT, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { averageDice } from "./dice";
 import { difficultyOf, fleeLean, inMind, inSight } from "./difficulty";
+import { enhancementsOf } from "./enhance";
 import { rankBonus, wield } from "./weapons";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
@@ -154,6 +155,8 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   const peace = !level.combat && !fight;
   // What the difficulty makes of them goes for creatures and whoever is against you, not for your friends.
   const hard = !all && !peace && (beast || isIn(sides?.foes, actorId)) && fight?.intent?.aim !== "spar" ? level : undefined;
+  const own = enhancementsOf(chat, actorId);
+  const fearless = own.some((e) => e.fearless);
 
   const others = chat.participants.filter((p) => isPresent(p) && p.characterId !== actorId && characters[p.characterId] && states[p.characterId]).map((p) => characters[p.characterId]);
   const health = (c: Character) => {
@@ -261,7 +264,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
     const busy = out.some((o) => o.action?.kind === "grab" || o.action?.kind === "snatch");
     const open = foes.filter((f) => all || !busy || f.id !== mark?.id);
     const ways = hard ? inMind(means, hard) : means;
-    const strikes = (hard ? inSight(open, (id) => states[id].resources[HP] ?? Infinity, hard) : open).flatMap((f) =>
+    const strikes = (hard ? inSight(open, (id) => states[id].resources[HP] ?? Infinity, own.some((e) => e.preys) ? { ...hard, tactics: 1 } : hard) : open).flatMap((f) =>
       ways.map((m) => {
         const h = health(f);
         const finish = !!h && m.dice >= h.now;
@@ -349,7 +352,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
         (danger && !canMend ? 10 : 0) +
         (danger && !able.length ? 12 : 0) +
         outnumbered * 4 +
-        (hard && !timid ? fleeLean(hard) : 0) -
+        (fearless ? -999 : hard && !timid ? fleeLean(hard) : 0) -
         bold * 25 -
         (leader ? 15 + Math.max(0, scoreOf(states, me.id, chat.playerCharacterId ?? "")) / 5 : 0);
       out.push({ kind: "flee", label: "Flee the scene", score, why: [mine && part < 0.4 && `they are ${hurtWord(mine)}`, !able.length && "no one is left to help"].filter(Boolean).join(", ") || undefined, action: { kind: "leave", who: me.id } });
@@ -357,7 +360,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   }
 
   // --- Asking for an end to it ----------------------------------------------
-  if (sides && aim !== "spar" && isIn(sides.foes, actorId) && you && fight!.offer === undefined && (fight!.begged === undefined || fight!.turns - fight!.begged > 2)) {
+  if (sides && !fearless && aim !== "spar" && isIn(sides.foes, actorId) && you && fight!.offer === undefined && (fight!.begged === undefined || fight!.turns - fight!.begged > 2)) {
     const lean = truceLean({ part: sideHealth(sides.foes, states), threat: chat.monsters?.find((m) => m.id === actorId)?.sheet.threat, like: scoreOf(states, me.id, you.id), aim, bold, foes: foes.length, friends: friends.filter((c) => isIn(sides.foes, c.id) && !isOut(c, states[c.id], fight?.intent)).length + 1 });
     if (lean >= 45) out.push({ kind: "truce", label: "Offer a truce", score: lean, why: part < 0.5 && mine ? `they are ${hurtWord(mine)}` : "it has gone far enough for them" });
   }

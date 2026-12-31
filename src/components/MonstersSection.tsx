@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { MessageCircle, Minus, Plus, Shield, Skull, X } from "lucide-react";
-import type { Character, ParticipantState } from "../types";
+import type { Character, MonsterInstance, ParticipantState, Rules } from "../types";
 import { useStore } from "../store";
 import { addMonsters, dismissMonster, promptCharacter } from "../lib/engine";
 import { HP, barStart, isDown, resourceDef } from "../lib/mechanics";
 import { monstersForWorld, threatOf } from "../lib/monsters";
+import { enhancementDoes } from "../lib/enhance";
+import { rulesOf } from "../lib/rules";
 import { MonsterPortrait } from "./MonsterDialog";
 import { Bar } from "./MemberCard";
 import { PanelSection } from "./PanelSection";
@@ -28,7 +30,8 @@ export function MonstersSection({
   const [adding, setAdding] = useState(false);
   const [count, setCount] = useState(1);
   const choices = useMemo(() => monstersForWorld(Object.values(bestiary), worldId).sort((a, b) => a.name.localeCompare(b.name)), [bestiary, worldId]);
-  const threatFor = (id: string) => instances?.find((i) => i.id === id)?.sheet.threat;
+  const instanceOf = (id: string) => instances?.find((i) => i.id === id);
+  const world = useStore((s) => (worldId ? s.worlds[worldId] : undefined));
 
   return (
     <PanelSection
@@ -89,7 +92,7 @@ export function MonstersSection({
         <div className="space-y-2">
           <AnimatePresence initial={false}>
             {monsters.map((c) => (
-              <MonsterCard key={c.id} chatId={chatId} c={c} st={states[c.id]} threat={threatFor(c.id)} busy={busy} />
+              <MonsterCard key={c.id} chatId={chatId} c={c} st={states[c.id]} of={instanceOf(c.id)} rules={rulesOf(world)} busy={busy} />
             ))}
           </AnimatePresence>
         </div>
@@ -98,9 +101,9 @@ export function MonstersSection({
   );
 }
 
-function MonsterCard({ chatId, c, st, threat, busy }: { chatId: string; c: Character; st?: ParticipantState; threat?: Parameters<typeof threatOf>[0]; busy: boolean }) {
+function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Character; st?: ParticipantState; of?: MonsterInstance; rules: Rules; busy: boolean }) {
   if (!st) return null;
-  const t = threatOf(threat);
+  const t = threatOf(of?.sheet.threat);
   const down = isDown(c, st);
   const hp = resourceDef(c, HP);
   const conditions = st.conditions.filter((x) => x.toLowerCase() !== "dead");
@@ -124,6 +127,7 @@ function MonsterCard({ chatId, c, st, threat, busy }: { chatId: string; c: Chara
               </span>
             )}
           </div>
+          {of?.title && <div className={`truncate font-display text-xs italic ${down ? "text-muted" : "text-amber-200/90"}`}>{of.title[0].toUpperCase() + of.title.slice(1)}</div>}
           <div className="flex items-center gap-2 text-[11px] text-muted">
             <span className={t.text}>{t.label}</span>
             <span className="flex items-center gap-0.5" title="Armor class">
@@ -143,6 +147,15 @@ function MonsterCard({ chatId, c, st, threat, busy }: { chatId: string; c: Chara
           </button>
         </div>
       </div>
+      {!!of?.enhanced?.length && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {of.enhanced.map((e) => (
+            <span key={e.id} title={enhancementDoes(e, rules)} className="cursor-help rounded-full border px-2 py-0.5 text-[10px]" style={{ color: e.color, borderColor: `${e.color}55`, backgroundColor: `${e.color}18` }}>
+              {e.name}
+            </span>
+          ))}
+        </div>
+      )}
       {hp && (
         <div className="mt-2">
           <Bar resource={hp} value={st.resources[HP] ?? barStart(hp)} />

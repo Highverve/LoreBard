@@ -8,6 +8,7 @@ import { calendarOf, chatTime, timeEvent, travelMinutes } from "./calendar";
 import { isInterior, isNight } from "./climate";
 import { SPOT, fightOf } from "./combat";
 import { newId } from "./defaults";
+import { stealthOf } from "./enhance";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
 import { abilityMod, contest, isDown, turnUp, type ResolveContext, type States } from "./mechanics";
 import { isMonsterCharacter, withMonsters } from "./monsters";
@@ -56,7 +57,10 @@ export function metBy(ctx: ResolveContext, came: GameEvent[], how: AmbushHow, pl
   const wis = (c: Character) => abilityMod(c.stats.abilities.wis ?? 10);
   const eyes = watch ?? groupOf(ctx.chat, ctx.characters, ctx.states).sort((a, b) => wis(b) - wis(a))[0];
   const rolled: GameEvent[] = [];
-  const seen = !!eyes && !!foes.length && contest(eyes, "wis", all[foes[0].id], "dex", SPOT, rolled, ctx, how !== "long" ? 0 : watch ? ON_WATCH : ASLEEP);
+  const first = foes[0] && all[foes[0].id];
+  // What it adds to staying unseen, as the attribute would.
+  const quiet = first && { ...first, stats: { ...first.stats, abilities: { ...first.stats.abilities, dex: (first.stats.abilities.dex ?? 10) + 2 * stealthOf({ monsters: foes }, first.id) } } };
+  const seen = !!eyes && !!quiet && contest(eyes, "wis", quiet, "dex", SPOT, rolled, ctx, how !== "long" ? 0 : watch ? ON_WATCH : ASLEEP);
   return [{ type: "spawn", placeId, found, ambush: seen ? "seen" : "caught" }, ...came, ...rolled];
 }
 

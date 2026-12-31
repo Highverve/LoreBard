@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Enhanced creatures**: now and then one stands out from its kind, such as a Venomous Reef Crab. To begin with there are Hulking, Armored, Swift, Savage, Venomous, Burning, Regenerating and Cunning.
+  - The stronger the creature, the likelier it is. Bosses and legendaries can have two. In a group only one is enhanced.
+  - Its card has a tag for each; point at it to see what it does. The narrator is told what it looks like, not its numbers.
+  - Each enhancement brings 25% more XP and better loot.
+  - Elites and above can have a title too, such as "the Unbroken". One with a title leaves something behind when it's slain.
+  - Rules > Enhancements sets the chances, the rewards and the titles for each world. Change, add or delete enhancements: their numbers, what a hit brings on, and which types and threats of creature can have them.
+  - Rules > Difficulty has Enhanced: Novice halves the chance and Master doubles it. At 0% there are none, and no titles.
 - **Ambushes on the road, and danger at night**: setting out can end in a fight, and more so in the dark.
   - The chance follows the threat and density of the places you pass, and grows with the time on the road. Travelling is riskiest, a long rest less so, a short rest least, and night adds to each.
   - The group stops where it was met, with only the time so far gone. From there, go on or turn back. One ambush at most for each stretch.
@@ -546,6 +553,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Difficulty levels saved before a setting was added now get that level's own value for it. Master had missed out on Threat at night.
 - Words that only begin like a money word, such as "robes" or "feel", no longer let coins be taken from you.
 - Handing in what an errand asked for no longer ticks off a bonus step instead, and one favor no longer turns into a bonus step and two errands at once.
 - An errand that ends with returning to someone is finished wherever you meet them, not only where they asked.

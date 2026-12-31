@@ -98,6 +98,49 @@ export interface SpawnRules {
   quiet: number;
 }
 
+/** What can set one creature apart from its kind (lib/enhance.ts). Percentages are added to the usual. */
+export interface Enhancement {
+  id: ID;
+  /** Goes before its name: "Venomous Reef Crab". */
+  name: string;
+  color: string;
+  /** What it looks like: all the story hears of it. */
+  text: string;
+  hp?: number;
+  damage?: number;
+  armor?: number;
+  hit?: number;
+  abilities?: Record<Ability, number>;
+  /** To staying unseen. */
+  sneak?: number;
+  /** HP it gets back each round of a fight, in percent of its most. */
+  heals?: number;
+  /** Never flees. */
+  fearless?: boolean;
+  /** Goes for the weakest. */
+  preys?: boolean;
+  /** What a hit of its can bring on. */
+  effects?: EffectUse[];
+  /** The types of creature that can have it, or can't. Unset: any. */
+  types?: string[];
+  not?: string[];
+  threats?: Threat[];
+  /** What one can be called because of it: "the Undying". */
+  titles?: string[];
+}
+
+export interface EnhanceRules {
+  /** How often a creature is enhanced, or has a title, in percent. */
+  chances: Record<Threat, number>;
+  titles: Record<Threat, number>;
+  /** What each enhancement adds to its XP and loot, in percent. */
+  xp: number;
+  loot: number;
+  /** Titles for anyone. */
+  names: string[];
+  list: Enhancement[];
+}
+
 /** A level of difficulty (lib/difficulty.ts). Percentages are of what it would be otherwise; whole numbers are added. */
 export interface Difficulty {
   id: ID;
@@ -125,6 +168,8 @@ export interface Difficulty {
   dark: number;
   /** Chance of ambushes, in percent. */
   ambush: number;
+  /** Chance of enhanced creatures, in percent of the world's. 0: no titles either. */
+  enhanced: number;
   /** XP and loot earned, in percent. */
   xp: number;
   loot: number;
@@ -223,6 +268,11 @@ export interface MonsterInstance {
   /** How it was hurt before the story met it, and the HP that left it. */
   wound?: string;
   hp?: number;
+  /** What sets it apart, already counted in on its sheet; `plain` is what that had before. */
+  enhanced?: Enhancement[];
+  plain?: Pick<Monster, "hp" | "armorClass" | "abilities">;
+  /** What it's known as: "the Unbroken". */
+  title?: string;
   /** What it carried when it appeared: to use, to lose, and left behind when it dies. */
   pack?: Item[];
   /** What its body leaves once it's dead (hide, fangs). */
@@ -650,6 +700,8 @@ export interface Rules {
   levels?: Partial<LevelRules>;
   /** What differs from the usual: see DEFAULT_SPAWNS. */
   spawns?: Partial<SpawnRules>;
+  /** What differs from the usual: see DEFAULT_ENHANCED. */
+  enhanced?: Partial<EnhanceRules>;
   /** What differs from the usual: see DEFAULT_DEATH. */
   death?: Partial<DeathRules>;
   /** Unset: the four built in (lib/difficulty.ts). */

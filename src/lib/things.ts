@@ -9,7 +9,8 @@
  * scene comes out of their pack.
  */
 import { meantPlace } from "./scene";
-import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, MonsterInstance, Thing, Ware, World } from "../types";
+import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, LootTable, MonsterInstance, Thing, Ware, World } from "../types";
+import { extraLoot } from "./enhance";
 import { joined, without } from "./itembars";
 import { copyFields, rarityOf } from "./items";
 import { RESOURCE, between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
@@ -347,6 +348,7 @@ export function drawContents(thing: Thing, place: Location | undefined, catalog:
 /** What a slain creature leaves on the ground: what it still carried, what its body leaves, and what its loot table adds. */
 export function drawSpoils(m: MonsterInstance, place: Location | undefined, catalog: CatalogItem[], world?: Pick<World, "loot" | "rules" | "crafting">, left: { items: Item[]; coins: number } = { items: [], coins: 0 }, luck = 1): Hold {
   const s = m.sheet;
+  luck *= extraLoot(m, rulesOf(world));
   const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
   const ware = (i: Item): Ware => ({ ...wareFields(i), quantity: i.quantity });
   // Its own hide is no riddle; what it had on it may be.
@@ -358,7 +360,15 @@ export function drawSpoils(m: MonsterInstance, place: Location | undefined, cata
   // Nor does anything leave the hide of something else, unless its table asks for such things.
   const more = catalog.filter((i) => !had.has(i.id) && (!!table.from?.length || !i.tags?.includes(RESOURCE)));
   const about = `${s.name} ${s.type} ${carries ? `${s.description} ${place?.name ?? ""}` : ""}`;
-  return { items: [...own, ...asLeft(rollItems(table, more, about, { suits: !carries, rules: rulesOf(world), luck, many: asFound }), world)], coins: left.coins + (carries ? Math.round(between(table.coins) * richer(s.level) * luck) : 0) };
+  const roll = (from: LootTable) => rollItems(from, more, about, { suits: !carries, rules: rulesOf(world), luck, many: asFound });
+  let found = roll(table);
+  // One with a name for itself never leaves nothing.
+  if (m.title && luck > 0 && !own.length && !found.length) {
+    found = roll({ ...table, rows: table.rows.map((r) => ({ ...r, chance: 100, items: [Math.max(1, r.items[0]), Math.max(1, r.items[1])] as [number, number] })) }).slice(0, 1);
+    const body = !found.length && (s.carries ?? []).map((x) => catalog.find((i) => i.id === x.itemId)).find((i) => !!i);
+    if (body) found = [{ ...copyFields(body), quantity: 1 }];
+  }
+  return { items: [...own, ...asLeft(found, world)], coins: left.coins + (carries ? Math.round(between(table.coins) * richer(s.level) * luck) : 0) };
 }
 
 // ---------------------------------------------------------------------------

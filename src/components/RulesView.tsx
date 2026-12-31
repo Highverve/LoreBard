@@ -25,11 +25,13 @@ import { LevelsPage } from "./LevelsPage";
 import { SpawnsPage } from "./SpawnParts";
 import { DeathPage } from "./DeathPage";
 import { DifficultyPage } from "./DifficultyPage";
+import { EnhancementsPage } from "./EnhancementsPage";
+import { enhancedRules } from "../lib/enhance";
 import { WeaponsPage } from "./WeaponsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns" | "difficulty" | "death";
+type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns" | "enhanced" | "difficulty" | "death";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "itembars", label: "Item bars" },
@@ -42,6 +44,7 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "levels", label: "Levels" },
   { key: "stations", label: "Workstations" },
   { key: "spawns", label: "Spawns" },
+  { key: "enhanced", label: "Enhancements" },
   { key: "difficulty", label: "Difficulty" },
   { key: "death", label: "Death" },
 ];
@@ -59,6 +62,7 @@ function counted(world: World): Partial<Record<Page, number>> {
     weapons: weaponKindsOf(r).length,
     effects: r.effects.length + (r.defects?.length ?? 0),
     stations: craftingOf(world).stations.length,
+    enhanced: enhancedRules(r).list.length,
     difficulty: difficultiesOf(r).length,
   };
 }
@@ -82,7 +86,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "spawns" ? <SpawnsPage world={world} /> : page === "difficulty" ? <DifficultyPage world={world} /> : page === "death" ? <DeathPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "spawns" ? <SpawnsPage world={world} /> : page === "enhanced" ? <EnhancementsPage world={world} /> : page === "difficulty" ? <DifficultyPage world={world} /> : page === "death" ? <DeathPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>

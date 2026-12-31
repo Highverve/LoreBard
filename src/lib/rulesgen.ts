@@ -6,7 +6,7 @@
 import { natureOf } from "./itemactions";
 import { PERSON, racesOf, settled, slotTypesOf } from "./body";
 import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Race, Rules, Settings, Spell, World } from "../types";
-import { typeGuide, typeKey, typesOf } from "./actiontypes";
+import { typeGuide, typeKey, typesOf, USES_RULE, fewLimited, limited } from "./actiontypes";
 import { newId } from "./defaults";
 import { ABILITY_RULE, settleEffect } from "./generate";
 import { completeJSON } from "./llm";
@@ -273,7 +273,7 @@ export async function generateActions(ask: RulesAsk): Promise<RuleAction[]> {
   // Not what they have to look after: magic paid for in Hunger, or in whatever keeps the ground from shifting, makes no sense.
   const powers = rules.bars.filter((b) => !b.drift?.amount && b.start === undefined);
   const pay = powers.length ? powers : [{ key: "mana", name: "Mana" }, { key: "stamina", name: "Stamina" }];
-  const made = await listFrom<{ name: string; does: string; group: string; effect: string; dice: string; cost: number; cost_bar: string; leaves: string; resisted_by: string; everyone: boolean; type: string }>(
+  const made = await listFrom<{ name: string; does: string; group: string; effect: string; dice: string; cost: number; cost_bar: string; uses: number; uses_back: string; leaves: string; resisted_by: string; everyone: boolean; type: string }>(
     ask,
     "actions",
     `You write rules for a roleplay game set in the world below. Invent ${ask.count} action${ask.count === 1 ? "" : "s"} its people can learn or simply do: spells, techniques, prayers, customs, tricks of a trade.
@@ -284,6 +284,7 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
 - group: a short heading such as "Martial", "Prayers", "Tricks".
 - ${ABILITY_RULE}
 - cost and cost_bar: what it spends; 0 for something free. Bars of 100 cost 5-20, bars of 20 cost 1-6.
+- ${USES_RULE}
 - leaves: the effect it leaves on whoever it takes hold of, or "${NOTHING}": ${rules.effects.map((e) => e.name).join(", ")}.
 - resisted_by: the attribute someone unwilling resists it with, or "${NOTHING}" when nobody would, or when it is a plain blow.
 - everyone: true only for something any person there can do without training.`,
@@ -296,6 +297,8 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
       dice: str,
       cost: int,
       cost_bar: oneOf(pay.map((b) => b.name)),
+      uses: int,
+      uses_back: oneOf(["short", "long"]),
       leaves: oneOf([NOTHING, ...rules.effects.map((e) => e.name)]),
       resisted_by: oneOf([NOTHING, ...attributes.map((a) => a.name)]),
       everyone: yes,
@@ -322,12 +325,13 @@ Already there, don't repeat them or anything like them: ${[...new Set([...rules.
       type: typeKey(m.type, rules),
       ...settled,
       ...withBars(cost ? [{ key: from.key, amount: `-${cost}` }] : []),
+      ...limited(m.uses, m.uses_back),
       ...(leaves && { effects: [{ effect: leaves.id, when: "use" }] }),
       ...(settled.effect !== "healing" && !leaves?.good && resist ? { resist } : settled.effect === "utility" && { resist: "none" }),
       ...(m.everyone && { everyone: true }),
     });
   }
-  return out;
+  return fewLimited(out);
 }
 
 // ---------------------------------------------------------------------------

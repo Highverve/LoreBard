@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Uses**: an action can have a limit on how often it's used before a rest, beside what it costs in bars.
+  - Set the most uses, and the percent a short and a long rest give back (0% and 100% to begin with), in Rules > Actions or on a character's sheet. Without a limit nothing changes.
+  - The action shows what is left, such as 2/3, and is greyed out at 0. Trying it anyway uses up nothing.
+  - A rest that is broken, or spent on watch, gives back only its share.
+  - A creature's attacks can have uses per fight, set in its editor. It has them back when the fight ends.
+  - Characters keep their last use of something for when it matters more.
+  - Generated actions, characters and creatures come with limits on their strongest, and so does the world wizard.
 - **Equipped creatures**: some turn up with a weapon in hand or armor on, taken from the world's items. Several in a group can be.
   - What they have fits their slots, and is no finer than their threat allows. Creatures without hands only wear what's made for animals, such as barding, collars and saddles.
   - Some of it is upgraded or enchanted.

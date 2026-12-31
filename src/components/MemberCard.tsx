@@ -20,7 +20,7 @@ import { XP_RATES, atCap, xpToNext } from "../lib/levels";
 import { difficultyOf } from "../lib/difficulty";
 import { DifficultySelect } from "./DifficultyPage";
 import { PointsButton } from "./LevelUp";
-import { asTheyAre, attributesOf, barName, barsOf, costText, effectDoes, effectsOn, itemRules, rulesFor, shortOf, timeLeft, roundsOf, type Holding } from "../lib/rules";
+import { asTheyAre, attributesOf, barsOf, blockedBy, costText, effectDoes, effectsOn, itemRules, rulesFor, timeLeft, usesText, roundsOf, type Holding } from "../lib/rules";
 import { abilityMod, barMax, barStart, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { isPresent } from "../lib/scene";
 import { Avatar } from "./Avatar";
@@ -384,7 +384,8 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
             const group = s.group?.trim() || "Actions";
             const showGroup = new Set(c.spells.map((x) => x.group?.trim() || "Actions")).size > 1 && (i === 0 || (c.spells[i - 1].group?.trim() || "Actions") !== group);
             const cost = resourceDef(c, barsOf(s)[0]?.key ?? "");
-            const short = shortOf(s, c, st);
+            const blocked = blockedBy(s, c, st);
+            const uses = usesText(s, st);
             const type = typeOf(s, rulesFor(c));
             const Icon = iconOf(type);
             const slow = fighting && isSlow(s, rulesFor(c));
@@ -392,8 +393,8 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
               <div key={s.id}>
               {showGroup && <div className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted/70">{group}</div>}
               <button
-                disabled={busy || !!short || slow || down || !canAct}
-                title={slow ? "Takes too long in a fight" : short ? `Needs ${short.cost} ${barName(short.key, c)}` : [type.name, s.description, costText(s, c)].join(" — ")}
+                disabled={busy || !!blocked || slow || down || !canAct}
+                title={slow ? "Takes too long in a fight" : blocked ? blocked : [type.name, s.description, costText(s, c), uses && `${uses} uses`].filter(Boolean).join(" — ")}
                 onClick={() => {
                   const on = aimed(s.effects);
                   if (on === false) return;
@@ -409,6 +410,7 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
                 <span className="flex-1 truncate text-parchment">
                   {s.name}
                   {!!s.rank && <span className="ml-1.5 text-[10px] text-amber-300">Rank {s.rank}</span>}
+                  {uses && <span className={`ml-1.5 text-[10px] tabular-nums ${uses.startsWith("0/") ? "text-rose-300" : "text-sky-300"}`}>{uses}</span>}
                 </span>
                 {s.dice && <span className="font-mono text-muted">{s.dice}</span>}
                 <span className="w-16 truncate text-right tabular-nums" style={{ color: cost?.color ?? "#9d93a8" }}>
@@ -466,7 +468,7 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
             <button
               disabled={busy || !canAct}
               onClick={() => act({ kind: "rest", actor: c.id, length: "short", all: together }, `${together ? "The group" : c.name} takes a short rest.`)}
-              title="About an hour's breather. Time passes; nothing is refilled."
+              title="About an hour's breather. Bars don't refill, but some actions can be used again."
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
             >
               <Hourglass size={12} /> Short rest
@@ -474,7 +476,7 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
             <button
               disabled={busy || !canAct}
               onClick={() => act({ kind: "rest", actor: c.id, all: together }, `${together ? "The group" : c.name} takes a long rest${together && guard ? `, with ${guard.name} on watch` : ""}.`)}
-              title={`A night's sleep: every bar refills${together ? ", for the whole group" : ""}`}
+              title={`A night's sleep: every bar refills, and used-up actions come back${together ? ", for the whole group" : ""}`}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
             >
               <Moon size={12} /> Long rest

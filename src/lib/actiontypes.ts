@@ -34,6 +34,18 @@ const WORDS: Record<string, RegExp> = {
 };
 const count = (text: string | undefined, re: RegExp) => new Set((text ?? "").toLowerCase().match(re) ?? []).size;
 
+/** For the model: how often something can be done. */
+export const USES_RULE = `uses: how often it can be done before a rest; 0 for as often as they like, which is most of them. 1-3 only for something so strong that its cost alone would not hold it back. uses_back: the rest that brings them back: "short" for a knack, "long" for great power.`;
+/** What it said, as an action keeps it. More than asked for is no limit. */
+export const limited = (uses: number | undefined, back?: string): Pick<Spell, "uses"> =>
+  uses && uses >= 1 && uses <= 3 ? { uses: { max: Math.round(uses), ...(back === "short" && { short: 100 }) } } : {};
+
+/** A model limits too much of what it writes: only the strictest stay so, about a third. */
+export function fewLimited<T extends Pick<Spell, "uses">>(made: T[]): T[] {
+  const keep = new Set(made.filter((s) => s.uses).sort((a, b) => a.uses!.max - b.uses!.max).slice(0, Math.ceil(made.length / 3)));
+  return made.map((s) => (s.uses && !keep.has(s) ? { ...s, uses: undefined } : s));
+}
+
 /** The kind an action seems to be, by its words and what it costs. */
 export function guessType(s: Pick<Spell, "name" | "description" | "group" | "effect" | "dice" | "manaCost" | "costKey" | "bars">): string {
   const pays = s.bars?.find((b) => b.amount.trim().startsWith("-"))?.key ?? (s.manaCost > 0 ? (s.costKey ?? "mana") : "");

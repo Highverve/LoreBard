@@ -9,7 +9,7 @@ import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, 
 import { BARE_HANDS, HP, asMeant, fists, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
 import { wield } from "./weapons";
-import { barsFor, costText, effectOf, heldBy, rulesFor, shortOf } from "./rules";
+import { barsFor, blockedBy, costText, effectOf, heldBy, rulesFor, usesText } from "./rules";
 import { opposed, recentBlows } from "./gameai";
 import { difficultyOf } from "./difficulty";
 import { isMonsterCharacter, isPeaceful } from "./monsters";
@@ -307,7 +307,6 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
   const rules = rulesFor(me);
   for (const s of me.spells.map(asMeant)) {
     const cost = costText(s, me);
-    const short = shortOf(s, me, st);
     const kind = s.effect === "damage" && s.dice ? "attack" : s.effect === "healing" ? "heal" : resistOf({ ...s, effect: "utility" }, rules) ? "hinder" : "other";
     // Nobody resists it, but it does something to someone else: in a contest that's your opponent.
     const theirs = barsFor(s).target;
@@ -318,8 +317,8 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
       kind,
       raises: kind === "attack" && intent?.aim === "spar" ? "brawl" : undefined,
       dice: s.dice,
-      cost: cost === "free" ? undefined : cost,
-      blocked: isSlow(s, rules) ? "Takes too long in a fight" : short ? `Not enough ${resourceDef(me, short.key)?.name ?? short.key}` : undefined,
+      cost: [cost !== "free" && cost, usesText(s, st)].filter(Boolean).join(" · ") || undefined,
+      blocked: isSlow(s, rules) ? "Takes too long in a fight" : blockedBy(s, me, st),
       at: kind === "heal" || (kind === "other" && !reaches) ? "friend" : "foe",
       ...((kind === "hinder" || reaches) && { open: true }),
       about: s.description,

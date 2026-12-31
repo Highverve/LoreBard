@@ -52,11 +52,22 @@ export interface Spell {
   resist?: Ability | "none";
   /** Every bar it touches when used: "-5" is spent (and has to be there), "+5" gained. Unset: manaCost and costKey say it. */
   bars?: BarChange[];
+  /** Only so many times before a rest, beside what it costs. Unset: as often as they can pay for it. */
+  uses?: ActionUses;
   /** What it leaves on whoever it takes hold of (or on the user, when nobody else is aimed at). */
   effects?: EffectUse[];
   /** Only in play, never saved: how far they have strengthened it, and the action as it was before (lib/skills.ts). */
   rank?: number;
   plain?: Spell;
+}
+
+/** How often an action can be used, and the percent of that a rest gives back. A creature has them all back when a fight ends. */
+export interface ActionUses {
+  max: number;
+  /** Unset: 0. */
+  short?: number;
+  /** Unset: 100. */
+  long?: number;
 }
 
 export type ItemKind = "weapon" | "armor" | "consumable" | "quest" | "misc";
@@ -1537,6 +1548,8 @@ export interface ParticipantState {
   trained?: Record<ID, number>;
   learned?: Spell[];
   skillsSpent?: number;
+  /** Uses gone of actions that have only so many, by action id. */
+  used?: Record<ID, number>;
   /** Effects holding them now. Each one's name is among the conditions too. */
   effects?: ActiveEffect[];
   /** How this character feels about others, by character id ("player" for a persona), -100 to 100. */
@@ -1703,6 +1716,8 @@ type EventKind =
   | { type: "grow"; actorId: ID; ability: Ability; amount: number; bars?: Record<string, number> }
   /** Skill points into an action of theirs. */
   | { type: "train"; actorId: ID; action: ID; name: string; amount: number }
+  /** An action with only so many uses: one is gone (delta below 0), or some are back. */
+  | { type: "uses"; actorId: ID; action: ID; name: string; delta: number; left: number; max: number }
   /** A new action, kept whole. `cost`: skill points it took; `from`: who or what taught it. */
   | { type: "learn"; actorId: ID; action: Spell; cost?: number; from?: string }
   /** The group travels. `discovered`: a place found in play that isn't on the world map yet. */

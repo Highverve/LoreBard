@@ -9,7 +9,7 @@ import { deriveThings, groundOf } from "./things";
 import type { Aim, Character, Chat, ID, Item, Spell, Threat } from "../types";
 import { WITH_LOOT, BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant, healsHp, isDown, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
-import { costsOf, roundsOf, rulesFor, shortOf } from "./rules";
+import { blockedBy, costsOf, roundsOf, rulesFor, usesLeft } from "./rules";
 import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
 import { fightOf, freeAction, SNEAK, SPOT, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
@@ -190,8 +190,10 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   /** What they can pay for, and what share of the bar it takes. */
   const price = (s: Spell): number | null => {
-    if (shortOf(s, me, st) || (fight && isSlow(s, rulesFor(me)))) return null;
-    return Math.max(0, ...costsOf(s).map(({ key, cost }) => cost / Math.max(1, st.resources[key] ?? 0)));
+    if (blockedBy(s, me, st) || (fight && isSlow(s, rulesFor(me)))) return null;
+    // The last use before a rest is worth keeping; a creature has them back after the fight.
+    const left = usesLeft(s, st);
+    return Math.max(left && !beast ? 0.5 / left : 0, ...costsOf(s).map(({ key, cost }) => cost / Math.max(1, st.resources[key] ?? 0)));
   };
   const canHold = (i: Item) => !slotsOf(me).some((s) => s.fits === "hand") || !!placeFor(me, st, i);
   const out: Option[] = [];

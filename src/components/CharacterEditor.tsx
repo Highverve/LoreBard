@@ -11,7 +11,7 @@ import { newId, preset, RESOURCE_PRESETS } from "../lib/defaults";
 import { HP, abilityMod, barStart, fmtMod, toKey } from "../lib/mechanics";
 import { attributesOf, barsOf, catalogOf, costsOf, hasRules, itemRules, rulesOf, scoreIn, withBars } from "../lib/rules";
 import { draftText } from "../lib/rulesgen";
-import { BarChanges, EffectUses, barOptions } from "./ruleParts";
+import { BarChanges, EffectUses, UsesInput, barOptions } from "./ruleParts";
 import { isDiceExpression } from "../lib/dice";
 import { Avatar } from "./Avatar";
 import { characterPortrait } from "../lib/imagegen";
@@ -521,6 +521,10 @@ function Editor({ original, onClose }: { original: Character; onClose?: () => vo
                       <div className="flex items-start gap-2" title="What it spends (−) or gives (+), and whose bar it is">
                         <span className="w-14 shrink-0 pt-2 text-xs text-muted">Bars</span>
                         <BarChanges of={s} value={barsOf(s)} options={barOptions(rules, resources)} start="-5" add={barsOf(s).length ? "Bar" : "Free: add a cost"} onChange={(bars) => updateSpell(s.id, withBars(bars))} />
+                      </div>
+                      <div className="flex items-center gap-2" title="How often it can be used, and how much of that each rest gives back">
+                        <span className="w-14 shrink-0 text-xs text-muted">Uses</span>
+                        <UsesInput value={s.uses} onChange={(uses) => updateSpell(s.id, { uses })} />
                       </div>
                       <div className="flex items-start gap-2" title="What it leaves on whoever it takes hold of">
                         <span className="w-14 shrink-0 pt-2 text-xs text-muted">Leaves</span>

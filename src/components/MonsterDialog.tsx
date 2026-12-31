@@ -19,7 +19,7 @@ import { ABILITIES } from "../lib/mechanics";
 import { rulesOf } from "../lib/rules";
 import { writeHome } from "../lib/spawngen";
 import { HomesField } from "./SpawnParts";
-import { EffectUses } from "./ruleParts";
+import { EffectUses, UsesInput } from "./ruleParts";
 import { writeMonsterPicture } from "../lib/generate";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
 import { resizeImage, saveImage, useImage } from "../lib/images";
@@ -310,8 +310,12 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                 </button>
                 <TypeSelect className="col-span-4 col-start-8 row-start-2 mb-1" spell={a} rules={rulesOf(worlds[d.worldIds[0]])} onChange={(type) => setAttack(a.id, { type })} />
                 <input className="field col-span-7 col-start-1 row-start-2 mb-1" placeholder="What it does" value={a.description} onChange={(e) => setAttack(a.id, { description: e.target.value })} />
+                <div className="col-span-11 flex items-center gap-2" title="How often it can be used in one fight">
+                  <span className="w-10 shrink-0 text-xs text-muted">Uses</span>
+                  <UsesInput fight value={a.uses} onChange={(uses) => setAttack(a.id, { uses })} />
+                </div>
                 <div className="col-span-11 mb-2 flex items-start gap-2" title="What a hit leaves on whoever it strikes">
-                  <span className="shrink-0 pt-1.5 text-xs text-muted">Leaves</span>
+                  <span className="w-10 shrink-0 pt-1.5 text-xs text-muted">Leaves</span>
                   <div className="min-w-0 flex-1">
                     <EffectUses action value={a.effects ?? []} rules={rulesOf(worlds[d.worldIds[0]])} name={a.name} onChange={(effects) => setAttack(a.id, { effects: effects.length ? effects : undefined })} />
                   </div>

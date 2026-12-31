@@ -33,6 +33,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   xp: { icon: Star, cls: "text-amber-400" },
   grow: { icon: TrendingUp, cls: "text-amber-400" },
   train: { icon: TrendingUp, cls: "text-amber-400" },
+  uses: { icon: Hourglass, cls: "text-sky-400" },
   learn: { icon: GraduationCap, cls: "text-amber-400" },
   equip: { icon: Shirt, cls: "text-sky-400" },
   condition: { icon: Sparkles, cls: "text-amber-400" },

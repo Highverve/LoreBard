@@ -76,7 +76,7 @@ function partySheet(ctx: Ctx, states: States): string {
       const c = ctx.characters[p.characterId];
       const s = states[p.characterId];
       if (!c || !s) return "";
-      const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp)})`).join(", ") || "none";
+      const spells = c.spells.map((sp) => `${sp.name} (${spellCost(c, sp, s)})`).join(", ") || "none";
       // What they have on: undressing is read against it.
       const inv =
         s.inventory

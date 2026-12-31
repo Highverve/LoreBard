@@ -10,7 +10,7 @@ import { craftingOf } from "../lib/recipes";
 import { weaponKindsOf } from "../lib/weapons";
 import { newId } from "../lib/defaults";
 import { isDiceExpression } from "../lib/dice";
-import { BAR_PRESETS, CLASSIC, DEFAULT_RULES, JOBS, attributesOf, barsOf, costText, effectDoes, effectLasts, rulesOf, signed, withBars } from "../lib/rules";
+import { BAR_PRESETS, CLASSIC, DEFAULT_RULES, JOBS, attributesOf, barsOf, costText, effectDoes, effectLasts, maxUses, rulesOf, signed, withBars } from "../lib/rules";
 import { draftRules, draftText, generateActions, generateAttributes, generateBars, generateEffects, isEmptyDraft, tidyAttributes, wordsOnly, type RuleDraft } from "../lib/rulesgen";
 import { DiceInput } from "./CharacterEditor";
 import { MakeBar, useCultureRun } from "./cultureParts";
@@ -28,7 +28,7 @@ import { DifficultyPage } from "./DifficultyPage";
 import { EnhancementsPage } from "./EnhancementsPage";
 import { enhancedRules } from "../lib/enhance";
 import { WeaponsPage } from "./WeaponsPage";
-import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
+import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, UsesInput, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
 type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns" | "enhanced" | "difficulty" | "death";
@@ -503,7 +503,7 @@ const KIND = { damage: "Damage", healing: "Healing", utility: "Utility" };
 /** An action in a line: "Magic · 5 Mana · 2d6 damage · leaves Burning". */
 function actionLine(a: Spell, rules: Rules) {
   const leaves = (a.effects ?? []).map((u) => u.is?.name ?? rules.effects.find((e) => e.id === u.effect)?.name).filter(Boolean);
-  return [typeOf(a, rules).name, costText(a, undefined, rules), a.dice && `${a.dice} ${a.effect === "healing" ? "healing" : "damage"}`, leaves.length && `leaves ${leaves.join(", ")}`, a.description].filter(Boolean).join(" · ");
+  return [typeOf(a, rules).name, costText(a, undefined, rules), maxUses(a) && `${maxUses(a)} ${maxUses(a) === 1 ? "use" : "uses"}`, a.dice && `${a.dice} ${a.effect === "healing" ? "healing" : "damage"}`, leaves.length && `leaves ${leaves.join(", ")}`, a.description].filter(Boolean).join(" · ");
 }
 
 export function ActionList({ world, open, setOpen }: { world: World; open: ID | null; setOpen: (id: ID | null) => void }) {
@@ -555,6 +555,9 @@ export function ActionList({ world, open, setOpen }: { world: World; open: ID | 
           </Field>
           <Field label="Bars" hint="What it spends (−) or gives (+), and whose bar it is. Without enough of what it spends, it can't be done.">
             <BarChanges of={a} value={barsOf(a)} options={barOptions(rules)} start="-5" onChange={(bars) => update(a.id, withBars(bars))} />
+          </Field>
+          <Field label="Uses" hint="How often it can be used, and how much of that each rest gives back.">
+            <UsesInput value={a.uses} onChange={(uses) => update(a.id, { uses })} />
           </Field>
           <Field label="Leaves">
             <EffectUses action value={a.effects ?? []} rules={rules} name={a.name} onChange={(effects) => update(a.id, { effects: effects.length ? effects : undefined })} />

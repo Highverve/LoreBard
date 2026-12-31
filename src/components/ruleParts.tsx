@@ -1,7 +1,7 @@
 /** The pieces rules are put together from, shared by the Rules tab, the item dialog and the character sheet. */
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
-import type { BarChange, Effect, EffectUse, Rules, Spell } from "../types";
+import type { ActionUses, BarChange, Effect, EffectUse, Rules, Spell } from "../types";
 import { newId } from "../lib/defaults";
 import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, forTarget, lengthText, stays } from "../lib/rules";
 import { canGo, goesOn } from "../lib/enchant";
@@ -83,6 +83,35 @@ export function BarChanges({ value, onChange, options, start = "+10", add = "Bar
           <Plus size={11} /> {add}
         </button>
       )}
+    </div>
+  );
+}
+
+/** Only so many uses before a rest, and what each kind of rest gives back. A creature's come back when a fight ends. */
+export function UsesInput({ value, onChange, fight = false }: { value: ActionUses | undefined; onChange: (v: ActionUses | undefined) => void; fight?: boolean }) {
+  if (!value)
+    return (
+      <button className={addBtn} onClick={() => onChange({ max: fight ? 1 : 3 })}>
+        <Plus size={11} /> Limit
+      </button>
+    );
+  const back = (key: "short" | "long", label: string, usual: number) => (
+    <label className="flex items-center gap-1.5 text-xs text-muted">
+      {label}
+      <NumberField className="field w-16 px-2 py-1 tabular-nums" min={0} max={100} integer aria-label={`${label}: percent back`} value={value[key] ?? usual} onChange={(n) => onChange({ ...value, [key]: n })} />%
+    </label>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span className="flex items-center gap-1.5 text-xs text-muted">
+        <NumberField className="field w-14 px-2 py-1 tabular-nums" min={1} max={99} integer aria-label="Most uses" value={value.max} onChange={(max) => onChange({ ...value, max })} />
+        {fight && "per fight"}
+      </span>
+      {!fight && back("short", "Short rest", 0)}
+      {!fight && back("long", "Long rest", 100)}
+      <button className="icon-btn size-6" title="No limit" onClick={() => onChange(undefined)}>
+        <X size={12} />
+      </button>
     </div>
   );
 }

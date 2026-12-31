@@ -27,7 +27,7 @@ import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, 
 import { foundPlace, guessInside, nextStop } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, maxUses, usesBack, usesLeft, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
 import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
@@ -133,6 +133,11 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       s.conditions = [...new Set([...s.conditions, DEAD])];
       if (hp) s.resources[HP] = barMin(hp);
     }
+    return;
+  }
+  // A creature has its uses back once a fight is over.
+  if (e.type === "combat" && e.change === "end") {
+    for (const [id, s] of Object.entries(states)) if (s.used && isMonsterCharacter(characters[id])) s.used = undefined;
     return;
   }
   if (!("actorId" in e) || !e.actorId) return;
@@ -244,6 +249,9 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
     case "train":
       s.trained = { ...s.trained, [e.action]: (s.trained?.[e.action] ?? 0) + e.amount };
       s.skillsSpent = (s.skillsSpent ?? 0) + e.amount;
+      break;
+    case "uses":
+      s.used = { ...s.used, [e.action]: clamp((s.used?.[e.action] ?? 0) - e.delta, 0, e.max) };
       break;
     case "learn":
       s.learned = [...(s.learned ?? []), e.action];
@@ -2004,6 +2012,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const have = st.resources[key] ?? 0;
         if (have < cost) return push({ type: "note", text: `${caster.name} lacks the ${def.name} for ${spell.name} (needs ${cost}, has ${have})` });
       }
+      const left = usesLeft(spell, st);
+      if (left === 0) return push({ type: "note", text: `${caster.name} has no uses of ${spell.name} left until ${isMonsterCharacter(caster) ? "the fight is over" : "they rest"}` });
+      if (left) push({ type: "uses", actorId: caster.id, action: spell.id, name: spell.name, delta: -1, left: left - 1, max: maxUses(spell)! });
       const bars = barsFor(spell);
       for (const b of bars.user) changeBar(b, caster, spell.name, push, events);
       // What it does to whoever it takes hold of: their bars, then its effects.
@@ -2609,14 +2620,21 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       }
       const slept = (rest.type === "time" && rest.cut) || 1;
       const one = findParticipant(ctx, a.actor);
-      if (!one || a.length === "short") return;
+      if (!one) return;
+      const short = a.length === "short";
       // Those who are down rest as well.
       const group = a.all ? ctx.chat.participants.filter((p) => p.characterId === ctx.chat.playerCharacterId || p.status === "group").map((p) => ctx.characters[p.characterId]).filter(Boolean) : [];
-      const watch = watchOver(ctx.chat, ctx.characters, ctx.states, a.watch ?? ctx.chat.watch);
+      const watch = short ? undefined : watchOver(ctx.chat, ctx.characters, ctx.states, a.watch ?? ctx.chat.watch);
       for (const actor of group.some((c) => c.id === one.id) ? group : [one]) {
         const st = ctx.states[actor.id];
         if (!st) continue;
         const share = actor.id === watch?.id ? slept * WATCH_REST : slept;
+        for (const s of actor.spells) {
+          const back = usesBack(s, st, short ? "short" : "long", share);
+          if (back > 0) push({ type: "uses", actorId: actor.id, action: s.id, name: s.name, delta: back, left: usesLeft(s, st)! + back, max: maxUses(s)! });
+        }
+        // An hour's breather fills no bars.
+        if (short) continue;
         for (const r of resourceDefs(actor)) {
           if (r.keep) continue;
           // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
@@ -2829,6 +2847,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name}: ${attributeName(e.ability, rulesFor(characters[e.actorId]))} +${e.amount}`;
     case "train":
       return `${name}: ${e.name} +${e.amount} ${e.amount === 1 ? "rank" : "ranks"}`;
+    case "uses":
+      return e.delta < 0 ? `${e.name}: ${e.left} of ${e.max} uses left` : `${name} can use ${e.name} again (${e.left} of ${e.max})`;
     case "learn":
       return `${name} learns ${e.action.name}${e.from ? ` (${e.from})` : ""}`;
     case "relation": {

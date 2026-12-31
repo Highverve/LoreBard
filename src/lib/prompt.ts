@@ -7,7 +7,7 @@ import { childHere, ofDesire } from "./minors";
 import { callName } from "./callname";
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
-import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World, Monster } from "../types";
+import type { ParticipantState, Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World, Monster } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
 import { activeQuests, currentStep, isReport, questBriefing, type ChatQuest, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
@@ -21,7 +21,7 @@ import type { ChatMessage } from "./llm";
 import { storySoFar } from "./pages";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { typeNote, typeOf } from "./actiontypes";
-import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor, rulesOf } from "./rules";
+import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor, rulesOf, usesLeft } from "./rules";
 import { LENGTHS } from "./defaults";
 import { closedNow, placesAbout } from "./access";
 import { peopleHere } from "./population";
@@ -349,7 +349,7 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
     .sort((a, b) => Number(!!b.equipped) - Number(!!a.equipped))
     .slice(0, 8)
     .map((i) => `${i.name}: ${clip(i.effect!.trim().replace(/[.;]+$/, ""), 120)}`);
-  const spells = c.spells.map((sp) => `${sp.name} (${typeOf(sp, rules).name.toLowerCase()}, ${spellCost(c, sp)}${sp.rank ? `, rank ${sp.rank}` : ""})`);
+  const spells = c.spells.map((sp) => `${sp.name} (${typeOf(sp, rules).name.toLowerCase()}, ${spellCost(c, sp, st)}${sp.rank ? `, rank ${sp.rank}` : ""})`);
   // A world's bar says what it measures: a full "Hunger" would read as starving.
   const bars = resourceDefs(c).map((r) => `${r.name} ${st?.resources[r.key] ?? barMax(r, st)}/${barMax(r, st)}${(r as { text?: string }).text && r.tags?.length ? ` (${(r as { text?: string }).text!.charAt(0).toLowerCase()}${(r as { text?: string }).text!.slice(1)})` : ""}`);
   const coins = st?.coins ?? c.coins ?? 0;
@@ -379,8 +379,9 @@ function characterSheet(c: Character, states: States, clock?: Clock): string {
 }
 
 /** "6 Mana", "free". */
-export function spellCost(c: Character, sp: Character["spells"][number]): string {
-  return costText(sp, c);
+export function spellCost(c: Character, sp: Character["spells"][number], st?: ParticipantState): string {
+  const left = usesLeft(sp, st);
+  return `${costText(sp, c)}${left === undefined ? "" : left ? `, ${left} ${left === 1 ? "use" : "uses"} left` : ", no uses left for now"}`;
 }
 
 /** What may be told. Between adults the story goes where it leads; with a child here, see lib/minors.ts. */
@@ -646,7 +647,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   /** A game line with its contest results: "Bram casts Coerce on Lyra… (Coerce: Bram (CHA 9) vs Lyra (WIS 17): Lyra resists)". */
   const gameLine = (m: Message) => {
     // What it did, past the cost: a contest, and what a spell that took hold changed.
-    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "note" && e.type !== "clock");
+    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "uses" && e.type !== "note" && e.type !== "clock");
     const sky = did.map(turnText).filter((s) => s && !activeText(m).includes(s));
     const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.

@@ -6,7 +6,7 @@
 import { callName } from "./callname";
 import type { Ability, Character, Chat, Settings } from "../types";
 import { abilityMod, fmtMod, type States } from "./mechanics";
-import { attributesOf, barName, costText, rulesFor, shortOf } from "./rules";
+import { attributesOf, blockedBy, costText, rulesFor, usesText } from "./rules";
 import { playerOf } from "./prompt";
 import { isPresent } from "./scene";
 
@@ -183,13 +183,12 @@ export function suggest(text: string, ctx: { chat: Chat; characters: Record<stri
   if (name === "action") {
     if (!character.spells.length) return [{ fill: text, label: `${character.name} has no actions`, disabled: "Add some in the character editor" }];
     return character.spells.filter((s) => match(s.name)).map((s) => {
-      const short = shortOf(s, character, st);
       return {
         fill: `/action ${s.name} `,
         label: s.name,
-        detail: [s.dice, costText(s, character)].filter(Boolean).join(" · "),
+        detail: [s.dice, costText(s, character), usesText(s, st)].filter(Boolean).join(" · "),
         hint: s.description,
-        disabled: short ? `Needs ${short.cost} ${barName(short.key, character)}` : undefined,
+        disabled: blockedBy(s, character, st),
       };
     });
   }

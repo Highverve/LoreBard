@@ -175,6 +175,31 @@ export const withBars = (bars: BarChange[]): Pick<Spell, "bars" | "manaCost" | "
 export const shortOf = (s: Spell, c: Character, st?: ParticipantState) => costsOf(s).find(({ key, cost }) => !resourceDef(c, key) || (st?.resources[key] ?? 0) < cost);
 export const barName = (key: string, c?: Character, rules?: Rules) =>
   (c && resourceDef(c, key)?.name) ?? rules?.bars.find((b) => b.key === key)?.name ?? BAR_PRESETS.find((b) => b.key === key)?.name ?? (key === HP ? "HP" : key.charAt(0).toUpperCase() + key.slice(1));
+/** How often it can be used before a rest; undefined for no limit. */
+export const maxUses = (s: Pick<Spell, "uses">): number | undefined => (s.uses && s.uses.max >= 1 ? Math.floor(s.uses.max) : undefined);
+/** The uses they have left of it; undefined for no limit. */
+export const usesLeft = (s: Pick<Spell, "id" | "uses">, st?: ParticipantState): number | undefined => {
+  const max = maxUses(s);
+  return max && Math.max(0, max - (st?.used?.[s.id] ?? 0));
+};
+/** "2/3", or nothing where there is no limit. */
+export const usesText = (s: Pick<Spell, "id" | "uses">, st?: ParticipantState) => (maxUses(s) ? `${usesLeft(s, st)}/${maxUses(s)}` : "");
+/** The uses a rest gives back. `share`: how much of the rest they had. */
+export function usesBack(s: Pick<Spell, "id" | "uses">, st: ParticipantState, rest: "short" | "long", share = 1): number {
+  const max = maxUses(s);
+  if (!max) return 0;
+  // A night holds more rest than an hour.
+  const short = s.uses!.short ?? 0;
+  const percent = rest === "short" ? short : Math.max(short, s.uses!.long ?? 100);
+  const back = Math.round((max * percent * share) / 100);
+  return Math.min(max - usesLeft(s, st)!, share >= 1 && percent > 0 ? Math.max(1, back) : back);
+}
+/** Why they can't use it now, in a few words. */
+export const blockedBy = (s: Spell, c: Character, st?: ParticipantState): string | undefined => {
+  if (usesLeft(s, st) === 0) return "No uses left";
+  const short = shortOf(s, c, st);
+  return short && `Needs ${short.cost} ${barName(short.key, c)}`;
+};
 /** "5 Mana, 2 Stamina", or "free". */
 export const costText = (s: Spell, c?: Character, rules?: Rules) => {
   const all = barsOf(s).map((b) => (b.on === "target" ? `${signed(b.amount)} ${barName(b.key, c, rules)} (target)` : Number(b.amount) < 0 ? `${-Number(b.amount)} ${barName(b.key, c, rules)}` : `${signed(b.amount)} ${barName(b.key, c, rules)}`));

@@ -55,7 +55,7 @@ export type View =
   | { kind: "worlds"; editingId: ID | null }
   // world: only this world's pictures.
   | { kind: "library"; world?: string }
-  // world: a world's id, or "none" for what is left without one. Unset: the first world.
+  // world: a world's id, or "none" for what is left without one. Unset (here and below): see lib/worldshown.ts.
   | { kind: "items"; editingId?: ID | null; world?: string }
   | { kind: "quests"; editingId?: ID | null; world?: string }
   /** worldId: whose sounds, or "default" for the defaults. */
@@ -102,6 +102,11 @@ interface AppState {
   generating: Generating | null;
   error: string | null;
   view: View;
+  /** The world last picked in any tab; the others open on it. */
+  world: ID | null;
+  /** Home's filter: a world's id, "none" for no world, or "" for all. */
+  homeWorld: string;
+  setHomeWorld: (world: string) => void;
 
   init: () => Promise<void>;
   setView: (view: View) => void;
@@ -289,8 +294,15 @@ export const useStore = create<AppState>((set, get) => ({
   generating: null,
   error: null,
   view: { kind: "chat" },
+  world: null,
+  homeWorld: "",
 
-  setView: (view) => set({ view }),
+  setView: (view) =>
+    set((s) => {
+      const asked = view.kind === "worlds" ? view.editingId : "worldId" in view ? view.worldId : "world" in view ? view.world : undefined;
+      return { view, world: asked && s.worlds[asked] ? asked : s.world };
+    }),
+  setHomeWorld: (homeWorld) => set((s) => ({ homeWorld, world: s.worlds[homeWorld] ? homeWorld : s.world })),
 
   // Runs once even if called twice (React StrictMode double-invokes effects in dev),
   // so first-launch seeding can't happen twice.

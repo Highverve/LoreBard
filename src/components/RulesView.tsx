@@ -2,6 +2,12 @@ import { useMemo, useState } from "react";
 import { Activity, ChevronDown, Dumbbell, Gauge, Plus, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
 import type { AttributeDef, BarRule, Effect, ID, RuleAction, Rules, Spell, World } from "../types";
 import { useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
+import { typesOf } from "../lib/actiontypes";
+import { difficultiesOf } from "../lib/difficulty";
+import { craftingOf } from "../lib/recipes";
+import { weaponKindsOf } from "../lib/weapons";
 import { newId } from "../lib/defaults";
 import { isDiceExpression } from "../lib/dice";
 import { BAR_PRESETS, CLASSIC, DEFAULT_RULES, JOBS, attributesOf, barsOf, costText, effectDoes, effectLasts, rulesOf, signed, withBars } from "../lib/rules";
@@ -40,27 +46,37 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "death", label: "Death" },
 ];
 
+/** How many each page lists. Levels, Spawns and Death are settings, not lists. */
+function counted(world: World): Partial<Record<Page, number>> {
+  const r = rulesOf(world);
+  return {
+    bars: r.bars.length,
+    itembars: r.itemBars?.length ?? 0,
+    itemactions: r.itemActions?.length ?? 0,
+    attributes: attributesOf(r).length,
+    actions: r.actions.length,
+    types: typesOf(r).length,
+    weapons: weaponKindsOf(r).length,
+    effects: r.effects.length + (r.defects?.length ?? 0),
+    stations: craftingOf(world).stations.length,
+    difficulty: difficultiesOf(r).length,
+  };
+}
+
 /** The Rules tab: what each world measures, what people there can do, and what can take hold of them. */
 export function RulesView() {
   const worlds = useStore((s) => s.worlds);
-  const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
   // Picked in the sidebar's world list.
-  const worldId = useStore((s) => (s.view.kind === "rules" ? s.view.worldId : undefined));
   const [page, setPage] = useState<Page>("bars");
-  const world = (worldId && worlds[worldId]) || worldList[0];
+  const world: World | undefined = worlds[useWorldShown("rules")];
+  const count = world ? counted(world) : {};
   return (
     <div className="flex h-full flex-col">
       <header className="border-b border-white/6 px-6 py-4">
         <h1 className="font-display text-2xl text-parchment">Rules{world ? `: ${world.name}` : ""}</h1>
         <p className="text-sm text-muted">What the game keeps track of in each world: the bars everyone has, what they're measured by, what they can do, and what can take hold of them.</p>
       </header>
-      <div className="flex flex-wrap gap-1 px-6 pt-3">
-        {PAGES.map((p) => (
-          <button key={p.key} onClick={() => setPage(p.key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <SubTabs tabs={PAGES.map((p) => ({ ...p, count: count[p.key] }))} value={page} onPick={setPage} />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {!world ? (
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>

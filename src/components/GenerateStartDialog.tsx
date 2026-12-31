@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Loader2, Sparkles, Square, Wand2, X } from "lucide-react";
+import type { ID } from "../types";
 import { useStore } from "../store";
 import { startStory } from "../lib/engine";
 import { usualDifficulty } from "../lib/difficulty";
@@ -37,7 +38,7 @@ const blank = (worldId: string): StartAnswers => ({
  * opening situation and where it happens are made, and the adventure begins
  * there with any companions ticked.
  */
-export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function GenerateStartDialog({ worldId, open, onClose }: { worldId?: ID; open: boolean; onClose: () => void }) {
   const worlds = useStore((s) => s.worlds);
   const characters = useStore((s) => s.characters);
   const settings = useStore((s) => s.settings);
@@ -54,7 +55,7 @@ export function GenerateStartDialog({ open, onClose }: { open: boolean; onClose:
 
   useEffect(() => {
     if (!open) return;
-    setA(blank(worldList[0]?.id ?? ""));
+    setA(blank((worldList.find((w) => w.id === worldId) ?? worldList[0])?.id ?? ""));
     setStartTime(null);
     setError(null);
     setRunning(null);

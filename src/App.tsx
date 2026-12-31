@@ -10,6 +10,7 @@ import { PanelHandle, usePanelWidths } from "./components/PanelHandle";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { CharactersView } from "./components/CharactersView";
 import { WorldEditor } from "./components/WorldEditor";
+import { WorldsView } from "./components/WorldsView";
 import { LibraryView } from "./components/LibraryView";
 import { QuestsView } from "./components/QuestsView";
 import { AudioView } from "./components/AudioView";
@@ -19,15 +20,6 @@ import { PlacesView } from "./components/PlacesView";
 import { CultureView } from "./components/CultureView";
 import { ClimateView } from "./components/ClimateView";
 import { RulesView } from "./components/RulesView";
-
-function Placeholder({ title, text }: { title: string; text: string }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted">
-      <div className="font-display text-2xl text-parchment">{title}</div>
-      <div className="text-sm">{text}</div>
-    </div>
-  );
-}
 
 export default function App() {
   const loaded = useStore((s) => s.loaded);
@@ -76,7 +68,7 @@ export default function App() {
     content = view.editingId ? (
       <WorldEditor worldId={view.editingId} />
     ) : (
-      <Placeholder title="Worlds" text="Pick a world to edit, or create a new one." />
+      <WorldsView />
     );
   } else if (view.kind === "quests") {
     content = <QuestsView />;

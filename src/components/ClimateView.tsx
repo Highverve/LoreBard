@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronRight, CloudSun, Loader2, MapPin, Plus, RotateCcw, Sparkles, Square, Thermometer, X } from "lucide-react";
 import type { Climate, ID, TempScale, WeatherEffect, WeatherType, World, WorldClimate, YearCurve } from "../types";
 import { useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
 import { newId } from "../lib/defaults";
 import { calendarOf, dateLabel, dayMinutes, timeOfDayLabel } from "../lib/calendar";
 import { BASE_CLIMATES, climateFor, climateFrom, climateOf, feelOf, isNight, plainLook, regionsOf, sharesAt, skyAt, winterOf } from "../lib/climate";
@@ -19,9 +21,8 @@ type Page = "regions" | "climates" | "weather";
 /** The Climate tab: one world's climates, the weather in them, and which region has which. */
 export function ClimateView() {
   const worlds = useStore((s) => s.worlds);
-  const worldId = useStore((s) => (s.view.kind === "climate" ? s.view.worldId : undefined));
   const [page, setPage] = useState<Page>("regions");
-  const world = (worldId && worlds[worldId]) || Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name))[0];
+  const world: World | undefined = worlds[useWorldShown("climate")];
   const wc = world && climateOf(world);
   const pages: { key: Page; label: string; count: number }[] = wc
     ? [
@@ -36,13 +37,7 @@ export function ClimateView() {
         <h1 className="font-display text-2xl text-parchment">Climate{world ? `: ${world.name}` : ""}</h1>
         <p className="text-sm text-muted">How warm each region is and what weather it gets through the year. Adventures roll their weather from this.</p>
       </header>
-      <div className="flex gap-1 px-6 pt-3">
-        {pages.map((p) => (
-          <button key={p.key} onClick={() => setPage(p.key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {p.label} <span className="text-xs text-muted tabular-nums">{p.count}</span>
-          </button>
-        ))}
-      </div>
+      <SubTabs tabs={pages} value={page} onPick={setPage} />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {world ? <Pages key={world.id} world={world} page={page} setPage={setPage} /> : <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>}
       </div>

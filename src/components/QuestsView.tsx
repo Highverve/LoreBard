@@ -3,7 +3,8 @@ import { ArrowRight, Coins, Link2, MapPin, Plus, ScrollText, Search, Star, Wand2
 import type { Quest, QuestTier } from "../types";
 import { useStore } from "../store";
 import { QUEST_TIERS, blankQuest, groupQuests, tierInfo } from "../lib/quests";
-import { questsIn, useCatalogWorld } from "../lib/catalogworld";
+import { questsIn } from "../lib/catalogworld";
+import { useWorldShown } from "../lib/worldshown";
 import { Avatar } from "./Avatar";
 import { DeleteIcon } from "./form";
 import { QuestDialog } from "./QuestDialog";
@@ -29,7 +30,7 @@ export function QuestsView() {
   const [generating, setGenerating] = useState(false);
   const [q, setQ] = useState("");
   const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
-  const world = useCatalogWorld("quests");
+  const world = useWorldShown("quests");
   const [tier, setTier] = useState<QuestTier | "">("");
   const sorting = useSort("lorebard.questSort", SORTS, byTitle);
 

@@ -6,6 +6,7 @@ import { allHeads, useStore } from "../store";
 import type { ChatHead } from "../lib/chatinfo";
 import { calendarOf, dateLabel, timeOfDayLabel } from "../lib/calendar";
 import { useImage } from "../lib/images";
+import { adventuresIn, useWorldShown } from "../lib/worldshown";
 import { pictureOf } from "../lib/pictures";
 import { Avatar } from "./Avatar";
 import { DeleteIcon } from "./form";
@@ -44,6 +45,10 @@ function standing(chat: ChatHead, world: World | undefined) {
 export function HomeView() {
   const chats = useStore((s) => s.chats);
   const shelf = useStore((s) => s.shelf);
+  const worlds = useStore((s) => s.worlds);
+  // Picked in the sidebar's world list.
+  const shown = useWorldShown("chat");
+  const worldId = worlds[shown]?.id;
   const openNewChat = useStore((s) => s.openNewChat);
   const [generateStart, setGenerateStart] = useState(false);
   const forks = useOpenForks();
@@ -52,9 +57,10 @@ export function HomeView() {
   const { last, roots, under } = useMemo(() => {
     const under = new Map<ID, ChatHead[]>();
     const roots: ChatHead[] = [];
-    const all = allHeads({ chats, shelf });
+    const all = adventuresIn(allHeads({ chats, shelf }), shown, worlds);
+    const here = new Set(all.map((c) => c.id));
     for (const c of all) {
-      if (c.forkOf && (chats[c.forkOf] ?? shelf[c.forkOf])) under.set(c.forkOf, [...(under.get(c.forkOf) ?? []), c]);
+      if (c.forkOf && here.has(c.forkOf)) under.set(c.forkOf, [...(under.get(c.forkOf) ?? []), c]);
       else roots.push(c);
     }
     const latest = (c: ChatHead): number => Math.max(c.updatedAt, ...(under.get(c.id) ?? []).map(latest));
@@ -63,7 +69,7 @@ export function HomeView() {
     const last = [...all].sort((a, b) => b.updatedAt - a.updatedAt)[0] as ChatHead | undefined;
     // The one to go on with has its own card, unless its forks need it in the list.
     return { last, roots: sort(roots).filter((c) => c !== last || under.has(c.id)), under };
-  }, [chats, shelf]);
+  }, [chats, shelf, shown, worlds]);
 
   return (
     <div className="flex-1 overflow-y-auto">
@@ -73,7 +79,7 @@ export function HomeView() {
           <button className="btn-ghost border border-white/8 text-sm" onClick={() => setGenerateStart(true)}>
             <Wand2 size={14} /> Generate start
           </button>
-          <button className="btn-primary text-sm" onClick={() => openNewChat({})}>
+          <button className="btn-primary text-sm" onClick={() => openNewChat({ worldId })}>
             <Plus size={15} /> New adventure
           </button>
         </div>
@@ -90,7 +96,7 @@ export function HomeView() {
           </div>
         )}
       </div>
-      <GenerateStartDialog open={generateStart} onClose={() => setGenerateStart(false)} />
+      <GenerateStartDialog worldId={worldId} open={generateStart} onClose={() => setGenerateStart(false)} />
     </div>
   );
 }

@@ -1,7 +1,9 @@
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { CalendarDays, Cake, Clock, Hourglass, Loader2, Moon as MoonIcon, Plus, RotateCcw, Sparkles, Split, Square, X } from "lucide-react";
 import type { Calendar, CalendarSegment, World } from "../types";
 import { allHeads, useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
 import { newId } from "../lib/defaults";
 import {
   calendarOf,
@@ -31,20 +33,13 @@ import { DragHandle, DropLine, moved, useSortable } from "./Sortable";
 import { ConfirmButton } from "./form";
 
 type Page = "time" | "holidays" | "history";
-const PAGES: { key: Page; label: string }[] = [
-  { key: "time", label: "Time" },
-  { key: "holidays", label: "Holidays" },
-  { key: "history", label: "History" },
-];
 
 /** The Culture tab: how each world lives. Its calendar and clock, its holidays and its history. */
 export function CultureView() {
   const worlds = useStore((s) => s.worlds);
-  const worldList = useMemo(() => Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name)), [worlds]);
   // Picked in the sidebar's world list.
-  const worldId = useStore((s) => (s.view.kind === "culture" ? s.view.worldId : undefined));
   const [page, setPage] = useState<Page>("time");
-  const world = (worldId && worlds[worldId]) || worldList[0];
+  const world: World | undefined = worlds[useWorldShown("culture")];
 
   return (
     <div className="flex h-full flex-col">
@@ -52,17 +47,15 @@ export function CultureView() {
         <h1 className="font-display text-2xl text-parchment">Culture{world ? `: ${world.name}` : ""}</h1>
         <p className="text-sm text-muted">How each world lives: how it counts its days and years, the holidays it keeps, and what it remembers.</p>
       </header>
-      <div className="flex gap-1 px-6 pt-3">
-        {PAGES.map((p) => (
-          <button
-            key={p.key}
-            onClick={() => setPage(p.key)}
-            className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <SubTabs
+        value={page}
+        onPick={setPage}
+        tabs={[
+          { key: "time", label: "Time" },
+          { key: "holidays", label: "Holidays", count: world && (world.holidays?.length ?? 0) },
+          { key: "history", label: "History", count: world && (world.history?.length ?? 0) },
+        ]}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         {!world ? <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p> : page === "time" ? <TimePage key={world.id} world={world} /> : page === "holidays" ? <HolidaysPage key={world.id} world={world} /> : <HistoryPage key={world.id} world={world} />}
       </div>

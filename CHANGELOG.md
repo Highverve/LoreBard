@@ -449,6 +449,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- **One world list for every tab**: the side panel keeps the same list as you change tabs, without sliding away or flashing "No world". A world picked in one tab stays picked in the others. It no longer has counts or notes like "built-in" beside each world.
+- **Counts on sub-tabs**: pages that list something show how many in a small badge beside their name, in Places, Culture, Climate, Characters, Items, Rules, Audio and the Gallery.
+- **Home** can show the adventures of one world, or of all worlds (as it starts). New adventure and Generate start then begin with that world.
+- **Worlds** opens on all your worlds, with New world, Generate and Import above them. "All worlds" in the side panel leads back there.
 - Sections with nothing in them all say Empty, where the number otherwise is, and the remarks beside the section titles are gone.
 - The inventory shows more items side by side in a wide panel or window.
 - The Adventures tab is now Home, and the list of adventures moved there from the left panel. No adventure is opened by itself at the start.

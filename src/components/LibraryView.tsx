@@ -3,6 +3,8 @@ import { Loader2, RefreshCw, Search, Sparkles, Square, Trash2, Upload, Wand2 } f
 import { LibraryEntryDialog, type EntryDialogMode } from "./LibraryEntryDialog";
 import { ConfirmButton } from "./form";
 import { useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { TabCount } from "./SubTabs";
 import type { LibraryEntry, LibraryKind } from "../types";
 import { listCheckpoints } from "../lib/comfy";
 import { runBatch, usePaintQueue as useJob, type Spec } from "../lib/paintQueue";
@@ -69,7 +71,7 @@ export function LibraryView() {
   );
   const [tab, setTab] = useState<LibraryKind>("portrait");
   // Picked in the sidebar's world list. The starter set belongs to no world, so it's under "All worlds" only.
-  const world = useStore((s) => (s.view.kind === "library" && s.view.world && s.worlds[s.view.world] ? s.view.world : ""));
+  const world = useWorldShown("library");
   const worldName = useStore((s) => s.worlds[world]?.name);
   const all = useGallery();
   const mine = (k: LibraryKind) => (world ? all[k].filter((p) => p.worldIds.includes(world)) : all[k]);
@@ -229,7 +231,8 @@ export function LibraryView() {
             onClick={() => (setTab(k), setViewing(null))}
             className={`rounded-lg px-3 py-1 ${tab === k ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}
           >
-            {label} ({mine(k).filter((p) => matches(p, words)).length})
+            {label}
+            <TabCount n={mine(k).filter((p) => matches(p, words)).length} open={tab === k} />
           </button>
         ))}
       </nav>

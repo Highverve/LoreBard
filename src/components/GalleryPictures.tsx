@@ -203,19 +203,6 @@ export function useGallery(): Record<LibraryKind, PaintedPicture[]> {
   }, [items, creatures, places, scenes, kept]);
 }
 
-/** How many pictures each world has, and in all (""). */
-export function useGalleryCounts(): Record<ID, number> {
-  const g = useGallery();
-  return useMemo(() => {
-    const n: Record<ID, number> = { "": 0 };
-    for (const p of Object.values(g).flat()) {
-      n[""]++;
-      for (const id of p.worldIds) n[id] = (n[id] ?? 0) + 1;
-    }
-    return n;
-  }, [g]);
-}
-
 /** Every "Picture this moment" picture in every chat, newest first. */
 export function useScenePictures(): PaintedPicture[] {
   const chats = useStore((s) => s.chats);

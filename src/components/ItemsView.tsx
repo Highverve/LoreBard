@@ -3,7 +3,12 @@ import { Coins, Gem, Loader2, Paintbrush, Plus, Search, Square, Wand2 } from "lu
 import type { CatalogItem, ItemKind, Rarity } from "../types";
 import { useStore } from "../store";
 import { ITEM_KINDS, RARITIES, blankItem, coins, rarityOf } from "../lib/items";
-import { sharedIn, useCatalogWorld } from "../lib/catalogworld";
+import { sharedIn } from "../lib/catalogworld";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
+import { gatheringOf } from "../lib/gathering";
+import { worldLoot } from "../lib/loot";
+import { craftingOf } from "../lib/recipes";
 import { usePaintQueue } from "../lib/paintQueue";
 import { ItemDialog, ItemIconBox, drawIcons, useIconState } from "./ItemDialog";
 import { LootPage } from "./LootPage";
@@ -40,7 +45,7 @@ export function ItemsView() {
   const [generating, setGenerating] = useState(false);
   const [page, setPage] = useState<"items" | "recipes" | "gathering" | "loot">("items");
   const [q, setQ] = useState("");
-  const world = useCatalogWorld("items");
+  const world = useWorldShown("items");
   const preset = worlds[world]?.id;
   const [rarity, setRarity] = useState<Rarity | "">("");
   const [kind, setKind] = useState<ItemKind | "">("");
@@ -54,6 +59,8 @@ export function ItemsView() {
       .filter((i) => !words || `${i.name} ${i.description} ${i.effect ?? ""}`.toLowerCase().includes(words))
       .sort(sorting.compare);
   }, [all, q, rarity, kind, sorting.compare]);
+  // Unset where nothing belongs to a world: only items can be without one.
+  const here = worlds[world];
   const noIcon = shown.filter((i) => !i.icon);
   const drawingIcons = !!job.abort && (!!job.current?.itemId || job.queue.some((s) => s.itemId));
 
@@ -78,13 +85,16 @@ export function ItemsView() {
           </button>
         </div>}
       </header>
-      <div className="flex gap-1 px-6 pt-3">
-        {(["items", "recipes", "gathering", "loot"] as const).map((p) => (
-          <button key={p} onClick={() => setPage(p)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {{ items: "Items", recipes: "Recipes", gathering: "Gathering", loot: "Loot" }[p]}
-          </button>
-        ))}
-      </div>
+      <SubTabs
+        value={page}
+        onPick={setPage}
+        tabs={[
+          { key: "items", label: "Items", count: all.length },
+          { key: "recipes", label: "Recipes", count: here && craftingOf(here).recipes.length },
+          { key: "gathering", label: "Gathering", count: here && gatheringOf(here).spots.length },
+          { key: "loot", label: "Loot", count: here && worldLoot(here).tables.length },
+        ]}
+      />
 
       {page !== "items" && (
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">

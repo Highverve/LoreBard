@@ -133,8 +133,8 @@ export function ImportWorldButton() {
   };
   return (
     <>
-      <button className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1 text-xs text-muted transition hover:bg-white/4 hover:text-parchment" title="Import a world exported from LoreBard" onClick={() => input.current?.click()}>
-        <Upload size={13} /> Import a world (.zip)
+      <button className="btn-ghost border border-white/8 text-sm" title="Import a world exported from LoreBard (.zip)" onClick={() => input.current?.click()}>
+        <Upload size={14} /> Import
       </button>
       <input
         ref={input}

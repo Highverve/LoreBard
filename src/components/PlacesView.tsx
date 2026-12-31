@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight, Flag, GripVertical, House, Loader2, Lock, LockOpen, Map as MapIcon, MapPin, Plus, Skull, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
 import { newId } from "../lib/defaults";
 import { InteriorSelect } from "./InteriorSelect";
 import { PopulationSelect } from "./PopulationSelect";
@@ -25,23 +27,18 @@ import { travelOf } from "../lib/travel";
 /** The Places tab: one world's places (picked in the sidebar's world list), their descriptions, pictures and maps. */
 export function PlacesView() {
   const worlds = useStore((s) => s.worlds);
-  const worldId = useStore((s) => (s.view.kind === "places" ? s.view.worldId : undefined));
-  const world = (worldId && worlds[worldId]) || Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name))[0];
+  const world: World | undefined = worlds[useWorldShown("places")];
   const [page, setPage] = useState<"places" | "landmarks">("places");
   if (!world) return <div className="flex flex-1 items-center justify-center text-muted">Make a world first: places belong to one.</div>;
   const tabs = (
-    <div className="flex gap-1 px-6 pt-3">
-      {(
-        [
-          ["places", "Places", world.locations.length],
-          ["landmarks", "Landmarks", travelOf(world).landmarks.length],
-        ] as const
-      ).map(([key, label, count]) => (
-        <button key={key} onClick={() => setPage(key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-          {label} <span className="text-xs text-muted tabular-nums">{count}</span>
-        </button>
-      ))}
-    </div>
+    <SubTabs
+      value={page}
+      onPick={setPage}
+      tabs={[
+        { key: "places", label: "Places", count: world.locations.length },
+        { key: "landmarks", label: "Landmarks", count: travelOf(world).landmarks.length },
+      ]}
+    />
   );
   if (page === "places") return <PlacesEditor key={world.id} original={world} tabs={tabs} />;
   return (

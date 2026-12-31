@@ -19,7 +19,7 @@ const RETRY_AFTER = 5 * 60_000;
 function activeWorlds(): World[] {
   const s = useStore.getState();
   const v = s.view;
-  const viewed = v.kind === "worlds" ? v.editingId : "worldId" in v ? v.worldId : "world" in v ? v.world : undefined;
+  const viewed = v.kind === "worlds" ? v.editingId : v.kind === "library" ? v.world : v.kind === "chat" ? undefined : (("worldId" in v ? v.worldId : "world" in v ? v.world : undefined) ?? s.world);
   const played = s.activeChatId ? s.chats[s.activeChatId]?.worldId : undefined;
   return [...new Set([viewed, played])].flatMap((id) => (id && s.worlds[id] ? [s.worlds[id]] : []));
 }

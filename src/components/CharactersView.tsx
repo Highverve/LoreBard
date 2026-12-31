@@ -1,12 +1,16 @@
 import { useMemo, useState } from "react";
 import { Plus, Search, Users, Wand2 } from "lucide-react";
-import type { Character, ID, World } from "../types";
+import type { Character, World } from "../types";
 import { useStore } from "../store";
 import { blankCharacter } from "../lib/defaults";
 import { Avatar } from "./Avatar";
 import { Modal } from "./PortraitGrid";
 import { CharacterEditor } from "./CharacterEditor";
-import { firstWorld } from "../lib/catalogworld";
+import { useOwnView, useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
+import { sharedIn } from "../lib/catalogworld";
+import { racesOf } from "../lib/body";
+import { rulesOf } from "../lib/rules";
 import { MonstersView } from "./MonstersView";
 import { NamesPage } from "./NamesPage";
 import { RacesPage } from "./RacesPage";
@@ -28,34 +32,18 @@ export function inWorld(c: Character, world: string, worlds: Record<string, Worl
   return !!c.homes?.some((h) => h.worldId === world);
 }
 
-/**
- * Whose characters the page shows: the world picked in the side panel, else the home of the
- * character being opened, else the first world. "none": those without a world.
- */
-export function useCharactersWorld(): ID | "none" {
-  return useStore((s) => {
-    if (s.view.kind !== "characters") return "none";
-    const { world, editingId, creatureId } = s.view;
-    if (world && (world === "none" || s.worlds[world])) return world;
-    const opened = editingId ? s.characters[editingId] : undefined;
-    if (opened) return opened.homes?.find((h) => s.worlds[h.worldId])?.worldId ?? "none";
-    const creature = creatureId ? s.monsters[creatureId]?.worldIds.find((id) => s.worlds[id]) : undefined;
-    return creature ?? firstWorld(s.worlds);
-  });
-}
-
 /** One world's characters as cards; the world is picked in the side panel. The editor opens in a modal. */
 export function CharactersView() {
   const characters = useStore((s) => s.characters);
   const worlds = useStore((s) => s.worlds);
-  const view = useStore((s) => s.view);
+  const view = useOwnView("characters");
   const setView = useStore((s) => s.setView);
   const saveCharacter = useStore((s) => s.saveCharacter);
-  const world = useCharactersWorld();
-  const editingId = view.kind === "characters" ? view.editingId : null;
+  const world = useWorldShown("characters");
+  const editingId = view.editingId ?? null;
   const [q, setQ] = useState("");
   const [generating, setGenerating] = useState(false);
-  const page = (view.kind === "characters" && view.page) || "people";
+  const page = view.page || "people";
   const sorting = useSort("lorebard.characterSort", SORTS, byName);
 
   const all = useMemo(() => Object.values(characters).filter((c) => inWorld(c, world, worlds)), [characters, world, worlds]);
@@ -66,16 +54,22 @@ export function CharactersView() {
       .sort(sorting.compare);
   }, [all, q, sorting.compare]);
   const open = (id: string | null) => setView({ kind: "characters", editingId: id, world, page });
-  const worldName = worlds[world]?.name ?? "No world";
+  const here = worlds[world];
+  const worldName = here?.name ?? "No world";
+  const monsters = useStore((s) => s.monsters);
+  const creatures = useMemo(() => sharedIn(Object.values(monsters), world, worlds).length, [monsters, world, worlds]);
 
   const tabs = (
-    <div className="flex gap-1 px-6 pt-3">
-      {(["people", "creatures", "races", "names"] as const).map((p) => (
-        <button key={p} onClick={() => setView({ kind: "characters", editingId: null, world, page: p })} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-          {{ people: "People", creatures: "Creatures", races: "Races", names: "Names" }[p]}
-        </button>
-      ))}
-    </div>
+    <SubTabs
+      value={page}
+      onPick={(p) => setView({ kind: "characters", editingId: null, world, page: p })}
+      tabs={[
+        { key: "people", label: "People", count: all.length },
+        { key: "creatures", label: "Creatures", count: creatures },
+        { key: "races", label: "Races", count: here && racesOf(rulesOf(here)).length },
+        { key: "names", label: "Names", count: here && (here.names?.length ?? 0) },
+      ]}
+    />
   );
   if (page === "creatures") return <MonstersView world={world} tabs={tabs} />;
 

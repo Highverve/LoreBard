@@ -4,6 +4,8 @@ import { AudioLines, ChevronDown, ChevronUp, Music, Pause, Play, Plus, RotateCcw
 import { ConfirmButton, DeleteIcon } from "./form";
 import type { AmbienceDef, ID, MusicCue, MusicDef } from "../types";
 import { useStore } from "../store";
+import { useWorldShown } from "../lib/worldshown";
+import { SubTabs } from "./SubTabs";
 import { saveSound } from "../lib/images";
 import { previewSound, setPreviewLevel } from "../lib/ambience";
 import { ambiencesOf, changeList, CUES, DEFAULTS, musicOf, resetList } from "../lib/audio";
@@ -20,11 +22,13 @@ const FRESH = /^New (ambience|track)$/;
 /** The Audio page: each world's looping place sounds, and the music that plays when things happen. */
 export function AudioView() {
   const worlds = useStore((s) => s.worlds);
-  const picked = useStore((s) => (s.view.kind === "audio" ? s.view.worldId : undefined));
+  const picked = useWorldShown("audio");
   const [page, setPage] = useState<Page>("ambiences");
-  // As the sidebar's list has it: the one picked, else the first.
-  const world = picked === DEFAULTS ? undefined : ((picked && worlds[picked]) || Object.values(worlds).sort((a, b) => a.name.localeCompare(b.name))[0]);
+  const world = picked === DEFAULTS ? undefined : worlds[picked];
   const owner = world?.id ?? DEFAULTS;
+  const sounds = useStore((s) => s.ambiences);
+  const settings = useStore((s) => s.settings);
+  const count = { ambiences: ambiencesOf(world, sounds).length, music: musicOf(world, settings).length };
   return (
     <div className="flex h-full flex-col">
       <header className="border-b border-white/6 px-6 py-4">
@@ -33,13 +37,7 @@ export function AudioView() {
           {world ? "What this world sounds like. It uses the defaults until you change something here; then it has its own." : "What every world without its own sounds uses."}
         </p>
       </header>
-      <div className="flex gap-1 px-6 pt-3">
-        {PAGES.map((p) => (
-          <button key={p.key} onClick={() => setPage(p.key)} className={`rounded-lg px-3 py-1.5 text-sm transition ${page === p.key ? "bg-white/8 text-parchment" : "text-muted hover:text-parchment"}`}>
-            {p.label}
-          </button>
-        ))}
-      </div>
+      <SubTabs tabs={PAGES.map((p) => ({ ...p, count: count[p.key] }))} value={page} onPick={setPage} />
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
         <SoundList key={`${owner}:${page}`} owner={owner} kind={page} />
       </div>

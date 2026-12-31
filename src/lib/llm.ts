@@ -21,7 +21,7 @@ export interface ChatMessage {
 }
 
 /** Keeps what nobody in the story knows from the model: names go out plain, and come back as what they stand for. */
-interface Cover {
+export interface Cover {
   any: boolean;
   hide: (text: string) => string;
   real: (name: string) => string;
@@ -39,6 +39,8 @@ export interface StreamOptions {
   messages: ChatMessage[];
   stop?: string[];
   signal?: AbortSignal;
+  /** For a writer who knows more, or less, than the group does. */
+  as?: Cover;
   onToken: (token: string) => void;
 }
 
@@ -190,8 +192,8 @@ export function ownScript(answer: string, prompt: ChatMessage[]): string {
 
 /** Streams a chat completion. Resolves with the full text when done (or aborted). */
 export function streamChat(opts: StreamOptions): Promise<string> {
-  const c = cover();
-  return withChatModel(() => rawStreamChat(c?.any ? { ...opts, messages: covered(opts.messages, c) } : opts), opts.profile, opts.signal);
+  const c = opts.as ?? cover();
+  return withChatModel(() => rawStreamChat(c?.any ? { ...opts, messages: covered(opts.messages, c), stop: opts.stop?.map(c.hide) } : opts), opts.profile, opts.signal);
 }
 
 async function rawStreamChat({ profile, messages, stop, signal, onToken }: StreamOptions): Promise<string> {

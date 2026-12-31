@@ -12,7 +12,7 @@ import { rarityOf } from "../lib/items";
 import { workText } from "../lib/enchant";
 import { barText } from "./ItemBars";
 import { MonsterPortrait } from "./MonsterDialog";
-import { Bar } from "./MemberCard";
+import { Bar, LookButton, useKnown } from "./MemberCard";
 import { NoticeEye } from "./NoticeEye";
 import type { Awareness } from "../lib/awareness";
 import type { Notice } from "../types";
@@ -110,18 +110,19 @@ export function MonstersSection({
 }
 
 function MonsterCard({ chatId, c, st, of, rules, notice, busy }: { notice?: Notice; chatId: string; c: Character; st?: ParticipantState; of?: MonsterInstance; rules: Rules; busy: boolean }) {
+  const known = useKnown(chatId, c.id);
   if (!st) return null;
   const t = threatOf(of?.sheet.threat);
   const down = isDown(c, st);
   const hp = resourceDef(c, HP);
-  const gear = st.inventory.filter((i) => i.equipped && i.quantity > 0);
+  const gear = known.depth ? st.inventory.filter((i) => i.equipped && i.quantity > 0) : [];
   const conditions = st.conditions.filter((x) => x.toLowerCase() !== "dead");
   return (
     <motion.div
       initial={{ opacity: 0, x: 8 }}
       animate={{ opacity: down ? 0.55 : 1, x: 0 }}
       exit={{ opacity: 0, height: 0 }}
-      className={`group rounded-xl border bg-ink-950/40 p-2.5 ${down ? "border-white/5" : t.border}`}
+      className={`group rounded-xl border bg-ink-950/40 p-2.5 ${down || !known.depth ? "border-white/5" : t.border}`}
     >
       <div className="flex items-center gap-2.5">
         <div className={down ? "grayscale" : ""}>
@@ -137,16 +138,19 @@ function MonsterCard({ chatId, c, st, of, rules, notice, busy }: { notice?: Noti
               </span>
             )}
           </div>
-          {of?.title && <div className={`truncate font-display text-xs italic ${down ? "text-muted" : "text-amber-200/90"}`}>{of.title[0].toUpperCase() + of.title.slice(1)}</div>}
+          {of?.title && known.depth >= 2 && <div className={`truncate font-display text-xs italic ${down ? "text-muted" : "text-amber-200/90"}`}>{of.title[0].toUpperCase() + of.title.slice(1)}</div>}
           <div className="flex items-center gap-2 text-[11px] text-muted">
-            <span className={t.text}>{t.label}</span>
-            <span className="flex items-center gap-0.5" title="Armor class">
-              <Shield size={10} /> {asTheyAre(c, st).stats.armorClass}
-            </span>
+            {known.depth >= 1 && <span className={t.text}>{t.label}</span>}
+            {known.ac && (
+              <span className="flex items-center gap-0.5" title="Armor class">
+                <Shield size={10} /> {asTheyAre(c, st).stats.armorClass}
+              </span>
+            )}
             {conditions.length > 0 && <span className="truncate text-amber-200/80">{conditions.join(", ")}</span>}
           </div>
         </div>
         <div className="flex opacity-0 transition group-hover:opacity-100">
+          {!down && <LookButton chatId={chatId} id={c.id} busy={busy} />}
           {!down && (
             <button className="icon-btn p-1" title={`${c.name} acts now`} disabled={busy} onClick={() => promptCharacter(chatId, c.id)}>
               <MessageCircle size={13} />
@@ -182,7 +186,7 @@ function MonsterCard({ chatId, c, st, of, rules, notice, busy }: { notice?: Noti
       )}
       {hp && (
         <div className="mt-2">
-          <Bar resource={hp} value={st.resources[HP] ?? barStart(hp)} />
+          <Bar resource={hp} value={st.resources[HP] ?? barStart(hp)} vague={known.depth < 1} />
         </div>
       )}
     </motion.div>

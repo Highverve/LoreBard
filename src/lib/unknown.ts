@@ -18,6 +18,7 @@ import { abilityMod, deriveStates, fmtMod, isDead, type States } from "./mechani
 import { asTheyAre, attributeName, attributeShort, effectOf, itemRules, rulesFor, rulesOf } from "./rules";
 import { isMonsterCharacter } from "./monsters";
 import { isPresent } from "./scene";
+import { asTheyReallyAre, facesOf, strangersIn, type Faces } from "./strangers";
 
 type Veiled = Pick<Item, "name" | "kind" | "rarity" | "veiled">;
 const low = (s: string) => s.trim().toLowerCase();
@@ -153,6 +154,10 @@ export interface Veil {
   real: (name: string) => string;
   /** A text as the engine reads it: with the real names. */
   told: (text: string) => string;
+  /** The people and creatures alone. */
+  faces: Faces;
+  /** A text for someone who knows everybody here by name. */
+  among: (text: string) => string;
   /** An item as it may be shown. Goes on being found by its real name, so keep that at hand. */
   item: <T extends Partial<Item>>(i: T) => T;
 }
@@ -163,7 +168,8 @@ const noCurse = <T extends Partial<Item>>(i: T): T => {
   const all = itemRules(i as unknown as Item).effects;
   return all?.some((u) => u.curse) ? { ...i, effects: all.filter((u) => !u.curse) } : i;
 };
-export const CLEAR: Veil = { any: false, hides: () => false, hide: (t) => t, real: (n) => n, told: (t) => t, item: noCurse };
+const NONE: Faces = { any: false, hide: (t) => t, seen: (t) => t, real: (n) => n, told: (t) => t, meant: (t) => t };
+export const CLEAR: Veil = { any: false, faces: NONE, among: (t) => t, hides: () => false, hide: (t) => t, real: (n) => n, told: (t) => t, item: noCurse };
 
 const safe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const longest = (list: string[]) => [...new Set(list)].sort((a, b) => b.length - a.length);
@@ -174,9 +180,14 @@ const kept = new WeakMap<Chat, { characters: unknown; world: unknown; veil: Veil
 /** What the group doesn't know at this point of an adventure. */
 export function veilOf(chat: Chat | undefined, characters: Record<ID, Character>, world: World | undefined): Veil {
   if (!chat) return CLEAR;
+  characters = asTheyReallyAre(characters);
   const hit = kept.get(chat);
   if (hit && hit.characters === characters && hit.world === world) return hit.veil;
-  const veil = lift(chat, characters, world);
+  const items = lift(chat, characters, world);
+  const faces = facesOf(strangersIn(chat, characters, world), characters, chat);
+  const veil: Veil = faces.any
+    ? { ...items, any: true, faces, among: (t) => items.hide(faces.told(t)), hide: (t) => faces.hide(items.hide(t)), real: (n) => faces.real(items.real(n)), told: (t) => faces.meant(items.told(t)) }
+    : items === CLEAR ? CLEAR : { ...items, among: items.hide };
   kept.set(chat, { characters, world, veil });
   return veil;
 }
@@ -223,6 +234,8 @@ function lift(chat: Chat, characters: Record<ID, Character>, world: World | unde
   const hides = (name: string) => labels.has(low(name));
   return {
     any: true,
+    faces: NONE,
+    among: (t) => t,
     hides,
     hide: (text) => {
       let out = text;

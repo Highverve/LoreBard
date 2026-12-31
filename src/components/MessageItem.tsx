@@ -4,6 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Compass, Dices, GitFork, ImageOff, Im
 import { DeleteIcon } from "./form";
 import type { Character, Message } from "../types";
 import { useStore } from "../store";
+import { useVeil } from "./useVeil";
 import { canReroll, canRerollTurn, deleteFrom, deleteMessage, editMessage, forkFrom, regenerate, removeEvent, rerollAction, rerollTurn, swipe } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { RichText } from "./RichText";
@@ -66,6 +67,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   const crowdFace = useStore((s) => (message.crowdId ? s.chats[chatId]?.crowd?.find((m) => m.id === message.crowdId)?.portrait : undefined));
   const picturing = usePictureBusy((b) => !!b[`msg:${message.id}`]);
   const [zoomed, setZoomed] = useState(false);
+  const veil = useVeil(chatId);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -196,7 +198,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
               className="min-w-0 truncate rounded-full border border-ember/25 bg-ember/10 px-2 py-0.5 text-[11px] text-ember"
               title={swipeData.plan.intent ? `On their mind: ${swipeData.plan.intent}` : "What they chose to do this turn"}
             >
-              {swipeData.plan.label}
+              {veil.hide(swipeData.plan.label)}
             </span>
           )}
 
@@ -281,7 +283,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
                 isNarrator ? "italic text-muted" : "text-parchment/85"
               }`}
             >
-              {text ? <RichText text={isUser ? text : stripOOC(text)} /> : isStreaming ? <TypingDots color={color} /> : null}
+              {text ? <RichText text={isUser ? text : veil.faces.seen(stripOOC(text))} /> : isStreaming ? <TypingDots color={color} /> : null}
               {isStreaming && text && (
                 <motion.span
                   className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[3px] rounded"

@@ -210,6 +210,8 @@ export interface Difficulty {
   checks: number;
   /** Added to the rolls of everyone who might notice you. */
   watch: number;
+  /** Taken off your rolls to make out strangers. */
+  strange: number;
   /** What going down does. Unset: as the world has it. */
   death?: DeathRules["mode"];
 }
@@ -727,6 +729,19 @@ export interface SlotType {
   slots: BodySlot[];
 }
 
+/** What a look at a stranger tells: the totals it takes, and when you may look again. */
+export interface InsightRules {
+  on: boolean;
+  /** Bars, what they wear and hold, level and occupation. */
+  some: number;
+  /** Name, attributes, armor class, coins and XP. */
+  much: number;
+  /** Actions and everything they carry. */
+  all: number;
+  /** Hours before another look can tell more. */
+  hours: number;
+}
+
 export interface Rules {
   /** Unset: only people, with a person's slots. */
   races?: Race[];
@@ -734,6 +749,8 @@ export interface Rules {
   slotTypes?: SlotType[];
   /** Unset: the built-in ones. */
   crowdRoles?: CrowdRole[];
+  /** What differs from the usual: see DEFAULT_INSIGHT. */
+  insight?: Partial<InsightRules>;
   bars: BarRule[];
   /** Bars on items. Unset in worlds saved before there were any: the built-in ones. */
   itemBars?: ItemBar[];
@@ -1812,6 +1829,16 @@ type EventKind =
       odds?: { n: number; why: string }[];
       watch?: { id: ID; name: string; roll: number; mod: number; total: number; was: Notice; now: Notice }[];
     }
+  /** You make out people and creatures you don't know, or learn a name (lib/strangers.ts). `as`: what they went by; `by`: a companion who knows them. */
+  | {
+      type: "glimpse";
+      actorId: ID;
+      how: "look" | "told";
+      roll?: number;
+      mod?: number;
+      total?: number;
+      seen: { id: ID; name: string; as: string; depth?: 0 | 1 | 2 | 3; named?: true; by?: string }[];
+    }
   /** They notice you, or lose sight of you, without a roll. */
   | { type: "notice"; ids: ID[]; names: string[]; now: Notice; reason: string }
   /**
@@ -2043,6 +2070,8 @@ export interface Chat {
   difficulty?: ID;
   /** Who keeps watch over long rests. */
   watch?: ID;
+  /** Those met before the adventure kept track of strangers. Unset: it was begun before there were any. */
+  met?: ID[];
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
   /** What its weather is rolled from (see lib/climate.ts). Unset = its id; a fork keeps the weather of the adventure it came from. */

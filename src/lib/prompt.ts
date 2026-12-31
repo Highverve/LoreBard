@@ -20,6 +20,7 @@ import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
 import { storySoFar } from "./pages";
+import { strangersIn } from "./strangers";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { typeNote, typeOf } from "./actiontypes";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor, rulesOf, usesLeft } from "./rules";
@@ -513,6 +514,8 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
     `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states, clockOf(args))}` +
       (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
   ];
+  if (strangersIn(chat, characters, args.world).get(speaker.id)?.named === false && !isMonsterCharacter(speaker))
+    parts.push(`## Not introduced yet\n${player.name} doesn't know what ${speaker.name} is called. ${speaker.name} gives their name only if asked for it, or if it's in their nature to introduce themselves.`);
   if (speaker.exampleDialogue.trim()) parts.push(`## Example of ${speaker.name}'s voice\n${speaker.exampleDialogue}`);
   const recent = args.history.slice(-6).map(activeText).join("\n");
   const memories = memoriesForPrompt(chat, speaker.id, recent);
@@ -593,6 +596,9 @@ function narratorSystemPrompt(args: BuildArgs): string {
   const sheet = (c: Character) => `### ${c.name}\n${c.description}\n${characterSheet(c, states, clockOf(args))}`;
   if (group.length) parts.push(`## Traveling with ${player.name}\n${group.map(sheet).join("\n\n")}`);
   if (scene.length) parts.push(`## Also here\n${scene.map(sheet).join("\n\n")}`);
+  const strangers = strangersIn(chat, characters, args.world);
+  const unnamed = scene.filter((c) => strangers.get(c.id)?.named === false);
+  if (unnamed.length) parts.push(`## Not introduced yet\n${player.name} doesn't know the names of: ${unnamed.map((c) => c.name).join(", ")}. Tell of them by what can be seen of them, and never give or make up a name for them.`);
   parts.push(...playerSection(player, settings, states, clockOf(args)));
   if (args.quests) {
     const brief = questBriefing(args.quests.log, args.quests.names, { secrets: true });
@@ -650,7 +656,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   /** A game line with its contest results: "Bram casts Coerce on Lyra… (Coerce: Bram (CHA 9) vs Lyra (WIS 17): Lyra resists)". */
   const gameLine = (m: Message) => {
     // What it did, past the cost: a contest, and what a spell that took hold changed.
-    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "uses" && e.type !== "note" && e.type !== "clock");
+    const did = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => e.type !== "resource" && e.type !== "mana" && e.type !== "uses" && e.type !== "note" && e.type !== "clock" && e.type !== "glimpse");
     const sky = did.map(turnText).filter((s) => s && !activeText(m).includes(s));
     const text = [activeText(m).trim(), ...sky].filter(Boolean).join(" ");
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
@@ -683,7 +689,7 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
       else if (m.role === "system") turns.push({ role: "user", content: `[Game: ${text}]` });
       else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}: ${text}` });
     }
-    const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e));
+    const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e) && (e.type !== "glimpse" || e.how === "told"));
     const say = (list: GameEvent[]) => list.map((e) => describeEvent(e, characters)).filter((s) => s && !(m.role === "system" && text.includes(s)));
     // What came about by itself is no part of what they did.
     for (const lines of [m.role === "system" ? [] : say(events.filter((e) => !e.auto)), say(events.filter((e) => e.auto))]) if (lines.length) turns.push({ role: "user", content: `[Game: ${lines.join("; ")}]` });

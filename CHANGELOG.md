@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Strangers**: you roll Perception when you first meet someone, and the roll decides what their card shows.
+  - A low roll shows only a portrait, their awareness and their health in words. Higher rolls add bars and worn items, then name and attributes, then everything.
+  - Until you know a name, people go by their looks ("Human woman") and creatures by their mark and type ("Scarred beast"), in the story as well.
+  - Names are learned when they come up in the story. A few attacks tell the armor class, and actions show once you have seen them used.
+  - Known from the start: your group, neighbors, royalty, common creatures, and anyone the story named before.
+  - After some hours you can look closer and roll again. A worse roll hides nothing.
+  - The rolls and hours are under Rules, Strangers. Each difficulty level has its own modifier.
+  - Adventures already begun keep everyone they have met.
 - **Sneaking and awareness**: an eye on every card shows whether someone hasn't noticed you, is suspicious, or is aware of you.
   - Start with the Sneak button, or by writing it. Your Dexterity is rolled against everyone here, and again when you do something risky, such as moving closer or taking something. A narrow miss makes them suspicious, a clear one aware.
   - Darkness, bad weather and a bustling place help. Carrying a light, heavy armor, talking and company make it harder.

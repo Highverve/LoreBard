@@ -2,16 +2,16 @@ import { callName } from "../lib/callname";
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Brain, ChevronDown, Coins, Eye, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, Store, UserPlus, Users,
+  Brain, ChevronDown, Coins, Eye, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, ScanEye, Store, UserPlus, Users,
 } from "lucide-react";
 import type { Character, EffectUse, ID, Item, Notice, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   castOnSomeone, castText, openShop, performAction, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
-  endEffect, setWatch,
+  endEffect, lookAgain, setWatch,
 } from "../lib/engine";
 import { groupOf, watchOver } from "../lib/ambush";
-import { calendarOf, chatTime } from "../lib/calendar";
+import { calendarOf, chatTime, spanLabel } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
 import { fightOf } from "../lib/combat";
 import { actionText } from "../lib/itemactions";
@@ -27,7 +27,8 @@ import { Avatar } from "./Avatar";
 import { NoticeEye } from "./NoticeEye";
 import { MemoriesDialog } from "./MemoriesDialog";
 import { PLAYER, tierOf } from "../lib/relations";
-import { useChatCharacters } from "./useChatCharacters";
+import { useChatCharacters, useRealCharacters } from "./useChatCharacters";
+import { holdsUp, nextLook, strangersIn, type Known } from "../lib/strangers";
 import { fitOf } from "../lib/body";
 import { Gear } from "./Gear";
 import { CraftDialog } from "./CraftDialog";
@@ -95,6 +96,7 @@ export function MemberCard({
   onGrab?: (e: ReactPointerEvent) => void;
   onPop?: () => void;
 }) {
+  const known = useKnown(chatId, c.id);
   const [tab, setTab] = useState<DeedTab | null>(null);
   const down = isDown(c, st);
   // With every effect on them counted in.
@@ -103,6 +105,8 @@ export function MemberCard({
   const rules = rulesFor(c);
   const plain = st.conditions.filter((x) => !on.some((h) => h.effect.name.toLowerCase() === x.toLowerCase()));
   const bars = resourceDefs(c);
+  // Of someone not fully made out: what is worn or held, and the actions you've seen.
+  const shown = known.depth >= 3 ? { c, st } : { c: { ...c, spells: c.spells.filter((s) => known.acts.includes(s.name)) }, st: { ...st, inventory: st.inventory.filter((i) => i.equipped) } };
 
   const playAnyone = useStore((s) => s.settings.playAnyone);
   const [open, setOpen] = useCardOpen(`${chatId}:${c.id}`);
@@ -130,7 +134,8 @@ export function MemberCard({
             <ChevronDown size={13} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
           </div>
           <div className="text-xs text-muted">
-            Lv {st.level ?? c.stats.level} {c.stats.className} · AC {now.stats.armorClass}
+            {known.depth >= 1 ? `Lv ${st.level ?? c.stats.level} ${c.stats.className}` : known.named ? "" : "Stranger"}
+            {known.ac && `${known.depth >= 1 || !known.named ? " · " : ""}AC ${now.stats.armorClass}`}
           </div>
         </div>
         {!isPlayer && (
@@ -142,6 +147,7 @@ export function MemberCard({
                   <PictureInPicture2 size={14} />
                 </button>
               )}
+              <LookButton chatId={chatId} id={c.id} busy={busy} />
               <button
                 className="icon-btn p-1"
                 title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
@@ -167,16 +173,16 @@ export function MemberCard({
       </div>
 
       {/* Collapsed: only the first bar (usually HP). */}
-      {(open ? bars : bars.slice(0, 1)).map((r) => (
-        <Bar key={r.key} resource={r} max={barMax(r, st)} value={st.resources[r.key] ?? barStart(r)} />
+      {(open && known.depth >= 1 ? bars : bars.slice(0, 1)).map((r) => (
+        <Bar key={r.key} resource={r} max={barMax(r, st)} value={st.resources[r.key] ?? barStart(r)} vague={known.depth < 1} />
       ))}
 
       <AnimatePresence initial={false}>
       {open && (
       <motion.div key="more" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-      <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} rules={rules} chatId={isPlayer ? chatId : undefined} />
+      {known.depth >= 2 && <PurseLine coins={st.coins ?? 0} level={st.level ?? c.stats.level} xp={st.xp ?? 0} rules={rules} chatId={isPlayer ? chatId : undefined} />}
       {isPlayer && <PointsButton chatId={chatId} c={c} st={st} />}
-      {(plain.length > 0 || on.length > 0) && (
+      {known.depth >= 1 && (plain.length > 0 || on.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">
           {on.map((h, i) => (
             <EffectPill key={`${h.effect.id}-${i}`} chatId={chatId} who={c.id} held={h} rules={rules} />
@@ -231,12 +237,12 @@ export function MemberCard({
       <div className="mt-2 flex gap-1 text-xs">
         {(
           [
-            ["spells", Flame, `Actions (${c.spells.length})`],
-            ["items", Package, `Items (${st.inventory.length})`],
+            ["spells", Flame, `Actions (${shown.c.spells.length})`],
+            ["items", Package, `Items (${shown.st.inventory.length})`],
             ["checks", Dices, "Checks"],
           ] as const
         )
-          .filter(([key]) => key !== "spells" || c.spells.length > 0)
+          .filter(([key]) => (key === "spells" ? shown.c.spells.length > 0 : known.depth >= (key === "items" ? 1 : 2)))
           .map(([key, Icon, label]) => (
           <button
             key={key}
@@ -251,10 +257,10 @@ export function MemberCard({
       )}
 
       <AnimatePresence initial={false}>
-        {tab && (
+        {tab && (tab === "spells" ? shown.c.spells.length > 0 : known.depth >= (tab === "items" ? 1 : 2)) && (
           <motion.div key="tab" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
             <div className="mt-2">
-              <Deeds chatId={chatId} character={c} state={st} states={states} party={party} tab={tab} canAct={status === "group"} busy={busy} />
+              <Deeds chatId={chatId} character={shown.c} state={shown.st} states={states} party={party} tab={tab} canAct={status === "group"} busy={busy} />
             </div>
           </motion.div>
         )}
@@ -266,6 +272,28 @@ export function MemberCard({
   );
 }
 
+
+const FULLY: Pick<Known, "depth" | "named" | "ac" | "acts"> = { depth: 3, named: true, ac: true, acts: [] };
+/** What you know of someone here. */
+export function useKnown(chatId: ID, id: ID): Pick<Known, "depth" | "named" | "ac" | "acts"> {
+  const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  return strangersIn(chat, useRealCharacters(chatId), world).get(id) ?? FULLY;
+}
+
+/** Another try at making someone out, once some hours have gone by. */
+export function LookButton({ chatId, id, busy }: { chatId: ID; id: ID; busy: boolean }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const characters = useRealCharacters(chatId);
+  const wait = chat && nextLook(chat, characters, world, id);
+  if (wait === undefined) return null;
+  return (
+    <button className="icon-btn p-1" title={wait ? `Look closer (in ${spanLabel(calendarOf(world), Math.ceil(wait))})` : "Look closer"} disabled={busy || wait > 0} onClick={() => lookAgain(chatId, id)}>
+      <ScanEye size={14} />
+    </button>
+  );
+}
 
 /** What someone can do: their actions, their things, or a check. */
 export function Deeds({ chatId, character: c, state: st, states, party, tab, canAct, busy }: {
@@ -635,7 +663,7 @@ function EffectPill({ chatId, who, held, rules }: { chatId: string; who: ID; hel
   );
 }
 
-export function Bar({ resource, value, max: maxNow }: { resource: Resource; value: number; /** With levels gained in the adventure. */ max?: number }) {
+export function Bar({ resource, value, max: maxNow, vague = false }: { /** In words: nobody has made out how much is left. */ vague?: boolean; resource: Resource; value: number; /** With levels gained in the adventure. */ max?: number }) {
   const { name: label, color } = resource;
   const max = maxNow ?? resource.max;
   const from = `${color}99`;
@@ -647,10 +675,10 @@ export function Bar({ resource, value, max: maxNow }: { resource: Resource; valu
       <div className="mb-1 flex justify-between text-[11px] text-muted">
         <span className="uppercase tracking-wider">{label}</span>
         <motion.span key={value} initial={{ scale: 1.35, color: to }} animate={{ scale: 1, color: "#9d93a8" }} transition={{ duration: 0.6 }} className="tabular-nums">
-          {value}/{max}
+          {vague ? holdsUp(value, max) : `${value}/${max}`}
         </motion.span>
       </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-ink-950">
+      {!vague && <div className="h-1.5 overflow-hidden rounded-full bg-ink-950">
         <motion.div
           className="h-full rounded-full"
           style={{ background: `linear-gradient(90deg, ${from}, ${to})`, boxShadow: `0 0 10px ${to}88` }}
@@ -658,7 +686,7 @@ export function Bar({ resource, value, max: maxNow }: { resource: Resource; valu
           animate={{ width: `${pct}%` }}
           transition={{ type: "spring", stiffness: 120, damping: 20 }}
         />
-      </div>
+      </div>}
     </div>
   );
 }

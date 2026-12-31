@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import { AlertCircle, Backpack, Hourglass, Mountain, Coins, Dices, ScrollText, Star, Droplet, Gauge, Heart, HeartHandshake, MapPin, Shirt, Skull, Sparkles, Swords, UserRound, UsersRound, X, Store, CloudSun, PartyPopper, Box } from "lucide-react";
-import { useChatCharacters } from "./useChatCharacters";
+import { useChatCharacters, useRealCharacters } from "./useChatCharacters";
 import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { useVeil } from "./useVeil";
+import { glimpseText, type Glimpse } from "../lib/strangers";
+import type { Character } from "../types";
 import { effectDoes, effectLasts, quiet, rulesFor } from "../lib/rules";
 import { applyEvent, deriveStates, describeEvent, resourceDef, whoNoticed } from "../lib/mechanics";
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
@@ -40,6 +42,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   scene: { icon: UserRound, cls: "text-teal-400" },
   monster: { icon: Skull, cls: "text-rose-400" },
   sneak: { icon: EyeOff, cls: "text-emerald-300" },
+  glimpse: { icon: Eye, cls: "text-sky-300" },
   notice: { icon: Eye, cls: "text-amber-300" },
   hours: { icon: UsersRound, cls: "text-zinc-300" },
   spawn: { icon: UsersRound, cls: "text-zinc-300" },
@@ -97,6 +100,12 @@ const sneakTitle = (e: Extract<GameEvent, { type: "sneak" }>) => {
   return e.total === undefined ? undefined : [`${e.roll} ${sign(e.mod ?? 0)} = ${e.total}`, ...(e.odds ?? []).map((o) => `${sign(o.n)} ${o.why}`), ...(e.watch ?? []).map((w) => `${w.name}: ${w.roll} ${sign(w.mod)} = ${w.total}`)].join("\n");
 };
 
+const glimpseTitle = (e: Glimpse, characters: Record<ID, Character>) =>
+  e.total === undefined
+    ? undefined
+    : [`Perception: ${e.roll} ${(e.mod ?? 0) < 0 ? e.mod : `+${e.mod ?? 0}`} = ${e.total}`, ...(e.seen.length > 1 ? e.seen.map((s) => `${s.named ? characters[s.id]?.name ?? s.name : s.as}: ${TOLD[s.depth ?? 0]}`) : [])].join("\n");
+const TOLD = ["little", "something", "a lot", "everything"];
+
 const isBig = (e: GameEvent): e is Extract<GameEvent, { type: "relation" }> => e.type === "relation" && Math.abs(e.delta) >= BIG_CHANGE;
 
 /**
@@ -149,6 +158,10 @@ export function EventChips({
 }) {
   const characters = useChatCharacters(chatId);
   const veil = useVeil(chatId);
+  // A name on its own, without "the".
+  const asCard = (n: string) => characters[Object.values(real).find((c) => c.name === n)?.id ?? ""]?.name ?? n;
+  // Told with the real names, for the veil to take out what nobody has given.
+  const real = useRealCharacters(chatId);
   const before = useScoresBefore(chatId, messageId, events);
   if (!events.some((e) => !!e.auto === auto)) return null;
   const cards = events.map((e, i) => [e, i] as const).filter(([e]) => isBig(e) && chatId);
@@ -162,7 +175,7 @@ export function EventChips({
         if (i < from || i >= to || !!e.auto !== auto) return null;
         if (isBig(e) && chatId) return null;
         // Bars drifting with the hours show in the panel; a line for each would drown the rest.
-        if (quiet(e)) return null;
+        if (quiet(e) || (e.type === "glimpse" && !glimpseText(e))) return null;
         // Offers and contests show as cards below.
         if (e.type === "quest" && e.change === "offer" && chatId && messageId) return null;
         if (e.type === "contest" || (e.type === "combat" && (e.change === "start" || e.change === "end")) || ((e.type === "sky" || e.type === "holiday") && chatId)) return null;
@@ -173,7 +186,7 @@ export function EventChips({
         if (gathered && ((e.type === "roll" && e.label.startsWith("Gather from ")) || (e.type === "time" && e.reason.startsWith("gathering from ")))) return null;
         const { icon: Icon, cls } = STYLE[e.type];
         const told = e.type === "sneak" && e.on ? whoNoticed(e, "you") : "";
-        const text = veil.hide(told ? told.charAt(0).toUpperCase() + told.slice(1) : describeEvent(e, characters));
+        const text = veil.hide(told ? told.charAt(0).toUpperCase() + told.slice(1) : describeEvent(e, real));
         // Custom bars use their own color.
         const bar = e.type === "resource" || e.type === "mana" ? characters[e.actorId] && resourceDef(characters[e.actorId], e.type === "mana" ? "mana" : e.key) : undefined;
         const tint = bar ? { color: bar.color } : undefined;
@@ -184,7 +197,7 @@ export function EventChips({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ delay: fresh ? i * 0.12 : 0, type: "spring", stiffness: 420, damping: 26 }}
             className="event-chip group/chip inline-flex items-start gap-1.5 py-0.5 text-left font-sans text-xs text-parchment/70 not-italic"
-            title={e.type === "sneak" ? sneakTitle(e) : e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
+            title={e.type === "sneak" ? sneakTitle(e) : e.type === "glimpse" ? glimpseTitle(e, real) : e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
           >
             <Icon size={12} className={`mt-0.5 shrink-0 ${cls}`} style={tint} />
             {e.type === "roll" ? (
@@ -234,13 +247,14 @@ export function EventChips({
       <RelationCard
         key={`card-${i}`}
         event={e as Extract<GameEvent, { type: "relation" }>}
+        characters={characters}
         before={before[i] ?? 0}
         fresh={fresh}
         delay={fresh ? i * 0.12 : 0}
         onRemove={onRemove ? () => onRemove(i) : undefined}
       />
     ))}
-    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={e} fresh={fresh}>{i === over && events.slice(over + 1).some((x) => !x.auto) && chips(over + 1, events.length, "mt-2.5 border-t border-white/8 pt-2.5")}</CombatBanner> : null))}
+    {events.map((e, i) => (e.type === "combat" && (e.change === "start" || e.change === "end") ? <CombatBanner key={`combat-${i}`} event={{ ...e, foes: e.foes.map(asCard), beaten: e.beaten?.map(asCard) }} fresh={fresh}>{i === over && events.slice(over + 1).some((x) => !x.auto) && chips(over + 1, events.length, "mt-2.5 border-t border-white/8 pt-2.5")}</CombatBanner> : null))}
     {chatId && events.map((e, i) => (e.type === "sky" ? <SkyCard key={`sky-${i}`} event={e} chatId={chatId} fresh={fresh} /> : e.type === "holiday" ? <HolidayCard key={`holiday-${i}`} event={e} fresh={fresh} /> : null))}
     </>
   );

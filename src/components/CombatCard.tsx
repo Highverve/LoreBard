@@ -12,7 +12,8 @@ import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
 import { MonsterPortrait } from "./MonsterDialog";
 import { useVeil } from "./useVeil";
-import { useChatCharacters } from "./useChatCharacters";
+import { useChatCharacters, useRealCharacters } from "./useChatCharacters";
+import { holdsUp, strangersIn } from "../lib/strangers";
 
 const ICON = { free: Medal, attack: Swords, hinder: Sparkles, heal: Heart, other: Hourglass };
 const TINT: Record<Move["kind"], string> = {
@@ -53,6 +54,8 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   const characters = useChatCharacters(chatId);
   const generating = useStore((s) => s.generating);
   const veil = useVeil(chatId);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const strangers = strangersIn(chat, useRealCharacters(chatId), world);
   const [folded, setFolded] = useState(false);
   const [choosing, setChoosing] = useState(false);
   // An attack that would make more of a match or a brawl: the first click only warns.
@@ -236,11 +239,11 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
       {choosing && !busy && <IntentRow intent={aim} onPick={(k, detail) => (setIntent(chatId, k, detail), setChoosing(false))} />}
       <div className="flex flex-wrap items-stretch gap-1.5 px-3 py-2">
         {party.map((c) => (
-          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && friend?.id === c.id} hint={`Aim actions and items at ${c.id === me?.id ? "yourself" : c.name}. Attacks still go to a foe.`} onPick={() => (setFriend(c.id), setInward(!(inward && friend?.id === c.id)))} />
+          <Fighter key={c.id} vague={strangers.get(c.id)?.depth === 0} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && friend?.id === c.id} hint={`Aim actions and items at ${c.id === me?.id ? "yourself" : c.name}. Attacks still go to a foe.`} onPick={() => (setFriend(c.id), setInward(!(inward && friend?.id === c.id)))} />
         ))}
         <span className="mx-0.5 self-center font-display text-xs text-muted">vs</span>
         {foes.map((c) => (
-          <Fighter key={c.id} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && foe?.id === c.id} hint={`Aim attacks at ${c.name}`} foe onPick={() => (setFoe(c.id), setInward(false))} onLeave={busy || !fight.foes ? undefined : () => (onAct(), leaveOut(chatId, c.id))} />
+          <Fighter key={c.id} vague={strangers.get(c.id)?.depth === 0} c={c} st={states[c.id]} acted={fight.acted.has(c.id) && !mine} now={now === c.id} picked={!folded && !down && foe?.id === c.id} hint={`Aim attacks at ${c.name}`} foe onPick={() => (setFoe(c.id), setInward(false))} onLeave={busy || !fight.foes ? undefined : () => (onAct(), leaveOut(chatId, c.id))} />
         ))}
         {near.length > 0 && (
           <span className="flex basis-full flex-wrap items-center gap-1 text-[11px] text-muted">
@@ -318,7 +321,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
   );
 }
 
-function Fighter({ c, st, acted, now, picked, hint, foe, onPick, onLeave }: { c: Character; st?: ParticipantState; acted: boolean; now: boolean; picked: boolean; hint: string; foe?: boolean; onPick: () => void; onLeave?: () => void }) {
+function Fighter({ vague, c, st, acted, now, picked, hint, foe, onPick, onLeave }: { /** Nobody has made out how much they have left. */ vague?: boolean; c: Character; st?: ParticipantState; acted: boolean; now: boolean; picked: boolean; hint: string; foe?: boolean; onPick: () => void; onLeave?: () => void }) {
   if (!st) return null;
   const def = resourceDef(c, HP);
   const max = def ? Math.max(1, barMax(def, st)) : 0;
@@ -342,7 +345,9 @@ function Fighter({ c, st, acted, now, picked, hint, foe, onPick, onLeave }: { c:
           <span className="truncate">{c.name}</span>
           {down ? <Skull size={10} className="shrink-0 text-rose-300" /> : acted ? <Check size={10} className="shrink-0 text-muted" /> : picked && foe ? <Crosshair size={10} className="shrink-0 text-rose-300" /> : null}
         </span>
-        {def && (
+        {def && vague ? (
+          <span className="block text-[10px] text-muted">{holdsUp(hp, max)}</span>
+        ) : def && (
           <span className="mt-1 flex items-center gap-1.5">
             <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/8">
               <motion.span className="block h-full rounded-full bg-rose-500" initial={false} animate={{ width: `${(hp / max) * 100}%` }} transition={{ type: "spring", stiffness: 160, damping: 24 }} />

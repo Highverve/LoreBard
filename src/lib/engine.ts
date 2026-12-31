@@ -11,6 +11,7 @@ import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameE
 import { newId } from "./defaults";
 import { coverWith, streamChat, type ChatMessage } from "./llm";
 import { asLeft, knownDefects, toldPlainly, veilOf, type Veil } from "./unknown";
+import { anotherLook, firstLook, metSoFar, namesGiven, strangersIn } from "./strangers";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, fightsHere, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
@@ -571,8 +572,12 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   abort.signal.addEventListener("abort", () => enough.abort());
   // An old reply written out again is stopped at its first lines and asked for anew, once.
   let copied: string | undefined;
+  // Those who live here call each other by name; you and yours go by what you know.
+  const veil = veilFor(chatId);
+  const local = speaker.kind === "character" && veil.faces.any && chat.participants.some((p) => p.characterId === speaker.character.id && p.status !== "group");
   const write = (messages: ChatMessage[], again = false) =>
       streamChat({
+      ...(local && { as: { any: true, hide: veil.among, real: veil.real } }),
       profile: { ...settings.chatModel, maxTokens: beat ? beatOf({ ...chat, messages: history }).maxTokens : replyLength(settings, speaker).maxTokens },
       messages,
       stop,
@@ -635,13 +640,18 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     return;
   }
 
+  // A name given is known before anything else is read from the words.
+  const given = context(chatId);
+  const at = given.chat?.messages.findIndex((x) => x.id === messageId) ?? -1;
+  const learned = ok && given.chat && at >= 0 ? namesGiven(given.chat, given.characters, given.world, at) : undefined;
   // Someone who fled is gone once it's told.
   if (turn) applyMoves(chatId, turn.events);
   // Your own move was settled before the narrator told it: nothing more to read from the words.
   if (ok && !told && settings.dmResolveActions) {
     state().setGenerating({ chatId, messageId, abort, phase: "dm" });
-    await resolveMessage(chatId, messageId, swipeIndex, abort.signal);
-  }
+    await resolveMessage(chatId, messageId, swipeIndex, abort.signal, learned);
+  } else if (learned) addEvents(chatId, [learned]);
+  lookOver(chatId);
   syncSky(chatId);
   syncRules(chatId);
   syncFight(chatId);
@@ -920,7 +930,9 @@ function pastPlan(actions: Action[], turn: KeptTurn, who: Character, characters:
 
 /** Asks the DM what mechanically happened in a message and attaches the resolved events. */
 
-async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, signal: AbortSignal) {
+async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, signal: AbortSignal, learned?: GameEvent) {
+  // (Kept apart from what the words did: that is put in their place whole.)
+  if (learned) patchSwipe(chatId, messageId, swipeIndex, { events: [...(context(chatId).chat?.messages.find((m) => m.id === messageId)?.swipes[swipeIndex]?.events ?? []), learned] });
   const { chat: written, characters, world, settings } = context(chatId);
   // Read with the real names in it, so its words can be matched to things.
   const chat = written && toldPlainly(written, veilFor(chatId));
@@ -1241,7 +1253,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     // They tried something: in a fight, that was their turn.
     if (mine && mechanics.some(spends)) patchMessage(chatId, messageId, (m) => ({ ...m, turn: true }));
     if (events.length) {
-      patchSwipe(chatId, messageId, swipeIndex, { events: [...(turn?.events ?? []), ...events] });
+      patchSwipe(chatId, messageId, swipeIndex, { events: [...(turn?.events ?? []), ...(learned ? [learned] : []), ...events] });
       applyMoves(chatId, events);
     }
   } catch (err) {
@@ -1362,7 +1374,7 @@ const questWords = (chat: Chat) => Object.values(deriveQuestLog(chat)).filter((q
  */
 function wildlife(chatId: ID) {
   const { chat, characters, world, settings } = context(chatId);
-  if (!chat?.messages.length || !settings.dmResolveActions || fightOf(chat)) return;
+  if (!chat?.messages.length || !settings.dmResolveActions || fightOf(chat)) return lookOver(chatId);
   const states = deriveStates(chat, characters);
   const now = chatTime(chat, world);
   const old = outstayed(chat, world, now);
@@ -1384,7 +1396,26 @@ function wildlife(chatId: ID) {
     addEvents(chatId, events);
     applyMoves(chatId, events);
   }
+  lookOver(chatId);
   keepLow(chatId);
+}
+
+/** Makes out whoever is here and new to you, as well as the dice let you. */
+function lookOver(chatId: ID) {
+  const { chat, characters, world } = context(chatId);
+  if (!chat?.messages.length) return;
+  if (!chat.met) return update(chatId, (c) => ({ ...c, met: metSoFar(c) }));
+  if (!strangersIn(chat, characters, world).size) return;
+  const e = firstLook({ chat, characters, world, states: deriveStates(chat, characters) });
+  if (e) addEvents(chatId, [e]);
+}
+
+/** Another look at someone you couldn't make out before. */
+export function lookAgain(chatId: ID, id: ID) {
+  const { chat, characters, world } = context(chatId);
+  if (!chat || isBusy() || stopped(chatId)) return;
+  const e = anotherLook({ chat, characters, world, states: deriveStates(chat, characters) }, id);
+  if (e) sceneChange(chatId, `${callName(youName(chatId))} takes a closer look at ${characters[id].name}.`, [e]);
 }
 
 /** Those here who have had no chance to notice someone sneaking: they came in, or you came to them. */
@@ -1893,7 +1924,9 @@ function canAct(chatId: ID, ref: SpeakerRef): boolean {
 
 /** Who replies after the player speaks: characters present, and background figures when addressed. */
 async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
-  const { chat, characters, settings } = context(chatId);
+  const { chat: written, characters, settings } = context(chatId);
+  // "The human woman" is meant by her name.
+  const chat = written && toldPlainly(written, veilFor(chatId));
   if (!chat) return [];
   // Only those present take turns, and never the character the player plays.
   // The unconscious and the dead don't answer.
@@ -2010,7 +2043,8 @@ async function exchange(chatId: ID, text: string) {
   // Slash commands
   const cmd = trimmed.match(/^\/(\w+)\s*([\s\S]*)$/);
   if (cmd) {
-    const [, typed, rest] = cmd;
+    const [, typed] = cmd;
+    const rest = veilFor(chatId).faces.told(cmd[2]);
     const name = ALIASES[typed.toLowerCase()] ?? typed.toLowerCase();
     switch (name) {
       case "action":
@@ -2084,7 +2118,8 @@ async function exchange(chatId: ID, text: string) {
   if (find) await newTurn(chatId, { kind: "narrator" }, find);
   if (stopRequested) return;
 
-  const { chat: now, characters: all } = context(chatId);
+  const { chat: shown, characters: all } = context(chatId);
+  const now = shown && toldPlainly(shown, veilFor(chatId));
   // Arrived: the narrator shows the place, unless you spoke to someone there or a closed door stopped you.
   const words = now?.messages[since - 1];
   const arrived = !!moved && !going && !!now && !keptOut(words?.swipes[words.activeSwipe]?.events ?? []);
@@ -3643,6 +3678,15 @@ export async function promoteCrowd(chatId: ID, crowdId: ID) {
     const theirs = now ? thingsAt(deriveThings(now, world), member.locationId ?? now.currentLocationId).filter((t) => added.has(t.thing.id) && t.thing.takes && !!named(character.inventory, t.thing.name, (i) => i.name)) : [];
     const kept: GameEvent[] = [...asked, ...theirs.map((t): GameEvent => ({ type: "thing", change: "set", thingId: t.thing.id, name: t.thing.name, gone: true, how: "taken" }))];
     const label = member.name.charAt(0).toUpperCase() + member.name.slice(1);
+    // Nobody has said what they're called: they go on by what they were.
+    const then = context(chatId);
+    const stranger = then.chat && strangersIn(then.chat, then.characters, then.world).get(character.id);
+    if (stranger && stranger.looked === undefined && !label.toLowerCase().includes(callName(character.name).toLowerCase())) {
+      const mark: GameEvent = { type: "glimpse", actorId: then.chat!.playerCharacterId!, how: "told", seen: [{ id: character.id, name: character.name, as: label }] };
+      if (isNew) appendMessage(chatId, "system", `${label} is now a saved character of ${world.name}.`, {}, [mark, ...kept]);
+      else addEvents(chatId, [mark, ...kept]);
+      return;
+    }
     const who = label.toLowerCase() === character.name.toLowerCase() ? character.name : `${label} is ${character.name}, and`;
     if (isNew) appendMessage(chatId, "system", `${who} is now a saved character of ${world.name} (${character.stats.className}).`, {}, kept);
     else if (who !== character.name || kept.length) appendMessage(chatId, "system", `${label} is ${character.name}.`, {}, kept);

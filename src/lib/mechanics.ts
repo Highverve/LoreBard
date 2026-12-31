@@ -30,6 +30,7 @@ import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, maxUses, usesBack, usesLeft, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
+import { glimpseText } from "./strangers";
 import { awarenessOf, sneakRoll } from "./awareness";
 import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
@@ -935,6 +936,9 @@ export function resolveActions(
   if (veil.any)
     actions = actions.map((a) => {
       const lines = (l?: { name: string; quantity: number }[]) => l?.map((x) => ({ ...x, name: veil.real(x.name) }));
+      if ("who" in a && typeof a.who === "string") a = { ...a, who: veil.real(a.who) };
+      if ("actor" in a && typeof a.actor === "string") a = { ...a, actor: veil.real(a.actor) } as Action;
+      if ("target" in a && typeof a.target === "string") a = { ...a, target: veil.real(a.target) } as Action;
       return a.kind === "swap" ? { ...a, take: lines(a.take), put: lines(a.put) } : { ...a, ...("item" in a && a.item && { item: veil.real(a.item) }), ...("on" in a && a.on && { on: veil.real(a.on) }) };
     });
   // What someone tries to steal from a creature that carries things is theirs when the roll says so, not before.
@@ -2942,6 +2946,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       const found = whoNoticed(e, e.group ? "the group" : name);
       return `${name} sneaks${e.group ? ", with the group" : ""}${e.total !== undefined ? ` (${e.total})` : ""}${found ? `: ${found}` : ""}`;
     }
+    case "glimpse":
+      return glimpseText(e);
     case "notice":
       return `${e.now === "aware" ? "Noticed by" : e.now === "suspicious" ? "Suspicious now:" : "Lost sight of by"} ${e.names.join(", ")} (${e.reason})`;
     case "crowd":

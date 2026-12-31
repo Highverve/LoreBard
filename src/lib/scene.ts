@@ -220,6 +220,7 @@ export function buildChat(opts: NewStory, characters: Record<ID, Character>): Ch
     ...(opts.xpRate && opts.xpRate !== 1 && { xpRate: opts.xpRate }),
     difficulty: opts.difficulty ?? usualDifficulty(rulesOf(world)).id,
     start: { locationId, whereabouts: { ...whereabouts }, group: together.map((c) => c.id) },
+    met: [],
     messages: [],
     notes: "",
     createdAt: now,

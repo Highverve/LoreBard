@@ -1,6 +1,6 @@
 import { motion } from "motion/react";
 import { ArrowDown, ArrowUp, Heart, HeartCrack, HeartHandshake, Meh, ThumbsDown, X } from "lucide-react";
-import type { GameEvent, ID } from "../types";
+import type { Character, GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { PLAYER, tierOf } from "../lib/relations";
 import { Avatar } from "./Avatar";
@@ -8,9 +8,9 @@ import { Avatar } from "./Avatar";
 const MOOD_ICON = { hate: HeartCrack, dislike: ThumbsDown, neutral: Meh, like: HeartHandshake, love: Heart };
 
 /** Who `id` is, for the card: a character, or the player's persona. */
-function usePerson(id: ID) {
+function usePerson(id: ID, characters: Record<ID, Character>) {
   const persona = useStore((s) => (id === PLAYER ? s.settings.persona : undefined));
-  const c = useStore((s) => (id === PLAYER ? undefined : s.characters[id]));
+  const c = id === PLAYER ? undefined : (characters[id] as Character | undefined);
   if (id === PLAYER) return { name: persona?.name || "You", color: persona?.color || "#e8a33d", avatar: persona?.avatar };
   return c ? { name: c.name, color: c.color, avatar: c.avatar } : { name: "Someone", color: "#9d93a8", avatar: undefined };
 }
@@ -21,19 +21,21 @@ function usePerson(id: ID) {
  */
 export function RelationCard({
   event,
+  characters,
   before,
   fresh,
   delay = 0,
   onRemove,
 }: {
   event: Extract<GameEvent, { type: "relation" }>;
+  characters: Record<ID, Character>;
   before: number;
   fresh: boolean;
   delay?: number;
   onRemove?: () => void;
 }) {
-  const from = usePerson(event.actorId);
-  const to = usePerson(event.targetId);
+  const from = usePerson(event.actorId, characters);
+  const to = usePerson(event.targetId, characters);
   const after = Math.max(-100, Math.min(100, before + event.delta));
   const tier = tierOf(after);
   const Icon = MOOD_ICON[tier.mood];

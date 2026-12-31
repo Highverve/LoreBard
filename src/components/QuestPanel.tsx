@@ -2,7 +2,8 @@ import { callName } from "../lib/callname";
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookmarkPlus, Check, ChevronDown, ChevronRight, Circle, Coins, Flag, HandHelping, MapPin, ScrollText, Star, X } from "lucide-react";
-import type { ID, Quest, QuestEvent } from "../types";
+import type { Character, ID, Quest, QuestEvent } from "../types";
+import { useChatCharacters } from "./useChatCharacters";
 import { useStore } from "../store";
 import { activeQuests, currentStep, deriveQuestLog, offerableQuests, type ChatQuest } from "../lib/questlog";
 import { tierInfo } from "../lib/quests";
@@ -81,7 +82,7 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
         <PanelSection id="quests-here" title="To be had here" icon={<MapPin size={12} />} count={waiting.length}>
           <div className="space-y-1">
             {waiting.map((t) => (
-              <Waiting key={t.id} quest={t} busy={busy} onTake={() => takeQuest(chatId, t.id)} />
+              <Waiting key={t.id} chatId={chatId} quest={t} busy={busy} onTake={() => takeQuest(chatId, t.id)} />
             ))}
           </div>
         </PanelSection>
@@ -110,8 +111,8 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
   );
 }
 
-function Waiting({ quest, busy, onTake }: { quest: Quest; busy: boolean; onTake: () => void }) {
-  const giver = useStore((s) => (quest.giverId ? s.characters[quest.giverId] : undefined));
+function Waiting({ chatId, quest, busy, onTake }: { chatId: ID; quest: Quest; busy: boolean; onTake: () => void }) {
+  const giver = useChatCharacters(chatId)[quest.giverId ?? ""] as Character | undefined;
   const t = tierInfo(quest.tier);
   return (
     <div className="flex items-center gap-1.5 rounded-lg border border-white/5 px-2 py-1 text-[11px]" title={quest.hook}>
@@ -218,7 +219,7 @@ function ActiveQuest({ chatId, q, busy, kept }: { chatId: ID; q: ChatQuest; busy
 /** An offer in the story: the quest, who asks, the reward, and Accept / Not now while it's open. */
 export function QuestOfferCard({ chatId, messageId, event, fresh }: { chatId: ID; messageId: ID; event: Extract<QuestEvent, { change: "offer" }>; fresh: boolean }) {
   const chat = useStore((s) => s.chats[chatId]);
-  const giver = useStore((s) => (event.quest.giverId ? s.characters[event.quest.giverId] : undefined));
+  const giver = useChatCharacters(chatId)[event.quest.giverId ?? ""] as Character | undefined;
   const busy = useStore((s) => s.generating !== null);
   const kept = useStore((s) => !!s.quests[event.questId]);
   const log = useMemo(() => (chat ? deriveQuestLog(chat) : {}), [chat]);

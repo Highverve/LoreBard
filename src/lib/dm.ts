@@ -9,6 +9,7 @@ import { wornAs } from "./body";
 import { stateOf, toRepair } from "./itembars";
 import { callName } from "./callname";
 import { judgeStunt } from "./stunts";
+import { looksOf, plainNoun, strangersIn } from "./strangers";
 import { genderIn, goesByName, isDim, isGroup, livesAt, sameLabel, worksAs, formerLabels } from "./alike";
 import type { Aim, Ability, GameEvent, Location, FightIntent, FreeMove, Character, Chat, ID, Item, Monster, Settings, Spell, Threat, World } from "../types";
 import { THREATS, isMonsterCharacter } from "./monsters";
@@ -1476,7 +1477,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const cast = worldCast(ctx.characters, ctx.chat.worldId).filter((c) => !presentIds.has(c.id) && !dead.has(c.id));
   const crowd = crowdHere(ctx.chat);
   const former = formerLabels(ctx.chat);
-  const wasCalled = (c: Character) => former.filter((f) => f.name === c.name).map((f) => f.label);
+  const wasCalled = (c: Character) => [...new Set([...former.filter((f) => f.name === c.name).map((f) => f.label), ...looksOf(ctx.chat, c.id)])];
   // Only those the story names, or who are about here, can be the one it means: from a list of the whole
   // world, "the archivist" turns into an archivist who lives a day's journey away.
   const lately = ctx.chat.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1).map(activeText).join("\n").toLowerCase();
@@ -1574,6 +1575,7 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
   const actions: Action[] = [];
   const presentNames = present.map((c) => c.name.toLowerCase());
   // Creatures (any in this chat, or the world's) aren't people, and anyone you dismissed stays gone.
+  const strangers = [...strangersIn(ctx.chat, ctx.characters, ctx.world).values()].filter((k) => !k.named && presentIds.has(k.id)).flatMap((k) => plainNoun(k.label) ?? []);
   const beastNames = [...ctx.chat.participants.filter((p) => p.monster).map((p) => ctx.characters[p.characterId]?.name ?? ""), ...bestiary.map((m) => m.name)].filter(Boolean);
   const isBeast = (name: string) => isGone({ ...ctx.chat, gone: beastNames }, name);
   for (const p of result.people ?? []) {
@@ -1582,6 +1584,12 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     if (isGone(ctx.chat, name) || isBeast(name) || ON_THEM.test(name)) continue;
     // "The weathered woman" who is Marina by now is no one new.
     if (!findCrowd(crowd, name) && present.some((c) => wasCalled(c).some((l) => sameLabel(l, name)))) continue;
+    // "The thin man", where someone known only as a human man stands: that is him, once.
+    const plainly = !findCrowd(crowd, name) && strangers.findIndex((s) => sameLabel(s, name));
+    if (typeof plainly === "number" && plainly >= 0) {
+      strangers.splice(plainly, 1);
+      continue;
+    }
     // Nor is one who is only out of sight.
     const back = !findCrowd(crowd, name) && near.find((c) => about(c) && wasCalled(c).some((l) => sameLabel(l, name)));
     if (back) {

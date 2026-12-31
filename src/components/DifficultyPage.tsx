@@ -31,6 +31,7 @@ const ROWS: { title: string; rows: Row[] }[] = [
       { key: "enhanced", label: "Enhanced", title: "How often one stands out from its kind. 0: never, and no titles", ...percent },
       { key: "equipped", label: "Equipped", title: "How often one has gear on it", ...percent },
       { key: "watch", label: "Watchfulness", title: "Added to their rolls to notice you", min: -20, max: 20, calm: true },
+      { key: "strange", label: "Strangers", title: "Taken off your rolls to make out people and creatures", min: -20, max: 20, calm: true },
       { key: "group", label: "Group size", title: "Added when several can come at once", min: -10, max: 10 },
       { key: "threat", label: "Threat", title: "Steps up or down for the strongest creature a place can have. Safe places stay safe", min: -4, max: 4 },
       { key: "dark", label: "Threat at night", title: "Added to it after dark", min: -4, max: 4 },

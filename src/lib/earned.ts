@@ -28,7 +28,7 @@ export function earned(chat: Chat, characters: Record<ID, Character>, world: Wor
   };
   const seen = new Set([chat.start?.locationId, chat.currentLocationId, ...past.flatMap((e) => (e.type === "move" ? [e.locationId] : []))]);
   for (const e of events) {
-    if (e.type === "move" && !seen.has(e.locationId)) add(group, worth.place, `first time in ${e.locationName}`, `place:${e.locationId}`);
+    if (e.type === "move" && !seen.has(e.locationId) && !e.discovered?.between?.spot) add(group, worth.place, `first time in ${e.locationName}`, `place:${e.locationId}`);
     if (e.type === "quest" && e.change === "step") add(group, worth.step, "a step further", `step:${e.stepId}`);
     // Something that was hidden in the quest all along, not a wish added on the way.
     if (e.type === "quest" && e.change === "more" && past.some((x) => x.type === "quest" && x.change === "offer" && x.questId === e.questId && x.quest.steps.some((s) => s.id === e.step.id))) add(group, worth.found, "something learned", `learned:${e.step.id}`);

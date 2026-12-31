@@ -20,9 +20,10 @@ import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart
 import { peopleHere } from "./population";
 import { difficultyOf, toughened } from "./difficulty";
 import { GROUPS, MOVED_ON, rollAmbush, whereNow } from "./spawns";
+import { WATCH_REST, breather, metBy, watchOver, waylaid } from "./ambush";
 import { neededHere } from "./errands";
 import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
-import { foundPlace, guessInside } from "./travel";
+import { foundPlace, guessInside, nextStop } from "./travel";
 import { fightOf } from "./combat";
 import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
@@ -373,7 +374,8 @@ export type Action =
       stop?: { place: Location; isNew: boolean };
     }
   /** Short: time passes, nothing is restored. Long (the default): every bar back to its start. */
-  | { kind: "rest"; actor: string; length?: "short" | "long" }
+  /** all: the whole group does. watch: who stays awake over it; unset: whoever the group has for that. */
+  | { kind: "rest"; actor: string; length?: "short" | "long"; all?: boolean; watch?: ID }
   /** Time passes or skips ahead: by an amount ("2 hours", "half an hour", "3 days") or until a part of the day ("Evening"). */
   | { kind: "wait"; amount?: string; until?: string; reason?: string }
   /** Coins change hands: a signed amount ("+20" received, "-5" paid); dice allowed. */
@@ -441,7 +443,7 @@ export interface ResolveContext {
   yes?: (question: string) => boolean;
   /** Which thing an effect that removes defects is for. */
   lifting?: string;
-  /** Something may break into a rest: nobody has told yet that it went by quietly. */
+  /** Something may break into a rest or a journey: nobody has told yet that it went by quietly. */
   mayWake?: boolean;
 }
 
@@ -777,7 +779,7 @@ const fuzzyFind = <T extends { name: string }>(list: T[], name: string) => {
 
 /** The place a name in the story means, if the map has it. */
 export function knownPlace(chat: Chat, world: World | undefined, name: string): Location | undefined {
-  const all = chatPlaces(chat, world);
+  const all = chatPlaces(chat, world).filter((l) => !l.between?.spot || (l.id === chat.currentLocationId && norm(l.name) === norm(name)));
   const here = placeOf(chat, world, chat.currentLocationId);
   const around = (id?: ID): ID[] => { const up: ID[] = []; for (let l = all.find((x) => x.id === id); l && !up.includes(l.id); l = all.find((x) => x.id === l!.parentId)) up.push(l.id); return up; };
   const mine = around(here?.id);
@@ -1054,6 +1056,8 @@ export function resolveActions(
       if (err instanceof NotInPartyError && opts.ignoreOutsiders) continue;
       push({ type: "note", text: err instanceof Error ? err.message : String(err) });
     }
+    // Stopped on the way: whatever they meant to do there has to wait.
+    if (a.kind === "move" && events.slice(before).some((e) => e.type === "spawn" && e.ambush)) break;
     if (ctx.told !== undefined && (a.kind === "thing" || (a.kind === "check" && /^(Athletics|Acrobatics|Sleight of hand)\b/.test(a.label)))) failed ||= events.slice(before).some((e) => failedTry(e));
   }
 
@@ -2441,6 +2445,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         push(travelTime(ctx.world, places, ctx.chat.currentLocationId, door.id, door.name));
         return push({ type: "note", text: offLimits(bar.name) });
       }
+      const met = loc && ctx.mayWake ? waylaid(ctx, loc, nextStop(ctx.chat, ctx.world, loc.id)) : undefined;
+      if (met) {
+        ctx.chat = applySceneEvents(ctx.chat, met.filter((e) => e.type === "move"), ctx.characters);
+        return met.forEach(push);
+      }
       if (loc && a.stop) {
         const { place, isNew } = a.stop;
         const all = isNew ? [...places, place] : places;
@@ -2579,34 +2588,42 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       let rest = events.find((e) => e.type === "time" && /rest$/.test(e.reason));
       if (!rest) {
         const [minutes, name] = a.length === "short" ? [cal.shortRest, "short rest"] : [cal.longRest, "long rest"];
-        const at = ctx.mayWake ? whereNow(ctx.chat, ctx.world, ctx.bestiary ?? [], (ctx.now ?? chatTime(ctx.chat, ctx.world)) + minutes / 2) : undefined;
-        const rolled = at ? rollAmbush(at, a.length !== "short") : undefined;
+        const cut = 0.25 + Math.random() * 0.5;
+        const moment = (ctx.now ?? chatTime(ctx.chat, ctx.world)) + minutes * cut;
+        const at = ctx.mayWake ? whereNow(ctx.chat, ctx.world, ctx.bestiary ?? [], moment) : undefined;
+        const how = a.length === "short" ? "short" : "long";
+        const rolled = at && !breather(ctx.chat, ctx.world, moment) ? rollAmbush(at, how) : undefined;
         const came = rolled ? turnUp(ctx, rolled) : [];
         const comes = came.length ? rolled : undefined;
-        const cut = 0.25 + Math.random() * 0.5;
         rest = comes ? { type: "time", minutes: Math.round(minutes * cut), reason: "broken rest", cut } : timeEvent(minutes, name);
         push(rest);
         // The rest was this place's roll: no second one the moment they wake.
-        if (at) push({ type: "spawn", placeId: at.place.id, ...(comes && { found: comes.sheet.name }) });
-        came.forEach(push);
+        if (at && comes) metBy(ctx, came, how, at.place.id, comes.sheet.name, how === "long" ? watchOver(ctx.chat, ctx.characters, ctx.states, a.watch ?? ctx.chat.watch) : undefined).forEach(push);
+        else if (at) push({ type: "spawn", placeId: at.place.id });
       }
-      const share = (rest.type === "time" && rest.cut) || 1;
-      const actor = findParticipant(ctx, a.actor);
-      if (!actor || a.length === "short") return;
-      const st = ctx.states[actor.id];
-      if (!st) return;
-      for (const r of resourceDefs(actor)) {
-        if (r.keep) continue;
-        // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
-        const start = r.start === undefined ? barMax(r, st) : barStart(r);
-        const cur = st.resources[r.key] ?? start;
-        const back = Math.trunc((start - cur) * share);
-        if (back) push(resourceEvent(actor.id, r.key, back, share < 1 ? "broken rest" : "long rest"));
-      }
-      // A night's sleep does an injury more good than a day on their feet.
-      if (share === 1) for (const a of injuriesOf(st)) {
-        const l = a.effect.lasts;
-        if (typeof l === "object") push({ type: "effect", change: "start", actorId: actor.id, effect: { ...a.effect, lasts: { ...l, n: Math.max(1, l.n - RESTED) } }, at: a.at, round: a.round, reason: "mending" });
+      const slept = (rest.type === "time" && rest.cut) || 1;
+      const one = findParticipant(ctx, a.actor);
+      if (!one || a.length === "short") return;
+      // Those who are down rest as well.
+      const group = a.all ? ctx.chat.participants.filter((p) => p.characterId === ctx.chat.playerCharacterId || p.status === "group").map((p) => ctx.characters[p.characterId]).filter(Boolean) : [];
+      const watch = watchOver(ctx.chat, ctx.characters, ctx.states, a.watch ?? ctx.chat.watch);
+      for (const actor of group.some((c) => c.id === one.id) ? group : [one]) {
+        const st = ctx.states[actor.id];
+        if (!st) continue;
+        const share = actor.id === watch?.id ? slept * WATCH_REST : slept;
+        for (const r of resourceDefs(actor)) {
+          if (r.keep) continue;
+          // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
+          const start = r.start === undefined ? barMax(r, st) : barStart(r);
+          const cur = st.resources[r.key] ?? start;
+          const back = Math.trunc((start - cur) * share);
+          if (back) push(resourceEvent(actor.id, r.key, back, slept < 1 ? "broken rest" : "long rest"));
+        }
+        // A night's sleep does an injury more good than a day on their feet.
+        if (share === 1) for (const a of injuriesOf(st)) {
+          const l = a.effect.lasts;
+          if (typeof l === "object") push({ type: "effect", change: "start", actorId: actor.id, effect: { ...a.effect, lasts: { ...l, n: Math.max(1, l.n - RESTED) } }, at: a.at, round: a.round, reason: "mending" });
+        }
       }
       return;
     }
@@ -2813,6 +2830,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return `${name} feels ${e.delta > 0 ? "warmer" : "colder"} toward ${whom} (${e.delta > 0 ? "+" : ""}${e.delta}: ${e.reason})`;
     }
     case "move":
+      if (e.toward && e.discovered?.between?.spot) return `Stopped on the way to ${e.toward.name}`;
       if (e.toward) return `The group comes to ${e.locationName}, on the way to ${e.toward.name}`;
       return e.discovered ? `The group finds ${e.locationName}${e.around ? `, in ${e.around.name}` : ""}` : `The group moves to ${e.locationName}`;
     case "scene": {

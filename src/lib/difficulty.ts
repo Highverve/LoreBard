@@ -18,6 +18,7 @@ const PLAIN: Omit<Difficulty, "id" | "name"> = {
   spawns: 100,
   group: 0,
   threat: 0,
+  dark: 0,
   ambush: 100,
   xp: 100,
   loot: 100,
@@ -30,7 +31,7 @@ export const DEFAULT_DIFFICULTIES: Difficulty[] = [
   { ...PLAIN, id: "peaceful", name: "Peaceful", combat: false, ambush: 0 },
   { ...PLAIN, id: "novice", name: "Novice", hp: 70, damage: 75, hit: -1, heavy: -1, tactics: -1, flee: 1, spawns: 75, group: -1, ambush: 50 },
   { ...PLAIN, id: FIRST, name: "Adept", usual: true },
-  { ...PLAIN, id: "master", name: "Master", damage: 115, hit: 1, heavy: 1, tactics: 1, flee: -1, spawns: 140, group: 1, threat: 1, ambush: 150, xp: 125, loot: 125 },
+  { ...PLAIN, id: "master", name: "Master", damage: 115, hit: 1, heavy: 1, tactics: 1, flee: -1, spawns: 140, group: 1, threat: 1, dark: 1, ambush: 150, xp: 125, loot: 125 },
 ];
 
 /** What a world has to choose from, never none. One saved before a setting existed goes by the plain value. */
@@ -52,10 +53,10 @@ export const toughened = (sheet: Monster, d: Difficulty): Monster => (d.hp === 1
 
 /** Between creatures that are a danger at all, a step up or down; a safe place stays safe. */
 const LADDER: PlaceThreat[] = ["minion", "standard", "elite", "boss", "legendary"];
-export function shiftedThreat(t: PlaceThreat, d: Difficulty): PlaceThreat {
+export function shiftedThreat(t: PlaceThreat, d: Difficulty, night = false): PlaceThreat {
   const at = LADDER.indexOf(t);
   if (at < 0) return t;
-  return d.combat ? LADDER[Math.max(0, Math.min(LADDER.length - 1, at + d.threat))] : "harmless";
+  return d.combat ? LADDER[Math.max(0, Math.min(LADDER.length - 1, at + d.threat + (night ? d.dark : 0)))] : "harmless";
 }
 
 /** A whole number near `n`, the nearer the likelier, so small numbers can grow a little too. */

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { RotateCcw } from "lucide-react";
 import type { Density, Homes, Location, Monster, PlaceThreat, SpawnRules, World } from "../types";
 import { climateOf } from "../lib/climate";
@@ -106,6 +106,12 @@ export function HomesField({ monster: m, world, onChange }: { monster: Monster; 
   );
 }
 
+const AMBUSHES: { on: "travel" | "ambush" | "dark"; title: string; fields: { key: keyof SpawnRules["times"]; label?: string; title: string }[] }[] = [
+  { on: "travel", title: "Travelling", fields: [{ key: "travel", title: "Of the spawn chance there, once on the road for 4 hours" }] },
+  { on: "ambush", title: "Resting", fields: [{ key: "long", label: "Long", title: "Of the spawn chance there" }, { key: "short", label: "Short", title: "Of the spawn chance there" }] },
+  { on: "dark", title: "Night", fields: [{ key: "night", title: "Of the chance by day" }] },
+];
+
 /** How often creatures turn up by themselves in a world. */
 export function SpawnsPage({ world }: { world: World }) {
   const s = spawnRules(world);
@@ -167,7 +173,28 @@ export function SpawnsPage({ world }: { world: World }) {
           <NumberField className="field w-20" integer min={0} max={9999} value={s.hours} onChange={(hours) => set({ hours })} />
           {s.hours === 1 ? "hour" : "hours"}
         </span>
-        <Tick on={s.ambush} onChange={(ambush) => set({ ambush })} label="Ambushes at rest" />
+      </div>
+      <div className="space-y-2 border-t border-white/5 pt-4">
+        <h4 className="pb-1 font-display text-lg text-parchment">Ambushes</h4>
+        <div className="grid w-fit grid-cols-[auto_auto_auto] items-center gap-x-5 gap-y-2 text-sm text-muted">
+          {AMBUSHES.map((a) => (
+            <Fragment key={a.title}>
+              <Tick on={s[a.on]} onChange={(v) => set({ [a.on]: v })} label={a.title} />
+              {a.fields.map((f) => (
+                <label key={f.key} className={`flex items-center justify-end gap-1.5 ${s[a.on] ? "" : "opacity-40"} ${a.fields.length === 1 ? "col-start-2" : ""}`} title={f.title}>
+                  {f.label}
+                  <NumberField className="field w-20 py-1" aria-label={`${a.title} ${f.label ?? ""}`.trim()} integer min={0} max={1000} disabled={!s[a.on]} value={s.times[f.key]} onChange={(n) => set({ times: { ...s.times, [f.key]: n } })} />%
+                </label>
+              ))}
+              {a.fields.length === 1 && <span />}
+            </Fragment>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 pt-1 text-sm text-muted">
+          Breather after one
+          <NumberField className="field w-20" integer min={0} max={9999} value={s.quiet} onChange={(quiet) => set({ quiet })} />
+          {s.quiet === 1 ? "hour" : "hours"}
+        </div>
       </div>
     </section>
   );

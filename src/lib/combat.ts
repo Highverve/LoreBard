@@ -18,6 +18,8 @@ import { OVERPOWER, lengthOf, canYield, isOut, raisedBy, raisedTo, theftsIn } fr
 
 /** The contest of an ambush: your Dexterity against the most watchful one's Wisdom. */
 export const SNEAK = "Sneak attack";
+/** Who notices whom first: your most watchful one's Wisdom against their Dexterity. */
+export const SPOT = "Lookout";
 
 type FightEvent = Extract<GameEvent, { type: "combat" }>;
 
@@ -28,6 +30,8 @@ export interface Fight {
   foes?: Set<ID>;
   /** Begun unseen: its foes lose their first turn, and their kind only notice after it. */
   unseen?: boolean;
+  /** They came out of nowhere: they act before your first turn. */
+  caught?: boolean;
   /** What it's for, once known. */
   intent?: FightIntent;
   /** The model has read that, and who takes sides. */
@@ -69,7 +73,7 @@ export function fightOf(chat: Chat): Fight | null {
   chat.messages.forEach((m, i) => {
     const marks = eventsOf(chat, i).filter((e): e is FightEvent => e.type === "combat");
     for (const e of marks) {
-      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, intent: e.intent, weighed: e.weighed, allies: new Set(), settled: i, before: 0, points: {}, turns: 0, acted: new Set() };
+      if (e.change === "start") fight = { from: i, foes: e.ids && new Set(e.ids), unseen: e.unseen, caught: e.caught, intent: e.intent, weighed: e.weighed, allies: new Set(), settled: i, before: 0, points: {}, turns: 0, acted: new Set() };
       else if (e.change === "intent" && fight) {
         // Another kind of fight, or about something else: other moves, and a new count.
         fight.intent = e.intent ?? fight.intent;
@@ -136,10 +140,10 @@ const standing = (list: Character[], states: States, intent?: FightIntent) => li
 
 /** Who still has a turn before yours comes round again, in order. Those set to act only by hand are left out. */
 export function stillToAct(chat: Chat, characters: Record<ID, Character>, states: States, fight: Fight): ID[] {
-  if (!fight.turns) return [];
+  if (!fight.turns && !fight.caught) return [];
   const { party, foes } = sidesOf(chat, characters, fight);
   const byHand = new Set(chat.participants.filter((p) => p.turnMode === "manual").map((p) => p.characterId));
-  return standing(fight.unseen && fight.turns === 1 ? party : [...party, ...foes], states, fight.intent)
+  return standing(!fight.turns ? foes : fight.unseen && fight.turns === 1 ? party : [...party, ...foes], states, fight.intent)
     .map((c) => c.id)
     .filter((id) => id !== chat.playerCharacterId && !fight.acted.has(id) && !byHand.has(id) && !heldBy(characters[id], states[id]));
 }
@@ -252,7 +256,7 @@ export const isLatest = (chat: Chat, messageId: ID) => {
   return last?.id === messageId || (isEndCard(last) && chat.messages[chat.messages.length - 2]?.id === messageId);
 };
 
-export const startEvent = (foes: Character[], unseen = false, intent?: FightIntent): FightEvent => ({ type: "combat", change: "start", foes: foes.map((f) => f.name), ids: foes.map((f) => f.id), ...(unseen && { unseen }), ...(intent && { intent }) });
+export const startEvent = (foes: Character[], unseen = false, intent?: FightIntent, caught = false): FightEvent => ({ type: "combat", change: "start", foes: foes.map((f) => f.name), ids: foes.map((f) => f.id), ...(unseen && { unseen }), ...(caught && { caught }), ...(intent && { intent }) });
 
 export function endEvent(chat: Chat, characters: Record<ID, Character>, fight: Fight, outcome?: FightEvent["outcome"], states?: States): FightEvent {
   const slain = chat.messages

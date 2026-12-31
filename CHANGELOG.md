@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Ambushes on the road, and danger at night**: setting out can end in a fight, and more so in the dark.
+  - The chance follows the threat and density of the places you pass, and grows with the time on the road. Travelling is riskiest, a long rest less so, a short rest least, and night adds to each.
+  - The group stops where it was met, with only the time so far gone. From there, go on or turn back. One ambush at most for each stretch.
+  - The most watchful of the group rolls against the creatures' stealth. Spot them first, and you can strike first, slip past or turn back (stay hidden, at a rest). Otherwise they get the first round.
+  - Someone can keep watch on a rest, picked under the rest buttons. They spot trouble more easily, but recover only half. With nobody else in the group there's no watch to keep.
+  - The map shows the risk before you go (Low, Medium or High), and whether it's night or will be on the way.
+  - Rules > Spawns > Ambushes sets the percentages, switches travelling, resting or night off, and sets how long you're left in peace after one (6 hours to begin with).
+  - Rules > Difficulty has Threat at night: how much stronger creatures can be after dark. Master starts with 1.
 - **Difficulty**: each world has levels of difficulty to choose from, in Rules > Difficulty: Peaceful, Novice, Adept and Master to begin with. Add, copy, rename, reorder and delete them, and change every number.
   - **Foes**: HP of creatures as they turn up, damage, to hit, whether they pick lighter or heavier attacks, whom they go for, and how readily they flee.
   - **Encounters**: the chance of creatures turning up and of a rest being broken into, how many come at once, and how strong a place's strongest can be.
@@ -449,6 +457,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- The rest buttons rest the whole group together, not only the one you click them for.
 - **One world list for every tab**: the side panel keeps the same list as you change tabs, without sliding away or flashing "No world". A world picked in one tab stays picked in the others. It no longer has counts or notes like "built-in" beside each world.
 - **Counts on sub-tabs**: pages that list something show how many in a small badge beside their name, in Places, Culture, Climate, Characters, Items, Rules, Audio and the Gallery.
 - **Home** can show the adventures of one world, or of all worlds (as it starts). New adventure and Generate start then begin with that world.

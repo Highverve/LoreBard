@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, Footprints, Lock, LockOpen, Maximize2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Eye, Footprints, Lock, LockOpen, Maximize2, Moon, Undo2, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
 import { barredBy, closedNow } from "../lib/access";
@@ -7,9 +7,14 @@ import { setAccess, travelTo } from "../lib/engine";
 import { chatPlaces, chatRoads } from "../lib/scene";
 import { levelOf, lineage, placesOn, roadsOn } from "../lib/map";
 import { calendarOf, spanLabel, travelMinutes } from "../lib/calendar";
+import { fightOf } from "../lib/combat";
 import { journeyOf, nextStop } from "../lib/travel";
+import { riskOf, roadAhead } from "../lib/ambush";
+import { monstersForWorld } from "../lib/monsters";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
+
+const RISK = { Low: "text-emerald-300", Medium: "text-amber-300", High: "text-rose-300" };
 
 /**
  * The chat's map: the level the group is on, with a marker where they are.
@@ -21,8 +26,10 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const busy = useStore((s) => s.generating !== null);
   const [big, setBig] = useState(false);
-  const places = chat ? chatPlaces(chat, world) : [];
   const current = chat?.currentLocationId;
+  // Where an ambush broke off a journey is only on the map while they stand there.
+  const places = chat ? chatPlaces(chat, world).filter((l) => !l.between?.spot || l.id === current) : [];
+  const monsters = useStore((s) => s.monsters);
   const [level, setLevel] = useState<ID | undefined>(() => levelOf(places, current));
   const [asking, setAsking] = useState<ID | undefined>();
 
@@ -31,6 +38,9 @@ export function ChatMap({ chatId }: { chatId: ID }) {
     setLevel(levelOf(places, current));
     setAsking(undefined);
   }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goal = asking ?? (chat && journeyOf(chat)?.id);
+  const ahead = useMemo(() => (chat && goal ? roadAhead(chat, world, monstersForWorld(Object.values(monsters), world?.id), goal) : undefined), [chat, world, monsters, goal]);
 
   if (!chat || !world) return null;
   const shown = placesOn(places, level);
@@ -48,6 +58,17 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   const stop = target && !atIt && !gate && nextStop(chat, world, target.id);
   const cal = calendarOf(world);
   const trip = target && `${spanLabel(cal, travelMinutes(places, current, target.id, cal))}${stop ? `, ${stop.left > 1 ? `${stop.left} stops` : "a stop"} on the way` : ""}`;
+
+  const fighting = !!fightOf(chat);
+  const risk = ahead && riskOf(ahead.chance);
+  // Stopped between two places: back is as easy as on.
+  const spot = places.find((l) => l.id === current)?.between;
+  const back = journey && spot?.spot && places.find((l) => l.id === spot.from);
+  const travel = (id: ID) => {
+    setAsking(undefined);
+    setBig(false);
+    void travelTo(chatId, id);
+  };
 
   const look = (id: ID) => (setLevel(id), setAsking(undefined));
 
@@ -104,7 +125,17 @@ export function ChatMap({ chatId }: { chatId: ID }) {
                 {gate || atIt ? "" : journey ? "On the way to " : "Go to "}
                 <b className="font-semibold">{target.name}</b>
                 {!gate && !atIt && !journey && "?"}{" "}
-                <span className="text-muted">{atIt ? "You are here" : gate ? (gate.id === target.id ? "Restricted" : `${gate.name} is restricted`) : trip}</span>
+                <span className="block text-muted">{atIt ? "You are here" : gate ? (gate.id === target.id ? "Restricted" : `${gate.name} is restricted`) : trip}</span>
+                {!atIt && !gate && (risk || ahead?.dark) && (
+                  <span className="mt-0.5 flex items-center gap-2 text-[11px]">
+                    {risk && <span className={RISK[risk]}>{risk} risk</span>}
+                    {ahead?.dark && (
+                      <span className="flex items-center gap-1 text-sky-200">
+                        <Moon size={10} /> {ahead.dark === "now" ? "By night" : "Night falls on the way"}
+                      </span>
+                    )}
+                  </span>
+                )}
               </span>
               {!journey && (
                 <button className="icon-btn size-6" title="Close" onClick={() => setAsking(undefined)}>
@@ -116,15 +147,16 @@ export function ChatMap({ chatId }: { chatId: ID }) {
               {!atIt && !gate && (
                 <button
                   className="btn-primary px-2.5 py-1 text-xs"
-                  disabled={busy}
-                  title={busy ? "Wait for the current reply to finish" : undefined}
-                  onClick={() => {
-                    setAsking(undefined);
-                    setBig(false);
-                    void travelTo(chatId, target.id);
-                  }}
+                  disabled={busy || fighting}
+                  title={busy ? "Wait for the current reply to finish" : fighting ? "Get away from the fight first" : undefined}
+                  onClick={() => travel(target.id)}
                 >
                   {journey ? "Go on" : "Go"}
+                </button>
+              )}
+              {back && (
+                <button className="btn-ghost px-2.5 py-1 text-xs" disabled={busy || fighting} title={fighting ? "Get away from the fight first" : `To ${back.name}`} onClick={() => travel(back.id)}>
+                  <Undo2 size={12} /> Turn back
                 </button>
               )}
               {inside(target.id) > 0 && target.id !== level && (

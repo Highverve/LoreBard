@@ -11,7 +11,7 @@ import { WITH_LOOT, BARE_HANDS, HP, abilityMod, asMeant, barMax, findParticipant
 import { isSlow } from "./actiontypes";
 import { costsOf, roundsOf, rulesFor, shortOf } from "./rules";
 import { GRAB, OVERPOWER, SNATCH, canYield, freeMoves, isCaught, isGuard, isHeld, isOut, isThief, lootName, lootOf, theftsIn } from "./intent";
-import { fightOf, freeAction, SNEAK, sidesOf } from "./combat";
+import { fightOf, freeAction, SNEAK, SPOT, sidesOf } from "./combat";
 import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { averageDice } from "./dice";
 import { difficultyOf, fleeLean, inMind, inSight } from "./difficulty";
@@ -172,7 +172,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
   const swayed = !inFight || fight?.intent?.aim === "spar" ? [] : then.messages.slice(mineLast + 1).flatMap((m) => {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     if (events.some((e) => e.type === "hp" && e.actorId === actorId && e.delta < 0)) return [];
-    return events.flatMap((e) => (e.type === "contest" && e.won && e.targetId === actorId && e.label !== SNEAK ? [{ by: e.actorId, label: e.label }] : []));
+    return events.flatMap((e) => (e.type === "contest" && e.won && e.targetId === actorId && e.label !== SNEAK && e.label !== SPOT ? [{ by: e.actorId, label: e.label }] : []));
   });
   // The same for as long as a charm lasts.
   for (const a of st.effects ?? []) if (a.effect.calm && a.by) swayed.push({ by: a.by, label: a.effect.name });

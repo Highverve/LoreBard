@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { TriangleAlert, RefreshCw, BicepsFlexed, HandCoins, Medal, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, X } from "lucide-react";
+import { TriangleAlert, RefreshCw, BicepsFlexed, HandCoins, Medal, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, Undo2, X } from "lucide-react";
 import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
 import { fightOf, fightsHere, kinOf, movesOf, scoreIn, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
 import { AIMS, AIM_KEYS, lengthOf, freeMoves, isOut } from "../lib/intent";
-import { setIntent, otherMoves, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, startFight } from "../lib/engine";
+import { setIntent, otherMoves, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, slipPast, startFight } from "../lib/engine";
+import { unawares } from "../lib/ambush";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
 import { isMonsterCharacter } from "../lib/monsters";
 import { Avatar } from "./Avatar";
@@ -70,16 +71,36 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
     const fight = fightOf(chat);
     const states = deriveStates(chat, characters);
     const { party, foes, bystanders } = sidesOf(chat, characters, fight);
-    return { fight, states, party, foes, near: bystanders.filter((c) => states[c.id] && !isDown(c, states[c.id])), left: fight ? stillToAct(chat, characters, states, fight) : [] };
+    return { fight, states, party, foes, unready: unawares(chat, characters, states), near: bystanders.filter((c) => states[c.id] && !isDown(c, states[c.id])), left: fight ? stillToAct(chat, characters, states, fight) : [] };
   }, [chat, characters]);
 
   if (!chat || !view) return null;
-  const { fight, states, party, foes, near, left } = view;
+  const { fight, states, party, foes, near, left, unready } = view;
   const up = foes.filter((f) => states[f.id] && !isOut(f, states[f.id], fight?.intent));
 
   // A foe is here, but nobody has struck yet.
   if (!fight) {
     if (!fightsHere(chat, characters)) return null;
+    if (unready)
+      return (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-ember/25 bg-ink-950/80 px-3 py-1.5 text-xs text-muted">
+          <EyeOff size={13} className="text-ember" />
+          <span className="min-w-0 flex-1 text-parchment" title={unready.ids.map((id) => characters[id].name).join(", ")}>
+            {unready.ids.length > 1 ? "They haven't" : `${characters[unready.ids[0]].name} hasn't`} noticed you
+          </span>
+          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" title="They lose their first turn" disabled={!!generating} onClick={() => (onAct(), startFight(chatId, unready.ids))}>
+            <Swords size={12} /> Strike first
+          </button>
+          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" disabled={!!generating} onClick={() => (onAct(), void slipPast(chatId))}>
+            <Footprints size={12} /> {unready.goal ? "Slip past" : "Stay hidden"}
+          </button>
+          {unready.back && (
+            <button className="btn-ghost shrink-0 px-2 py-1 text-xs" disabled={!!generating} onClick={() => (onAct(), void slipPast(chatId, true))}>
+              <Undo2 size={12} /> Turn back
+            </button>
+          )}
+        </div>
+      );
     const here = [...up, ...near];
     const against = here.filter((c) => up.includes(c) !== flipped.includes(c.id));
     // Leaving out others of the same kind: it has to go unseen.
@@ -363,7 +384,7 @@ const SPORT: Partial<Record<keyof typeof OUTCOME, (typeof OUTCOME)["victory"]>> 
 /** `children`: what a fight earned, under its end. */
 export function CombatBanner({ event, fresh, children }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean; children?: ReactNode }) {
   const start = event.change === "start";
-  const o = start ? { title: event.unseen ? "Ambush" : event.intent?.aim === "spar" ? "A contest" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : (event.intent?.aim === "spar" && SPORT[event.outcome ?? "over"]) || OUTCOME[event.outcome ?? "over"];
+  const o = start ? { title: event.caught ? "Caught off guard" : event.unseen ? "Ambush" : event.intent?.aim === "spar" ? "A contest" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : (event.intent?.aim === "spar" && SPORT[event.outcome ?? "over"]) || OUTCOME[event.outcome ?? "over"];
   const why = event.intent && `${aimName(event.intent)}${event.intent.detail ? `: ${event.intent.detail}` : ""}`;
   const line = start ? [`Against ${event.foes.join(", ")}`, why].filter(Boolean).join(" · ") : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, !!event.beaten?.length && `Beaten: ${event.beaten.join(", ")}`, event.outcome === "seized" && event.intent?.detail, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
   return (

@@ -56,6 +56,7 @@ import { peopleHere } from "./population";
 import { difficultyOf, toughened } from "./difficulty";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
+import { comeUpon, unawares, waylaid } from "./ambush";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
 import { keepUp } from "./chronicle";
@@ -287,6 +288,9 @@ function syncFight(chatId: ID, when: { now?: boolean; over?: boolean } = {}) {
   if (change.change === "end") return closeFight(chatId, change);
   const last = chat.messages[chat.messages.length - 1];
   const extra = change.change === "start" && last.turn && SNEAKY.test(activeText(last)) ? ambush(chat, characters) : undefined;
+  // They hadn't noticed the group: the first blow finds them unready.
+  const before = { ...chat, messages: chat.messages.slice(0, -1) };
+  if (!extra && change.change === "start" && last.turn && unawares(before, characters, deriveStates(before, characters))?.ids.some((id) => change.ids?.includes(id))) change.unseen = true;
   // Someone who starts a fight knows what for.
   const aim = change.change === "start" ? last.swipes[last.activeSwipe]?.plan?.aim : undefined;
   patchSwipe(chatId, last.id, last.activeSwipe, { events: [...(last.swipes[last.activeSwipe]?.events ?? []), ...(extra ?? [aim ? { ...change, intent: { aim } } : change])] });
@@ -1168,6 +1172,9 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const now = chatTime(chat, world, idx + 1);
     const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, told: chat.messages[idx].role === "user" ? toldLately(chat, idx, placeOf(chat, world, chat.currentLocationId)) : undefined, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.some(spends) && fightOf(chat) && !msg.turn ? 1 : 0) };
     const kept = keepOut(chat, characters, world, fresh, now);
+    // "Lyra takes the first watch".
+    const guard = fresh.some((a) => a.kind === "rest") ? guardNamed(activeText(msg), chat, characters) : undefined;
+    if (guard) for (const a of fresh) if (a.kind === "rest") a.watch = guard;
     const resolved = fresh.length ? resolveActions(fresh, { ...rules, mayWake: msg.role === "user" && !inFight }, { ignoreOutsiders: true, speakerId }) : [];
     resolved.push(...kept);
     // What someone else opens is theirs to look into: you do that by opening it yourself.
@@ -1231,6 +1238,8 @@ async function settleIn(chatId: ID): Promise<boolean> {
   const place = placeOf(chat, world, chat?.currentLocationId);
   if (!chat || !world || !place || !chat.messages.length || fightOf(chat)) return true;
   const scene = deriveThings(chat, world);
+  // Only a spot on the road where something lay in wait: nothing to furnish.
+  if (place.between?.spot) return true;
   const bare = settings.furnish && !place.things?.length && !scene.furnished.has(place.id);
   const came = arrivalOf(chat, world);
   const log = deriveQuestLog(chat);
@@ -1342,21 +1351,42 @@ function keepOut(chat: Chat, characters: Record<ID, Character>, world: World | u
   return notes;
 }
 
-/** What broke into the rest just now, if anything did. */
-function wokenBy(chat: Chat | undefined): ID[] {
-  const last = chat?.messages[chat.messages.length - 1];
-  const events = last?.swipes[last.activeSwipe]?.events ?? [];
-  return events.some((e) => e.type === "time" && e.cut) ? events.flatMap((e) => (e.type === "monster" ? [e.instance.id] : [])) : [];
+/** What the narrator is asked when something comes upon the group. */
+function tellAmbush(chatId: ID, { ids, seen, by, road }: NonNullable<ReturnType<typeof comeUpon>>): string {
+  const { chat, characters, world } = context(chatId);
+  const what = ids.map((id) => characters[id]?.name).filter(Boolean).join(", ");
+  const going = journeyOf(chat!);
+  const name = callName(youName(chatId));
+  return (
+    (road ? `The group is on the way to ${going?.name ?? "somewhere else"}, and has come as far as a lonely stretch between places. They are NOT at ${going?.name ?? "their goal"}. ` : "The group's rest is broken off. ") +
+    (seen
+      ? `${characters[by ?? ""]?.name ?? "One of them"} notices something in time: ${what}. It has NOT noticed the group, and does not come at them: they are still out of its sight. In 2 to 4 sentences, tell how it is spotted, where it is and what it is doing. Nobody attacks, and nobody acts on it yet. `
+      : `The dice decided: nobody saw it coming. ${what} is upon them out of nowhere, about to attack. In 2 to 4 sentences, tell how it bursts in on them. No blow has landed yet, and nobody is hurt: stop right before the first one. `) +
+    `${hourNow(chat!, world)} Leave ${name}'s words, thoughts and next move to the player.`
+  );
 }
 
-/** The narrator tells what breaks into the rest, and the fight is on. */
-async function wake(chatId: ID, ids: ID[]) {
-  await newTurn(chatId, { kind: "narrator" });
+/** The narrator tells what came upon the group. Seen in time, what to do about it is theirs to say; otherwise the fight is on, and the others strike first. */
+async function wake(chatId: ID, met: NonNullable<ReturnType<typeof comeUpon>>) {
+  const { ids } = met;
+  await newTurn(chatId, { kind: "narrator" }, tellAmbush(chatId, met));
+  if (met.seen) return;
   const { chat, characters } = context(chatId);
   if (!chat || stopRequested || fightOf(chat)) return;
   const states = deriveStates(chat, characters);
   const foes = ids.filter((id) => chat.participants.some((p) => p.characterId === id && isPresent(p)) && characters[id] && states[id] && !isDown(characters[id], states[id])).map((id) => characters[id]);
-  if (foes.length) addEvents(chatId, [startEvent(foes)]);
+  if (!foes.length || !fightsHere(chat, characters)) return;
+  addEvents(chatId, [startEvent(foes, false, undefined, true)]);
+  await fightRound(chatId);
+}
+
+const WATCH = /\b(?:(?:keep|take|stand|have|hold)(?:s|ing)?|on|the|first|last|night) (?:watch|guard)\b/i;
+/** Who is said to keep watch: someone of the group by name, or you. */
+function guardNamed(text: string, chat: Chat, characters: Record<ID, Character>): ID | undefined {
+  const said = text.split(/(?<=[.!?])\s+|\n/).find((s) => WATCH.test(s));
+  if (!said) return undefined;
+  const named = chat.participants.find((p) => p.status === "group" && p.characterId !== chat.playerCharacterId && characters[p.characterId] && namedIn(said.toLowerCase(), callName(characters[p.characterId].name)));
+  return named?.characterId ?? (/\b(I|I'll|I'm|myself)\b/.test(said) ? chat.playerCharacterId : undefined);
 }
 
 /** Back at a place after a good while, by day where they left it at night or the other way round: other people are about. */
@@ -1901,6 +1931,10 @@ async function exchange(chatId: ID, text: string) {
     }
   }
 
+  // Something came upon them, on the way or as they slept: that is told before anything else.
+  const met = trimmed ? comeUpon(context(chatId).chat) : undefined;
+  if (met) return wake(chatId, met);
+
   const since = context(chatId).chat?.messages.length ?? 0;
   // The message took the group somewhere: a stop on the way is told by the narrator, before anyone speaks.
   const moved = trimmed && context(chatId).chat?.currentLocationId !== from;
@@ -2011,8 +2045,8 @@ async function letSceneAnswer(chatId: ID) {
   const { chat } = context(chatId);
   // In a fight, everyone else takes their turn once you've used yours.
   if (chat && fightOf(chat)) return chat.messages[chat.messages.length - 1]?.turn ? fightRound(chatId) : undefined;
-  const woken = wokenBy(chat);
-  if (woken.length) return wake(chatId, woken);
+  const met = comeUpon(chat);
+  if (met) return wake(chatId, met);
   // Before anyone is picked to answer: what has turned up may be one of them.
   wildlife(chatId);
   const since = chat?.messages.length ?? 0;
@@ -2117,10 +2151,28 @@ export function startFight(chatId: ID, ids?: ID[]) {
   const kin = kinOf(chat, characters, states, foes.map((f) => f.id));
   const events: GameEvent[] = [];
   const name = youName(chatId);
-  if (!kin.length || !characters[chat.playerCharacterId ?? ""]) appendMessage(chatId, "system", "Weapons are drawn.", {}, [startEvent(foes)]);
+  const unready = unawares(chat, characters, states);
+  if (unready && foes.every((f) => unready.ids.includes(f.id))) {
+    // Some of them left out: those only notice after the first round, as with any ambush.
+    appendMessage(chatId, "system", "The group strikes first.", {}, [startEvent(foes, true)]);
+  } else if (!kin.length || !characters[chat.playerCharacterId ?? ""]) appendMessage(chatId, "system", "Weapons are drawn.", {}, [startEvent(foes)]);
   else if (sneak(chat, characters, [...foes, ...kin], events)) appendMessage(chatId, "system", `${name} closes in unseen.`, {}, [...events, startEvent(foes, true)]);
   else appendMessage(chatId, "system", `${name} is noticed, and the others come running.`, {}, [...events, startEvent([...foes, ...kin])]);
 }
+
+/** Keeps clear of creatures that haven't noticed the group: on along the road, back the way they came, or out of sight until they've passed. */
+export async function slipPast(chatId: ID, back = false) {
+  const { chat, characters } = context(chatId);
+  if (!chat || isBusy()) return;
+  const seen = unawares(chat, characters, deriveStates(chat, characters));
+  if (!seen) return;
+  const to = back ? seen.back : seen.goal;
+  if (to) return travelTo(chatId, to);
+  sceneChange(chatId, "The group keeps still and out of sight until the danger has passed.", seen.ids.map((id) => ({ type: "scene", change: "leave", characterId: id, reason: MOVED_ON })));
+}
+
+/** Who keeps watch over long rests; nobody without an id. */
+export const setWatch = (chatId: ID, id: ID | undefined) => update(chatId, (c) => ({ ...c, watch: id }));
 
 /** Takes a foe out of the fight: nobody strikes at it, and it takes no turns, unless it's struck again. */
 export function leaveOut(chatId: ID, id: ID) {
@@ -2372,7 +2424,7 @@ function finishAction(chatId: ID, action: Action, description: string, yes?: Res
   logAction(chatId, action, description, yes);
   // Used your turn in a fight: the others take theirs.
   const { chat } = context(chatId);
-  if (!chat || !(wokenBy(chat).length || (fightOf(chat) && chat.messages[chat.messages.length - 1]?.turn))) return;
+  if (!chat || !(comeUpon(chat) || (fightOf(chat) && chat.messages[chat.messages.length - 1]?.turn))) return;
   stopRequested = false;
   void letSceneAnswer(chatId);
 }
@@ -3087,18 +3139,36 @@ export function setInGroup(chatId: ID, characterId: ID, inGroup: boolean) {
     { type: "scene", change: inGroup ? "join" : "part", characterId },
   ]);
 }
+/** What comes upon the group on the way to a place, if anything. */
+function onTheWay(chatId: ID, goal: Location, stop: ReturnType<typeof nextStop>): GameEvent[] | undefined {
+  const { chat, characters, world } = context(chatId);
+  const states = deriveStates(chat, characters);
+  const now = Object.fromEntries(Object.entries(characters).map(([id, c]) => [id, asTheyAre(c, states[id])]));
+  return waylaid({ chat, characters: now, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id) }, goal, stop);
+}
+
 /**
  * Travel picked on the map: the group goes (others stay behind), as far as
  * the first stop when the world's journeys have them, then the narrator
  * describes the way there and the arrival.
  */
 export async function travelTo(chatId: ID, locationId: ID) {
-  const { chat, world } = context(chatId);
+  const { chat, world, settings } = context(chatId);
   const loc = placeOf(chat, world, locationId);
   if (!loc || locationId === chat.currentLocationId || isBusy() || stopped(chatId) || barredBy(chat, world, locationId)) return;
+  // Nobody strolls out of a fight: that takes getting away.
+  if (fightOf(chat)) return;
   companionsLoot(chatId);
   const from = placeOf(chat, world, chat.currentLocationId);
   const stop = nextStop(chat, world, locationId);
+  const met = settings.dmResolveActions ? onTheWay(chatId, loc, stop) : undefined;
+  if (met) {
+    stopRequested = false;
+    sceneChange(chatId, `The group ${journeyOf(chat)?.id === locationId ? "goes on toward" : "sets out for"} ${loc.name}, but something is on the way.`, met);
+    const upon = comeUpon(context(chatId).chat);
+    if (upon) await wake(chatId, upon);
+    return void rememberSoon(chatId);
+  }
   if (stop && world) {
     // Writing a new landmark takes a moment; Stop calls the journey off.
     const abort = new AbortController();

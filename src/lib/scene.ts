@@ -29,10 +29,10 @@ export const placeOf = (chat: Chat, world: World | undefined, id?: ID) => (id ? 
  * so the same roads come out every time (and keeping a place keeps them).
  */
 export function chatRoads(chat: Chat, world?: World): Road[] {
-  const found = chat.places ?? [];
+  const found = (chat.places ?? []).filter((l) => !l.between?.spot);
   let roads = [...(world?.roads ?? [])];
   if (!found.length) return roads;
-  const all = chatPlaces(chat, world);
+  const all = chatPlaces(chat, world).filter((l) => !l.between?.spot);
   const isFound = new Set(found.map((l) => l.id));
   const done = new Set<string>();
   for (const stop of found) {

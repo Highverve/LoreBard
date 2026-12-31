@@ -1,7 +1,7 @@
 /**
  * What turns up by itself: how strong it can be in a place, which creatures
  * live there, and the chances. The game rolls it as the group arrives, comes
- * back after some hours, or lies down to rest; the story only tells it.
+ * back after some hours, travels or lies down to rest; the story only tells it.
  */
 import type { Chat, Density, Difficulty, Homes, ID, Location, Monster, PlaceThreat, SpawnRules, Threat, World } from "../types";
 import { calendarOf, chatTime } from "./calendar";
@@ -18,8 +18,12 @@ export const DEFAULT_SPAWNS: SpawnRules = {
   hours: 6,
   stays: { harmless: 1, minion: 2, standard: 4, elite: 8, boss: 12, legendary: 24 },
   ambush: true,
+  travel: true,
+  dark: true,
+  times: { travel: 125, long: 50, short: 25, night: 150 },
+  quiet: 6,
 };
-export const spawnRules = (world: Pick<World, "rules"> | undefined): SpawnRules => ({ ...DEFAULT_SPAWNS, ...world?.rules?.spawns, chances: { ...DEFAULT_SPAWNS.chances, ...world?.rules?.spawns?.chances }, stays: { ...DEFAULT_SPAWNS.stays, ...world?.rules?.spawns?.stays } });
+export const spawnRules = (world: Pick<World, "rules"> | undefined): SpawnRules => ({ ...DEFAULT_SPAWNS, ...world?.rules?.spawns, chances: { ...DEFAULT_SPAWNS.chances, ...world?.rules?.spawns?.chances }, stays: { ...DEFAULT_SPAWNS.stays, ...world?.rules?.spawns?.stays }, times: { ...DEFAULT_SPAWNS.times, ...world?.rules?.spawns?.times } });
 
 export const DENSITIES: { key: Density; label: string; times: number; /** Added to the most that come at once. */ more: number }[] = [
   { key: "low", label: "Low", times: 0.5, more: -1 },
@@ -67,7 +71,8 @@ const kindsIn = (text: string) => HABITATS.filter((h) => h.words.test(text)).map
 
 /** What kind of place it is: by its name, or its description where the name tells nothing, and by what lies around it under the same sky or roof. */
 export function kindsOf(places: Location[], place: Location): Set<string> {
-  const own = kindsIn(place.name);
+  // A spot on a road is named for its two ends, and is neither.
+  const own = place.between?.spot ? kindsIn(places.find((l) => l.id === place.parentId)?.description ?? "") : kindsIn(place.name);
   const roof = isInterior(places, place.id);
   const around = lineage(places, place.id).filter((l) => l.id !== place.id && isInterior(places, l.id) === roof);
   const out = new Set([...(own.length ? own : kindsIn(place.description)), ...around.flatMap((l) => kindsIn(l.name)), ...(place.between ? ["roads"] : [])]);
@@ -131,7 +136,7 @@ export interface Whereabouts {
 /** The worst that can turn up here, with the difficulty counted in. */
 const worstAt = (at: Whereabouts): PlaceThreat | undefined => {
   const t = threatAt(at.places, at.place.id);
-  return t && shiftedThreat(t, at.level);
+  return t && shiftedThreat(t, at.level, at.night);
 };
 
 /** What can turn up in a place now, weakest first. */
@@ -142,21 +147,21 @@ export function dwellers(at: Whereabouts): Monster[] {
   return bestiary.filter((m) => m.name.trim() && !gone?.(m.name) && rankOf(m.threat) <= rankOf(most) && isUp(m, night) && livesIn(m, world, places, place)).sort((a, b) => rankOf(a.threat) - rankOf(b.threat));
 }
 
-/** The chance of each threat in a place, in percent; nothing where none of it lives there. `rest`: of breaking into one. */
-export function chancesAt(at: Whereabouts, rest = false): { threat: Threat; chance: number }[] {
+/** The chance of each threat in a place, in percent; nothing where none of it lives there. `ambush`: of coming upon the group. */
+export function chancesAt(at: Whereabouts, ambush = false): { threat: Threat; chance: number }[] {
   const there = new Set(dwellers(at).map((m) => m.threat));
   const { chances } = spawnRules(at.world);
   const times = DENSITIES.find((d) => d.key === densityAt(at.places, at.place.id))!.times;
-  return THREATS.filter((t) => there.has(t.key)).map((t) => ({ threat: t.key, chance: Math.min(100, chances[t.key] * times * (t.key === "harmless" ? 1 : (rest ? at.level.ambush : at.level.spawns) / 100)) }));
+  return THREATS.filter((t) => there.has(t.key)).map((t) => ({ threat: t.key, chance: Math.min(100, chances[t.key] * times * (t.key === "harmless" ? 1 : (ambush ? at.level.ambush : at.level.spawns) / 100)) }));
 }
 
 /** The most of each threat about at once, at normal density. The mighty are alone everywhere. */
 export const GROUPS: Record<Threat, number> = { harmless: 3, minion: 4, standard: 3, elite: 2, boss: 1, legendary: 1 };
 
-/** Rolls what turns up, and how many creatures the place then holds in all: the strongest first, and the first that comes is all that does. `rest`: only what would attack. */
-export function rollSpawn(at: Whereabouts, { rest = false, times = 1 } = {}): { sheet: Monster; count: number } | undefined {
-  const pool = dwellers(at).filter((m) => !rest || !isPeaceful(m));
-  for (const { threat, chance } of chancesAt(at, rest).reverse()) {
+/** Rolls what turns up, and how many creatures the place then holds in all: the strongest first, and the first that comes is all that does. `ambush`: only what would attack. */
+export function rollSpawn(at: Whereabouts, { ambush = false, times = 1 } = {}): { sheet: Monster; count: number } | undefined {
+  const pool = dwellers(at).filter((m) => !ambush || !isPeaceful(m));
+  for (const { threat, chance } of chancesAt(at, ambush).reverse()) {
     const of = pool.filter((m) => m.threat === threat);
     if (!of.length || Math.random() * 100 >= chance * times) continue;
     const most = GROUPS[threat] === 1 ? 1 : Math.max(1, GROUPS[threat] + DENSITIES.find((d) => d.key === densityAt(at.places, at.place.id))!.more);
@@ -201,11 +206,24 @@ export function outstayed(chat: Chat, world: World | undefined, now: number): Se
 /** Why a creature is gone that has been about for long enough. */
 export const MOVED_ON = "moved on";
 
-/** What breaks into a rest, if anything. Nothing comes for those asleep in a house with people about. */
-export function rollAmbush(at: Whereabouts, long: boolean): { sheet: Monster; count: number } | undefined {
-  if (!spawnRules(at.world).ambush || !at.level.combat) return undefined;
-  if (isSheltered(at)) return undefined;
-  return rollSpawn(at, { rest: true, times: long ? 1 : 0.5 });
+/** What the group is doing as something may come upon it. */
+export type AmbushHow = "travel" | "long" | "short";
+/** What that makes of a place's chances. Nothing comes for those asleep in a house with people about. */
+function ambushTimes(at: Whereabouts, how: AmbushHow): number {
+  const s = spawnRules(at.world);
+  if (!at.level.combat || !(how === "travel" ? s.travel : s.ambush) || (how !== "travel" && isSheltered(at))) return 0;
+  return (s.times[how] / 100) * (at.night && s.dark ? s.times.night / 100 : 1);
+}
+/** What comes upon the group, if anything. `share`: how much of the chance there is, 0-1. */
+export function rollAmbush(at: Whereabouts, how: AmbushHow, share = 1): { sheet: Monster; count: number } | undefined {
+  const times = ambushTimes(at, how) * share;
+  return times ? rollSpawn(at, { ambush: true, times }) : undefined;
+}
+/** The chance that anything does, 0-1. */
+export function ambushChance(at: Whereabouts, how: AmbushHow, share = 1): number {
+  const times = ambushTimes(at, how) * share;
+  const come = new Set(dwellers(at).filter((m) => !isPeaceful(m)).map((m) => m.threat));
+  return times ? 1 - chancesAt(at, true).reduce((n, c) => (come.has(c.threat) ? n * (1 - Math.min(1, (c.chance * times) / 100)) : n), 1) : 0;
 }
 
 /**

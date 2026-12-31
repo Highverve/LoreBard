@@ -14,7 +14,7 @@ import { itemLine, mentionedItems } from "./items";
 import { workText } from "./enchant";
 import { stateOf } from "./itembars";
 import { isMonsterCharacter } from "./monsters";
-import { SNEAK, fightOf, sidesOf } from "./combat";
+import { SNEAK, SPOT, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
@@ -128,7 +128,7 @@ export function purpose(chat: Chat, characters: Record<string, Character>, setti
 
 /** What the dice made of an action, in words the prose can't argue with. No numbers: they'd end up in the story. */
 function outcomeNote(chat: Chat, action: TurnPlan["action"], events: GameEvent[], characters: Record<string, Character>, states: States): string {
-  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
+  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK && e.label !== SPOT);
   const wound = events.find((e): e is Extract<GameEvent, { type: "hp" }> => e.type === "hp" && e.delta < 0);
   if (events.some((e) => e.type === "combat" && e.change === "offer")) return "They hold back and show that they want the fight to end, in words only if they can speak. No blow is struck, and nobody has answered yet.";
   if (!action && events.some((e) => e.type === "roll" && e.label.startsWith(TRUCE_CHECK))) return "They falter, torn between fighting on and giving way, and do neither.";
@@ -221,7 +221,7 @@ export function beatPrompt(args: Omit<BuildArgs, "speaker" | "quests" | "items">
   const you = who.id === player.character?.id;
   const place = placeOf(chat, args.world, chat.currentLocationId);
   const outcome = outcomeNote(chat, action, events, characters, states);
-  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK);
+  const bout = events.find((e): e is Extract<GameEvent, { type: "contest" }> => e.type === "contest" && e.label !== SNEAK && e.label !== SPOT);
   const targetId = (action && "target" in action && action.target) || bout?.targetId || events.find((e): e is Extract<GameEvent, { type: "stunt" }> => e.type === "stunt")?.targetIds[0];
   const target = targetId ? characters[targetId] : undefined;
   const looks = [who, target].filter((c): c is Character => !!c && c.id !== player.character?.id).filter((c, i, l) => l.indexOf(c) === i).map((c) => `${c.name}: ${c.description.slice(0, 260)}`);

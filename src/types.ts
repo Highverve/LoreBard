@@ -88,8 +88,14 @@ export interface SpawnRules {
   hours: number;
   /** Hours each threat stays about after turning up; 0 = for good. */
   stays: Record<Threat, number>;
-  /** Rests can be broken into. */
+  /** Rests can be broken into, and the road can hold something; the dark makes both likelier. */
   ambush: boolean;
+  travel: boolean;
+  dark: boolean;
+  /** What each makes of a place's chances, in percent. */
+  times: { travel: number; long: number; short: number; night: number };
+  /** Hours after an ambush in which there's no other. */
+  quiet: number;
 }
 
 /** A level of difficulty (lib/difficulty.ts). Percentages are of what it would be otherwise; whole numbers are added. */
@@ -115,7 +121,9 @@ export interface Difficulty {
   spawns: number;
   group: number;
   threat: number;
-  /** Chance that a rest is broken into, in percent. */
+  /** Steps it moves further after dark. */
+  dark: number;
+  /** Chance of ambushes, in percent. */
   ambush: number;
   /** XP and loot earned, in percent. */
   xp: number;
@@ -821,7 +829,8 @@ export interface Location {
   /** How often they do. Unset: as the place around it. */
   density?: Density;
   /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
-  between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind };
+  /** `spot`: only where an ambush broke a journey off, so many minutes from `from`, on the way to `toward`. On no map once they've left it. */
+  between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind; spot?: { gone: number; toward: ID } };
   /** Objects standing here: chests, doors, torches. Unset = given some when a story first arrives (see lib/things.ts). */
   things?: Thing[];
 }
@@ -1666,7 +1675,7 @@ type EventKind =
   | { type: "lift"; actorId: ID; itemName: string }
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
-  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
+  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; /** They came out of nowhere, and act first. */ caught?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
   /**
    * You went down for good, as far as this fight goes (see lib/death.ts): the screen over the story stands until
    * "wake" or "end" (the adventure is over). `hours`: how long you will be out.
@@ -1680,7 +1689,8 @@ type EventKind =
   /** cut: how much of a rest there was, 0-1, before something broke into it. */
   | { type: "time"; minutes: number; reason: string; cut?: number }
   /** Rolled what turns up in a place, whatever came of it. */
-  | { type: "spawn"; placeId: ID; found?: string }
+  /** ambush: it came upon the group, who saw it first, or didn't. */
+  | { type: "spawn"; placeId: ID; found?: string; ambush?: "seen" | "caught" }
   /**
    * The sky: how it stands from here on, and what just changed. The weather itself follows
    * from the time, the region and the adventure's seed (see lib/climate.ts).
@@ -1908,6 +1918,8 @@ export interface Chat {
   xpRate?: number;
   /** The level it's on (see lib/difficulty.ts). */
   difficulty?: ID;
+  /** Who keeps watch over long rests. */
+  watch?: ID;
   /** When the adventure begins on its world's calendar (minutes since year 1; see lib/calendar.ts). Unset = the world's present. */
   startTime?: number;
   /** What its weather is rolled from (see lib/climate.ts). Unset = its id; a fork keeps the weather of the adventure it came from. */

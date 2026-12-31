@@ -250,7 +250,7 @@ function MapSection({ scene: { chat, world } }: { scene: Scene }) {
               <InteriorSelect className="field flex-1 py-0.5 text-[11px]" places={[...world.locations, ...discovered]} loc={here} onChange={(interior) => setInterior(chatId, here.id, interior)} />
             </div>
           )}
-          {hereIsNew && here && (
+          {hereIsNew && here && !here.between?.spot && (
             <div className="mt-2 flex items-center gap-2 rounded-lg border border-dashed border-white/10 px-2.5 py-1.5 text-[11px] text-muted">
               {here.between ? (
                 <span className="min-w-0 flex-1">

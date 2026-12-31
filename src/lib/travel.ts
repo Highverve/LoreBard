@@ -108,7 +108,11 @@ export function nextStop(chat: Chat, world: World | undefined, toId: ID): Stop |
   if (!world) return undefined;
   const { stops } = travelOf(world);
   if (stops === "none") return undefined;
-  const places = chatPlaces(chat, world);
+  const all = chatPlaces(chat, world);
+  // From a spot on the road: the stops there would have been.
+  const spot = all.find((l) => l.id === chat.currentLocationId)?.between;
+  if (spot?.spot && all.some((l) => l.id === spot.from)) return nextStop({ ...chat, currentLocationId: spot.from }, world, toId);
+  const places = all.filter((l) => !l.between?.spot);
   const up = lineage(places, chat.currentLocationId).reverse();
   const down = lineage(places, toId).reverse();
   let depth = 0;

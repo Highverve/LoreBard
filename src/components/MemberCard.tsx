@@ -2,14 +2,15 @@ import { callName } from "../lib/callname";
 import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, Store, UserPlus, Users,
+  Brain, ChevronDown, Coins, Eye, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, Store, UserPlus, Users,
 } from "lucide-react";
 import type { Character, EffectUse, ID, Item, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   castOnSomeone, castText, openShop, performAction, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
-  endEffect,
+  endEffect, setWatch,
 } from "../lib/engine";
+import { groupOf, watchOver } from "../lib/ambush";
 import { calendarOf, chatTime } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
 import { fightOf } from "../lib/combat";
@@ -291,6 +292,12 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
     return [...all.filter((p) => p.monster), ...all.filter((p) => !p.monster && p.status !== "group"), ...all.filter((p) => !p.monster && p.status === "group")].map((p) => characters[p.characterId]);
   }, [present, characters, states, c.id]);
   const down = isDown(c, st);
+  /** The group rests as one, and one of them can stay up; nobody does alone. */
+  const chat = useStore((s) => (tab === "checks" ? s.chats[chatId] : undefined));
+  const group = chat ? groupOf(chat, characters, states) : [];
+  const inGroup = group.some((g) => g.id === c.id);
+  const together = inGroup && group.length > 1;
+  const guard = chat && watchOver(chat, characters, states);
   const now = asTheyAre(c, st);
   const rules = rulesFor(c);
   const act = (action: Parameters<typeof performAction>[1], text: string) => performAction(chatId, action, text);
@@ -458,7 +465,7 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
           <div className="mt-1 flex gap-1">
             <button
               disabled={busy || !canAct}
-              onClick={() => act({ kind: "rest", actor: c.id, length: "short" }, `${c.name} takes a short rest.`)}
+              onClick={() => act({ kind: "rest", actor: c.id, length: "short", all: together }, `${together ? "The group" : c.name} takes a short rest.`)}
               title="About an hour's breather. Time passes; nothing is refilled."
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
             >
@@ -466,13 +473,26 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
             </button>
             <button
               disabled={busy || !canAct}
-              onClick={() => act({ kind: "rest", actor: c.id }, `${c.name} takes a long rest.`)}
-              title="A night's sleep: every bar refills"
+              onClick={() => act({ kind: "rest", actor: c.id, all: together }, `${together ? "The group" : c.name} takes a long rest${together && guard ? `, with ${guard.name} on watch` : ""}.`)}
+              title={`A night's sleep: every bar refills${together ? ", for the whole group" : ""}`}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs text-muted transition hover:bg-white/5 hover:text-parchment disabled:opacity-40"
             >
               <Moon size={12} /> Long rest
             </button>
           </div>
+          {inGroup && (
+            <label className={`mt-1 flex items-center gap-1.5 px-1 text-xs text-muted ${together ? "" : "opacity-40"}`} title={together ? "Over a long rest: notices danger better, recovers half" : "Takes someone else in your group"}>
+              <Eye size={12} /> On watch
+              <select className="field min-w-0 flex-1 py-0.5 text-xs" disabled={busy || !together} value={guard?.id ?? ""} onChange={(e) => setWatch(chatId, e.target.value || undefined)}>
+                <option value="">Nobody</option>
+                {group.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </>
       )}
     </div>

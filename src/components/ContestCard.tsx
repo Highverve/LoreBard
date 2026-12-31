@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Swords, X } from "lucide-react";
+import { Eye, Swords, X } from "lucide-react";
 import type { Character, ContestSide, GameEvent, ID } from "../types";
 import { fmtMod } from "../lib/mechanics";
+import { SPOT } from "../lib/combat";
 import { attributeName, rulesFor } from "../lib/rules";
 import { Avatar } from "./Avatar";
 
@@ -90,7 +91,7 @@ export function ContestCard({ event: e, characters, fresh, delay = 0, onRemove }
       className="group/card relative mt-2 max-w-2xl rounded-xl border border-ember/25 bg-ink-950/60 p-3 font-sans"
     >
       <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ember/90">
-        <Swords size={12} /> {e.label}
+        {e.label === SPOT ? <Eye size={12} /> : <Swords size={12} />} {e.label}
         <span className="font-normal normal-case tracking-normal text-muted">· opposed roll, ties go to {t?.name ?? "the target"}</span>
         {onRemove && (
           <button className="ml-auto hidden rounded-full p-0.5 text-muted hover:bg-white/10 group-hover/card:inline-flex" title="Undo this roll" onClick={onRemove}>
@@ -108,7 +109,7 @@ export function ContestCard({ event: e, characters, fresh, delay = 0, onRemove }
         animate={{ opacity: done ? 1 : 0, y: done ? 0 : 4 }}
         className={`mt-2 text-center text-sm ${e.won ? "text-amber-200" : "text-sky-200"}`}
       >
-        {e.label === "Get away" ? (e.won ? `${a?.name ?? "They"} gets away.` : `${t?.name ?? "They"} cuts them off.`) : e.won ? `${a?.name ?? "They"} wins: it succeeds against ${t?.name ?? "them"}.` : `${t?.name ?? "They"} resists.`}
+        {e.label === SPOT ? (e.won ? `${a?.name ?? "They"} spots them first.` : "Nobody saw them coming.") : e.label === "Get away" ? (e.won ? `${a?.name ?? "They"} gets away.` : `${t?.name ?? "They"} cuts them off.`) : e.won ? `${a?.name ?? "They"} wins: it succeeds against ${t?.name ?? "them"}.` : `${t?.name ?? "They"} resists.`}
       </motion.div>
     </motion.div>
   );

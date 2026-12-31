@@ -334,6 +334,15 @@ export const squareMinutes = (cal: Calendar | undefined, depth: number) => {
  * little for going in and out of places on the way.
  */
 export function travelMinutes(places: Location[], fromId: ID | undefined, toId: ID, cal: Calendar): number {
+  // From a spot where a journey broke off: the rest of the way, or what was walked so far and on from there.
+  const road = places.find((l) => l.id === fromId)?.between;
+  if (road?.spot && places.some((l) => l.id === road.from)) {
+    const { gone, toward } = road.spot;
+    if (toId === road.from) return gone;
+    const whole = travelMinutes(places, road.from, toId, cal);
+    const ahead = toId === road.to || toId === toward || (!!places.find((l) => l.id === toId)?.between && travelMinutes(places, toId, toward, cal) < travelMinutes(places, road.from, toward, cal));
+    return ahead ? Math.max(1, whole - gone) : gone + whole;
+  }
   const cellMinutes = (depth: number) => squareMinutes(cal, depth);
   const up = lineage(places, fromId).reverse(); // outermost first
   const down = lineage(places, toId).reverse();

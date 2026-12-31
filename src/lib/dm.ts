@@ -225,7 +225,7 @@ export async function detectActions(ctx: Ctx, messageIndex: number, states: Stat
   const crowd = crowdHere(ctx.chat);
   const customBars = [...new Set(ctx.chat.participants.flatMap((p) => resourceDefs(ctx.characters[p.characterId] ?? { stats: {} } as never).filter((r) => r.key !== HP && !r.tags?.length).map((r) => r.name)))];
   const names = ctx.chat.participants.filter(isPresent).map((p) => ctx.characters[p.characterId]?.name).filter(Boolean) as string[];
-  const locations = chatPlaces(ctx.chat, ctx.world).map((l) => l.name);
+  const locations = chatPlaces(ctx.chat, ctx.world).filter((l) => !l.between?.spot || l.id === here).map((l) => l.name);
   const player = playerOf(ctx.chat, ctx.characters, ctx.settings);
   const feelings = feelingsSheet(ctx, states, player);
   const dayPartNames = calendarOf(ctx.world).dayParts.map((p) => p.name).join(", ");

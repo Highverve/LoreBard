@@ -7,7 +7,7 @@ import { childHere, ofDesire } from "./minors";
 import { callName } from "./callname";
 import { nameGuide } from "./names";
 import { loreOf } from "./lore";
-import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World } from "../types";
+import type { Calendar, CatalogItem, Character, Chat, CrowdMember, GameEvent, Location, Message, Quest, Settings, TurnPlan, World, Monster } from "../types";
 import { ageAt, calendarOf, dateLabel, isBirthday, moonsLabel, spanLabel, timeOfDayLabel, travelMinutes } from "./calendar";
 import { activeQuests, currentStep, isReport, questBriefing, type ChatQuest, type QuestLog, type QuestNames } from "./questlog";
 import { itemLine, mentionedItems } from "./items";
@@ -25,6 +25,7 @@ import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor } from ".
 import { LENGTHS } from "./defaults";
 import { closedNow, placesAbout } from "./access";
 import { peopleHere } from "./population";
+import { spawnBriefing, whereNow } from "./spawns";
 import { justBack } from "./visits";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
@@ -83,6 +84,8 @@ interface BuildArgs {
   direction?: string;
   /** The world's item catalog; only items the recent conversation names are shown. */
   items?: CatalogItem[];
+  /** The creatures of the world, for who may turn up here. */
+  bestiary?: Monster[];
   /** The group's quests, and any this speaker could offer now. */
   quests?: { log: QuestLog; offers: Quest[]; names: QuestNames };
   /** What the speaker does this turn, already settled and rolled. `states` has its results in. */
@@ -418,7 +421,7 @@ function aroundHere({ chat, world }: BuildArgs): string {
 }
 
 function sceneSections(args: BuildArgs): string[] {
-  const { chat, world, items, history } = args;
+  const { chat, world, items, history, settings } = args;
   const out: string[] = [];
   const location = placeOf(chat, world, chat.currentLocationId);
   const parent = placeOf(chat, world, location?.parentId);
@@ -467,6 +470,8 @@ function sceneSections(args: BuildArgs): string[] {
     if (!kind.most) out.push("## Who is about\nNobody but those named here: this is a place without people. Bring in no one else.");
     else if (!room) out.push("## Who is about\nAs many people as belong here are named already. Use them, and bring in no one new.");
     else if (kind.most <= 2) out.push(`## Who is about\nFew people come here: ${room === 1 ? "one more" : "one or two"} at the most, and only if there's a reason.`);
+    const at = settings.dmResolveActions ? whereNow(chat, world, args.bestiary ?? [], chatTime(chat, world)) : undefined;
+    if (at) out.push(`## Creatures\n${spawnBriefing(at)}`);
   }
   return out;
 }

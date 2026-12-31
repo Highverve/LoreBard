@@ -16,11 +16,12 @@ import { WorkstationsPage } from "./WorkstationsPage";
 import { ItemBarsPage } from "./ItemBarsPage";
 import { ItemActionsPage } from "./ItemActions";
 import { LevelsPage } from "./LevelsPage";
+import { SpawnsPage } from "./SpawnParts";
 import { WeaponsPage } from "./WeaponsPage";
 import { AmountInput, BarChanges, EffectForm, EffectUses, Tick, barOptions } from "./ruleParts";
 import { ConfirmButton, DeleteIcon, Field } from "./form";
 
-type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations";
+type Page = "bars" | "itembars" | "itemactions" | "attributes" | "actions" | "types" | "weapons" | "effects" | "levels" | "stations" | "spawns";
 const PAGES: { key: Page; label: string }[] = [
   { key: "bars", label: "Bars" },
   { key: "itembars", label: "Item bars" },
@@ -32,6 +33,7 @@ const PAGES: { key: Page; label: string }[] = [
   { key: "effects", label: "Effects" },
   { key: "levels", label: "Levels" },
   { key: "stations", label: "Workstations" },
+  { key: "spawns", label: "Spawns" },
 ];
 
 /** The Rules tab: what each world measures, what people there can do, and what can take hold of them. */
@@ -60,7 +62,7 @@ export function RulesView() {
           <p className="text-sm text-muted">Create a world first, in the Worlds tab.</p>
         ) : (
           <div key={world.id} className="mx-auto max-w-4xl space-y-4">
-            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
+            {page === "bars" ? <BarsPage world={world} /> : page === "itembars" ? <ItemBarsPage world={world} /> : page === "itemactions" ? <ItemActionsPage world={world} /> : page === "stations" ? <WorkstationsPage world={world} /> : page === "spawns" ? <SpawnsPage world={world} /> : page === "attributes" ? <AttributesPage world={world} /> : page === "actions" ? <ActionsPage world={world} /> : page === "types" ? <ActionTypesPage world={world} /> : page === "weapons" ? <WeaponsPage world={world} /> : page === "effects" ? <EffectsPage world={world} /> : <LevelsPage world={world} />}
           </div>
         )}
       </div>

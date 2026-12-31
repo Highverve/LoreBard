@@ -39,6 +39,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   scene: { icon: UserRound, cls: "text-teal-400" },
   monster: { icon: Skull, cls: "text-rose-400" },
   hours: { icon: UsersRound, cls: "text-zinc-300" },
+  spawn: { icon: UsersRound, cls: "text-zinc-300" },
   crowd: { icon: UsersRound, cls: "text-zinc-300" },
   move: { icon: MapPin, cls: "text-emerald-400" },
   relation: { icon: HeartHandshake, cls: "text-pink-400" },

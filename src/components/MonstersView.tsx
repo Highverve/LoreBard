@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Gem, Heart, Loader2, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
+import { Gem, Heart, Loader2, MapPin, Paintbrush, Plus, Search, Shield, Skull, Square, Wand2 } from "lucide-react";
 import type { ID, Monster, Threat } from "../types";
 import { useStore } from "../store";
 import { THREATS, blankMonster, threatOf } from "../lib/monsters";
 import { sharedIn } from "../lib/catalogworld";
+import { writeHome } from "../lib/spawngen";
 import { writeCarries } from "../lib/creatureitems";
 import { AT_ONCE, inParallel } from "../lib/pool";
 import { usePaintQueue } from "../lib/paintQueue";
@@ -55,6 +56,7 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
   }, [all, q, threat, type, sorting.compare]);
   const noImage = shown.filter((m) => !m.image);
   const noItems = shown.filter((m) => !m.carries && m.description.trim());
+  const homeless = shown.filter((m) => !m.homes && m.description.trim());
   const [outfit, setOutfit] = useState<{ done: number; total: number; failed: number } | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
@@ -82,6 +84,29 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
     setOutfit(null);
     if (failed && !signal.aborted) useStore.getState().setError(`Couldn't write items for ${failed} of ${list.length} creatures. Try again for those.`);
   };
+  const [settling, setSettling] = useState<{ done: number; total: number } | null>(null);
+  /** A home for every creature shown that has none. */
+  const settle = async () => {
+    const { signal } = (stop.current = new AbortController());
+    const list = homeless;
+    let [done, failed] = [0, 0];
+    setSettling({ done, total: list.length });
+    await inParallel(list, AT_ONCE, async (m) => {
+      try {
+        const st = useStore.getState();
+        const home = await writeHome(st.settings, m, st.worlds[m.worldIds.includes(world) ? world : m.worldIds[0]], sharedIn(Object.values(st.monsters), world, st.worlds), signal);
+        const now = useStore.getState().monsters[m.id];
+        if (!signal.aborted && now && !now.homes && home.homes) st.saveMonster({ ...now, ...home });
+      } catch (err) {
+        if (signal.aborted) return;
+        console.warn(`No home for ${m.name}`, err);
+        failed++;
+      }
+      if (!signal.aborted) setSettling({ done: ++done, total: list.length });
+    }, signal);
+    setSettling(null);
+    if (failed && !signal.aborted) useStore.getState().setError(`Couldn't find homes for ${failed} of ${list.length} creatures. Try again for those.`);
+  };
   const drawing = !!job.abort && (!!job.current?.monsterId || job.queue.some((s) => s.monsterId));
   const preset = worlds[world]?.id;
 
@@ -98,7 +123,12 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
               <Paintbrush size={14} /> Draw {noImage.length} missing portrait{noImage.length === 1 ? "" : "s"}
             </button>
           )}
-          {noItems.length > 0 && !outfit && (
+          {homeless.length > 0 && !settling && !outfit && (
+            <button className="btn-ghost" title="Work out where every creature shown lives, so it can turn up there" onClick={() => void settle()}>
+              <MapPin size={14} /> Homes for {homeless.length}
+            </button>
+          )}
+          {noItems.length > 0 && !outfit && !settling && (
             <button className="btn-ghost" title="Make items for every creature shown that has none: hide, fangs, meat, and what it carries" onClick={() => void giveItems()}>
               <Gem size={14} /> Items for {noItems.length}
             </button>
@@ -113,6 +143,15 @@ export function MonstersView({ world, tabs }: { world: ID | "none"; tabs: ReactN
       </header>
       {tabs}
 
+      {settling && (
+        <div className="mx-6 mt-3 flex items-center gap-2 rounded-lg bg-white/4 px-3 py-2 text-sm text-parchment">
+          <Loader2 size={14} className="animate-spin" />
+          Finding homes: {settling.done} of {settling.total} creatures
+          <button className="btn-ghost ml-auto py-0.5" onClick={() => (stop.current?.abort(), setSettling(null))}>
+            <Square size={12} /> Stop
+          </button>
+        </div>
+      )}
       {outfit && (
         <div className="mx-6 mt-3 flex items-center gap-2 rounded-lg bg-white/4 px-3 py-2 text-sm text-parchment">
           <Loader2 size={14} className="animate-spin" />

@@ -1,11 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronRight, Flag, GripVertical, House, Loader2, Lock, LockOpen, Map as MapIcon, MapPin, Plus, Wand2, X } from "lucide-react";
+import { ChevronRight, Flag, GripVertical, House, Loader2, Lock, LockOpen, Map as MapIcon, MapPin, Plus, Skull, Wand2, X } from "lucide-react";
 import type { ID, Location, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
 import { InteriorSelect } from "./InteriorSelect";
 import { PopulationSelect } from "./PopulationSelect";
+import { PlaceDanger } from "./SpawnParts";
+import { judgeThreats, usualDensity } from "../lib/spawngen";
 import { PlaceThings } from "./ThingEditor";
 import { GenerateButton, TextArea } from "./form";
 import { writeLocationDescription } from "../lib/fieldgen";
@@ -95,7 +97,7 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
   const [genIn, setGenIn] = useState<ID | undefined | null>(null);
   const addGenerated = (drafts: LocationDraft[], parentId?: ID) => {
     if (!drafts.length) return;
-    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, restricted: d.restricted, population: d.population, parentId }));
+    const locs: Location[] = drafts.map((d) => ({ id: newId(), name: d.name, description: d.description, interior: d.interior, restricted: d.restricted, population: d.population, threat: d.threat, density: d.density, parentId }));
     setW((x) => ({ ...x, locations: [...x.locations, ...locs], startingLocationId: x.startingLocationId ?? locs[0].id }));
     if (parentId) setOpen((s) => new Set(s).add(parentId));
   };
@@ -110,6 +112,26 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
       useStore.getState().setError(err instanceof Error ? err.message : "Setting the interiors failed.");
     } finally {
       setJudging(false);
+    }
+  };
+  const calm = w.locations.filter((l) => !l.threat).length;
+  const [weighing, setWeighing] = useState<number | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const setThreats = async () => {
+    const { signal } = (stop.current = new AbortController());
+    setWeighing(0);
+    try {
+      const found = await judgeThreats({ settings: useStore.getState().settings, places: w.locations.filter((l) => !l.threat), all: w.locations, signal, onDone: setWeighing });
+      if (signal.aborted) return;
+      setW((x) => {
+        const locations = x.locations.map((l) => (!l.threat && found.has(l.id) ? { ...l, threat: found.get(l.id) } : l));
+        return { ...x, locations: locations.map((l) => (found.has(l.id) && !l.density ? { ...l, density: usualDensity(locations, l) } : l)) };
+      });
+    } catch (err) {
+      if (!signal.aborted) useStore.getState().setError(err instanceof Error ? err.message : "Setting the threats failed.");
+    } finally {
+      setWeighing(null);
     }
   };
   const addLoc = (parentId?: ID) => {
@@ -182,6 +204,11 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                 onClick={setInteriors}
               >
                 {judging ? <Loader2 size={14} className="animate-spin" /> : <House size={14} />} Set interiors
+              </button>
+            )}
+            {calm > 0 && (
+              <button className="btn-ghost" disabled={weighing !== null} title={`Have the model say how dangerous each of the ${calm} place${calm === 1 ? "" : "s"} without a threat is. Ones you set yourself stay.`} onClick={setThreats}>
+                {weighing !== null ? <Loader2 size={14} className="animate-spin" /> : <Skull size={14} />} {weighing !== null ? `${weighing} of ${calm}` : "Set threats"}
               </button>
             )}
             <button className="btn-ghost border border-ember/25 text-ember" title="Have the model invent places for this world" onClick={() => setGenIn(undefined)}>
@@ -302,6 +329,7 @@ function PlacesEditor({ original, tabs }: { original: World; tabs: ReactNode }) 
                         </select>
                         <InteriorSelect places={w.locations} loc={loc} onChange={(interior) => updateLoc(loc.id, { interior })} />
                         <PopulationSelect loc={loc} onChange={(population) => updateLoc(loc.id, { population })} />
+                        <PlaceDanger places={w.locations} loc={loc} onChange={(p) => updateLoc(loc.id, p)} />
                       </div>
                       <div className="mt-1">
                         <div className="mb-1.5 flex items-center justify-end gap-2">

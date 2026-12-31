@@ -436,7 +436,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
       signal,
       setRunning,
       write: async (idea, n) => {
-        const d = await writeMonster(settings, idea, withFeel(w), signal);
+        const d = await writeMonster(settings, idea, withFeel(w), signal, Object.values(useStore.getState().monsters).filter((m) => m.worldIds.includes(w.id)));
         const has = await carriesFor(settings, { ...d, worldIds: [w.id] }, withFeel(w), signal);
         if (signal.aborted) return;
         const now = Date.now();

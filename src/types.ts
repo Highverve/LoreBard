@@ -65,6 +65,32 @@ export type Rarity = "common" | "uncommon" | "rare" | "very_rare" | "legendary" 
 
 /** How dangerous a monster is, from fodder to world-ending. See lib/monsters.ts. */
 export type Threat = "harmless" | "minion" | "standard" | "elite" | "boss" | "legendary";
+/** The strongest creature that turns up in a place. */
+export type PlaceThreat = Threat | "none";
+/** How often creatures turn up there, next to the usual. */
+export type Density = "low" | "normal" | "high" | "top";
+
+/** Where a creature lives (see lib/spawns.ts). Everything set has to fit; nothing set: it doesn't turn up by itself. */
+export interface Homes {
+  anywhere?: boolean;
+  /** These places, and all inside them. */
+  placeIds?: ID[];
+  climates?: ID[];
+  /** Kinds of place, by key, or own words to look for in a place's name and description. */
+  kinds?: string[];
+}
+
+/** How creatures turn up by themselves in a world. */
+export interface SpawnRules {
+  /** In percent, for each threat, at normal density. */
+  chances: Record<Threat, number>;
+  /** Hours until a place rolls again. */
+  hours: number;
+  /** Hours each threat stays about after turning up; 0 = for good. */
+  stays: Record<Threat, number>;
+  /** Rests can be broken into. */
+  ambush: boolean;
+}
 
 /**
  * A creature in the bestiary (the Monsters tab). In a chat, each one that
@@ -94,6 +120,9 @@ export interface Monster {
   body?: BodyPlan;
   /** Can talk; otherwise it only acts and makes sounds. */
   speaks: boolean;
+  homes?: Homes;
+  /** When it is about. Unset: day and night. */
+  active?: "day" | "night";
   /** Worlds that use it; empty = any world. */
   worldIds: ID[];
   /** Portrait (an image ref). */
@@ -539,6 +568,8 @@ export interface Rules {
   weaponKinds?: WeaponKind[];
   /** What differs from the usual: see DEFAULT_LEVELS. */
   levels?: Partial<LevelRules>;
+  /** What differs from the usual: see DEFAULT_SPAWNS. */
+  spawns?: Partial<SpawnRules>;
   /** Unset: the ones built in. */
   actionTypes?: ActionType[];
   effects: Effect[];
@@ -707,6 +738,10 @@ export interface Location {
   restricted?: boolean;
   /** How many people are about there, at most (see lib/population.ts). Unset = guessed from the name and description. */
   population?: Population;
+  /** The strongest creature that turns up there. Unset: as the place around it. */
+  threat?: PlaceThreat;
+  /** How often they do. Unset: as the place around it. */
+  density?: Density;
   /** A stop on the way between two places on its map (see lib/travel.ts): the road's two ends, and the landmark it was drawn from. */
   between?: { from: ID; to: ID; landmarkId: ID; kind: LandmarkKind };
   /** Objects standing here: chests, doors, torches. Unset = given some when a story first arrives (see lib/things.ts). */
@@ -1559,7 +1594,10 @@ type EventKind =
   /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */
   | { type: "clock"; at: number; round: number; bars: string[]; /** Marks already reached whose effect has happened, as "who|bar|effect": it happens again once the bar has been off the mark. */ struck?: string[] }
   /** In-game time passes: travel, a rest, waiting, "the next morning". */
-  | { type: "time"; minutes: number; reason: string }
+  /** cut: how much of a rest there was, 0-1, before something broke into it. */
+  | { type: "time"; minutes: number; reason: string; cut?: number }
+  /** Rolled what turns up in a place, whatever came of it. */
+  | { type: "spawn"; placeId: ID; found?: string }
   /**
    * The sky: how it stands from here on, and what just changed. The weather itself follows
    * from the time, the region and the adventure's seed (see lib/climate.ts).

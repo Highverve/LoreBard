@@ -18,6 +18,7 @@ import { holidayText } from "./culture";
 import { childHere, ofDesire, ROMANTIC } from "./minors";
 import { calendarOf, chatTime, spanLabel, timeEvent, travelMinutes, untilDayPart } from "./calendar";
 import { peopleHere } from "./population";
+import { MOVED_ON, rollAmbush, whereNow } from "./spawns";
 import { neededHere } from "./errands";
 import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
 import { foundPlace, guessInside } from "./travel";
@@ -420,6 +421,28 @@ export interface ResolveContext {
   yes?: (question: string) => boolean;
   /** Which thing an effect that removes defects is for. */
   lifting?: string;
+  /** Something may break into a rest: nobody has told yet that it went by quietly. */
+  mayWake?: boolean;
+}
+
+/** How many of a creature the group can take on, going by its health now. */
+function fairFor(ctx: ResolveContext, sheet: Monster, wanted: number): number {
+  const group = ctx.chat.participants.filter((p) => p.characterId === ctx.chat.playerCharacterId || p.status === "group").flatMap((p) => {
+    const st = ctx.states[p.characterId];
+    return st ? [{ hp: st.resources[HP] ?? 0, level: levelOf(ctx, p.characterId) }] : [];
+  });
+  return fairNumber(sheet, wanted, group);
+}
+
+/**
+ * What the game rolled comes into the scene: a card of its own, for the story
+ * to tell. Only as many as bring the living here up to the number rolled, so
+ * a place fills and empties, but never piles up. `leaving`: on their way out.
+ */
+export function turnUp(ctx: ResolveContext, { sheet, count }: { sheet: Monster; count: number }, leaving: ID[] = []): GameEvent[] {
+  const here = ctx.chat.participants.filter((p) => p.monster && p.status === "scene" && !leaving.includes(p.characterId) && ctx.states[p.characterId] && ctx.characters[p.characterId] && !isDown(ctx.characters[p.characterId], ctx.states[p.characterId])).length;
+  const more = fairFor(ctx, sheet, count) - here;
+  return more <= 0 ? [] : newInstances(ctx.chat, sheet, more, [], "", ctx.catalog).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -2480,11 +2503,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const p = ctx.chat.participants.find((x) => x.characterId === i.id);
         return i.sheet.name === sheet.name && p && isPresent(p) && !ctx.states[i.id]?.conditions.includes(DEAD);
       }).length + spawned.filter((i) => i.sheet.name === sheet.name).length;
-      const group = ctx.chat.participants.filter((p) => p.characterId === ctx.chat.playerCharacterId || p.status === "group").flatMap((p) => {
-        const st = ctx.states[p.characterId];
-        return st ? [{ hp: st.resources[HP] ?? 0, level: levelOf(ctx, p.characterId) }] : [];
-      });
-      let n = fairNumber(sheet, Math.min(8, Math.max(1, Math.round(a.count ?? 1))), group) - alive;
+      let n = fairFor(ctx, sheet, Math.min(8, Math.max(1, Math.round(a.count ?? 1)))) - alive;
       // One that was left behind or slipped away comes back as itself, wounds and all.
       for (const i of ctx.chat.monsters ?? []) {
         if (n <= 0) break;
@@ -2501,7 +2520,21 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "rest": {
       const cal = calendarOf(ctx.world);
       // The group rests together: one span of time, however many rest (and even if the DM names no one we know).
-      if (!events.some((e) => e.type === "time" && /rest$/.test(e.reason))) push(timeEvent(a.length === "short" ? cal.shortRest : cal.longRest, a.length === "short" ? "short rest" : "long rest"));
+      let rest = events.find((e) => e.type === "time" && /rest$/.test(e.reason));
+      if (!rest) {
+        const [minutes, name] = a.length === "short" ? [cal.shortRest, "short rest"] : [cal.longRest, "long rest"];
+        const at = ctx.mayWake ? whereNow(ctx.chat, ctx.world, ctx.bestiary ?? [], (ctx.now ?? chatTime(ctx.chat, ctx.world)) + minutes / 2) : undefined;
+        const rolled = at ? rollAmbush(at, a.length !== "short") : undefined;
+        const came = rolled ? turnUp(ctx, rolled) : [];
+        const comes = came.length ? rolled : undefined;
+        const cut = 0.25 + Math.random() * 0.5;
+        rest = comes ? { type: "time", minutes: Math.round(minutes * cut), reason: "broken rest", cut } : timeEvent(minutes, name);
+        push(rest);
+        // The rest was this place's roll: no second one the moment they wake.
+        if (at) push({ type: "spawn", placeId: at.place.id, ...(comes && { found: comes.sheet.name }) });
+        came.forEach(push);
+      }
+      const share = (rest.type === "time" && rest.cut) || 1;
       const actor = findParticipant(ctx, a.actor);
       if (!actor || a.length === "short") return;
       const st = ctx.states[actor.id];
@@ -2511,10 +2544,11 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         // Rest returns every bar to where it starts (full HP, calm Arousal...); a full bar includes levels gained here.
         const start = r.start === undefined ? barMax(r, st) : barStart(r);
         const cur = st.resources[r.key] ?? start;
-        if (cur !== start) push(resourceEvent(actor.id, r.key, start - cur, "long rest"));
+        const back = Math.trunc((start - cur) * share);
+        if (back) push(resourceEvent(actor.id, r.key, back, share < 1 ? "broken rest" : "long rest"));
       }
       // A night's sleep does an injury more good than a day on their feet.
-      for (const a of injuriesOf(st)) {
+      if (share === 1) for (const a of injuriesOf(st)) {
         const l = a.effect.lasts;
         if (typeof l === "object") push({ type: "effect", change: "start", actorId: actor.id, effect: { ...a.effect, lasts: { ...l, n: Math.max(1, l.n - RESTED) } }, at: a.at, round: a.round, reason: "mending" });
       }
@@ -2731,6 +2765,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
         case "enter":
           return `${who} enters the scene`;
         case "leave":
+          if (e.reason === MOVED_ON) return `${who} has moved on`;
           return `${who} leaves${e.reason ? ` ${e.reason}` : ""}`;
         case "join":
           return `${who} joins the group`;
@@ -2748,6 +2783,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "monster":
       return `${e.instance.name} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
     case "hours":
+    case "spawn":
       return "";
     case "crowd":
       return e.change === "add"

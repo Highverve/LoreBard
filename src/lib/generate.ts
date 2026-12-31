@@ -5,7 +5,9 @@
  */
 import { shortPlace } from "./scene";
 import { POPULATIONS, isPopulation } from "./population";
-import type { Population } from "../types";
+import type { Density, PlaceThreat, Population } from "../types";
+import { PLACE_THREATS, isPlaceThreat } from "./spawns";
+import { THREAT_GUIDE, usualDensity, writeHome } from "./spawngen";
 import { BUILDS, FITS, guessFit, racesOf } from "./body";
 import { loreOf } from "./lore";
 import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
@@ -947,7 +949,7 @@ const PICTURE_RULE =
   "When it is shaped like a person but isn't one (a statue, a figure of light, of stone, of roots, of shadow), say what it is made of first (\"tall figure of cracked grey stone\"), never just \"humanoid\". " +
   "Then its most unusual features, then colours and texture. Never compare its size or body to a common animal (\"rabbit-sized\", \"like a squirrel\") unless it truly looks like that animal; describe the shape itself. No name, no lore, no behaviour.";
 
-export async function writeMonster(settings: Settings, idea: MonsterIdea, world?: World, signal?: AbortSignal): Promise<MonsterDraft> {
+export async function writeMonster(settings: Settings, idea: MonsterIdea, world?: World, signal?: AbortSignal, /** The creatures there are already, to spread the homes. */ others: Monster[] = []): Promise<MonsterDraft> {
   const t = threatOf(idea.threat);
   const r = await completeJSON<{
     description: string;
@@ -1019,6 +1021,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     abilities,
     speaks: !!r.speaks,
     ...(r.build in BUILDS && { body: r.build as Monster["body"] }),
+    ...(await writeHome(settings, { ...idea, description: r.description, behavior: r.behavior }, world, others, signal)),
     attacks: attacks.length ? attacks : [attack("Attack", t.dice)],
   };
 }
@@ -1052,6 +1055,8 @@ export interface LocationDraft {
   /** Not open to just anyone. */
   restricted?: boolean;
   population?: Population;
+  threat?: PlaceThreat;
+  density?: Density;
 }
 
 /** Which of these places are under a roof or the ground, going by what is written of them. */
@@ -1128,7 +1133,7 @@ The world's description and lore are background only: use them lightly and only 
       profile: settings.chatModel,
       signal,
       schemaName: "locations",
-      maxTokens: 120 * n + 80,
+      maxTokens: 130 * n + 80,
       temperature: 0.9,
       schema: {
         type: "object",
@@ -1137,7 +1142,7 @@ The world's description and lore are background only: use them lightly and only 
             type: "array",
             minItems: n,
             maxItems: n,
-            items: { type: "object", properties: { name: str, description: str, interior: { type: "boolean" }, population: { type: "string", enum: POPULATIONS.map((p) => p.key) }, ...(parent && { restricted: { type: "boolean" } }) }, required: ["name", "description", "interior", "population", ...(parent ? ["restricted"] : [])] },
+            items: { type: "object", properties: { name: str, description: str, interior: { type: "boolean" }, population: { type: "string", enum: POPULATIONS.map((p) => p.key) }, threat: { type: "string", enum: PLACE_THREATS.map((t) => t.key) }, ...(parent && { restricted: { type: "boolean" } }) }, required: ["name", "description", "interior", "population", "threat", ...(parent ? ["restricted"] : [])] },
           },
         },
         required: ["locations"],
@@ -1150,7 +1155,8 @@ ${focus}
 - name: a proper place name, 1-4 words, Title Case, original to this world. Only its own name: never with the place it lies in before or after it ("Textile Quarter", not "Eastern Island - Textile Quarter"). Vary the naming: not every name "The X Y".
 - description: 1-2 sentences: what it looks like and what happens there. Concrete and evocative.
 - interior: true if it is under a roof or underground, where weather can't reach (a tavern, a hall, a cave); false if it is open to the sky (a region, a town, a street, a courtyard).
-- population: how many people are usually about at one spot of it: ${POPULATIONS.map((p) => `${p.key} = ${p.about}`).join("; ")}.${parent ? `
+- population: how many people are usually about at one spot of it: ${POPULATIONS.map((p) => `${p.key} = ${p.about}`).join("; ")}.
+- threat: ${THREAT_GUIDE}.${parent ? `
 - restricted: true ONLY if strangers are kept out: a prison, a vault, a ruler's private rooms, a guarded store. False for anywhere people come and go (a tavern, a shop, a temple, a street, a ruin). Most places are false.` : ""}
 Do not reuse these names: ${[...taken].join(", ") || "none"}.${
             overusedWords([...taken]).length ? `\nThese words are already in several names; use none of them in a new name: ${overusedWords([...taken]).join(", ")}.` : ""
@@ -1170,8 +1176,13 @@ Do not reuse these names: ${[...taken].join(", ") || "none"}.${
       const name = shortPlace(l.name ?? "", parent?.name);
       if (!name || taken.has(name.toLowerCase())) continue;
       taken.add(name.toLowerCase());
-      out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true, ...(isPopulation(l.population) && { population: l.population }), ...(parent && l.restricted === true && { restricted: true }) });
+      out.push({ name, description: l.description?.trim() ?? "", interior: l.interior === true, ...(isPopulation(l.population) && { population: l.population }), ...(isPlaceThreat(l.threat) && { threat: l.threat }), ...(parent && l.restricted === true && { restricted: true }) });
     }
   }
-  return out.slice(0, want);
+  // Deep places hold more of what lives there.
+  return out.slice(0, want).map((d) => {
+    const place: Location = { ...d, id: "new", parentId };
+    const density = usualDensity([...world.locations, place], place);
+    return density ? { ...d, density } : d;
+  });
 }

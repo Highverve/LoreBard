@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Spawns**: creatures turn up by themselves where they live.
+  - Each place has a threat, from No threat to Legendary: the strongest creature that turns up there. Unset, it's as the place around it. A density, from Low to Very high, makes it more or less often.
+  - Each creature has Lives in (kinds of place, words of your own, climates, places, or anywhere) and is about by day, by night or both.
+  - Rolled on arriving somewhere, and again every few hours, also while you stay. Strongest first.
+  - Each roll picks a number, higher where it's denser, and only tops the place up to it. With that many about already, nothing new comes.
+  - Creatures wait where you left them until their time is up, then a card says they've moved on. How long they stay is set for each threat. Ones an active quest speaks of stay.
+  - Ambushes: a rest outdoors or somewhere dangerous can be broken. It gives back only its share, the narrator tells what came, and the fight starts.
+  - The DM can still bring creatures in when the story calls for it, but only ones that live there, and no stronger than the place. Quests and creatures already met can go over that.
+  - Rules > Spawns sets the chance for each threat, how long it stays, the hours between rolls, and whether rests are ambushed.
+  - Set threats (Places) and Homes for (Characters > Creatures) fill these in for worlds you already have. New places, creatures and worlds come with them.
 - **Item actions**: click something you carry to open its card, with what it is, its bars and what can be done with it, such as Eat, Drink, Read, Light, Throw, Equip, Inspect or Drop.
   - The card opens under the item and closes when the mouse leaves it, on Esc, or on a click elsewhere.
   - Rules > Item actions sets them for each world, by kind and tags. An action can take a roll, pick a target, change bars, change the item's own bars, bring effects, use the item up, or leave something else behind. Use is for items with nothing else to do.

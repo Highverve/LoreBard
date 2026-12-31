@@ -17,7 +17,7 @@ import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, nature
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, effectOf, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States } from "./mechanics";
+import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
 import { barredBy } from "./access";
@@ -53,6 +53,7 @@ import { isNight } from "./climate";
 import { writeErrands } from "./errandgen";
 import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
 import { peopleHere } from "./population";
+import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
 import { keepUp } from "./chronicle";
@@ -68,7 +69,7 @@ import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { blankItem, copyFields, itemsForWorld } from "./items";
 import { containerTable, fits, FRESH, wants, worldLoot } from "./loot";
-import { isMonsterCharacter, monstersForWorld, newInstances, withMonsters } from "./monsters";
+import { bestiaryMatch, isMonsterCharacter, monstersForWorld, newInstances, oneOf, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -537,7 +538,7 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
     ? beatPrompt({ ...base, history: history.filter((m) => m.id !== told.id) }, mover, activeText(told), told.action, told.swipes[told.activeSwipe]?.events ?? [])
     : beat && turn && (turn.plan.kind !== "talk" || (mute && !chat.messages[idx].aside)) && speaker.kind === "character"
       ? beatPrompt(base, speaker.character, `${turn.plan.label}.`, turn.plan.action, turn.events, !mute)
-      : buildPrompt({ ...base, speaker, beat, items: catalogFor(world?.id), quests: beat ? undefined : questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character : speaker.kind === "crowd" ? speaker.member : "narrator"), plan: turn });
+      : buildPrompt({ ...base, speaker, beat, items: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), quests: beat ? undefined : questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character : speaker.kind === "crowd" ? speaker.member : "narrator"), plan: turn });
 
   state().setGenerating({ chatId, messageId, abort, phase: "writing" });
 
@@ -1164,7 +1165,9 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const after = structuredClone(states);
     const now = chatTime(chat, world, idx + 1);
     const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, told: chat.messages[idx].role === "user" ? toldLately(chat, idx, placeOf(chat, world, chat.currentLocationId)) : undefined, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.some(spends) && fightOf(chat) && !msg.turn ? 1 : 0) };
-    const resolved = fresh.length ? resolveActions(fresh, rules, { ignoreOutsiders: true, speakerId }) : [];
+    const kept = keepOut(chat, characters, world, fresh, now);
+    const resolved = fresh.length ? resolveActions(fresh, { ...rules, mayWake: msg.role === "user" && !inFight }, { ignoreOutsiders: true, speakerId }) : [];
+    resolved.push(...kept);
     // What someone else opens is theirs to look into: you do that by opening it yourself.
     if (msg.role === "character") for (const e of resolved) if (e.type === "thing" && e.change === "set") delete e.look;
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
@@ -1221,6 +1224,7 @@ const NEWLY = 6;
  */
 async function settleIn(chatId: ID): Promise<boolean> {
   changeOfHours(chatId);
+  wildlife(chatId);
   const { chat, world, settings } = context(chatId);
   const place = placeOf(chat, world, chat?.currentLocationId);
   if (!chat || !world || !place || !chat.messages.length || fightOf(chat)) return true;
@@ -1270,6 +1274,87 @@ async function settleIn(chatId: ID): Promise<boolean> {
     state().setGenerating(null);
   }
   return !abort.signal.aborted;
+}
+
+/** What the active quests say, to tell which creatures belong to them. */
+const questWords = (chat: Chat) => Object.values(deriveQuestLog(chat)).filter((q) => q.status === "active").map((q) => JSON.stringify(q.quest)).join(" ").toLowerCase();
+
+/**
+ * The creatures of a place come and go: the ones that have been about long
+ * enough move on, and every few hours the place rolls for new ones, whether
+ * the group just came, came back or stayed.
+ */
+function wildlife(chatId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat?.messages.length || !settings.dmResolveActions || fightOf(chat)) return;
+  const states = deriveStates(chat, characters);
+  const now = chatTime(chat, world);
+  const old = outstayed(chat, world, now);
+  const quests = old.size ? questWords(chat) : "";
+  const here = chat.participants.flatMap((p) => (p.monster && p.status === "scene" && states[p.characterId] && !isDown(characters[p.characterId], states[p.characterId]) ? (chat.monsters?.find((m) => m.id === p.characterId) ?? []) : []));
+  const leave = here.filter((m) => old.has(m.id) && !quests.includes(m.sheet.name.toLowerCase()));
+  const events: GameEvent[] = leave.map((m) => ({ type: "scene", change: "leave", characterId: m.id, reason: MOVED_ON, auto: true }));
+
+  const at = whereNow(chat, world, bestiaryFor(world?.id), now);
+  const last = at && lastRoll(chat, world, at.place.id);
+  const due = at && (last === undefined || now - last >= spawnRules(world).hours * 60);
+  // Nothing walks in on those who stay in a house full of people.
+  if (at && due && !(last !== undefined && last >= (arrivedAt(chat, world) ?? -Infinity) && isSheltered(at))) {
+    const rolled = rollSpawn(at);
+    const come = rolled ? turnUp({ chat, characters, world, states, catalog: catalogFor(world?.id) }, rolled, leave.map((m) => m.id)) : [];
+    events.push({ type: "spawn", placeId: at.place.id, ...(come.length && rolled && { found: rolled.sheet.name }) }, ...come);
+  }
+  if (!events.length) return;
+  addEvents(chatId, events);
+  applyMoves(chatId, events);
+}
+/** When the group came to where it is, in the story's time. */
+function arrivedAt(chat: Chat, world: World | undefined): number | undefined {
+  const came = arrivalOf(chat, world);
+  return came && chatTime(chat, world, came.at + 1);
+}
+
+/** Creatures the story brings in where they can't be: what never came near is told as that, and the rest are no stronger than the place allows. */
+function keepOut(chat: Chat, characters: Record<ID, Character>, world: World | undefined, actions: Action[], now: number): GameEvent[] {
+  const bestiary = bestiaryFor(world?.id);
+  const at = actions.some((a) => a.kind === "monster_add") ? whereNow(chat, world, bestiary, now) : undefined;
+  if (!at) return [];
+  const notes: GameEvent[] = [];
+  // A quest that speaks of it, or one met before: it belongs to the story.
+  const quests = questWords(chat);
+  for (let i = actions.length - 1; i >= 0; i--) {
+    const a = actions[i];
+    if (a.kind !== "monster_add") continue;
+    const sheet = bestiaryMatch(bestiary, a.name);
+    if (quests.includes(oneOf(a.name).toLowerCase()) || (sheet && quests.includes(sheet.name.toLowerCase())) || chat.monsters?.some((m) => sameBeast(a.name, a.detail ?? "", m) && characters[m.id])) continue;
+    const may = mayCome(at, sheet, a.threat);
+    if (may === "yes") continue;
+    if (may !== "no") {
+      a.threat = may;
+      continue;
+    }
+    actions.splice(i, 1);
+    const name = oneOf(sheet?.name ?? a.name);
+    notes.push({ type: "note", text: `The ${name.toLowerCase()} keeps its distance, and is gone again`, auto: true });
+  }
+  return notes;
+}
+
+/** What broke into the rest just now, if anything did. */
+function wokenBy(chat: Chat | undefined): ID[] {
+  const last = chat?.messages[chat.messages.length - 1];
+  const events = last?.swipes[last.activeSwipe]?.events ?? [];
+  return events.some((e) => e.type === "time" && e.cut) ? events.flatMap((e) => (e.type === "monster" ? [e.instance.id] : [])) : [];
+}
+
+/** The narrator tells what breaks into the rest, and the fight is on. */
+async function wake(chatId: ID, ids: ID[]) {
+  await newTurn(chatId, { kind: "narrator" });
+  const { chat, characters } = context(chatId);
+  if (!chat || stopRequested || fightOf(chat)) return;
+  const states = deriveStates(chat, characters);
+  const foes = ids.filter((id) => chat.participants.some((p) => p.characterId === id && isPresent(p)) && characters[id] && states[id] && !isDown(characters[id], states[id])).map((id) => characters[id]);
+  if (foes.length) addEvents(chatId, [startEvent(foes)]);
 }
 
 /** Back at a place after a good while, by day where they left it at night or the other way round: other people are about. */
@@ -1924,6 +2009,10 @@ async function letSceneAnswer(chatId: ID) {
   const { chat } = context(chatId);
   // In a fight, everyone else takes their turn once you've used yours.
   if (chat && fightOf(chat)) return chat.messages[chat.messages.length - 1]?.turn ? fightRound(chatId) : undefined;
+  const woken = wokenBy(chat);
+  if (woken.length) return wake(chatId, woken);
+  // Before anyone is picked to answer: what has turned up may be one of them.
+  wildlife(chatId);
   const since = chat?.messages.length ?? 0;
   const responders = await pickResponders(chatId);
   const unseen = wentUnseen(chatId);
@@ -2281,7 +2370,7 @@ function finishAction(chatId: ID, action: Action, description: string, yes?: Res
   logAction(chatId, action, description, yes);
   // Used your turn in a fight: the others take theirs.
   const { chat } = context(chatId);
-  if (!chat || !fightOf(chat) || !chat.messages[chat.messages.length - 1]?.turn) return;
+  if (!chat || !(wokenBy(chat).length || (fightOf(chat) && chat.messages[chat.messages.length - 1]?.turn))) return;
   stopRequested = false;
   void letSceneAnswer(chatId);
 }
@@ -2294,7 +2383,7 @@ function logAction(chatId: ID, action: Action, description: string, yes?: Resolv
   const states = deriveStates(chat, characters);
   // What you try uses your turn, unless the engine refused it.
   const mine = "actor" in action && findParticipant({ chat, characters }, action.actor)?.id === chat.playerCharacterId;
-  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), yes, round: roundsOf(chat) + (mine && takesTurn(action) ? 1 : 0) });
+  const events = resolveActions([action], { chat, characters, world, states, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), yes, mayWake: true, round: roundsOf(chat) + (mine && takesTurn(action) ? 1 : 0) });
   const turn = mine && takesTurn(action) && events.some((e) => e.type !== "note");
   const line = appendMessage(chatId, "system", description, { action, ...(turn && { turn }) }, events);
   syncFight(chatId);

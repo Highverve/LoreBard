@@ -103,7 +103,7 @@ export function GenerateMonstersDialog({ open, onClose, defaultWorldId }: { open
       doing.add(idea.name);
       show();
       try {
-        const d = await writeMonster(settings, idea, world, signal);
+        const d = await writeMonster(settings, idea, world, signal, Object.values(useStore.getState().monsters));
         const has = await carriesFor(settings, { ...d, worldIds: worldId ? [worldId] : [] }, world, signal);
         if (signal.aborted) return;
         done++;

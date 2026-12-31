@@ -17,6 +17,8 @@ import { rarityOf } from "../lib/items";
 import { MONSTER_TYPES, THREATS, attack, monsterAvoid, monsterPrompt, threatOf, typicalStats } from "../lib/monsters";
 import { ABILITIES } from "../lib/mechanics";
 import { rulesOf } from "../lib/rules";
+import { writeHome } from "../lib/spawngen";
+import { HomesField } from "./SpawnParts";
 import { EffectUses } from "./ruleParts";
 import { writeMonsterPicture } from "../lib/generate";
 import { runBatch, usePaintQueue } from "../lib/paintQueue";
@@ -284,6 +286,10 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
           action={<GenerateButton run={write("behavior")} disabled={!d.description.trim()} title="Write its behavior from the description" />}
         >
           <TextArea serif minRows={2} value={d.behavior} onChange={(v) => patch({ behavior: v })} placeholder="Hunts in packs, circles before striking, flees from fire." />
+        </Field>
+
+        <Field label="Lives in" action={<GenerateButton run={async () => patch(await writeHome(settings, d, worlds[d.worldIds[0]], Object.values(useStore.getState().monsters).filter((m) => m.id !== d.id)))} disabled={!d.name.trim() || !d.description.trim()} title="Work it out from the description" />}>
+          <HomesField monster={d} world={worlds[d.worldIds[0]]} onChange={patch} />
         </Field>
 
         <Field label="Attacks">

@@ -384,7 +384,7 @@ export async function runCurated(r: CuratedRun): Promise<{ worldId: ID; skipped:
       signal,
       setRunning: r.onProgress,
       write: forgiving(async (idea, n) => {
-        const d = await writeMonster(settings, idea, withFeel(world()), signal);
+        const d = await writeMonster(settings, idea, withFeel(world()), signal, Object.values(useStore.getState().monsters).filter((m) => m.worldIds.includes(world().id)));
         const has = await carriesFor(settings, { ...d, worldIds: [w.id] }, withFeel(world()), signal);
         if (signal.aborted) return;
         const now = Date.now();

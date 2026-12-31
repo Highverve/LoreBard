@@ -324,7 +324,7 @@ export interface Holding extends Omit<ActiveEffect, "at" | "round"> {
 const happens = (e: Effect) => !!e.bars?.length && !e.every;
 
 /** The mark a bar stands past on each side: the furthest one. */
-function marksOf(r: Resource, value: number, max: number): BarMark[] {
+export function marksOf(r: Resource, value: number, max: number): BarMark[] {
   if (!r.marks?.length) return [];
   const min = barMin(r);
   const at = max > min ? ((value - min) / (max - min)) * 100 : 0;

@@ -17,7 +17,7 @@ import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, nature
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, effectOf, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDown, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
+import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDead, isDown, layAll, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
 import { barredBy } from "./access";
@@ -54,6 +54,7 @@ import { writeErrands } from "./errandgen";
 import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
 import { peopleHere } from "./population";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
+import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
 import { keepUp } from "./chronicle";
@@ -431,7 +432,7 @@ function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
   const { chat, characters, world } = context(chatId);
   const fight = chat && fightOf(chat);
   const back = chat && fight ? settleLoot(chat, characters, fight.from, end) : [];
-  if (chat && fight) appendMessage(chatId, "system", endLine(end), {}, [end, ...back, ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id), back)]);
+  if (chat && fight) appendMessage(chatId, "system", endLine(end), {}, [end, ...back, ...spoilsOf(chat, characters, fight.from, world, catalogFor(world?.id), back), ...helpedUp(chat, characters, deriveStates(chat, characters), end, deathRules(world))]);
 }
 
 /** Takes away the card a fight ended with, when the message that ended it is about to change. */
@@ -1840,7 +1841,7 @@ async function crowdReaction(chatId: ID): Promise<SpeakerRef | null> {
 
 
 export async function sendMessage(chatId: ID, text: string) {
-  if (isBusy() || !state().chats[chatId]) return;
+  if (isBusy() || !state().chats[chatId] || stopped(chatId)) return;
   await exchange(chatId, text);
   // Once everyone has had their say, so nobody changes in the middle of a turn.
   queuePromotions(chatId);
@@ -2361,7 +2362,7 @@ export function castText(caster: Character, given: Character["spells"][number], 
 
 /** A mechanical action the player triggered from the UI (cast, use item, rest, check). */
 export function performAction(chatId: ID, action: Action, description: string) {
-  if (isBusy()) return;
+  if (isBusy() || stopped(chatId)) return;
   if (asksSomething(chatId, action)) return void askFirst(chatId, action).then((yes) => finishAction(chatId, action, description, yes));
   finishAction(chatId, action, description);
 }
@@ -3093,7 +3094,7 @@ export function setInGroup(chatId: ID, characterId: ID, inGroup: boolean) {
 export async function travelTo(chatId: ID, locationId: ID) {
   const { chat, world } = context(chatId);
   const loc = placeOf(chat, world, locationId);
-  if (!loc || locationId === chat.currentLocationId || isBusy() || barredBy(chat, world, locationId)) return;
+  if (!loc || locationId === chat.currentLocationId || isBusy() || stopped(chatId) || barredBy(chat, world, locationId)) return;
   companionsLoot(chatId);
   const from = placeOf(chat, world, chat.currentLocationId);
   const stop = nextStop(chat, world, locationId);
@@ -3190,6 +3191,160 @@ export async function crowdSpeaks(chatId: ID, crowdId: ID) {
   if (isBusy()) return;
   stopRequested = false;
   await newTurn(chatId, { kind: "crowd", id: crowdId });
+}
+
+// ---------------------------------------------------------------------------
+// Going down (lib/death.ts)
+// ---------------------------------------------------------------------------
+
+/** Nothing can be done until it's settled what becomes of you, nor once the adventure is over. */
+function stopped(chatId: ID): boolean {
+  const { chat, characters } = context(chatId);
+  return !!chat && (isOver(chat) || !!deathNow(chat, characters));
+}
+
+const settling = new Set<ID>();
+/** Once everyone has had their say: if you are down for good, settles what comes of it. Whoever still stands gets you up; else the screen comes. */
+export async function checkFall(chatId: ID) {
+  if (settling.has(chatId)) return;
+  settling.add(chatId);
+  try {
+    await allQuiet();
+    const { chat, characters, world, settings } = context(chatId);
+    const fall = chat && settings.dmResolveActions ? fallOf(chat, characters) : undefined;
+    if (!chat || !fall || isBusy()) return;
+    const me = characters[chat.playerCharacterId!];
+    const rules = deathRules(world);
+    const states = deriveStates(chat, characters);
+    const helper = rules.helpYou && !isDead(states[me.id]) ? helperOf(chat, characters, states, fall.end) : undefined;
+    if (helper) return void appendMessage(chatId, "system", `${helper.name} gets ${me.name} up again.`, {}, [{ type: "hp", actorId: me.id, delta: 1, reason: `helped up by ${helper.name}` }]);
+    const dead = rules.mode === "dead" ? livingGroup(chat, characters, states).filter((c) => c.id !== me.id && atZero(c, states[c.id]) && Math.random() * 100 < rules.companions).map((c) => c.id) : [];
+    const cost = rules.mode === "out" ? takeLosses(chat, characters, states, rules) : undefined;
+    const e: DeathEvent = {
+      type: "death", change: "fall", actorId: me.id, mode: rules.mode,
+      ...(fall.by && { by: fall.by }), ...(fall.end && { rounds: fall.end.rounds, slain: fall.end.foes }),
+      ...(rules.mode !== "back" && { hours: hoursOut(rules) }), ...(cost && { lost: cost.lost }), ...(dead.length && { dead }),
+    };
+    const die = (id: ID): GameEvent => ({ type: "scene", change: "die", characterId: id, reason: "slain", locationId: chat.currentLocationId });
+    appendMessage(chatId, "system", rules.mode === "dead" ? `${[me.name, ...dead.map((id) => characters[id].name)].join(", ")} ${dead.length ? "die" : "dies"}.` : `${me.name} goes down.`, {}, [
+      e, ...(cost?.events ?? []), ...(rules.mode === "dead" ? [me.id, ...dead].map(die) : []),
+    ]);
+  } finally {
+    settling.delete(chatId);
+  }
+}
+
+/** The hours go by and the group is somewhere safe; those who were down are up again. `first`: what else happens to begin with, `last`: once they are there. */
+function relocate(chatId: ID, text: (place: string) => string, hours: number, why: string, first: GameEvent[] = [], last: GameEvent[] = [], effects = false): string {
+  const { chat, world } = context(chatId);
+  const place = wakePlace(chat, world);
+  // With nowhere to go, whoever was there goes instead.
+  const gone: GameEvent[] = place ? [] : (chat.monsters ?? []).filter((m) => chat.participants.some((p) => p.characterId === m.id && isPresent(p))).map((m) => ({ type: "scene", change: "leave", characterId: m.id, reason: LEFT_BEHIND }));
+  const name = place?.name ?? placeOf(chat, world, chat.currentLocationId)?.name ?? "";
+  appendMessage(chatId, "system", text(name), {}, [
+    ...first, ...(hours > 0 ? [timeEvent(hours * 60, why)] : []), ...gone, ...(place ? [{ type: "move" as const, locationId: place.id, locationName: place.name }] : []), ...last,
+  ]);
+  // Only now: hunger and the rest have had their hours.
+  const { chat: now, characters } = context(chatId);
+  const states = deriveStates(now, characters);
+  const rules = deathRules(world);
+  const at = { at: chatTime(now, world), round: roundsOf(now) };
+  const events: GameEvent[] = [];
+  const me = characters[now.playerCharacterId ?? ""];
+  // Before they are healed: one of these may lower the most their HP can be.
+  if (effects && me) events.push(...layAll(rules.effects, me, { chat: now, characters, world, states, catalog: catalogFor(world?.id) }));
+  const them = now.participants.filter((p) => isPresent(p) && !p.monster && characters[p.characterId] && states[p.characterId] && atZero(characters[p.characterId], states[p.characterId]) && (p.characterId === me?.id || !isDead(states[p.characterId])));
+  for (const p of them) events.push(...mend(characters[p.characterId], states[p.characterId], rules.health || DEFAULT_DEATH.health, at));
+  addEvents(chatId, events);
+  return name;
+}
+
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? ""));
+
+/** Knocked out: you come round somewhere else, and the narrator tells how you got there. */
+export async function comeRound(chatId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const d = chat && deathNow(chat, characters);
+  if (!d || isBusy()) return;
+  const me = characters[d.e.actorId];
+  const was = placeOf(chat, world, chat.currentLocationId)?.name;
+  const others = livingGroup(chat, characters, deriveStates(chat, characters)).filter((c) => c.id !== me.id).map((c) => c.name);
+  const name = relocate(chatId, (at) => `${me.name} comes round${at ? ` at ${at}` : ""}.`, d.e.hours ?? 0, "out cold", [{ type: "death", change: "wake", actorId: me.id }], [], true);
+  const now = context(chatId);
+  const missing = [...(d.e.lost?.items.map((i) => (i.quantity > 1 ? `${i.quantity} × ${i.name}` : i.name)) ?? []), ...(d.e.lost?.coins ? ["some coins"] : [])];
+  await narrate(
+    chatId,
+    `${me.name} was knocked out${was ? ` at ${was}` : ""}${d.e.by ? ` (${d.e.by})` : ""} and knows nothing of what came after. ${d.e.hours ? `${spanLabel(calendarOf(world), d.e.hours * 60)} later ` : "Now "}${me.name}${others.length ? `, along with ${listed(others)},` : ""} comes round${name ? ` at ${name}` : ""}, hurt but alive. ` +
+      `In 3 to 5 sentences, tell the waking: what is felt and seen first, and what shows how they came to be here (someone found or carried them, they dragged themselves away, or whatever suits the place). ` +
+      `${missing.length ? `Gone, left behind where they fell: ${listed(missing)}. ` : ""}Nobody dangerous is here. ${hourNow(now.chat, world)} Then stop at a moment that invites the player to act.`,
+  );
+}
+
+/** Checkpoint: the story is taken back to before any of it. */
+export function goBack(chatId: ID) {
+  const { chat, characters } = context(chatId);
+  const d = chat && deathNow(chat, characters);
+  if (!d || isBusy()) return;
+  const fall = fallOf({ ...chat, messages: chat.messages.slice(0, d.at) }, characters);
+  deleteFrom(chatId, chat.messages[Math.min(fall?.from ?? d.at, d.at)].id);
+}
+
+/** After a death: the story goes on with someone else, a companion or someone new to it. The dead stay where they fell. */
+export async function goOnAs(chatId: ID, characterId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const d = chat && deathNow(chat, characters);
+  const next = state().characters[characterId];
+  if (!d || !next || isBusy() || characterId === d.e.actorId) return;
+  const late = characters[d.e.actorId];
+  const states = deriveStates(chat, characters);
+  if (states[characterId] && isDead(states[characterId])) return;
+  const where = chat.currentLocationId;
+  const was = placeOf(chat, world, where)?.name;
+  const group = livingGroup(chat, characters, states).filter((c) => c.id !== late.id);
+  const fresh = !group.some((c) => c.id === characterId);
+  const hours = d.e.hours ?? 0;
+  if (fresh) {
+    // The hours go by before they come into it: their hunger has nothing to do with them.
+    appendMessage(chatId, "system", `The story goes on with ${next.name}.`, {}, hours ? [timeEvent(hours * 60, "meanwhile")] : []);
+    const comes: GameEvent[] = [{ type: "scene", change: "enter", characterId }, { type: "scene", change: "join", characterId }];
+    addEvents(chatId, comes);
+    applyMoves(chatId, comes);
+  }
+  setPlayerRole(chatId, characterId);
+  const fallen = chat.participants.filter((p) => p.status === "group" && states[p.characterId] && isDead(states[p.characterId])).map((p) => p.characterId);
+  const others = group.filter((c) => c.id !== characterId);
+  const name = relocate(
+    chatId,
+    (at) => `${listed((fresh ? [next] : [next, ...others]).map((c) => c.name))} ${!fresh && others.length ? "are" : "is"} at ${at || "another place"}.`,
+    fresh ? 0 : hours,
+    "out cold",
+    fallen.map((id): GameEvent => ({ type: "scene", change: "leave", characterId: id, locationId: where })),
+    // They don't know the newcomer yet.
+    fresh ? others.map((c): GameEvent => ({ type: "scene", change: "part", characterId: c.id })) : [],
+  );
+  const now = context(chatId);
+  await narrate(
+    chatId,
+    `${late.name} is dead${was ? `, killed at ${was}` : ""}${d.e.by ? ` (${d.e.by})` : ""}, and stays dead. From here on the player plays ${next.name}. ` +
+      (fresh
+        ? `${next.name} has had no part in the story so far. In 3 to 5 sentences, show ${next.name}${name ? ` at ${name}` : ""} and what they are about there. ${others.length ? `${listed(others.map((c) => c.name))}, who came away from that fight alive, ${others.length > 1 ? "are" : "is"} here too, hurt, and ${next.name} hasn't met them yet. ` : ""}`
+        : `${next.name}${others.length ? ` and ${listed(others.map((c) => c.name))}` : ""} came away alive, and ${others.length ? "are" : "is"}${name ? ` at ${name}` : ""} now, hurt. In 3 to 5 sentences, show this first quiet moment after the loss. `) +
+      `${hourNow(now.chat, world)} Then stop at a moment that invites the player to act.`,
+  );
+}
+
+/** The adventure ends with this death. It can be opened again. */
+export function endStory(chatId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const d = chat && deathNow(chat, characters);
+  if (!d || isBusy()) return;
+  const days = daysSurvived(chat, world);
+  appendMessage(chatId, "system", `The story of ${characters[d.e.actorId].name} ends here${days ? `, after ${days} ${days === 1 ? "day" : "days"}` : ""}.`, {}, [{ type: "death", change: "end", actorId: d.e.actorId }]);
+}
+export function reopenStory(chatId: ID) {
+  const chat = state().chats[chatId];
+  const end = chat && [...chat.messages].reverse().find((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "death" && e.change === "end"));
+  if (end && !isBusy()) deleteMessage(chatId, end.id);
 }
 
 // ---------------------------------------------------------------------------

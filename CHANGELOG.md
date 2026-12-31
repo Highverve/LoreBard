@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Death**: going down now means something, with a screen of its own: black clouds over the story.
+  - Rules > Death picks what happens in each world. Knocked out: you wake in the nearest safe place. Checkpoint: the story goes back to before the fight. Permanent: that character is dead.
+  - The screen comes once a fight to the death is lost, or when you go down outside one with nobody standing to help. It shows what brought you down, rounds lasted, foes slain and what you lost, and on a permanent death the days survived.
+  - Knocked out sets the starting HP, the hours lost, and the share of coins, XP and gear wear. It also sets how many items are left behind, of which kinds, how much of a stack goes (50 to 70% to begin with), and whether equipped ones count. Lost items and coins lie where you fell. Quest items are never lost, and neither is a level.
+  - Effects can be put on you as you wake, from the world's effects and defects or made for it, for as long as you like.
+  - After a permanent death you go on as a companion who lived, as a new character in the same story, or end the adventure, which can be reopened. The body stays where it fell, with its things. Each companion who went down too has a chance of dying.
+  - Companions who win the fight get you up at 1 HP. Fallen companions get up as well. Either can be switched off.
+  - Brawls, contests, captures and robberies end as before.
 - **Spawns**: creatures turn up by themselves where they live.
   - Each place has a threat, from No threat to Legendary: the strongest creature that turns up there. Unset, it's as the place around it. A density, from Low to Very high, makes it more or less often.
   - Each creature has Lives in (kinds of place, words of your own, climates, places, or anywhere) and is about by day, by night or both.
@@ -425,6 +433,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- An effect that lowers or raises an attribute also moves the most of the bars that grow with it while it lasts, such as HP with Constitution.
 - What comes about by itself, such as a bar reaching its mark, an effect starting or ending, a defect showing or an item breaking, has its own card between the messages. Whoever speaks next reacts to it.
 - **Creatures** moved from a tab of their own to the Characters tab, between People and Races.
 - Items, Quests and Creatures show one world at a time, like Characters. "All" and "For any world" are gone from the left panel; items and creatures for any world are listed in every world. "No world" shows only when something belongs to a world that is gone.

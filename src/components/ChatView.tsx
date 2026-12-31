@@ -20,6 +20,7 @@ import { MarksContext } from "./RichText";
 import { marksFor, NO_MARKS } from "../lib/highlight";
 import { itemsForWorld } from "../lib/items";
 import { Chronicle } from "./Chronicle";
+import { DeathGate, DeathScreen } from "./Death";
 import { openChronicle } from "../lib/chronicle";
 import { Backdrop } from "./Backdrop";
 import { CombatCard } from "./CombatCard";
@@ -308,7 +309,10 @@ export function ChatView({ chatId }: { chatId: string }) {
         )}
       </AnimatePresence>
 
-      <Composer chatId={chatId} onSend={toLatest} />
+      <DeathGate chatId={chatId}>
+        <Composer chatId={chatId} onSend={toLatest} />
+      </DeathGate>
+      <DeathScreen chatId={chatId} />
       <Chronicle chatId={chatId} />
     </div>
   );

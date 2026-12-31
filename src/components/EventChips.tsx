@@ -46,6 +46,7 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   quest: { icon: ScrollText, cls: "text-orange-400" },
   effect: { icon: Sparkles, cls: "text-amber-400" },
   clock: { icon: Hourglass, cls: "" },
+  death: { icon: Skull, cls: "text-rose-400" },
   note: { icon: AlertCircle, cls: "text-muted" },
   time: { icon: Hourglass, cls: "text-indigo-400" },
   combat: { icon: Swords, cls: "text-rose-400" },

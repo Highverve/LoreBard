@@ -92,12 +92,12 @@ const OWN = "own";
 export const blankEffect = (name: string): Effect => ({ id: newId(), name, text: "", lasts: { n: 3, unit: "rounds" } });
 
 /** The effects an item or action brings: which, when, on whom, and only if what. */
-export function EffectUses({ value, onChange, rules, action = false, carried = false, name }: { /** On a thing nobody puts on: having it is enough. */ carried?: boolean; value: EffectUse[]; onChange: (v: EffectUse[]) => void; rules: Rules; /** On an action, which has no "worn" or "blow lands". */ action?: boolean; /** The thing's name, for an effect of its own. */ name: string }) {
+export function EffectUses({ value, onChange, rules, action = false, carried = false, plain = false, name }: { /** Always, and on whoever it happens to: nothing to pick there. Defects can be picked too. */ plain?: boolean; /** On a thing nobody puts on: having it is enough. */ carried?: boolean; value: EffectUse[]; onChange: (v: EffectUse[]) => void; rules: Rules; /** On an action, which has no "worn" or "blow lands". */ action?: boolean; /** The thing's name, for an effect of its own. */ name: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const set = (i: number, p: Partial<EffectUse>) => onChange(value.map((u, n) => (n === i ? { ...u, ...p } : u)));
   /** What it can be, and what it already is. */
   const listed = (u: EffectUse) => {
-    const l = u.curse ? (rules.defects ?? []) : rules.effects;
+    const l = u.curse ? (rules.defects ?? []) : plain ? [...rules.effects, ...(rules.defects ?? [])] : rules.effects;
     const now = u.is ? undefined : effectOf(u, rules);
     return now && !l.some((x) => x.id === now.id) ? [now, ...l] : l;
   };
@@ -106,7 +106,7 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
     <div className="space-y-2">
       {value.map((u, i) => {
         const e = effectOf(u, rules);
-        const usual = rules.effects.find((x) => x.id === u.effect)?.lasts;
+        const usual = (rules.effects.find((x) => x.id === u.effect) ?? (plain ? rules.defects?.find((x) => x.id === u.effect) : undefined))?.lasts;
         return (
           <div key={i} className="space-y-2 rounded-xl bg-white/3 p-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -129,14 +129,14 @@ export function EffectUses({ value, onChange, rules, action = false, carried = f
                   ))}
                 </select>
               )}
-              {!stays(u.when) && (
+              {!stays(u.when) && !plain && (
                 <select className="field w-36 px-2 py-1" value={u.self ? "self" : "them"} onChange={(ev) => set(i, { self: ev.target.value === "self" || undefined })}>
                   <option value="them">On the target</option>
                   <option value="self">On the user</option>
                 </select>
               )}
-              <input className="field min-w-24 flex-1 px-2 py-1" value={u.only ?? ""} placeholder="Always, or only if: the wearer is Celestine" title="Left empty, it always works. Written in, the model answers yes or no to it in play." onChange={(ev) => set(i, { only: ev.target.value || undefined })} />
-              <button className="icon-btn size-7" title="Remove" onClick={() => onChange(value.filter((_, n) => n !== i))}>
+              {!plain && <input className="field min-w-24 flex-1 px-2 py-1" value={u.only ?? ""} placeholder="Always, or only if: the wearer is Celestine" title="Left empty, it always works. Written in, the model answers yes or no to it in play." onChange={(ev) => set(i, { only: ev.target.value || undefined })} />}
+              <button className={`icon-btn size-7 ${plain ? "ml-auto" : ""}`} title="Remove" onClick={() => onChange(value.filter((_, n) => n !== i))}>
                 <X size={13} />
               </button>
             </div>

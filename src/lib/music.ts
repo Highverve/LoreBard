@@ -157,7 +157,7 @@ export function newEvents(chat: Chat, seen: Seen | null): { events: GameEvent[];
   for (const m of first ? chat.messages : chat.messages.slice(-TAIL))
     for (const [i, s] of m.swipes.entries())
       for (const e of s.events ?? []) {
-        if (e.type !== "combat" && e.type !== "quest" && e.type !== "xp") continue;
+        if (e.type !== "combat" && e.type !== "quest" && e.type !== "xp" && e.type !== "death") continue;
         const key = keyOf(m.id, i, e);
         if (keys.has(key)) continue;
         // One on another version of the message waits until that one is shown.

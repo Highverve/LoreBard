@@ -92,6 +92,44 @@ export interface SpawnRules {
   ambush: boolean;
 }
 
+/** What going down does in a world (lib/death.ts). */
+export interface DeathRules {
+  /** "out": you come round somewhere else. "back": the story goes back to before it. "dead": that's it for them. */
+  mode: "out" | "back" | "dead";
+  /** What you come round with, in percent of your HP. */
+  health: number;
+  /** How long you're out, in hours, rolled between these. */
+  hours: [number, number];
+  /** Lost of your coins, and of the XP toward your next level, in percent. */
+  coins: number;
+  xp: number;
+  /** How many things are left behind, of which: only what's in the pack, or what's worn and held as well, and only these kinds (none: any). */
+  items: [number, number];
+  /** How much of a stack goes when it's one of those, in percent, rolled between these. */
+  stack: [number, number];
+  worn: boolean;
+  kinds: ItemKind[];
+  /** Worn off the bars of what you wear and hold, in percent. */
+  wear: number;
+  /** What you come round with besides: effects laid on you. */
+  effects: EffectUse[];
+  /** With "dead": the chance for each companion who is down as well, in percent. */
+  companions: number;
+  /** Whoever still stands gets you up once a fight is won, or when you go down outside one. */
+  helpYou: boolean;
+  /** Companions who are down get up as well once a fight is won. */
+  helpThem: boolean;
+}
+
+/** What going down cost. */
+export interface Losses {
+  items: { name: string; quantity: number }[];
+  coins: number;
+  xp: number;
+  /** In percent, when gear wore. */
+  wear?: number;
+}
+
 /**
  * A creature in the bestiary (the Monsters tab). In a chat, each one that
  * appears is a MonsterInstance with its own copy of this sheet.
@@ -570,6 +608,8 @@ export interface Rules {
   levels?: Partial<LevelRules>;
   /** What differs from the usual: see DEFAULT_SPAWNS. */
   spawns?: Partial<SpawnRules>;
+  /** What differs from the usual: see DEFAULT_DEATH. */
+  death?: Partial<DeathRules>;
   /** Unset: the ones built in. */
   actionTypes?: ActionType[];
   effects: Effect[];
@@ -584,6 +624,8 @@ export interface ActiveEffect {
   /** In-game minutes, and the round, it began at. */
   at: number;
   round: number;
+  /** What it does to the most their bars hold, by changing the attribute those grow with. */
+  shift?: Record<string, number>;
 }
 
 export interface CharacterStats {
@@ -1589,6 +1631,11 @@ type EventKind =
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
   | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
+  /**
+   * You went down for good, as far as this fight goes (see lib/death.ts): the screen over the story stands until
+   * "wake" or "end" (the adventure is over). `hours`: how long you will be out.
+   */
+  | { type: "death"; change: "fall" | "wake" | "end"; actorId: ID; mode?: DeathRules["mode"]; by?: string; rounds?: number; slain?: string[]; hours?: number; lost?: Losses; /** Companions who died as well. */ dead?: ID[] }
   /** An effect takes hold of someone, or ends (see lib/rules.ts). */
   | { type: "effect"; change: "start" | "end"; actorId: ID; effect: Effect; by?: ID; at: number; round: number; reason?: string }
   /** The rules have been carried out up to this time and round, for these drifting bars. Never shown. */

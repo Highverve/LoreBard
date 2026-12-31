@@ -89,6 +89,26 @@ export function barsWith(key: Ability, amount: number, c: Character, st: Partici
   return Object.fromEntries((c.stats.resources ?? []).filter((r) => { const by = growthOf(r, rules)?.by; return by && attributeOf(by, rules)?.key === key; }).map((r) => [r.key, more * level]));
 }
 
+/** What a passing change to their attributes does to the most their bars hold: worked out as if they had grown with it. */
+export function barsUnder(abilities: Partial<Record<Ability, number>> | undefined, c: Character, st: ParticipantState): Record<string, number> {
+  const rules = rulesFor(c);
+  const keyOf = (k: Ability) => attributeOf(k, rules)?.key ?? k;
+  /** Two of the six that one attribute stands in for count once: the stronger. */
+  const change = (of: Partial<Record<Ability, number>> | undefined, key: string) =>
+    Object.entries(of ?? {}).reduce((n, [k, x]) => (keyOf(k as Ability) === key && Math.abs(x ?? 0) > Math.abs(n) ? (x ?? 0) : n), 0);
+  const out: Record<string, number> = {};
+  for (const r of c.stats.resources ?? []) {
+    const by = growthOf(r, rules)?.by;
+    const key = by && keyOf(by);
+    const amount = key ? change(abilities, key) : 0;
+    if (!key || !amount) continue;
+    const was = (st.effects ?? []).reduce((n, a) => n + change(a.effect.abilities, key), grownAbilities(c, st)[key] ?? 10);
+    const diff = (modOf(was + amount) - modOf(was)) * (st.level ?? c.stats.level);
+    if (diff) out[r.key] = diff;
+  }
+  return out;
+}
+
 /** Where someone who isn't you puts their points: into what they are already good at and use, a little at a time. */
 export function choosePoints(c: Character, st: ParticipantState): Record<Ability, number> {
   const rules = rulesFor(c);

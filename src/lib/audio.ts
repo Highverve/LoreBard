@@ -150,6 +150,8 @@ export function cuesOf(e: GameEvent, playerId?: ID): MusicCue[] {
         return [];
     }
   if (e.type === "quest" && (e.change === "offer" || e.change === "accept" || e.change === "step" || e.change === "fail" || e.change === "complete")) return [`quest:${e.change}`];
+  // A fight that was lost has been heard already.
+  if (e.type === "death" && e.change === "fall" && !e.rounds) return ["defeat"];
   if (e.type === "xp" && e.levelTo && e.actorId === playerId) return ["level"];
   return [];
 }

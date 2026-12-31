@@ -27,7 +27,7 @@ import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
-import { barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
+import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
@@ -90,7 +90,6 @@ export type States = Record<ID, ParticipantState>;
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
-/** Applies one event to a states map in place. */
 /** A bar's most goes up, and what is in it now goes up with it. */
 function growBars(s: ParticipantState, c: Character, bars: Record<string, number> = {}) {
   for (const [key, gain] of Object.entries(bars)) {
@@ -101,6 +100,25 @@ function growBars(s: ParticipantState, c: Character, bars: Record<string, number
   }
 }
 
+/** An effect on what a bar grows with moves its most; never below 1. What's in it only gives way. */
+function shiftBars(s: ParticipantState, c: Character, by: Record<string, number>): Record<string, number> {
+  const done: Record<string, number> = {};
+  for (const [key, n] of Object.entries(by)) {
+    const r = resourceDef(c, key);
+    if (!r) continue;
+    done[key] = Math.max(n, 1 - barMax(r, s));
+    s.barBonus = { ...s.barBonus, [key]: (s.barBonus?.[key] ?? 0) + done[key] };
+    s.resources[key] = Math.min(s.resources[key] ?? barStart(r), barMax(r, s));
+  }
+  return done;
+}
+/** Effects that are over: what they did to the bars goes with them. */
+function dropEffects(s: ParticipantState, c: Character, over: (x: NonNullable<ParticipantState["effects"]>[number]) => boolean) {
+  for (const x of s.effects ?? []) if (over(x) && x.shift) shiftBars(s, c, Object.fromEntries(Object.entries(x.shift).map(([k, n]) => [k, -n])));
+  s.effects = s.effects?.filter((x) => !over(x));
+}
+
+/** Applies one event to a states map in place. */
 export function applyEvent(states: States, e: GameEvent, characters: Record<ID, Character>) {
   // A death is replayed like any other event: they stay in the story at their lowest HP, marked dead,
   // so deleting or regenerating the message that killed them brings them back.
@@ -234,15 +252,16 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       s.conditions = e.add
         ? [...new Set([...s.conditions, e.condition])]
         : s.conditions.filter((x) => x.toLowerCase() !== e.condition.toLowerCase());
-      if (!e.add) s.effects = s.effects?.filter((x) => x.effect.name.toLowerCase() !== e.condition.toLowerCase());
+      if (!e.add) dropEffects(s, c, (x) => x.effect.name.toLowerCase() === e.condition.toLowerCase());
       break;
     case "effect": {
       // Laid on again: it starts over.
       const name = e.effect.name.toLowerCase();
-      s.effects = (s.effects ?? []).filter((x) => x.effect.id !== e.effect.id);
+      dropEffects(s, c, (x) => x.effect.id === e.effect.id);
       s.conditions = s.conditions.filter((x) => x.toLowerCase() !== name);
       if (e.change === "start") {
-        s.effects.push({ effect: e.effect, by: e.by, at: e.at, round: e.round });
+        const shift = shiftBars(s, c, barsUnder(e.effect.abilities, c, s));
+        s.effects = [...(s.effects ?? []), { effect: e.effect, by: e.by, at: e.at, round: e.round, ...(Object.keys(shift).length && { shift }) }];
         s.conditions.push(name);
         // A maimed part lets go of what it held, and so do tied hands.
         const bad = e.effect.part ? letGo(c, s) : new Set<string>();
@@ -1084,6 +1103,20 @@ function layOn(effect: Effect, target: Character, by: ID | undefined, ctx: Resol
   push({ type: "effect", change: "start", actorId: target.id, effect, by: by === target.id ? undefined : by, at: ctx.now ?? chatTime(ctx.chat, ctx.world), round: ctx.round ?? roundsOf(ctx.chat) });
 }
 
+/** Effects laid on someone by the game itself. */
+export function layAll(uses: EffectUse[], target: Character, ctx: ResolveContext): GameEvent[] {
+  const events: GameEvent[] = [];
+  const push = (e: GameEvent) => {
+    events.push(e);
+    applyEvent(ctx.states, e, ctx.characters);
+  };
+  for (const u of uses) {
+    const effect = effectOf(u, rulesOf(ctx.world));
+    if (effect && !(childAbout(ctx) && ofDesire(effect))) layOn(effect, target, undefined, ctx, push, events);
+  }
+  return events;
+}
+
 /** A bar filled or drained by rule. Someone without that bar is left alone. */
 function changeBar(b: BarChange, target: Character, reason: string, push: (e: GameEvent) => void, events: GameEvent[]) {
   const def = resourceDef(target, b.key);
@@ -1625,7 +1658,7 @@ const levelOf = (ctx: Pick<ResolveContext, "characters" | "states">, id: ID) => 
 function giveXp(ctx: Pick<ResolveContext, "chat" | "characters" | "states">, push: (e: GameEvent) => void, id: ID, amount: number, reason: string, foes?: { id: ID; xp: number }[], source?: string[]) {
   const c = ctx.characters[id];
   const st = ctx.states[id];
-  if (!c || !st || amount <= 0) return;
+  if (!c || !st || amount <= 0 || isDead(st)) return;
   // The adventure's own pace, on everything.
   amount = Math.max(1, Math.round(amount * (ctx.chat.xpRate ?? 1)));
   const up = riseBy(c, st, amount);
@@ -2743,9 +2776,9 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "clock":
       return "";
     case "coins":
-      return `${name} ${e.delta >= 0 ? "gets" : e.reason.startsWith("stolen") ? "loses" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
+      return `${name} ${e.delta >= 0 ? "gets" : /^(stolen|lost)/.test(e.reason) ? "loses" : "pays"} ${Math.abs(e.delta)} coin${Math.abs(e.delta) === 1 ? "" : "s"}${e.reason ? ` (${e.reason})` : ""}`;
     case "xp":
-      return `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
+      return e.amount < 0 ? `${name} loses ${-e.amount} XP (${e.reason})` : `${name} gains ${e.amount} XP (${e.reason})${e.levelTo ? ` and reaches level ${e.levelTo}!` : ""}`;
     case "grow":
       return `${name}: ${attributeName(e.ability, rulesFor(characters[e.actorId]))} +${e.amount}`;
     case "train":
@@ -2797,6 +2830,8 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       return describeQuestEvent(e);
     case "note":
       return e.text;
+    case "death":
+      return e.change === "fall" ? `${name} ${e.mode === "dead" ? "is dead" : "is knocked out"}${e.by ? ` (${e.by})` : ""}` : e.change === "wake" ? `${name} comes round` : "The adventure ends";
     case "combat":
       if (e.change === "intent") return AIMS[e.intent?.aim ?? "kill"].now;
       if (e.change === "moves") return "";

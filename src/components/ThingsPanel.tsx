@@ -30,8 +30,8 @@ const DEED: Record<Deed, { label: string; icon: typeof Box }> = {
   take: { label: "Take", icon: Hand },
 };
 
-/** What stands in the place you're in, and what lies about: the Environment tab. */
-export function ThingsPanel({ chatId }: { chatId: ID }) {
+/** What stands in the place you're in, or what lies about. */
+export function ThingsPanel({ chatId, part }: { chatId: ID; part: "objects" | "ground" }) {
   const chat = useStore((s) => s.chats[chatId]);
   const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
   const furnish = useStore((s) => s.settings.furnish);
@@ -53,7 +53,8 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
     const use = (t: ThingNow) => (t.broken ? 2 : spotOf(t.thing, g) ? 0 : stationOf(t.thing, craftingOf(world)) ? 1 : 2);
     return { now: chatTime(chat, world), here: thingsAt(scene, place).sort((a, b) => use(a) - use(b)), loose: scene.holds[groundOf(place)], bodies: bodiesAt(chat, place, (id) => isDead(states[id])).map((id) => characters[id]).filter(Boolean) };
   }, [chat, world, characters, place]);
-  if (!chat || !place) return <p className="text-xs text-muted">This adventure isn't in any place on the map, so there is nothing to list.</p>;
+  // Not in any place on the map: nothing to list.
+  if (!chat || !place) return null;
   const player = chat.playerCharacterId ? characters[chat.playerCharacterId] : undefined;
   const items = loose?.items ?? [];
   /** What there is to gather from it. */
@@ -65,6 +66,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
 
   return (
     <>
+      {part === "objects" && (
       <PanelSection id="things" title="Objects" icon={<Box size={12} />} count={here.length} empty={here.length === 0} hint={here.length ? "Click one to use it" : "Nothing noted yet"}>
         {here.length === 0 ? (
           <p className="text-xs text-muted/70">{furnish ? "Objects are noted here on the next reply, and as the story brings them up." : "The story adds objects as they come up. Places can have their own, in the Places tab."}</p>
@@ -78,14 +80,16 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           </div>
         )}
       </PanelSection>
+      )}
 
+      {part === "ground" && (
       <PanelSection
         id="ground"
-        title="Items"
+        title="Lying here"
         icon={<Package size={12} />}
         count={lying}
         empty={lying === 0}
-        hint={lying ? "Lying about" : "Nothing lies here"}
+        hint={lying ? undefined : "Nothing"}
         action={
           <button className="icon-btn" title="Pick up, or drop something from your pack" disabled={!player} onClick={() => setHold(groundOf(place))}>
             <Archive size={14} />
@@ -123,6 +127,7 @@ export function ThingsPanel({ chatId }: { chatId: ID }) {
           </div>
         )}
       </PanelSection>
+      )}
       <CraftDialog chatId={chatId} who={player?.id} station={craft ?? undefined} open={!!craft} onClose={() => setCraft(null)} />
       <HoldDialog chatId={chatId} holdId={hold} onClose={() => setHold(null)} />
     </>

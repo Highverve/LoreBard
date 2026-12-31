@@ -29,7 +29,7 @@ function Reward({ quest }: { quest: Quest }) {
   );
 }
 
-/** The right panel's Quests tab: what's under way, what's on offer here, what's finished. */
+/** Quests: what's under way, what's on offer here, what's finished. */
 export function QuestPanel({ chatId }: { chatId: ID }) {
   const chat = useStore((s) => s.chats[chatId]);
   const templates = useStore((s) => s.quests);
@@ -38,14 +38,17 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
   const log = useMemo(() => (chat ? deriveQuestLog(chat) : {}), [chat]);
   const book = useMemo(() => Object.values(templates).filter((q) => q.worldId === chat?.worldId), [templates, chat?.worldId]);
   const here = useMemo(() => (chat ? offerableQuests(chat, book, log, world) : []), [chat, book, log, world]);
-  if (!chat?.worldId) return <p className="text-xs text-muted/70">Quests come from a world, and this adventure has none.</p>;
+  // Quests come from a world.
+  if (!chat?.worldId) return null;
   const active = activeQuests(log);
   const offered = Object.values(log).filter((q) => q.status === "offered");
   const finished = Object.values(log).filter((q) => q.status === "completed" || q.status === "failed" || q.status === "abandoned");
   const waiting = here.filter((q) => !log[q.id]);
 
+  const any = offered.length + active.length + waiting.length + finished.length > 0;
   return (
-    <>
+    <PanelSection id="quests" title="Quests" icon={<ScrollText size={12} />} count={active.length} empty={!any} hint={offered.length ? "One on offer" : any ? undefined : "None yet"}>
+      <div className="space-y-2">
       {offered.length > 0 && (
         <PanelSection id="quests-offered" title="Offered" icon={<HandHelping size={12} />} count={offered.length}>
           <div className="space-y-2">
@@ -66,32 +69,26 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
         </PanelSection>
       )}
 
-      <PanelSection id="quests-active" title="Under way" icon={<ScrollText size={12} />} count={active.length} empty={!active.length} hint={active.length ? undefined : "None yet"}>
-        {active.length ? (
+      {active.length > 0 && (
           <div className="space-y-2">
             {active.map((q) => (
               <ActiveQuest key={q.quest.id} chatId={chatId} q={q} busy={busy} kept={!!templates[q.quest.id]} />
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-muted/70">Quests you take on are followed here.</p>
-        )}
-      </PanelSection>
+      )}
 
-      <PanelSection id="quests-here" title="To be had here" icon={<MapPin size={12} />} count={waiting.length} empty={!waiting.length} hint={waiting.length ? undefined : "None"}>
-        {waiting.length ? (
+      {waiting.length > 0 && (
+        <PanelSection id="quests-here" title="To be had here" icon={<MapPin size={12} />} count={waiting.length}>
           <div className="space-y-1">
             {waiting.map((t) => (
               <Waiting key={t.id} quest={t} busy={busy} onTake={() => takeQuest(chatId, t.id)} />
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-muted/70">Nobody here has a quest for you. Other places may.</p>
-        )}
-      </PanelSection>
+        </PanelSection>
+      )}
 
-      <PanelSection id="quests-finished" title="Finished" icon={<Check size={12} />} count={finished.length} empty={!finished.length} startFolded hint={finished.length ? undefined : "None yet"}>
-        {finished.length ? (
+      {finished.length > 0 && (
+        <PanelSection id="quests-finished" title="Finished" icon={<Check size={12} />} count={finished.length} startFolded>
           <div className="space-y-1">
             {finished.map((q) => (
               <div key={q.quest.id} className="flex items-center gap-1.5 text-[11px] text-muted" title={q.reason}>
@@ -106,11 +103,10 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
               </div>
             ))}
           </div>
-        ) : (
-          <p className="text-xs text-muted/70">Quests you finish, fail or abandon end up here.</p>
-        )}
-      </PanelSection>
-    </>
+        </PanelSection>
+      )}
+      </div>
+    </PanelSection>
   );
 }
 

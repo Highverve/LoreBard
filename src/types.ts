@@ -1987,6 +1987,8 @@ export interface Appearance {
 
 export interface Settings {
   appearance: Appearance;
+  /** How wide the panels beside an adventure are, in pixels. */
+  panels?: { left: number; right: number };
   /** How long character replies should be. Sets both the prompt instruction and the token cap. */
   characterLength: ResponseLength;
   /** How long narrator passages should be. */

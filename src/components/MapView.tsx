@@ -81,6 +81,19 @@ export function MapView({
     setView({ s, x: el.clientWidth / 2 - (focus.x + 0.5) * CELL * s, y: el.clientHeight / 2 - (focus.y + 0.5) * CELL * s });
   };
   useLayoutEffect(() => centre(scale), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // What's in the middle stays there when the panel gets wider or narrower.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let was = el.clientWidth;
+    const watch = new ResizeObserver(() => {
+      const by = (el.clientWidth - was) / 2;
+      was = el.clientWidth;
+      if (by) setView((v) => ({ ...v, x: v.x + by }));
+    });
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   // Follow the group when it moves on this map.
   const followed = useRef(marker);
   useEffect(() => {

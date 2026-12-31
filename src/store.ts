@@ -47,6 +47,7 @@ interface Generating {
 export type CharactersPage = "people" | "creatures" | "races" | "names";
 
 export type View =
+  /** The open adventure, or Home while none is. */
   | { kind: "chat" }
   /** world: the side panel's filter (a world id, "none" for no world, or everyone). */
   /** page: which of its pages; creatureId: the creature to open there. */
@@ -371,21 +372,20 @@ export const useStore = create<AppState>((set, get) => ({
 
     settings.appearance = { ...base.appearance, backdropBlur: saved?.images?.backdropBlur ?? base.appearance.backdropBlur, ...(saved?.appearance ?? {}) };
 
-    // Only the latest adventure stays in memory; the rest are read again when opened.
-    const latest = [...chats].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    // No adventure stays in memory: each is read again when opened.
     set({
       loaded: true,
       characters: byId(characters),
       worlds: byId(worlds),
-      chats: latest ? { [latest.id]: latest } : {},
-      shelf: byId(chats.filter((c) => c !== latest).map(infoOf)),
+      chats: {},
+      shelf: byId(chats.map(infoOf)),
       library: byId(library),
       ambiences: byId(ambiences),
       items: byId(items),
       monsters: byId(monsters),
       quests: byId(quests),
       settings,
-      activeChatId: latest?.id ?? null,
+      activeChatId: null,
     });
   })()),
 

@@ -179,7 +179,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
         className={`min-w-0 ${isNarrator ? "max-w-2xl text-center" : `flex flex-1 flex-col ${isUser ? "items-end" : "items-start"}`}`}
       >
         {/* Header */}
-        <div className={`mb-1.5 flex min-w-0 items-center gap-2 ${isNarrator ? "justify-center" : ""} ${isUser ? "flex-row-reverse" : ""}`}>
+        <div className={`mb-1.5 flex max-w-full min-w-0 items-center gap-2 ${isNarrator ? "justify-center" : ""} ${isUser ? "flex-row-reverse" : ""}`}>
           <span className="shrink-0 whitespace-nowrap font-display text-[15px] font-semibold" style={{ color }}>
             {name}
           </span>

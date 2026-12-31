@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Home**: LoreBard opens on a page of your adventures, with the last one ready to continue: its picture, place, date and last line. Making a new adventure is here too.
+- **Two panels in an adventure**. The left one now holds you, your inventory, actions, checks, group and quests; the right one the map, characters, creatures, objects, what lies here and the crowd. The Cast, Environment and Quests tabs are gone.
+  - Leave, below the logo, goes back to Home. From the Gallery or Audio, Back to adventure returns to the story.
+  - Drag the handle beside a panel to make it wider or narrower. With Shift, both get the same width; a double-click resets it. The widths are kept, and the story always keeps room for itself.
 - **Death**: going down now means something, with a screen of its own: black clouds over the story.
   - Rules > Death picks what happens in each world. Knocked out: you wake in the nearest safe place. Checkpoint: the story goes back to before the fight. Permanent: that character is dead.
   - The screen comes once a fight to the death is lost, or when you go down outside one with nobody standing to help. It shows what brought you down, rounds lasted, foes slain and what you lost, and on a permanent death the days survived.
@@ -433,6 +437,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- The Adventures tab is now Home, and the list of adventures moved there from the left panel. No adventure is opened by itself at the start.
+- Your own inventory, actions and checks are sections of their own instead of tabs in your card. Companions keep theirs in their cards.
+- In a narrow story, the header shows less of the date and weather, which are still there on hovering.
 - An effect that lowers or raises an attribute also moves the most of the bars that grow with it while it lasts, such as HP with Constitution.
 - What comes about by itself, such as a bar reaching its mark, an effect starting or ending, a defect showing or an item breaking, has its own card between the messages. Whoever speaks next reacts to it.
 - **Creatures** moved from a tab of their own to the Characters tab, between People and Races.

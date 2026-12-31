@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronRight } from "lucide-react";
 
-/** Which sections of the right panel you've folded or opened yourself, by section id (the same in every adventure). */
+/** Which sections of the panels you've folded or opened yourself, by section id (the same in every adventure). */
 const KEY = "lorebard.panelSections";
 const read = (): Record<string, boolean> => {
   try {
@@ -13,7 +13,7 @@ const read = (): Record<string, boolean> => {
 };
 
 /**
- * A folding section of the right panel. With someone or something in it, it's
+ * A folding section of a panel. With someone or something in it, it's
  * open unless you folded it. Empty, it's folded: opening it then is just a
  * look, forgotten once it fills or empties again.
  */

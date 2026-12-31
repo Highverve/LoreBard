@@ -188,13 +188,14 @@ export function ChatView({ chatId }: { chatId: string }) {
         )}
       </AnimatePresence>
       <WeatherLayer look={weather} />
-      <header className="relative flex items-center gap-3 border-b border-white/5 px-6 py-3.5">
+      <header className="@container relative border-b border-white/5">
+        <div className="flex items-center gap-3 px-6 py-3.5 @max-lg:gap-1.5 @max-lg:px-4">
         <div className="min-w-0 flex-1">
           <EditableTitle chatId={chatId} title={chat.title} />
           {location && (
             <div className="flex items-center gap-1 text-xs text-muted">
-              <MapPin size={12} /> {location.name}
-              {world && <span className="opacity-60">· {world.name}</span>}
+              <MapPin size={12} className="shrink-0" /> <span className="truncate">{location.name}</span>
+              {world && <span className="truncate opacity-60 @max-lg:hidden">· {world.name}</span>}
             </div>
           )}
         </div>
@@ -219,6 +220,7 @@ export function ChatView({ chatId }: { chatId: string }) {
         >
           {audible ? <Volume2 size={16} className={sound ? "" : "opacity-40"} /> : <VolumeX size={16} />}
         </button>
+        </div>
       </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -470,7 +472,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
               </motion.button>
             )}
           </div>
-          <div className="mt-1 flex items-center gap-1 border-t border-white/5 px-1 pt-1.5">
+          <div className="mt-1 flex flex-wrap items-center gap-1 border-t border-white/5 px-1 pt-1.5">
             <button
               className="btn-ghost px-2 py-1 text-xs"
               disabled={generating}

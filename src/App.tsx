@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import { useStore } from "./store";
 import { startIdleDrawing } from "./lib/idleDraw";
 import { Sidebar } from "./components/Sidebar";
 import { ChatView } from "./components/ChatView";
-import { PartyPanel } from "./components/PartyPanel";
+import { HomeView } from "./components/HomeView";
+import { PanelSections, SceneProvider } from "./components/AdventurePanels";
+import { PanelHandle, usePanelWidths } from "./components/PanelHandle";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { CharactersView } from "./components/CharactersView";
 import { WorldEditor } from "./components/WorldEditor";
@@ -34,6 +36,10 @@ export default function App() {
   const view = useStore((s) => s.view);
   const reduceMotion = useStore((s) => s.settings.appearance.reduceMotion);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const frame = useRef<HTMLDivElement>(null);
+  const playing = view.kind === "chat" && !!activeChatId;
+  usePanelWidths(frame, loaded && playing);
 
   useEffect(() => {
     void init();
@@ -89,13 +95,15 @@ export default function App() {
   } else if (view.kind === "rules") {
     content = <RulesView />;
   } else {
-    content = activeChatId ? <ChatView chatId={activeChatId} /> : <Placeholder title="No tale begun" text="Start a new adventure from the sidebar." />;
+    content = activeChatId ? <ChatView chatId={activeChatId} /> : <HomeView />;
   }
 
   return (
     <MotionConfig reducedMotion={reduceMotion ? "always" : "user"}>
-    <div className="flex h-full gap-3 p-3">
+    <SceneProvider chatId={playing ? activeChatId : undefined}>
+    <div ref={frame} className="flex h-full p-3">
       <Sidebar onOpenSettings={() => setSettingsOpen(true)} />
+      {playing ? <PanelHandle side="left" frame={frame} /> : <div className="w-3 shrink-0" />}
       <main className="panel flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl">
         <AnimatePresence mode="wait">
           <motion.div
@@ -111,7 +119,7 @@ export default function App() {
         </AnimatePresence>
       </main>
       <AnimatePresence>
-        {view.kind === "chat" && activeChatId && (
+        {playing && (
           <motion.div
             key="party"
             className="flex"
@@ -120,13 +128,17 @@ export default function App() {
             exit={{ opacity: 0, x: 24 }}
             transition={{ type: "spring", stiffness: 380, damping: 36 }}
           >
-            <PartyPanel chatId={activeChatId} />
+            <PanelHandle side="right" frame={frame} />
+            <aside className="panel flex shrink-0 flex-col overflow-hidden rounded-2xl" style={{ width: "var(--panel-right)" }}>
+              <PanelSections side="right" />
+            </aside>
           </motion.div>
         )}
       </AnimatePresence>
       <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <NewChatDialog />
     </div>
+    </SceneProvider>
     </MotionConfig>
   );
 }

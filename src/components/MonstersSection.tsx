@@ -7,10 +7,10 @@ import { addMonsters, dismissMonster, promptCharacter } from "../lib/engine";
 import { HP, barStart, isDown, resourceDef } from "../lib/mechanics";
 import { monstersForWorld, threatOf } from "../lib/monsters";
 import { MonsterPortrait } from "./MonsterDialog";
-import { Bar } from "./PartyPanel";
+import { Bar } from "./MemberCard";
 import { PanelSection } from "./PanelSection";
 
-/** The right panel's Creatures: what's fighting here, below the characters and above the crowd. */
+/** The Creatures section: what's fighting here. */
 export function MonstersSection({
   chatId,
   monsters,

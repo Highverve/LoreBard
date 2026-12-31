@@ -3,8 +3,9 @@
  * panel, show its pictures in the Gallery and know which pictures it needs.
  * Its messages, memories and scene stay in its file until it's opened.
  */
-import type { Chat, ID } from "../types";
+import type { Chat, ID, Location } from "../types";
 import { activeText } from "./prompt";
+import { chatTime } from "./calendar";
 
 /** The part the left panel lists. */
 export interface ChatHead {
@@ -18,6 +19,13 @@ export interface ChatHead {
   updatedAt: number;
   /** The start of the last message. */
   last?: string;
+  /** Where it stands. */
+  placeId?: ID;
+  /** The places found in it, by the id above or as what that is inside of. */
+  places?: Location[];
+  startTime?: number;
+  /** Time gone by since the start, in minutes. */
+  minutes: number;
 }
 
 /** A "Picture this moment" picture in an adventure. */
@@ -61,6 +69,10 @@ export function headOf(chat: Chat): ChatHead {
       playerCharacterId: chat.playerCharacterId,
       leadId: chat.playerCharacterId ?? chat.participants[0]?.characterId,
       updatedAt: chat.updatedAt,
+      placeId: chat.currentLocationId,
+      places: chat.places,
+      startTime: chat.startTime,
+      minutes: chatTime({ ...chat, startTime: 0 }, undefined),
       last: last && activeText(last).replace(/\*/g, "").slice(0, 100),
     };
     heads.set(chat, h);

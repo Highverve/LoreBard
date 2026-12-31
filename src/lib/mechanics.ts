@@ -94,13 +94,13 @@ export type States = Record<ID, ParticipantState>;
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 
-/** A bar's most goes up, and what is in it now goes up with it. */
+/** A bar's most goes up, and what is in it now goes up with it; not in one that starts out empty or part full, where more isn't better. */
 function growBars(s: ParticipantState, c: Character, bars: Record<string, number> = {}) {
   for (const [key, gain] of Object.entries(bars)) {
     const r = resourceDef(c, key);
     if (!r) continue;
     s.barBonus = { ...s.barBonus, [key]: (s.barBonus?.[key] ?? 0) + gain };
-    s.resources[key] = (s.resources[key] ?? barStart(r)) + gain;
+    s.resources[key] = (s.resources[key] ?? barStart(r)) + (r.start === undefined ? gain : 0);
   }
 }
 

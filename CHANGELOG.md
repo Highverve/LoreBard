@@ -577,6 +577,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Seeing what an errand asks for no longer counts as having it, so it isn't paid before the work is done.
+- The same errand isn't offered a second time under a slightly different name.
+- Something you picked up on the way no longer turns up as an object of the place when you use it.
+- Working something loose, such as freeing a gem from the rock, now takes it with you instead of breaking it.
+- Arriving somewhere no longer marks that place as off-limits. Only someone there can send you out.
+- The text of an errand found in a place no longer stops in the middle of a sentence.
+- Someone going back to their own work no longer takes the group along. Before, a character who "returns to her cataloging" could send you on a nine-hour journey.
+- A new level no longer fills bars that start out empty.
 - Veins and scrap heaps no longer turn up in taverns, shops and other buildings.
 - Weapons whose dice already have a bonus, such as 1d6+2, now add your attribute, skill ranks and upgrades to their damage. Until now only the first bonus counted.
 - Difficulty levels saved before a setting was added now get that level's own value for it. Master had missed out on Threat at night.

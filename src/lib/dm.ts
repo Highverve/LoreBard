@@ -24,7 +24,7 @@ import { canLearn, knowsAction, lessonsOf } from "./skills";
 import { drawable, nextUpgrade, seat, wordOf } from "./enchant";
 import { newId } from "./defaults";
 import { craftingOf, packsOf, recipesOf, repairable, stationOf, stationsTold, unknownRecipes } from "./recipes";
-import { BARE_HANDS, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
+import { BARE_HANDS, deriveStates, isDead, resistOf, type Action, type States, type ThingChange, barMax, describeEvent, resourceDefs, HP } from "./mechanics";
 import { chatPlaces, crowdHere, findCrowd, isGone, isPresent, placeName, placeOf, worldCast } from "./scene";
 import { fightOf, freeAction } from "./combat";
 import { gatheringOf, GATHERS, PLAINLY, spotOf } from "./gathering";
@@ -971,7 +971,9 @@ const TAKES = /\b(?:take|takes|taking|grab|grabs|grabbing|pocket|pockets|snatch|
 
 /** A rubbing, a sketch or a copy of something leaves it where it is. */
 const COPIES = /\b(rubbings?|cop(y|ies)|sketch(es)?|tracings?|drawings?|notes?|measure(ments?)?|impressions?|imprint|likeness|pictures?|readings?|samples?)\s+(of|from)\b/i;
-const CARRIES = /\b(tak(e|es|ing)|took|grab\w*|pocket(s|ed|ing)?|snatch\w*|scoop\w*|collect\w*|gather\w*|pick\w* (\S+ ){0,4}up|lift\w*|carr(y|ies|ying|ied)|haul\w*|pull\w*|pry\w*|pries|unhook\w*|unscrew\w*|remov\w*|steal\w*|stole|swip\w*|slip\w*|tuck\w*|stow\w*|put\w*|pack(s|ed|ing)?|keep\w*|claim\w*|help myself|fetch\w*|bring\w*|shoulder(s|ed|ing)|drag\w*)\b/i;
+const CARRIES = /\b(tak(e|es|ing)|took|grab\w*|pocket(s|ed|ing)?|snatch\w*|scoop\w*|collect\w*|gather\w*|pick\w* (\S+ ){0,4}up|lift\w*|carr(y|ies|ying|ied)|haul\w*|pull\w*|pry\w*|pries|unhook\w*|unscrew\w*|remov\w*|steal\w*|stole|swip\w*|slip\w*|tuck\w*|stow\w*|put\w*|pack(s|ed|ing)?|keep\w*|claim\w*|help myself|fetch\w*|bring\w*|shoulder(s|ed|ing)|drag\w*|extract\w*|pris(es?|ing)|(?<!\b(?:feel|feels|felt|am|is|are) )free(s|ing)? (it|the|this|that|an?|one)|(dig|dug|chip|chisel|cut|work|ease)\w* (\S+ ){0,6}(out|loose|free))\b/i;
+/** Words of breaking something, by any wording. */
+const BREAKS = /\b(break(s|ing)?|smash\w*|shatter\w*|crush\w*|destroy\w*|splinter\w*|batter\w*|hack\w*|kick\w*|bash\w*|demolish\w*|snap(s|ping)?|crack(s|ing)?|ruin(s|ing)?|cleav\w*|chop\w*|hammer\w*|ram(s|ming)?|slam\w*|hit(s|ting)?|strik\w*|punch\w*|wreck\w*|tear\w*|force\w*)\b/i;
 /** Whether these words carry something off, by any wording. */
 export const carriesOff = (words: string) => CARRIES.test(words) && !COPIES.test(words);
 
@@ -1334,6 +1336,8 @@ ${menu.has(STUNT) ? `- Does: "cuts the rope so the chandelier falls on the ogre"
   const all = `${done} ${said}`;
   // An object has to be in their words, by its name or its looks ("it" will do): a brazier that isn't here is no reason to open the chest.
   const meant = a?.kind === "thing" ? here.find((t) => t.thing.id === (a as { thing: string }).thing) : undefined;
+  // "I free the gem with my pick" is getting it out whole, not breaking it.
+  if (a?.kind === "thing" && a.deed === "break" && meant?.thing.takes && carriesOff(done) && !BREAKS.test(done)) a = { kind: "thing", actor: me.id, thing: meant.thing.id, deed: "take" };
   // Taking it takes words of taking: a rubbing of the plate leaves the plate on the wall.
   const kept = a?.kind === "thing" && a.deed === "take" && !carriesOff(done);
   if (meant && (kept || (!sharesWord(done, `${meant.thing.name} ${meant.thing.text}`) && !/\b(it|its|lid|lock)\b/i.test(done)))) return attemptIn(ctx, messageIndex, me, states, signal, true, noStunt);
@@ -1656,9 +1660,11 @@ export function belongs(text: string, thing: string): boolean {
 export async function detectAccess(ctx: Ctx, messageIndex: number, signal?: AbortSignal): Promise<Action[]> {
   const msg = ctx.chat.messages[messageIndex];
   if (!msg || (msg.role !== "character" && msg.role !== "narrator") || !ABOUT_ACCESS.test(activeText(msg))) return [];
-  const near = placesAbout(ctx.chat, ctx.world).slice(0, 24);
-  if (!near.length) return [];
   const closed = closedNow(ctx.chat, ctx.world, messageIndex);
+  // Telling where they are shuts nobody out of it: only someone there can send them away.
+  const inside = msg.role === "narrator" ? new Set(lineage(chatPlaces(ctx.chat, ctx.world), ctx.chat.currentLocationId).map((l) => l.id)) : undefined;
+  const near = placesAbout(ctx.chat, ctx.world).filter((l) => !inside?.has(l.id) || closed.has(l.id)).slice(0, 24);
+  if (!near.length) return [];
   const here = near.find((l) => l.id === ctx.chat.currentLocationId);
   // Asked how it stands after this, not whether it changed: asked that, the model always says no. The game compares.
   const NOW = ["they must stay out", "they may go in"];
@@ -1780,8 +1786,9 @@ ${THING_GUIDE}`,
     if (c.now === "changed" && !sharesWord(text, c.how ?? "")) continue;
     if (t) actions.push({ kind: "thing_now", thing: t.thing.id, now: c.now, state: c.how });
   }
-  // What someone here has on them isn't lying about.
-  const carried = ctx.chat.participants.filter(isPresent).flatMap((p) => ctx.characters[p.characterId]?.inventory ?? []);
+  // What someone here has on them isn't lying about, whether they came with it or got it since.
+  const now = deriveStates(ctx.chat, ctx.characters);
+  const carried = ctx.chat.participants.filter(isPresent).flatMap((p) => now[p.characterId]?.inventory ?? ctx.characters[p.characterId]?.inventory ?? []);
   for (const r of result.new_objects ?? []) {
     const thing = thingFrom(r);
     // "Try the guild house over there": somewhere to go. "A house" is only part of the view.

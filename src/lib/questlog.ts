@@ -261,7 +261,10 @@ export function seeksGoods(q: ChatQuest, s: QuestStep, chat: Chat, world?: World
   const target = s.locationId ?? places.filter((l) => l.name.length > 3 && s.goal.toLowerCase().includes(l.name.toLowerCase())).pop()?.id ?? places.filter((l) => l.name.length > 3 && said.includes(l.name.toLowerCase())).pop()?.id ?? q.quest.locationId;
   return within(places, chat.currentLocationId, target);
 }
-const GETS = /^\W*(?:retrieve|recover|fetch|collect|grab|get|pick up|obtain|acquire|take|steal|bring)\b/i;
+const GETS = /^\W*(?:\p{L}+ly\s+)?(?:retrieve|recover|fetch|collect|grab|get|pick up|obtain|acquire|take|steal|bring|extract|remove|free|pry|pull|dig|gather|harvest)\b/iu;
+/** Being there, or having seen it. */
+const GETS_THERE = /\b(?:observ\w*|see(?:s|n)?|saw|spot(?:s|ted)?|look(?:s|ed)?|inspect\w*|examin\w*|reach\w*|enter(?:s|ed)?|arriv\w*|navigat\w*|approach\w*|notic\w*|locat\w*|identif\w*|climb\w*)\b/i;
+const HAS_IT = /\b(?:t(?:ook|ake[ns]?)|got|gets|gained|grab\w*|pick(?:s|ed) (?:\S+ ){0,3}up|retriev\w*|recover\w*|fetch\w*|collect\w*|obtain\w*|acquir\w*|extract\w*|remov\w*|free[ds]|pri(?:ed|es)|pull(?:s|ed)|dug|gather\w*|harvest\w*|stole|carri\w*|holds?|has|have|pocket\w*|brought|handed|gave|given|receiv\w*|secur\w*|bought|cut|lift\w*|loosen\w*)\b/i;
 const LEARNS = /^\W*(?:\p{L}\S*\s+){0,2}?(?:learn\w*|heard|told|was told|asked|found out|knows?|discover\w*\s+(?:where|that|its|the location)|confirm\w*)\b/iu;
 const PROMISES = /\b(?:will|would|going to|promis\w*|offer(?:s|ed)? to|agree[sd]? to|plans? to|intends? to|about to)\b/i;
 const BY_TALK = /\b(?:ask|convince|persuade|agree\w*|promise|offer|arrange|negotiate|talk|speak|permission|secure|help|learn|find out|hear|listen|warn|tell)\b/i;
@@ -269,6 +272,7 @@ const BY_TALK = /\b(?:ask|convince|persuade|agree\w*|promise|offer|arrange|negot
 export function notYet(s: QuestStep, how: string | undefined): boolean {
   const told = how?.trim();
   if (!told) return false;
+  if (GETS.test(s.goal) && GETS_THERE.test(told) && !HAS_IT.test(told)) return true;
   return (GETS.test(s.goal) && LEARNS.test(told) && !/\b(?:and|then)\b/i.test(told)) || (PROMISES.test(told) && !BY_TALK.test(s.goal));
 }
 
@@ -316,6 +320,9 @@ export const madeReport = (s: QuestStep, how: string | undefined): boolean => is
 /** The same favour in other words: most of what one asks, the other asks too. Reporting back is part of any. */
 export function sameFavour(a: { title: string; steps: string[] }, b: { title: string; steps: string[] }): boolean {
   const all = (x: { title: string; steps: string[] }) => [x.title, ...x.steps.filter((s) => !REPORTS.test(s))].join(" ");
+  // "Retrieve Resonance Stone" and "Cracked Resonance Stone" are after the same thing.
+  const last = (t: string) => t.toLowerCase().match(/\p{L}+/gu)?.pop();
+  if (last(a.title) === last(b.title) && Math.min(toldBy(a.title, b.title), toldBy(b.title, a.title)) >= 0.6) return true;
   return Math.max(toldBy(all(a), all(b)), toldBy(all(b), all(a))) >= 0.45;
 }
 

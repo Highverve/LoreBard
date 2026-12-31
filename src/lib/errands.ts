@@ -99,7 +99,7 @@ export function plant(e: RawErrand, a: { world: World; placeId: ID; box?: Thing 
     worldId: a.world.id,
     tier: "errand",
     title: e.title.trim(),
-    hook: e.hook.trim(),
+    hook: ended(e.hook),
     notes: "",
     locationId: a.placeId,
     steps: (person ? withReport(steps, `the ${name.toLowerCase()}`) : steps).map((goal) => ({ id: newId(), kind: "other" as const, goal: cap(whole(goal)), approaches: [] })),
@@ -113,6 +113,14 @@ export function plant(e: RawErrand, a: { world: World; placeId: ID; box?: Thing 
   if (e.found === "item" && a.box) return [{ ...base, by: "inside", name: cap(name), thingId: a.box.id }];
   const thing: Thing = { id: newId(), name: cap(name), text: e.looks.trim(), durability: 1, takes: true };
   return [{ type: "thing", change: "add", placeId: a.placeId, things: [thing] }, { ...base, by: "notice", name: thing.name, thingId: thing.id }];
+}
+
+/** A text cut off at its length limit, back to its last whole sentence. */
+export function ended(text: string): string {
+  const t = text.trim();
+  if (/[.!?…]["”)]?$/.test(t)) return t;
+  const end = Math.max(0, ...[...t.matchAll(/[.!?…]["”)]?(?=\s)/g)].map((m) => m.index + m[0].length));
+  return end > 20 ? t.slice(0, end) : whole(t);
 }
 
 /** A goal cut off at its length limit, back to its last whole thought ("Find the merchant, who is somewhere wearing"). */

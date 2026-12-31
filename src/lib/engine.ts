@@ -765,6 +765,24 @@ export function goesTo(said: string, place: string): boolean {
   return words.some((w) => said.includes(w)) || /\b(step|walk|head|lead|follow|go|return|climb|descend|cross|pass|emerge|enter|arrive|reach|slip|duck|stride|hurry|push|file|make (your|their|the) way)(e?s|ing|ed)?\b[^.!?"]{0,40}\b(into|in|to|out|back|through|inside|outside|upstairs|downstairs|onto)\b/.test(said);
 }
 
+/**
+ * Whether someone else's turn takes the group to a place: one sentence of what
+ * is told has them on their way, with you or leading you. "She returns to her
+ * maps" takes nobody anywhere, nor does a place that is only talked about.
+ */
+export function takesYou(said: string, place: string, you = ""): boolean {
+  const party = new RegExp(`\\b(you|we|us|together|the (?:group|party|others)${you ? `|${escapeRe(you)}` : ""})\\b(?!['’]s)|\\b(?:lead|led|guid|usher)\\w*\\b[^.!?]{0,20}\\bway\\b|\\bfollows? your lead\\b`, "i");
+  const named = (place.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(room|place|street|hall|house)$/.test(w));
+  return unspoken(said)
+    .split(/(?<=[.!?…])\s+|\n+/)
+    .map((s) => s.toLowerCase().replace(POINTS, " ").replace(TO_YOU, " "))
+    .some((s) => party.test(s) && (GOING.test(s) || (ARRIVES.test(s) && named.some((w) => s.includes(w)))));
+}
+/** "She steps closer to you", "hands it back to you": that comes to you, and takes you nowhere. */
+const TO_YOU = /\b(?:to|toward|towards|at|beside|before|behind) (?:you|us|both of you)\b/g;
+const GOING = /\b((?:bring|brought|take|took|taking|bringing)s? (?:you|us)|guid(?:es|ed|ing)|(?:you|we) (?:guide|travel)|travel(?:s|l?ed|l?ing)|step|walk|head|lead|led|usher|follow|go|went|return|climb|descend|cross|pass|emerge|enter|arrive|slip|duck|stride|hurry|hurrie|push|file|set|make (?:your|their|the) way)(?:e?s|ing|ed|d)?\b[^.!?"]{0,40}\b(into|in|to|toward|towards|out|back|through|inside|outside|upstairs|downstairs|down|up|along|across|onto)\b/;
+const ARRIVES = /\b(arriv|reach|enter|approach|find yoursel|stand (?:in|at|before))/;
+
 /** What the words tell, without what is said in them: directions to a place take nobody there. */
 export const unspoken = (said: string) => said.replace(/"[^"]*("|$)|“[^”]*(”|$)/g, " ");
 
@@ -1128,7 +1146,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       // You don't go shopping with yourself.
       if (a.kind === "trade" && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId) return false;
       // Someone who only talks of a place hasn't taken the group there.
-      if (a.kind === "move" && msg.role === "character" && !goesTo(unspoken(said), a.location)) return false;
+      if (a.kind === "move" && msg.role === "character" && !takesYou(activeText(msg), a.location, player && callName(player.name))) return false;
       if (a.kind === "join_group" && !JOINS.test(said)) return false;
       if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
         const c = findParticipant({ chat, characters }, a.actor);
@@ -1258,14 +1276,19 @@ async function settleIn(chatId: ID): Promise<boolean> {
     const places = chatPlaces(chat, world);
     const { kind, room } = peopleHere(chat, world);
     const crowd = crowdHere(chat).map((m) => m.name);
-    const [things, errands] = await Promise.all([
+    const [made, errands] = await Promise.all([
       bare ? generateThings({ settings, world, places, place, count: 3, avoid: thingsAt(scene, place.id).map((t) => t.thing.name), now, signal: abort.signal }).catch(failed("Furnishing the place")) : [],
       quiet
         ? writeErrands({ settings, world, places, place, count: kind.most >= 6 ? 2 : 1, people: room > 0 || crowd.length > 0, crowd, avoid: [...Object.values(log).map((q) => q.quest.title), ...plantedIn(chat).map((p) => p.title)], now, peace: !difficultyOf(chat, rulesOf(world)).combat, signal: abort.signal }).catch(failed("Writing errands for the place"))
         : [],
     ]);
-    const last = context(chatId).chat?.messages.slice(-1)[0];
-    if (!abort.signal.aborted && last) {
+    const later = context(chatId);
+    const last = later.chat?.messages.slice(-1)[0];
+    if (!abort.signal.aborted && later.chat && last) {
+      // The pick someone just worked with is theirs, and no part of the place.
+      const has = deriveStates(later.chat, later.characters);
+      const packs = later.chat.participants.filter(isPresent).flatMap((p) => has[p.characterId]?.inventory ?? []);
+      const things = made.filter((t) => !packs.some((i) => sameName(i.name, t.name)));
       const events: GameEvent[] = things.length ? [{ type: "thing", change: "add", placeId: place.id, things, arrival: true }] : [];
       // Something tucked away lies in a thing nobody has looked into yet.
       const boxes = [...thingsAt(scene, place.id).filter((t) => t.thing.holds && !t.filled && !t.broken).map((t) => t.thing), ...things.filter((t) => t.holds)];

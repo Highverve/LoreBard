@@ -141,6 +141,13 @@ export interface EnhanceRules {
   list: Enhancement[];
 }
 
+/** Creatures with gear on them (lib/arms.ts). */
+export interface EquipRules {
+  /** How often one has some, and how often each thing is upgraded or enchanted, in percent. */
+  chances: Record<Threat, number>;
+  improved: Record<Threat, number>;
+}
+
 /** A level of difficulty (lib/difficulty.ts). Percentages are of what it would be otherwise; whole numbers are added. */
 export interface Difficulty {
   id: ID;
@@ -170,6 +177,8 @@ export interface Difficulty {
   ambush: number;
   /** Chance of enhanced creatures, in percent of the world's. 0: no titles either. */
   enhanced: number;
+  /** The same for creatures with gear on them. */
+  equipped: number;
   /** XP and loot earned, in percent. */
   xp: number;
   loot: number;
@@ -369,6 +378,8 @@ export interface Item {
   recipe?: ID;
   /** Conditional effects that hold for whoever put it on (their EffectUse `only` was answered yes). */
   yes?: ID[];
+  /** Only on a creature that turned up with it: what it adds to its armor while it's on (lib/arms.ts). */
+  fitted?: number;
   /** How many levels better it was made, and its name before anything was done to it (lib/enchant.ts). */
   upgrade?: number;
   base?: string;
@@ -711,6 +722,8 @@ export interface Rules {
   spawns?: Partial<SpawnRules>;
   /** What differs from the usual: see DEFAULT_ENHANCED. */
   enhanced?: Partial<EnhanceRules>;
+  /** What differs from the usual: see DEFAULT_EQUIPPED. */
+  equipped?: Partial<EquipRules>;
   /** What differs from the usual: see DEFAULT_DEATH. */
   death?: Partial<DeathRules>;
   /** Unset: the four built in (lib/difficulty.ts). */

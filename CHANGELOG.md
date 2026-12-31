@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Equipped creatures**: some turn up with a weapon in hand or armor on, taken from the world's items. Several in a group can be.
+  - What they have fits their slots, and is no finer than their threat allows. Creatures without hands only wear what's made for animals, such as barding, collars and saddles.
+  - Some of it is upgraded or enchanted.
+  - It counts in a fight: armor makes them harder to hit, up to a limit for each threat, and a big creature's sword hits as hard as its own attacks.
+  - Its card lists what it wears and holds. Point at a piece to see what it does.
+  - Once it's slain the gear lies there, with the wear the fight left on it. You know what it is, but not whether something is wrong with it.
+  - Rules > Enhancements sets the chances for each threat (Equipped, Better gear), and Rules > Difficulty has Equipped.
 - **Slots** have a tab of their own, right of Races under Characters. Each race and creature picks a slot type, so those with the same slots share one.
   - To begin with there are Human, Four-legged, Mount (with a saddle), Winged, Many-legged, Legless and No parts. Change, copy or reset them, and add your own.
   - A creature gets a type from what it is, unless you pick one. Horses, camels and the like are Mounts.
@@ -560,6 +567,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Weapons whose dice already have a bonus, such as 1d6+2, now add your attribute, skill ranks and upgrades to their damage. Until now only the first bonus counted.
 - Difficulty levels saved before a setting was added now get that level's own value for it. Master had missed out on Threat at night.
 - Words that only begin like a money word, such as "robes" or "feel", no longer let coins be taken from you.
 - Handing in what an errand asked for no longer ticks off a bonus step instead, and one favor no longer turns into a bonus step and two errands at once.

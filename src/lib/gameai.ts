@@ -16,6 +16,7 @@ import { THREATS, isMonsterCharacter, isPeaceful } from "./monsters";
 import { averageDice } from "./dice";
 import { difficultyOf, fleeLean, inMind, inSight } from "./difficulty";
 import { enhancementsOf } from "./enhance";
+import { heft } from "./arms";
 import { rankBonus, wield } from "./weapons";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
@@ -234,7 +235,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   // --- Attacks -------------------------------------------------------------
   if (foes.length) {
-    const means: { name: string; dice: number; cost: number; use: (target: ID) => Action }[] = [];
+    const means: { name: string; dice: number; cost: number; /** It came with it to use it. */ armed?: boolean; use: (target: ID) => Action }[] = [];
     // In a brawl it's fists, for everyone.
     const fists = canYield(fight?.intent);
     // A match or a brawl has moves of its own; in a match there's nothing else.
@@ -250,7 +251,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
       const cost = price(s);
       if (s.effect === "damage" && s.dice && cost !== null) means.push({ name: s.name, dice: averageDice(s.dice), cost, use: (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }) });
     }
-    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0 && canHold(i)) means.push({ name: i.name, dice: averageDice(i.dice) + rankBonus(i.dice, wield(me, st, i, undefined).rank), cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+    for (const i of fists ? [] : st.inventory) if (i.kind === "weapon" && i.dice && i.quantity > 0 && canHold(i)) means.push({ name: i.name, dice: averageDice(heft(me, i, i.dice)) + rankBonus(i.dice, wield(me, st, i, undefined).rank), armed: i.fitted !== undefined && !i.out, cost: 0, use: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
     // A better weapon lying about: whoever has hands and none of their own picks it up, and strikes with it next time.
     const ground = !fists && fighting && aim !== "spar" && !timid && !st.inventory.some((i) => i.kind === "weapon") ? groundOf(chat.currentLocationId) : undefined;
     const lying = ground && slotsOf(me).some((s) => s.fits === "hand") ? (deriveThings(then, undefined).holds[ground]?.items ?? []).filter((w) => w.kind === "weapon" && w.dice && placeFor(me, st, { ...w, id: w.name })) : [];
@@ -276,6 +277,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
           // Not the best they have on something one blow will finish.
           m.cost * (finish ? 25 : 12) +
           (finish ? 12 : 0) +
+          (m.armed ? 8 : 0) +
           (f.id === struckMe ? 8 : 0) -
           (part < 0.3 ? 25 * (1 - bold) : 0) -
           // Whom they want alive, or only robbed, they'd rather not cut down.

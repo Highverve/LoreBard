@@ -352,7 +352,11 @@ export function drawSpoils(m: MonsterInstance, place: Location | undefined, cata
   const table = tableFor("creature", `${s.name}, ${s.type}`, worldLoot(world).tables, s.threat ?? "standard");
   const ware = (i: Item): Ware => ({ ...wareFields(i), quantity: i.quantity });
   // Its own hide is no riddle; what it had on it may be.
-  const own = [...(m.remains ?? []).map(ware), ...asLeft(left.items.filter((i) => i.quantity > 0).map(ware), world, true)];
+  const own = [...(m.remains ?? []).map(ware), ...left.items.filter((i) => i.quantity > 0).flatMap((i) => {
+    const [it] = asLeft([ware(i)], world, true);
+    // What it fought with was there for all to see. Whether something is wrong with it wasn't.
+    return [i.fitted !== undefined && it.veiled === "all" ? { ...it, veiled: "curse" as const } : it];
+  })];
   if (!table) return { items: own, coins: left.coins };
   // An animal has no purse, and leaves only what's of itself.
   const carries = carriesThings(s);
@@ -420,4 +424,4 @@ export function thingBriefing(scene: SceneThings, placeId: ID | undefined, also:
 }
 
 /** The fields an item keeps when it changes hands. */
-export const wareFields = ({ id: _i, quantity: _q, equipped: _e, at: _a, own: _o, yes: _y, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;
+export const wareFields = ({ id: _i, quantity: _q, equipped: _e, at: _a, own: _o, yes: _y, fitted: _f, ...rest }: Partial<Item> & { own?: boolean }) => rest as Omit<Item, "id" | "quantity">;

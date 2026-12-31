@@ -114,8 +114,10 @@ export function slotsOf(c: Character): BodySlot[] {
   const rules = rulesFor(c);
   return c.body ? typeIn(slotTypesOf(rules), buildOf({ body: c.body, type: c.stats.className, name: c.name, description: c.description }, rules)).slots : slotTypeOf(raceOf(c, rules), rules).slots;
 }
+/** The slots one of a kind has. */
+export const creatureSlots = (m: Pick<Monster, "body" | "type" | "name" | "description">, rules: Rules): BodySlot[] => typeIn(slotTypesOf(rules), buildOf(m, rules)).slots;
 /** Whether a creature has something to hold a weapon with. */
-export const hasHands = (m: Pick<Monster, "body" | "type" | "name" | "description">, rules: Rules) => typeIn(slotTypesOf(rules), buildOf(m, rules)).slots.some((s) => s.fits === "hand");
+export const hasHands = (m: Pick<Monster, "body" | "type" | "name" | "description">, rules: Rules) => creatureSlots(m, rules).some((s) => s.fits === "hand");
 
 // ---------------------------------------------------------------------------
 // What goes where

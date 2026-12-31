@@ -33,6 +33,7 @@ import { barredBy, closedNow } from "./access";
 import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
+import { heft } from "./arms";
 import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
 import { craftingOf, isEnchanter, recipesOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
 import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
@@ -816,7 +817,7 @@ export const isVague = (to: string | undefined) => !to || /^(away|off|out|elsewh
 export function parseAmount(amount: string | number): string | null {
   if (typeof amount === "number") return Number.isFinite(amount) ? String(Math.round(amount)) : null;
   const s = amount.replace(/\([^)]*\)/g, " ").toLowerCase();
-  const m = s.match(/[-+]?\s*(?:\d*d\d+(?:\s*[-+]\s*\d+(?!\s*d))?|\d+)/);
+  const m = s.match(/[-+]?\s*(?:\d*d\d+(?:\s*[-+]\s*(?:\d*d\d+|\d+(?!\s*d)))*|\d+)/);
   if (!m) return null;
   const expr = m[0].replace(/\s+/g, "");
   return /^[-+]?\d+$/.test(expr) || isDiceExpression(expr.replace(/^[-+]/, "")) ? expr : null;
@@ -2069,7 +2070,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
 
       if (item.kind === "weapon") {
         const itemDice = realDice(item.dice);
-        const { mod, damage } = wield(user, st, item, itemDice);
+        const swing = wield(user, st, item, itemDice);
+        const mod = swing.mod;
+        const damage = heft(user, item, swing.damage);
         // It has to be in hand: drawing it takes no time, but needs a hand to do it.
         if (!item.equipped && slotsOf(user).some((s) => s.fits === "hand")) {
           wear(user, item, true, ctx, push, events);

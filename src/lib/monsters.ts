@@ -4,7 +4,7 @@
  * (HP, AC, attacks, turns, damage) without being saved as one.
  */
 import { buildOf } from "./body";
-import type { CatalogItem, Character, Chat, ID, Item, Monster, MonsterInstance, Spell, Threat } from "../types";
+import type { CatalogItem, Character, Chat, ID, Item, Monster, MonsterInstance, Spell, Rarity, Threat } from "../types";
 import { PALETTE, newId, preset } from "./defaults";
 import { toInventoryItem } from "./items";
 import { isGone } from "./scene";
@@ -145,6 +145,8 @@ function asMet(sheet: Monster, told: string): Pick<MonsterInstance, "sheet" | "w
   };
 }
 
+/** The finest thing one of these has on it. */
+export const FINEST: Record<Threat, Rarity> = { harmless: "common", minion: "common", standard: "uncommon", elite: "rare", boss: "very_rare", legendary: "legendary" };
 /** Whether it's the kind of creature that has things and money on it. */
 export const carriesThings = (m: Pick<Monster, "type">) => /humanoid|undead|giant|fiend|dragon|fey|celestial/i.test(m.type);
 

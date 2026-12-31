@@ -397,8 +397,8 @@ export function asTheyAre(c: Character, st: ParticipantState | undefined): Chara
   const on = effectsOn(c, st);
   const sheet = c.stats.own ?? c.stats.abilities;
   const grown = grownAbilities(c, st);
-  // What better armor adds.
-  const plate = (st?.inventory ?? []).reduce((n, i) => n + (i.equipped && i.kind === "armor" && !i.out ? (i.upgrade ?? 0) : 0), 0);
+  // What better armor adds, and what a creature that turned up in some has from it.
+  const plate = (st?.inventory ?? []).reduce((n, i) => n + (i.equipped && i.kind === "armor" && !i.out ? (i.upgrade ?? 0) + (i.fitted ?? 0) : 0), 0);
   if (!on.length && !plate) return st?.raised ? { ...c, stats: { ...c.stats, abilities: grown, own: sheet } } : c;
   const rules = rulesFor(c);
   const sum = (pick: (e: Effect) => number | undefined) => on.reduce((n, h) => n + (pick(h.effect) ?? 0), 0);

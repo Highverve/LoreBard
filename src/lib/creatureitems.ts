@@ -11,13 +11,12 @@ import { MATERIALS, RARITIES, blankItem, catalogMatch, itemsForWorld, rarityOf }
 import { completeJSON } from "./llm";
 import { loreOf } from "./lore";
 import { RESOURCE } from "./loot";
-import { carriesThings, threatOf } from "./monsters";
+import { FINEST, carriesThings, threatOf } from "./monsters";
 import { rulesOf } from "./rules";
 import { readItem } from "./rulesgen";
 import { HP } from "./mechanics";
 
-/** The finest thing one of these has on it, and how many are made for it. */
-const FINEST: Record<Threat, Rarity> = { harmless: "common", minion: "common", standard: "uncommon", elite: "rare", boss: "very_rare", legendary: "legendary" };
+/** How many things are made for one. */
 const MADE: Record<Threat, [number, number]> = { harmless: [1, 3], minion: [1, 2], standard: [2, 3], elite: [2, 3], boss: [3, 4], legendary: [3, 4] };
 /** The most of something one creature leaves, by how fine it is. */
 const PLENTY: Record<Rarity, number> = { common: 8, uncommon: 4, rare: 3, very_rare: 2, legendary: 1, artifact: 1 };

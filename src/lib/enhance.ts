@@ -4,6 +4,7 @@
  * hears what it looks like. The mightier can have a title as well.
  */
 import type { CatalogItem, Chat, Difficulty, Enhancement, EnhanceRules, ID, Monster, MonsterInstance, Rules, Threat, World } from "../types";
+import { armed } from "./arms";
 import { difficultyOf, toughened } from "./difficulty";
 import { isPeaceful, newInstances } from "./monsters";
 import { attributeName, attributeOf, effectOf, rulesOf, scoreIn } from "./rules";
@@ -111,15 +112,18 @@ export function withEnhancements(m: Monster, list: Enhancement[], rules: Rules):
 /** What a creature of the story is like without what sets it apart: for more of its kind. */
 export const plainSheet = (i: MonsterInstance): Monster => ({ ...i.sheet, ...i.plain });
 
-/** Creatures as they turn up: as hard as the adventure is, and now and then with one that stands out to lead them. */
-export function comeForth(chat: Chat, world: Pick<World, "rules"> | undefined, sheet: Monster, count: number, { already = [], told = "", catalog = [] }: { already?: MonsterInstance[]; told?: string; catalog?: CatalogItem[] } = {}): MonsterInstance[] {
+/** Creatures as they turn up: as hard as the adventure is, now and then with one that stands out to lead them, and some with gear on them. */
+export function comeForth(chat: Chat, world: Pick<World, "rules" | "crafting"> | undefined, sheet: Monster, count: number, { already = [], told = "", catalog = [] }: { already?: MonsterInstance[]; told?: string; catalog?: CatalogItem[] } = {}): MonsterInstance[] {
   const rules = rulesOf(world);
   const level = difficultyOf(chat, rules);
   const plain = toughened(sheet, level);
   const taken = [...(chat.monsters ?? []), ...already].flatMap((i) => (i.title ? [i.title] : []));
   const lead = count > 0 ? standOut(sheet, rules, level, taken) : undefined;
   const best = lead && { ...lead, sheet: withEnhancements(plain, lead.enhanced ?? [], rules), ...(lead.enhanced && { plain: { hp: plain.hp, armorClass: plain.armorClass, abilities: plain.abilities } }) };
-  return newInstances(chat, plain, count, already, told, catalog, best, enhancedRules(rules).list.map((e) => e.name));
+  return newInstances(chat, plain, count, already, told, catalog, best, enhancedRules(rules).list.map((e) => e.name)).map((i) => {
+    const gear = armed(i.sheet, world, catalog, level, i.pack);
+    return gear.length ? { ...i, pack: [...(i.pack ?? []), ...gear] } : i;
+  });
 }
 
 // ---------------------------------------------------------------------------

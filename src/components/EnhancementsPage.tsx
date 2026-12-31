@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Plus, RotateCcw, Sparkles } from "lucide-react";
-import type { Enhancement, EnhanceRules, ID, World } from "../types";
+import type { Enhancement, EnhanceRules, EquipRules, ID, Threat, World } from "../types";
 import { newId } from "../lib/defaults";
+import { DEFAULT_EQUIPPED, equippedRules } from "../lib/arms";
 import { DEFAULT_ENHANCED, enhancedRules, enhancementDoes, newEnhancement } from "../lib/enhance";
 import { MONSTER_TYPES, THREATS } from "../lib/monsters";
 import { attributeOf, attributesOf, rulesOf } from "../lib/rules";
@@ -116,16 +117,18 @@ export function EnhancementsPage({ world }: { world: World }) {
   const r = enhancedRules(rules);
   const [open, setOpen] = useState<ID | null>(null);
   const set = (fn: (r: EnhanceRules) => Partial<EnhanceRules>) => changeRules(world.id, (x) => ({ ...x, enhanced: { ...x.enhanced, ...fn(enhancedRules(x)) } }));
+  const gear = equippedRules(rules);
+  const setGear = (k: keyof EquipRules, threat: Threat, n: number) => changeRules(world.id, (x) => ({ ...x, equipped: { ...x.equipped, [k]: { ...equippedRules(x)[k], [threat]: n } } }));
   const update = (id: ID, p: Partial<Enhancement>) => set((x) => ({ list: x.list.map((e) => (e.id === id ? { ...e, ...p } : e)) }));
   const missing = DEFAULT_ENHANCED.list.filter((e) => !r.list.some((x) => x.id === e.id));
   return (
     <>
       <section className="space-y-4 rounded-2xl border border-white/5 bg-ink-950/30 p-4">
         <div className="flex items-center">
-          <h4 className="font-display text-lg text-parchment">Enhanced creatures</h4>
-          {!!rules.enhanced && JSON.stringify(r) !== JSON.stringify(DEFAULT_ENHANCED) && (
+          <h4 className="font-display text-lg text-parchment">Creatures that stand out</h4>
+          {(JSON.stringify(r) !== JSON.stringify(DEFAULT_ENHANCED) || JSON.stringify(gear) !== JSON.stringify(DEFAULT_EQUIPPED)) && (
             <span className="ml-auto">
-              <ConfirmButton onConfirm={() => changeRules(world.id, (x) => ({ ...x, enhanced: undefined }))} confirmLabel="Click again to go back to the usual">
+              <ConfirmButton onConfirm={() => changeRules(world.id, (x) => ({ ...x, enhanced: undefined, equipped: undefined }))} confirmLabel="Click again to go back to the usual">
                 <RotateCcw size={13} /> The usual
               </ConfirmButton>
             </span>
@@ -137,7 +140,9 @@ export function EnhancementsPage({ world }: { world: World }) {
               <tr className="text-left text-xs text-muted">
                 <th className="pr-6 pb-1.5 font-normal">Threat</th>
                 <th className="pr-6 pb-1.5 font-normal" title="Bosses and legendaries can have a second one, at half the chance">Enhanced</th>
-                <th className="pb-1.5 font-normal">Title</th>
+                <th className="pr-6 pb-1.5 font-normal">Title</th>
+                <th className="pr-6 pb-1.5 font-normal" title="Has a weapon, armor or other gear from this world on it">Equipped</th>
+                <th className="pb-1.5 font-normal" title="Each piece of that gear is upgraded or enchanted">Better gear</th>
               </tr>
             </thead>
             <tbody>
@@ -148,6 +153,13 @@ export function EnhancementsPage({ world }: { world: World }) {
                     <td key={k} className="pr-6 py-1 text-muted">
                       <span className="flex items-center gap-1">
                         <NumberField className="field w-20 py-1" aria-label={`${t.label} ${k === "titles" ? "title" : "enhanced"}`} min={0} max={100} value={r[k][t.key]} onChange={(n) => set((x) => ({ [k]: { ...x[k], [t.key]: n } }))} />%
+                      </span>
+                    </td>
+                  ))}
+                  {(["chances", "improved"] as const).map((k) => (
+                    <td key={`gear:${k}`} className="pr-6 py-1 text-muted">
+                      <span className="flex items-center gap-1">
+                        <NumberField className="field w-20 py-1" aria-label={`${t.label} ${k === "chances" ? "equipped" : "better gear"}`} min={0} max={100} value={gear[k][t.key]} onChange={(n) => setGear(k, t.key, n)} />%
                       </span>
                     </td>
                   ))}

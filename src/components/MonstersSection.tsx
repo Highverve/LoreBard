@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { MessageCircle, Minus, Plus, Shield, Skull, X } from "lucide-react";
+import { MessageCircle, Minus, Plus, Shield, Shirt, Skull, Swords, X } from "lucide-react";
 import type { Character, MonsterInstance, ParticipantState, Rules } from "../types";
 import { useStore } from "../store";
 import { addMonsters, dismissMonster, promptCharacter } from "../lib/engine";
 import { HP, barStart, isDown, resourceDef } from "../lib/mechanics";
 import { monstersForWorld, threatOf } from "../lib/monsters";
 import { enhancementDoes } from "../lib/enhance";
-import { rulesOf } from "../lib/rules";
+import { asTheyAre, rulesOf } from "../lib/rules";
+import { rarityOf } from "../lib/items";
+import { workText } from "../lib/enchant";
+import { barText } from "./ItemBars";
 import { MonsterPortrait } from "./MonsterDialog";
 import { Bar } from "./MemberCard";
 import { PanelSection } from "./PanelSection";
@@ -106,6 +109,7 @@ function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Ch
   const t = threatOf(of?.sheet.threat);
   const down = isDown(c, st);
   const hp = resourceDef(c, HP);
+  const gear = st.inventory.filter((i) => i.equipped && i.quantity > 0);
   const conditions = st.conditions.filter((x) => x.toLowerCase() !== "dead");
   return (
     <motion.div
@@ -131,7 +135,7 @@ function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Ch
           <div className="flex items-center gap-2 text-[11px] text-muted">
             <span className={t.text}>{t.label}</span>
             <span className="flex items-center gap-0.5" title="Armor class">
-              <Shield size={10} /> {c.stats.armorClass}
+              <Shield size={10} /> {asTheyAre(c, st).stats.armorClass}
             </span>
             {conditions.length > 0 && <span className="truncate text-amber-200/80">{conditions.join(", ")}</span>}
           </div>
@@ -152,6 +156,20 @@ function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Ch
           {of.enhanced.map((e) => (
             <span key={e.id} title={enhancementDoes(e, rules)} className="cursor-help rounded-full border px-2 py-0.5 text-[10px]" style={{ color: e.color, borderColor: `${e.color}55`, backgroundColor: `${e.color}18` }}>
               {e.name}
+            </span>
+          ))}
+        </div>
+      )}
+      {gear.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+          {gear.map((i) => (
+            <span
+              key={i.id}
+              className={`flex min-w-0 cursor-help items-center gap-1 ${i.out ? "text-muted line-through" : rarityOf(i.rarity).text}`}
+              title={[i.name, [rarityOf(i.rarity).label, i.dice].filter(Boolean).join(" · "), i.fitted ? `+${i.fitted} armor` : "", workText(i, rules), i.effect, barText(i, rules)].filter(Boolean).join("\n")}
+            >
+              {i.kind === "weapon" ? <Swords size={11} className="shrink-0" /> : <Shirt size={11} className="shrink-0" />}
+              <span className="truncate">{i.name}</span>
             </span>
           ))}
         </div>

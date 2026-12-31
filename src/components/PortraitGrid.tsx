@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Search, X } from "lucide-react";
 import type { LibraryEntry } from "../types";
@@ -113,7 +114,8 @@ function Choice({ entry, active, onPick }: { entry: LibraryEntry; active: boolea
 
 /** A centered modal shell: header, then whatever body. */
 export function Modal({ open, onClose, children, width = "max-w-2xl", height = "h-[min(720px,100%)]" }: { open: boolean; onClose: () => void; children: ReactNode; width?: string; height?: string }) {
-  return (
+  // Over everything, wherever it was opened from: a panel, or a window over the story.
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -133,6 +135,7 @@ export function Modal({ open, onClose, children, width = "max-w-2xl", height = "
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

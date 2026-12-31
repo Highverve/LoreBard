@@ -1949,6 +1949,25 @@ export interface Persona {
 
 export type ResponseLength = "brief" | "moderate" | "long";
 
+/** A section taken out of the panels, over the story. */
+export interface PanelWindow {
+  key: string;
+  /** How far along the room beside it, and down the story, from 0 to 1. */
+  x: number;
+  y: number;
+  /** In pixels. No height: as high as what's in it. */
+  width: number;
+  height?: number;
+  folded?: boolean;
+}
+
+/** Which sections stand in which panel, by key, and the ones popped out. */
+export interface PanelLayout {
+  left: string[];
+  right: string[];
+  windows: PanelWindow[];
+}
+
 /** How the story looks (Settings → Appearance). */
 export interface Appearance {
   /** The place's picture behind the story. */
@@ -1987,8 +2006,8 @@ export interface Appearance {
 
 export interface Settings {
   appearance: Appearance;
-  /** How wide the panels beside an adventure are, in pixels. */
-  panels?: { left: number; right: number };
+  /** The panels beside an adventure: how wide they are, in pixels, and what stands where. */
+  panels?: { left?: number; right?: number; layout?: PanelLayout };
   /** How long character replies should be. Sets both the prompt instruction and the token cap. */
   characterLength: ResponseLength;
   /** How long narrator passages should be. */

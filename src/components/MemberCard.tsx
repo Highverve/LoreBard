@@ -1,8 +1,8 @@
 import { callName } from "../lib/callname";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, Store, UserPlus, Users,
+  Brain, ChevronDown, Coins, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, Store, UserPlus, Users,
 } from "lucide-react";
 import type { Character, EffectUse, ID, Item, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
@@ -71,6 +71,8 @@ export function MemberCard({
   party,
   isPlayer,
   busy,
+  onGrab,
+  onPop,
 }: {
   chatId: string;
   character: Character;
@@ -82,6 +84,9 @@ export function MemberCard({
   party: Character[];
   isPlayer: boolean;
   busy: boolean;
+  /** In a panel: take the card out over the story. */
+  onGrab?: (e: ReactPointerEvent) => void;
+  onPop?: () => void;
 }) {
   const [tab, setTab] = useState<DeedTab | null>(null);
   const down = isDown(c, st);
@@ -100,7 +105,7 @@ export function MemberCard({
       className={`group relative rounded-xl border p-3 transition ${down ? "border-blood/40 bg-ink-950/40" : isPlayer ? "bg-ink-950/40" : "border-transparent hover:bg-ink-950/40"}`}
       style={isPlayer && !down ? { borderColor: `${c.color}55`, boxShadow: `inset 0 0 0 1px ${c.color}22` } : undefined}
     >
-      <div className="flex cursor-pointer items-center gap-2.5" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)}>
+      <div className="flex cursor-pointer items-center gap-2.5" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)} onPointerDown={onGrab && ((e) => !(e.target as Element).closest("button") && onGrab(e))}>
         <div className={down ? "grayscale" : ""}>
           <Avatar name={c.name} color={c.color} src={c.avatar} size={38} />
         </div>
@@ -124,6 +129,11 @@ export function MemberCard({
           <div className="absolute top-1.5 right-1.5 flex items-center" onClick={(e) => e.stopPropagation()}>
             {/* The box behind the buttons comes and goes with them, or it dims the end of a long name. */}
             <div className="pointer-events-none flex items-center rounded-lg bg-ink-950/90 opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+              {onPop && (
+                <button className="icon-btn p-1" title="Pop out over the story (or drag it there)" onClick={onPop}>
+                  <PictureInPicture2 size={14} />
+                </button>
+              )}
               <button
                 className="icon-btn p-1"
                 title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
@@ -187,17 +197,16 @@ export function MemberCard({
         </div>
       ) : (
       <div className="mt-3 flex items-center gap-2">
-        <div className="flex flex-1 rounded-lg bg-ink-950/70 p-0.5 text-[11px]">
+        <div className="relative grid flex-1 grid-cols-3 rounded-lg bg-ink-950/70 p-0.5 text-[11px]">
+          {/* Slides by itself, by CSS: animated by its place on screen, it would trail behind a window being moved. */}
+          <span className="pointer-events-none absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-ember transition-transform duration-200 ease-out" style={{ transform: `translateX(${TURN_MODES.findIndex((m) => m.value === turnMode) * 100}%)` }} />
           {TURN_MODES.map((m) => (
             <button
               key={m.value}
               title={m.hint}
               onClick={() => setTurnMode(chatId, c.id, m.value)}
-              className={`relative flex-1 rounded-md px-1.5 py-1 transition ${turnMode === m.value ? "text-ink-950" : "text-muted hover:text-parchment"}`}
+              className={`relative rounded-md px-1.5 py-1 transition ${turnMode === m.value ? "text-ink-950" : "text-muted hover:text-parchment"}`}
             >
-              {turnMode === m.value && (
-                <motion.span layoutId={`turnmode-${c.id}`} className="absolute inset-0 rounded-md bg-ember" transition={{ type: "spring", stiffness: 500, damping: 35 }} />
-              )}
               <span className="relative">{m.label}</span>
             </button>
           ))}

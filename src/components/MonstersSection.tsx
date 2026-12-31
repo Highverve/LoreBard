@@ -37,7 +37,6 @@ export function MonstersSection({
       icon={<Skull size={12} />}
       count={monsters.length}
       empty={monsters.length === 0}
-      hint={monsters.length ? "Act after your group" : "None here"}
       adding={adding}
       onStopAdding={() => setAdding(false)}
       action={

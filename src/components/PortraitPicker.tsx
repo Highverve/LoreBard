@@ -1,4 +1,5 @@
 import { useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { Loader2, Sparkles, Upload, X } from "lucide-react";
 import type { CrowdMember } from "../types";
@@ -39,7 +40,7 @@ export function PortraitPicker({ chatId, member, onClose }: { chatId: string; me
     onClose();
   };
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {member && (
         <motion.div
@@ -97,6 +98,7 @@ export function PortraitPicker({ chatId, member, onClose }: { chatId: string; me
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

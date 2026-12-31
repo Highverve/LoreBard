@@ -6,8 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Panels your way**: drag any section by its header, up or down, into the other panel, or out over the story.
+  - Over the story it becomes a window. Move it by its header, resize it from the sides, the bottom or the lower corners (at least 240 by 120), and click the header to fold it. Double-click an edge to fit its height to what's in it. A map fills the window it's in. Windows stop a little short of the story's sides, so its scroll bar stays in reach.
+  - The X puts it back where it was; dropped on a panel, it goes in there. Escape while dragging changes nothing.
+  - The card of a companion, or of anyone else here, can be taken out the same way. It shows wherever they're with you.
+  - A button on a section's header, or on a card, pops it out without dragging.
+  - One layout for every adventure and world, kept with the settings. Settings > Appearance > Reset layout brings the first one back.
 - **Home**: LoreBard opens on a page of your adventures, with the last one ready to continue: its picture, place, date and last line. Making a new adventure is here too.
-- **Two panels in an adventure**. The left one now holds you, your inventory, actions, checks, group and quests; the right one the map, characters, creatures, objects, what lies here and the crowd. The Cast, Environment and Quests tabs are gone.
+- **Two panels in an adventure**. The left one now holds you, your inventory, actions, checks, group and quests; the right one the map, characters, creatures, objects, items lying here and the crowd. The Cast, Environment and Quests tabs are gone.
   - Leave, below the logo, goes back to Home. From the Gallery or Audio, Back to adventure returns to the story.
   - Drag the handle beside a panel to make it wider or narrower. With Shift, both get the same width; a double-click resets it. The widths are kept, and the story always keeps room for itself.
 - **Death**: going down now means something, with a screen of its own: black clouds over the story.
@@ -437,6 +443,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `launch.bat`: one double-click to start LoreBard. It starts LM Studio's server with CORS enabled, loads the chat model if it isn't loaded yet, installs dependencies on first run, starts the dev server and opens the app in your browser.
 
 ### Changed
+- Sections with nothing in them all say Empty, where the number otherwise is, and the remarks beside the section titles are gone.
+- The inventory shows more items side by side in a wide panel or window.
 - The Adventures tab is now Home, and the list of adventures moved there from the left panel. No adventure is opened by itself at the start.
 - Your own inventory, actions and checks are sections of their own instead of tabs in your card. Companions keep theirs in their cards.
 - In a narrow story, the header shows less of the date and weather, which are still there on hovering.

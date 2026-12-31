@@ -90,7 +90,7 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
         />
       )}
       {slots.length > 0 && (
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(56px,1fr))] gap-1.5">
           {slots.map((s) => {
             const i = inSlot(s);
             const states = partsOf(st).filter((a) => a.effect.part!.slot === s.key).map((a) => a.effect);
@@ -142,7 +142,7 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
         <span className="font-normal tracking-normal text-yellow-100/80 normal-case tabular-nums">{(st.coins ?? 0).toLocaleString()} coins</span>
       </div>
       {pack.length ? (
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(56px,1fr))] gap-1.5">
           {pack.map(({ i, n }) => {
             return (
               <div key={i.id} className="relative min-w-0">

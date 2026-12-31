@@ -1,7 +1,8 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { BookmarkPlus, Crown, Dices, Drama, Flame, Loader2, Map as MapIcon, MessageCircle, Package, Sparkles, UserPlus, Users, UsersRound, X } from "lucide-react";
-import type { Character, Chat, CrowdMember, ID, Location, ParticipantState, World } from "../types";
+import type { Character, Chat, CrowdMember, ID, Location, PanelWindow, ParticipantState, World } from "../types";
 import { useStore } from "../store";
 import { bringIn, crowdSpeaks, dismissCrowd, keepPlace, movePlace, promoteCrowd, setInterior } from "../lib/engine";
 import { deriveStates } from "../lib/mechanics";
@@ -10,13 +11,15 @@ import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/s
 import { ambienceFor, SILENT } from "../lib/ambience";
 import { ambiencesOf } from "../lib/audio";
 import { setPlaceAmbience } from "../lib/pictures";
-import { LAYOUT, type SectionKey, type Side } from "../lib/panels";
+import { cardKey, isOut, layoutOf, PANEL_WIDTH, shownIn, windowRect, type SectionKey, type Side, type Size } from "../lib/panels";
+import { DropLine } from "./Sortable";
+import { dragSection, dragWindow, fitWindow, foldWindow, landing, popOut, putBack, raise, sizeWindow, usePanelDrag } from "./panelDrag";
 import { Avatar } from "./Avatar";
 import { ChatMap } from "./ChatMap";
 import { InteriorSelect } from "./InteriorSelect";
 import { Deeds, MemberCard, type DeedTab } from "./MemberCard";
 import { MonstersSection } from "./MonstersSection";
-import { PanelSection } from "./PanelSection";
+import { FrameContext, PanelSection, type SectionFrame } from "./PanelSection";
 import { PortraitPicker } from "./PortraitPicker";
 import { QuestPanel } from "./QuestPanel";
 import { ThingsPanel } from "./ThingsPanel";
@@ -53,10 +56,128 @@ export function SceneProvider({ chatId, children }: { chatId?: ID; children: Rea
 /** One side's sections, top to bottom. */
 export function PanelSections({ side }: { side: Side }) {
   const scene = useContext(SceneContext);
-  return (
-    <div key={scene?.chat.id} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-      {scene && LAYOUT[side].map((k) => <Section key={k} id={k} scene={scene} />)}
+  const layout = useLayout();
+  const target = usePanelDrag((s) => (s.target && s.target !== "story" && s.target.side === side ? s.target : null));
+  const dragged = usePanelDrag((s) => s.drag?.key);
+  const shown = shownIn(layout, side);
+  const line = (
+    <div className="absolute inset-x-0 -top-2">
+      <DropLine />
     </div>
+  );
+  return (
+    <div key={scene?.chat.id} data-panel={side} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      {scene &&
+        shown.map((k) => (
+          <div key={k} data-section={k} className={`relative transition-opacity ${dragged === k ? "opacity-40" : ""}`}>
+            {target?.before === k && line}
+            <InPanel id={k}>
+              <Section id={k} scene={scene} />
+            </InPanel>
+          </div>
+        ))}
+      {scene && !shown.length && !target && <p className="pt-6 text-center text-xs text-muted/60">Drag a section here</p>}
+      {target && !target.before && <div className="relative">{line}</div>}
+    </div>
+  );
+}
+
+function useLayout() {
+  const saved = useStore((s) => s.settings.panels?.layout);
+  return useMemo(() => layoutOf(saved), [saved]);
+}
+
+/** Lets the section in it be dragged by its header, or popped out. */
+function InPanel({ id, children }: { id: SectionKey; children: ReactNode }) {
+  const frame = useMemo<SectionFrame>(() => ({ grab: (e, title) => dragSection(e, id, title), onPop: () => popOut(id) }), [id]);
+  return <FrameContext value={frame}>{children}</FrameContext>;
+}
+
+/** The sections and cards popped out, over the story. */
+export function PanelWindows() {
+  const scene = useContext(SceneContext);
+  const { windows } = useLayout();
+  const box = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState<Size | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => setArea({ width: el.clientWidth, height: el.clientHeight });
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  // Someone's card shows only where they are. In a fixed order, so raising one doesn't scroll another back to its top.
+  const shown = windows.map((w, z) => ({ w, z, member: scene?.present.find((p) => cardKey(p.characterId) === w.key && p !== scene.player && !p.monster) })).filter(({ w, member }) => member || !w.key.startsWith("card:"));
+  shown.sort((a, b) => a.w.key.localeCompare(b.w.key));
+  return (
+    <div ref={box} data-story-windows className="pointer-events-none absolute inset-0 z-20">
+      {scene && area && shown.map(({ w, z, member }) => <Window key={w.key} w={w} z={z} area={area} scene={scene} member={member} />)}
+      <DragGhost area={area} />
+    </div>
+  );
+}
+
+const EDGES: [string, string][] = [
+  ["w", "top-0 bottom-3 -left-1 w-2.5 cursor-ew-resize"],
+  ["e", "top-0 bottom-3 -right-1 w-2.5 cursor-ew-resize"],
+  ["s", "inset-x-3 -bottom-1 h-2.5 cursor-ns-resize"],
+  ["sw", "-bottom-1 -left-1 size-4 cursor-nesw-resize"],
+  ["se", "-right-1 -bottom-1 size-4 cursor-nwse-resize"],
+];
+
+function Window({ w, z, area, scene, member }: { w: PanelWindow; z: number; area: Size; scene: Scene; member?: Member }) {
+  const el = useRef<HTMLDivElement>(null);
+  const live = usePanelDrag((s) => (s.live?.key === w.key ? s.live.rect : null));
+  const r = live ?? windowRect(w, area);
+  const folded = !!w.folded;
+  const frame = useMemo<SectionFrame>(() => ({ grab: (e) => dragWindow(e, w.key), folded, onFold: () => foldWindow(w.key), onClose: () => putBack(w.key) }), [w.key, folded]);
+  const style: CSSProperties & Record<`--${string}`, string> = {
+    left: r.left,
+    top: r.top,
+    width: r.width,
+    zIndex: live ? 999 : z,
+    // On its own, no higher than there's room for below it, nor much of the story.
+    ...(folded ? {} : r.height ? { height: r.height } : { maxHeight: Math.max(120, Math.min(area.height - r.top - 8, area.height * 0.7)) }),
+    // A map gets what the window has.
+    ...(r.height && !folded && { "--map-height": `${Math.max(140, r.height - 172)}px` }),
+  };
+  return (
+    <div ref={el} className="pointer-events-auto absolute flex flex-col rounded-xl border border-white/10 bg-ink-900/95 shadow-2xl shadow-black/60" style={style} onPointerDownCapture={() => raise(w.key)}>
+      <FrameContext value={frame}>
+        {member ? (
+          <PanelSection id={w.key} title={scene.characters[member.characterId].name}>
+            <Card p={member} scene={scene} />
+          </PanelSection>
+        ) : (
+          <Section id={w.key as SectionKey} scene={scene} />
+        )}
+      </FrameContext>
+      {EDGES.filter(([e]) => !folded || !e.includes("s")).map(([e, where]) => (
+        <div key={e} className={`absolute touch-none ${where}`} onPointerDown={(ev) => sizeWindow(ev, w.key, e, el.current?.offsetHeight ?? 0)} onDoubleClick={() => fitWindow(w.key)} />
+      ))}
+    </div>
+  );
+}
+
+/** What's being dragged out of a panel, at the pointer, and where it would open over the story. */
+function DragGhost({ area }: { area: Size | null }) {
+  const drag = usePanelDrag((s) => s.drag);
+  const over = usePanelDrag((s) => s.target === "story");
+  if (!drag || !area) return null;
+  const box = document.querySelector("[data-story-windows]")!.getBoundingClientRect();
+  const r = landing(drag.x, drag.y, box);
+  return (
+    <>
+      {over && <div className="absolute h-44 rounded-xl border-2 border-dashed border-ember/60 bg-ember/5" style={{ left: r.left, top: r.top, width: PANEL_WIDTH }} />}
+      {createPortal(
+        <div className="pointer-events-none fixed z-60 rounded-lg border border-ember/50 bg-ink-900 px-3 py-1.5 text-xs font-semibold text-parchment shadow-xl" style={{ left: drag.x + 12, top: drag.y + 10 }}>
+          {drag.title}
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 
@@ -99,7 +220,7 @@ function MapSection({ scene: { chat, world } }: { scene: Scene }) {
   const here = placeOf(chat, world, chat.currentLocationId);
   const hereIsNew = isDiscovered(chat, chat.currentLocationId);
   return (
-    <PanelSection id="map" title="Map" icon={<MapIcon size={12} />} empty={!world || world.locations.length + discovered.length === 0} hint={world?.name ?? "No world"}>
+    <PanelSection id="map" title="Map" icon={<MapIcon size={12} />} empty={!world || world.locations.length + discovered.length === 0}>
       {world && world.locations.length + discovered.length > 0 && (
         <>
           <div>
@@ -160,8 +281,10 @@ function MapSection({ scene: { chat, world } }: { scene: Scene }) {
   );
 }
 
-/** Someone's card, as it comes and goes. */
-function Card({ p, scene }: { p: Member; scene: Scene }) {
+/** Someone's card, as it comes and goes. Loose: it can be taken out over the story. */
+function Card({ p, scene, loose }: { p: Member; scene: Scene; loose?: boolean }) {
+  const key = cardKey(p.characterId);
+  const c = scene.characters[p.characterId];
   const busy = useStore((s) => s.generating !== null);
   const party = useMemo(() => scene.present.map((x) => scene.characters[x.characterId]), [scene]);
   return (
@@ -176,6 +299,7 @@ function Card({ p, scene }: { p: Member; scene: Scene }) {
         party={party}
         isPlayer={p === scene.player}
         busy={busy}
+        {...(loose && { onGrab: (e) => dragSection(e, key, c.name), onPop: () => popOut(key) })}
       />
     </motion.div>
   );
@@ -184,7 +308,7 @@ function Card({ p, scene }: { p: Member; scene: Scene }) {
 function YouSection({ scene }: { scene: Scene }) {
   const { player } = scene;
   return (
-    <PanelSection id="you" title="You" icon={<Crown size={12} />} empty={!player} hint={player ? undefined : "Nobody picked yet"}>
+    <PanelSection id="you" title="You" icon={<Crown size={12} />} empty={!player}>
       {player ? (
         <AnimatePresence mode="popLayout" initial={false}>
           <Card key={player.characterId} p={player} scene={scene} />
@@ -207,23 +331,24 @@ function DeedSection({ id, title, icon, tab, scene }: { id: SectionKey; title: s
   const count = !c ? 0 : tab === "items" ? scene.states[c.id].inventory.length : tab === "spells" ? c.spells.length : 0;
   const empty = !c || (tab !== "checks" && !count);
   return (
-    <PanelSection id={id} title={title} icon={icon} count={count} empty={empty} startFolded={tab !== "items"} hint={empty ? "None" : undefined}>
+    <PanelSection id={id} title={title} icon={icon} count={count} empty={empty} startFolded={tab !== "items"}>
       {c && <Deeds key={c.id} chatId={scene.chat.id} character={c} state={scene.states[c.id]} states={scene.states} party={party} tab={tab} canAct busy={busy} />}
     </PanelSection>
   );
 }
 
 function GroupSection({ scene }: { scene: Scene }) {
+  const layout = useLayout();
   const group = scene.present.filter((p) => p.status === "group" && p !== scene.player);
   return (
-    <PanelSection id="group" title="Group" icon={<Users size={12} />} count={group.length} empty={group.length === 0} hint={group.length ? "Travel with you" : "Nobody yet"}>
+    <PanelSection id="group" title="Group" icon={<Users size={12} />} count={group.length} empty={group.length === 0}>
       {group.length === 0 ? (
         <p className="text-xs text-muted/70">Nobody travels with you yet.</p>
       ) : (
         <div className="space-y-3">
           <AnimatePresence initial={false}>
-            {group.map((p) => (
-              <Card key={p.characterId} p={p} scene={scene} />
+            {group.filter((p) => !isOut(layout, cardKey(p.characterId))).map((p) => (
+              <Card key={p.characterId} p={p} scene={scene} loose />
             ))}
           </AnimatePresence>
         </div>
@@ -237,6 +362,7 @@ function CharactersSection({ scene }: { scene: Scene }) {
   const chatId = chat.id;
   const saved = useStore((s) => s.characters);
   const busy = useStore((s) => s.generating !== null);
+  const layout = useLayout();
   const [adding, setAdding] = useState(false);
   const locName = (id?: string) => placeOf(chat, world, id)?.name;
   const others = present.filter((p) => p.status === "scene" && !p.monster && p !== scene.player);
@@ -251,7 +377,6 @@ function CharactersSection({ scene }: { scene: Scene }) {
       icon={<Drama size={12} />}
       count={others.length}
       empty={others.length === 0}
-      hint={others.length === 0 ? "No one else here" : locName(chat.currentLocationId) ? `At ${locName(chat.currentLocationId)}` : "Here for now"}
       adding={adding && available.length > 0}
       onStopAdding={() => setAdding(false)}
       action={
@@ -291,8 +416,8 @@ function CharactersSection({ scene }: { scene: Scene }) {
         <p className="text-xs text-muted/70">No one else here. The DM brings people in as the story calls for them.</p>
       ) : (
         <div className="space-y-3">
-          <AnimatePresence initial={false}>{others.map((p) => (
-              <Card key={p.characterId} p={p} scene={scene} />
+          <AnimatePresence initial={false}>{others.filter((p) => !isOut(layout, cardKey(p.characterId))).map((p) => (
+              <Card key={p.characterId} p={p} scene={scene} loose />
             ))}</AnimatePresence>
         </div>
       )}
@@ -306,7 +431,7 @@ function CrowdSection({ scene: { chat } }: { scene: Scene }) {
   const crowd = crowdHere(chat);
   return (
     <>
-      <PanelSection id="crowd" title="Crowd" icon={<UsersRound size={12} />} count={crowd.length} empty={crowd.length === 0} hint={crowd.length ? "Background figures" : "Nobody about"}>
+      <PanelSection id="crowd" title="Crowd" icon={<UsersRound size={12} />} count={crowd.length} empty={crowd.length === 0}>
         {crowd.length === 0 ? (
           <p className="text-xs text-muted/70">The DM adds passers-by, staff and onlookers as they come up.</p>
         ) : (

@@ -81,15 +81,16 @@ export function MapView({
     setView({ s, x: el.clientWidth / 2 - (focus.x + 0.5) * CELL * s, y: el.clientHeight / 2 - (focus.y + 0.5) * CELL * s });
   };
   useLayoutEffect(() => centre(scale), []); // eslint-disable-line react-hooks/exhaustive-deps
-  // What's in the middle stays there when the panel gets wider or narrower.
+  // What's in the middle stays there when the map gets bigger or smaller.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    let was = el.clientWidth;
+    let was = { w: el.clientWidth, h: el.clientHeight };
     const watch = new ResizeObserver(() => {
-      const by = (el.clientWidth - was) / 2;
-      was = el.clientWidth;
-      if (by) setView((v) => ({ ...v, x: v.x + by }));
+      const x = (el.clientWidth - was.w) / 2;
+      const y = (el.clientHeight - was.h) / 2;
+      was = { w: el.clientWidth, h: el.clientHeight };
+      if (x || y) setView((v) => ({ ...v, x: v.x + x, y: v.y + y }));
     });
     watch.observe(el);
     return () => watch.disconnect();

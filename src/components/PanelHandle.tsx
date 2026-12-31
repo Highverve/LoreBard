@@ -20,7 +20,7 @@ export function usePanelWidths(frame: RefObject<HTMLElement | null>, on: boolean
   }, [frame, on, saved]);
 }
 
-const save = (panels: PanelWidths) => useStore.getState().setSettings({ panels });
+const save = (w: PanelWidths) => useStore.getState().setSettings({ panels: { ...useStore.getState().settings.panels, ...w } });
 
 /** Between a panel and the story: drag it to make the panel wider or narrower. With Shift, both. */
 export function PanelHandle({ side, frame }: { side: Side; frame: RefObject<HTMLElement | null> }) {

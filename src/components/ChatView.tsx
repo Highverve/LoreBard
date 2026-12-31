@@ -20,6 +20,7 @@ import { MarksContext } from "./RichText";
 import { marksFor, NO_MARKS } from "../lib/highlight";
 import { itemsForWorld } from "../lib/items";
 import { Chronicle } from "./Chronicle";
+import { PanelWindows } from "./AdventurePanels";
 import { DeathGate, DeathScreen } from "./Death";
 import { openChronicle } from "../lib/chronicle";
 import { Backdrop } from "./Backdrop";
@@ -314,6 +315,7 @@ export function ChatView({ chatId }: { chatId: string }) {
       <DeathGate chatId={chatId}>
         <Composer chatId={chatId} onSend={toLatest} />
       </DeathGate>
+      <PanelWindows />
       <DeathScreen chatId={chatId} />
       <Chronicle chatId={chatId} />
     </div>

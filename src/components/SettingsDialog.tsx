@@ -379,6 +379,19 @@ export function SettingsDialog({ open, onClose }: { open: boolean; onClose: () =
       render: () => <AppearancePreview look={look} onReset={() => setLook(defaultAppearance())} />,
     },
     {
+      id: "panel-layout",
+      section: "appearance",
+      words: "panels layout sections windows popped width reset default",
+      render: () => (
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/5 bg-ink-950/40 p-3">
+          <div className="text-sm">Panels in an adventure</div>
+          <button className="btn-ghost shrink-0 border border-white/8 text-xs" disabled={!draft.panels} onClick={() => setDraft((d) => ({ ...d, panels: undefined }))}>
+            Reset layout
+          </button>
+        </div>
+      ),
+    },
+    {
       id: "message-opacity",
       section: "appearance",
       words: "message background opacity bubble transparent solid",

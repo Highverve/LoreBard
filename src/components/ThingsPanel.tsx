@@ -67,14 +67,14 @@ export function ThingsPanel({ chatId, part }: { chatId: ID; part: "objects" | "g
   return (
     <>
       {part === "objects" && (
-      <PanelSection id="things" title="Objects" icon={<Box size={12} />} count={here.length} empty={here.length === 0} hint={here.length ? "Click one to use it" : "Nothing noted yet"}>
+      <PanelSection id="things" title="Objects" icon={<Box size={12} />} count={here.length} empty={here.length === 0}>
         {here.length === 0 ? (
           <p className="text-xs text-muted/70">{furnish ? "Objects are noted here on the next reply, and as the story brings them up." : "The story adds objects as they come up. Places can have their own, in the Places tab."}</p>
         ) : (
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
-              {here.map((t) => (
-                <ThingRow name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} spot={spot(t)} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+              {here.map((t, at) => (
+                <ThingRow at={at} name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} spot={spot(t)} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -85,11 +85,10 @@ export function ThingsPanel({ chatId, part }: { chatId: ID; part: "objects" | "g
       {part === "ground" && (
       <PanelSection
         id="ground"
-        title="Lying here"
+        title="Items"
         icon={<Package size={12} />}
         count={lying}
         empty={lying === 0}
-        hint={lying ? undefined : "Nothing"}
         action={
           <button className="icon-btn" title="Pick up, or drop something from your pack" disabled={!player} onClick={() => setHold(groundOf(place))}>
             <Archive size={14} />
@@ -142,12 +141,12 @@ interface Spot {
   onGather: () => void;
 }
 
-function ThingRow({ t, name, picture, open, onOpen, disabled, onDeed, station, onCraft, spot }: { spot?: Spot; station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+function ThingRow({ at, t, name, picture, open, onOpen, disabled, onDeed, station, onCraft, spot }: { /** Its place in the list: only when that changes does it slide, not when a window it's in is moved. */ at: number; spot?: Spot; station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
   const url = useImage(spot?.icon ?? picture);
   const Icon = spot ? Pickaxe : t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
   return (
-    <motion.div layout="position" initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/30" : "border-white/5"}`}>
+    <motion.div layout="position" layoutDependency={at} initial={{ opacity: 0, x: 8 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, height: 0 }} className={`rounded-xl border bg-ink-950/40 ${open ? "border-ember/30" : "border-white/5"}`}>
       <button className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left" onClick={onOpen}>
         <span className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-white/4">
           {url ? (

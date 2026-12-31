@@ -47,7 +47,7 @@ export function QuestPanel({ chatId }: { chatId: ID }) {
 
   const any = offered.length + active.length + waiting.length + finished.length > 0;
   return (
-    <PanelSection id="quests" title="Quests" icon={<ScrollText size={12} />} count={active.length} empty={!any} hint={offered.length ? "One on offer" : any ? undefined : "None yet"}>
+    <PanelSection id="quests" title="Quests" icon={<ScrollText size={12} />} count={active.length} empty={!any} hint={offered.length ? "One on offer" : undefined}>
       <div className="space-y-2">
       {offered.length > 0 && (
         <PanelSection id="quests-offered" title="Offered" icon={<HandHelping size={12} />} count={offered.length}>

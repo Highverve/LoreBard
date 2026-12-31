@@ -14,6 +14,7 @@ import { NumberField } from "./NumberField";
 /** How long the mouse may be away before the card closes. */
 const AWAY = 330;
 const GAP = 4;
+const WIDEST = 360;
 
 export interface CardAnchor {
   id: string;
@@ -59,7 +60,9 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
       const below = t.bottom + GAP;
       // Near the bottom of the window it opens upward, where there's more room there.
       const up = below + h > window.innerHeight - 8 && t.top - GAP - h > 8;
-      setAt({ left: g.left, width: g.width, top: Math.max(8, up ? t.top - GAP - h : Math.min(below, window.innerHeight - 8 - h)) });
+      // As wide as the items' grid, or by the item in a wide one.
+      const width = Math.min(g.width, WIDEST);
+      setAt({ left: Math.max(g.left, Math.min(g.right - width, t.left + t.width / 2 - width / 2)), width, top: Math.max(8, up ? t.top - GAP - h : Math.min(below, window.innerHeight - 8 - h)) });
     };
     place();
     window.addEventListener("resize", place);

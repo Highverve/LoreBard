@@ -146,7 +146,7 @@ export function ChatMap({ chatId }: { chatId: ID }) {
 
   return (
     <>
-      <div className="h-60">{pane(false)}</div>
+      <div className="h-[var(--map-height,15rem)]">{pane(false)}</div>
       <Modal open={big} onClose={() => setBig(false)} width="max-w-5xl">
         <header className="flex items-center justify-between border-b border-white/5 px-4 py-3">
           <div className="font-display text-lg text-parchment">Map</div>

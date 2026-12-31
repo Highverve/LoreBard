@@ -4,6 +4,7 @@
  * happens at a spot of its own, with the rest of the way still to go.
  */
 import type { Character, Chat, GameEvent, ID, Location, Monster, World } from "../types";
+import { awarenessOf } from "./awareness";
 import { calendarOf, chatTime, timeEvent, travelMinutes } from "./calendar";
 import { isInterior, isNight } from "./climate";
 import { SPOT, fightOf } from "./combat";
@@ -11,7 +12,7 @@ import { newId } from "./defaults";
 import { stealthOf } from "./enhance";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
 import { abilityMod, contest, isDown, turnUp, type ResolveContext, type States } from "./mechanics";
-import { isMonsterCharacter, withMonsters } from "./monsters";
+import { isMonsterCharacter, isPeaceful, withMonsters } from "./monsters";
 import { applySceneEvents, chatPlaces, isPresent, placeOf } from "./scene";
 import { ambushChance, rollAmbush, spawnRules, threatAt, whereNow, type AmbushHow } from "./spawns";
 import { nextStop, type Stop } from "./travel";
@@ -197,21 +198,28 @@ export function comeUpon(chat: Chat | undefined): { ids: ID[]; seen: boolean; by
   return { ids, seen: spawn.ambush === "seen", by: look?.actorId, road: events.some((e) => e.type === "move") };
 }
 
-/** Creatures the group has seen, that haven't noticed them: until anyone but the narrator does something. `goal`: where the road goes on to; `back`: where it came from. */
-export function unawares(chat: Chat, characters: Record<ID, Character>, states: States): { ids: ID[]; goal?: ID; back?: ID } | undefined {
+/** Creatures here that could be fought and haven't noticed you, when none of them has. `passing`: they came upon the group, and will be gone again; `goal`: where the road goes on to; `back`: where it came from. */
+export function unawares(chat: Chat, characters: Record<ID, Character>, states: States): { ids: ID[]; /** By a roll of yours. */ hidden?: boolean; passing?: boolean; goal?: ID; back?: ID } | undefined {
   if (fightOf(chat)) return undefined;
+  const now = awarenessOf(chat);
+  const up = (id: ID) => chat.participants.some((p) => p.characterId === id && isPresent(p)) && !!characters[id] && !!states[id] && !isDown(characters[id], states[id]);
+  const met = metLately(chat)?.filter(({ id }) => up(id));
+  const wild = (chat.monsters ?? []).filter((m) => up(m.id) && (met?.some((x) => x.id === m.id) || !isPeaceful(m.sheet))).map((m) => m.id);
+  if (!wild.length || wild.some((id) => now.of(id) !== "unaware")) return undefined;
+  if (!met?.length) return { ids: wild, ...(now.sneaking && { hidden: true }) };
+  const between = chat.places?.find((l) => l.id === chat.currentLocationId)?.between;
+  return { ids: wild, passing: true, ...(between?.spot && { goal: between.spot.toward, back: between.from }) };
+}
+
+/** Those that came upon the group here, on the road or at rest, and were seen in time. */
+function metLately(chat: Chat): { id: ID }[] | undefined {
   for (let i = chat.messages.length - 1; i >= 0; i--) {
-    const m = chat.messages[i];
     const events = eventsOf(chat, i);
     const spawn = events.find((e): e is Spawn => e.type === "spawn" && !!e.ambush);
     if (spawn) {
-      if (spawn.ambush !== "seen" || spawn.placeId !== chat.currentLocationId) return undefined;
-      const came = events.flatMap((e) => (e.type === "monster" ? [e.instance.id] : []));
-      const ids = came.filter((id) => chat.participants.some((p) => p.characterId === id && isPresent(p)) && characters[id] && states[id] && !isDown(characters[id], states[id]));
-      const between = chat.places?.find((l) => l.id === spawn.placeId)?.between;
-      return ids.length ? { ids, ...(between?.spot && { goal: between.spot.toward, back: between.from }) } : undefined;
+      return spawn.ambush === "seen" && spawn.placeId === chat.currentLocationId ? events.flatMap((e) => (e.type === "monster" ? [{ id: e.instance.id }] : [])) : undefined;
     }
-    if (m.role !== "narrator" || events.some((e) => e.type === "combat" || e.type === "move")) return undefined;
+    if (events.some((e) => e.type === "combat" || e.type === "move")) return undefined;
   }
   return undefined;
 }

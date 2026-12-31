@@ -2,9 +2,10 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, 
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { BookmarkPlus, Crown, Dices, Drama, Flame, Loader2, Map as MapIcon, MessageCircle, Package, Sparkles, UserPlus, Users, UsersRound, X } from "lucide-react";
-import type { Character, Chat, CrowdMember, ID, Location, PanelWindow, ParticipantState, World } from "../types";
+import type { Character, Chat, CrowdMember, ID, Location, Notice, PanelWindow, ParticipantState, World } from "../types";
 import { useStore } from "../store";
 import { bringIn, crowdSpeaks, dismissCrowd, keepPlace, movePlace, promoteCrowd, setInterior } from "../lib/engine";
+import { awarenessOf, type Awareness } from "../lib/awareness";
 import { deriveStates } from "../lib/mechanics";
 import { placesOn } from "../lib/map";
 import { crowdHere, isDiscovered, isPresent, placeOf, worldCast } from "../lib/scene";
@@ -15,6 +16,7 @@ import { cardKey, isOut, layoutOf, PANEL_WIDTH, shownIn, windowRect, type Sectio
 import { DropLine } from "./Sortable";
 import { dragSection, dragWindow, fitWindow, foldWindow, landing, popOut, putBack, raise, sizeWindow, usePanelDrag } from "./panelDrag";
 import { Avatar } from "./Avatar";
+import { NoticeEye } from "./NoticeEye";
 import { ChatMap } from "./ChatMap";
 import { InteriorSelect } from "./InteriorSelect";
 import { Deeds, MemberCard, type DeedTab } from "./MemberCard";
@@ -36,6 +38,8 @@ interface Scene {
   /** Everyone here, creatures too. */
   present: Member[];
   player?: Member;
+  /** Who has noticed you. */
+  eyes: Awareness;
 }
 const SceneContext = createContext<Scene | null>(null);
 
@@ -48,7 +52,7 @@ export function SceneProvider({ chatId, children }: { chatId?: ID; children: Rea
     if (!chat) return null;
     const states = deriveStates(chat, characters);
     const present = chat.participants.filter(isPresent).filter((p) => characters[p.characterId] && states[p.characterId]);
-    return { chat, world, characters, states, present, player: present.find((p) => p.characterId === chat.playerCharacterId) };
+    return { chat, world, characters, states, present, player: present.find((p) => p.characterId === chat.playerCharacterId), eyes: awarenessOf(chat) };
   }, [chat, world, characters]);
   return <SceneContext.Provider value={scene}>{children}</SceneContext.Provider>;
 }
@@ -200,7 +204,7 @@ function Section({ id, scene }: { id: SectionKey; scene: Scene }) {
     case "characters":
       return <CharactersSection scene={scene} />;
     case "creatures":
-      return <MonstersSection chatId={chatId} monsters={scene.present.filter((p) => p.monster).map((p) => scene.characters[p.characterId])} states={scene.states} busy={busy} />;
+      return <MonstersSection chatId={chatId} monsters={scene.present.filter((p) => p.monster).map((p) => scene.characters[p.characterId])} states={scene.states} eyes={scene.player && scene.eyes} busy={busy} />;
     case "crowd":
       return <CrowdSection scene={scene} />;
     case "objects":
@@ -298,6 +302,7 @@ function Card({ p, scene, loose }: { p: Member; scene: Scene; loose?: boolean })
         status={p.status}
         party={party}
         isPlayer={p === scene.player}
+        notice={p.status === "scene" && p !== scene.player && scene.player ? scene.eyes.of(p.characterId) : undefined}
         busy={busy}
         {...(loose && { onGrab: (e) => dragSection(e, key, c.name), onPop: () => popOut(key) })}
       />
@@ -425,7 +430,7 @@ function CharactersSection({ scene }: { scene: Scene }) {
   );
 }
 
-function CrowdSection({ scene: { chat } }: { scene: Scene }) {
+function CrowdSection({ scene: { chat, eyes, player } }: { scene: Scene }) {
   const busy = useStore((s) => s.generating !== null);
   const [picking, setPicking] = useState<ID | null>(null);
   const crowd = crowdHere(chat);
@@ -438,7 +443,7 @@ function CrowdSection({ scene: { chat } }: { scene: Scene }) {
           <div className="space-y-1">
             <AnimatePresence initial={false}>
               {crowd.map((m) => (
-                <CrowdCard key={m.id} chatId={chat.id} member={m} busy={busy} onFace={() => setPicking(m.id)} />
+                <CrowdCard key={m.id} chatId={chat.id} member={m} notice={player && eyes.of(m.id)} busy={busy} onFace={() => setPicking(m.id)} />
               ))}
             </AnimatePresence>
           </div>
@@ -452,7 +457,7 @@ function CrowdSection({ scene: { chat } }: { scene: Scene }) {
 const CROWD_GRAY = "#71717a";
 
 /** A background figure: gray, just a blank portrait and a name. Voiced by the narrator. */
-function CrowdCard({ chatId, member: m, busy, onFace }: { chatId: string; member: CrowdMember; busy: boolean; onFace: () => void }) {
+function CrowdCard({ chatId, member: m, notice, busy, onFace }: { chatId: string; member: CrowdMember; notice?: Notice; busy: boolean; onFace: () => void }) {
   const promoting = useStore((s) => s.promoting.includes(m.id));
   const name = m.name.charAt(0).toUpperCase() + m.name.slice(1);
   return (
@@ -467,7 +472,10 @@ function CrowdCard({ chatId, member: m, busy, onFace }: { chatId: string; member
         <Avatar name="?" color={CROWD_GRAY} src={m.portrait} size={26} />
       </button>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm text-zinc-300">{name}</div>
+        <div className="flex items-center gap-1.5 text-sm text-zinc-300">
+          <span className="truncate">{name}</span>
+          {notice && <NoticeEye now={notice} size={12} />}
+        </div>
         {promoting ? (
           <div className="flex items-center gap-1 text-[10px] text-ember">
             <Loader2 size={10} className="animate-spin" /> Becoming a character…

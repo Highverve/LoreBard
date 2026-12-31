@@ -4,7 +4,7 @@
  */
 import { meantPlace, shortPlace } from "./scene";
 import { callName } from "./callname";
-import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemAction, Monster, MonsterInstance, Location, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
+import type { Ability, BodySlot, BarChange, CatalogItem, Character, Chat, Effect, EffectUse, GameEvent, ID, Item, ItemAction, Monster, MonsterInstance, Location, Notice, ParticipantState, Resource, RuleAction, Rules, Spell, Threat, World, QuestEvent, ContestSide, Thing, Ware, Workstation } from "../types";
 import { beastName, bestiaryMatch, carriesThings, fairNumber, improvisedMonster, oneOf, swarmThreat, isMonsterCharacter, kindOf, threatOf } from "./monsters";
 import { anyPart, dress, fitOf, inTheWay, injuriesOf, letGo, partEffect, partIn, partText, partsOf, PART_STATES, placeFor, ruined, slotsOf, stateIn, tied } from "./body";
 import { charged, drawable, enchantDc, enchanted, ENCHANT_MINUTES, extractDc, freeName, gemStock, gemWith, holderPart, isHolder, nextUpgrade, seat, slotsFor, upgradeDc, upgraded, upgradeMinutes, upgradeParts } from "./enchant";
@@ -30,6 +30,7 @@ import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
 import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, maxUses, usesBack, usesLeft, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
+import { awarenessOf, sneakRoll } from "./awareness";
 import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
@@ -453,6 +454,8 @@ export interface ResolveContext {
   yes?: (question: string) => boolean;
   /** Which thing an effect that removes defects is for. */
   lifting?: string;
+  /** You sneak while you do it, by these words or since before. */
+  sneaks?: { group: boolean };
   /** Something may break into a rest or a journey: nobody has told yet that it went by quietly. */
   mayWake?: boolean;
 }
@@ -1850,6 +1853,35 @@ const contestAbility = (c: Character, resist: Ability): Ability => {
   }
 };
 
+const COINS_MEANT = /\b(?:coins?|purse|pouch|money|wallet|cash|gold|silver)\b/i;
+const sharesWord = (said: string, name: string) => (name.toLowerCase().match(/\p{L}{4,}/gu) ?? []).some((w) => said.toLowerCase().includes(w));
+/** What being caught does to how someone feels about you. */
+const CAUGHT_STEALING = -10;
+const CAUGHT_INSIDE = -8;
+/** Lost trust, for those who catch you where you may not be. */
+export const trespass = (ctx: Pick<ResolveContext, "chat" | "characters">, ids: ID[]): GameEvent[] => {
+  const me = ctx.chat.playerCharacterId;
+  return me ? ids.filter((id) => ctx.characters[id] && !isMonsterCharacter(ctx.characters[id])).map((id) => ({ type: "relation", actorId: id, targetId: me, delta: CAUGHT_INSIDE, reason: "caught where they may not be" })) : [];
+};
+
+/** Sneaking into a closed place: past whoever is about, or past whatever keeps it shut. */
+function slipsIn(ctx: ResolveContext, name: string, push: (e: GameEvent) => void): boolean {
+  const me = ctx.characters[ctx.chat.playerCharacterId ?? ""];
+  if (!ctx.sneaks || !me) return false;
+  const e = sneakRoll(ctx, { group: ctx.sneaks.group, odds: [{ n: -1, why: "moving" }] });
+  if (e.watch) {
+    push(e);
+    trespass(ctx, e.watch.filter((w) => w.now === "aware").map((w) => w.id)).forEach(push);
+    // A beast keeps no doors.
+    return e.watch.every((w) => w.now !== "aware" || isMonsterCharacter(ctx.characters[w.id]));
+  }
+  const rolled: GameEvent[] = [];
+  const dc = 12 + levelNow(ctx).watch;
+  const { total } = rollCheck(me, "dex", `Slip into ${name}`, dc, ctx, rolled);
+  rolled.forEach(push);
+  return total >= dc;
+}
+
 /** Rolls a contest and records it. True when the actor wins. */
 export function contest(actor: Character, ability: Ability, target: Character, resist: Ability, label: string, events: GameEvent[], ctx?: Pick<ResolveContext, "states" | "yes">, skill = 0): boolean {
   const side = (c: Character, ab: Ability, extra = 0) => {
@@ -2118,13 +2150,22 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const target = who(a.target)!;
       if (actor.id === target.id) return;
       if (ROMANTIC.test(a.label) && childAbout(ctx)) return;
-      const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx);
+      // Someone who doesn't know you're there is robbed more easily.
+      const mine = a.label === "Steal" && actor.id === ctx.chat.playerCharacterId;
+      const eyes = mine ? awarenessOf(ctx.chat).of(target.id) : "aware";
+      const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx, eyes === "unaware" ? 5 : eyes === "suspicious" ? 2 : 0);
       const rolled = events[events.length - 1];
       if (a.free && rolled.type === "contest") rolled.free = true;
+      if (mine && !won) {
+        if (eyes !== "aware") push({ type: "notice", ids: [target.id], names: [target.name], now: "aware", reason: "caught in the act" });
+        if (!isMonsterCharacter(target)) push({ type: "relation", actorId: target.id, targetId: actor.id, delta: CAUGHT_STEALING, reason: "caught stealing" });
+      }
       // What a creature carries is known: it goes from its pack into theirs.
-      if (won && a.label === "Steal" && isMonsterCharacter(target) && !isDead(ctx.states[target.id])) {
+      // What a person has on them that nobody named is the story's to say.
+      if (won && a.label === "Steal" && !isDead(ctx.states[target.id])) {
         const loot = lootOf(ctx.states[target.id], a.what);
-        if (loot) takeEvents(target, actor, loot).forEach(push);
+        const meant = isMonsterCharacter(target) || (loot?.coins ? COINS_MEANT.test(a.what ?? "") : loot?.item && !!a.what && sharesWord(a.what, loot.item.name));
+        if (loot && meant) takeEvents(target, actor, loot).forEach(push);
       }
       // In a brawl it lands like a fist does. In a match it only scores.
       if (a.free && won && fightOf(ctx.chat)?.intent?.aim === "brawl" && resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: -Math.max(1, amountOf("1d4", a.label, actor.id, events)), reason: a.label });
@@ -2453,10 +2494,12 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (loc?.id === ctx.chat.currentLocationId) throw new NotInPartyError("Already here");
       // Your own words don't get you past a closed door: someone has to let you in.
       const bar = ctx.told !== undefined ? barredBy(ctx.chat, ctx.world, loc?.id) : undefined;
-      if (bar) {
+      if (bar && !slipsIn(ctx, bar.name, push)) {
         // As far as its door, if that is somewhere else: into the house, not down to its cellar.
         const door = places.find((l) => l.id === bar.parentId);
         const inside = (id: ID | undefined): boolean => !!id && (id === door?.id || inside(places.find((l) => l.id === id)?.parentId));
+        // (Thrown, the roll they were caught by would be lost.)
+        if (ctx.sneaks && (!door || inside(ctx.chat.currentLocationId))) return push({ type: "note", text: offLimits(bar.name) });
         if (!door || inside(ctx.chat.currentLocationId)) throw new Error(offLimits(bar.name));
         push({ type: "move", locationId: door.id, locationName: door.name });
         push(travelTime(ctx.world, places, ctx.chat.currentLocationId, door.id, door.name));
@@ -2768,6 +2811,15 @@ export function travelTime(world: World | undefined, places: Location[], from: I
 // Text
 // ---------------------------------------------------------------------------
 
+/** What a try at staying unseen came to, in a few words: those who know, else those who wonder. Only one alone is named. */
+export function whoNoticed(e: Extract<GameEvent, { type: "sneak" }>, of: string): string {
+  if (!e.watch?.length) return "";
+  const at = (n: Notice) => e.watch!.filter((w) => w.now === n).map((w) => (/^\p{Ll}/u.test(w.name) ? `the ${w.name.replace(/^(?:the|an?) /, "")}` : w.name));
+  const [aware, wary] = [at("aware"), at("suspicious")];
+  const who = aware.length ? aware : wary;
+  return who.length ? `${who.length > 1 ? `${who.length} are` : `${who[0]} is`} ${aware.length ? `aware of ${of}` : "suspicious"}` : "unnoticed";
+}
+
 /** One-line description, used in event chips and in the prompt so the model knows what happened. */
 export function describeEvent(e: GameEvent, characters: Record<ID, Character>): string {
   const name = "actorId" in e && e.actorId ? characters[e.actorId]?.name ?? "Someone" : "";
@@ -2885,6 +2937,13 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "hours":
     case "spawn":
       return "";
+    case "sneak": {
+      if (!e.on) return `${name} stops sneaking`;
+      const found = whoNoticed(e, e.group ? "the group" : name);
+      return `${name} sneaks${e.group ? ", with the group" : ""}${e.total !== undefined ? ` (${e.total})` : ""}${found ? `: ${found}` : ""}`;
+    }
+    case "notice":
+      return `${e.now === "aware" ? "Noticed by" : e.now === "suspicious" ? "Suspicious now:" : "Lost sight of by"} ${e.names.join(", ")} (${e.reason})`;
     case "crowd":
       return e.change === "add"
         ? `${cap(e.name)} is here${e.detail ? `: ${e.detail}` : ""}`

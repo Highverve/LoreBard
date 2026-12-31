@@ -159,6 +159,19 @@ export interface EquipRules {
   improved: Record<Threat, number>;
 }
 
+/** Whether someone has noticed the one you play (lib/awareness.ts). */
+export type Notice = "unaware" | "suspicious" | "aware";
+
+/** A kind of background figure (lib/crowdroles.ts). */
+export interface CrowdRole {
+  id: ID;
+  name: string;
+  /** Added to their rolls to notice someone. */
+  watch: number;
+  /** A figure called by one of these is one. None: everyone the others don't name. */
+  words: string[];
+}
+
 /** A level of difficulty (lib/difficulty.ts). Percentages are of what it would be otherwise; whole numbers are added. */
 export interface Difficulty {
   id: ID;
@@ -195,6 +208,8 @@ export interface Difficulty {
   loot: number;
   /** Added to the checks of you and your group. */
   checks: number;
+  /** Added to the rolls of everyone who might notice you. */
+  watch: number;
   /** What going down does. Unset: as the world has it. */
   death?: DeathRules["mode"];
 }
@@ -717,6 +732,8 @@ export interface Rules {
   races?: Race[];
   /** Unset: the built-in ones. */
   slotTypes?: SlotType[];
+  /** Unset: the built-in ones. */
+  crowdRoles?: CrowdRole[];
   bars: BarRule[];
   /** Bars on items. Unset in worlds saved before there were any: the built-in ones. */
   itemBars?: ItemBar[];
@@ -1782,6 +1799,21 @@ type EventKind =
   /** Rolled what turns up in a place, whatever came of it. */
   /** ambush: it came upon the group, who saw it first, or didn't. */
   | { type: "spawn"; placeId: ID; found?: string; ambush?: "seen" | "caught" }
+  /** You begin to sneak, or stop (lib/awareness.ts). One roll of yours, or of the worst of the group (`actorId`), against each of `watch`. */
+  | {
+      type: "sneak";
+      on: boolean;
+      group?: boolean;
+      actorId: ID;
+      roll?: number;
+      mod?: number;
+      total?: number;
+      /** What helped and hindered, counted in `mod`. */
+      odds?: { n: number; why: string }[];
+      watch?: { id: ID; name: string; roll: number; mod: number; total: number; was: Notice; now: Notice }[];
+    }
+  /** They notice you, or lose sight of you, without a roll. */
+  | { type: "notice"; ids: ID[]; names: string[]; now: Notice; reason: string }
   /**
    * The sky: how it stands from here on, and what just changed. The weather itself follows
    * from the time, the region and the adventure's seed (see lib/climate.ts).

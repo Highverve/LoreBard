@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Sneaking and awareness**: an eye on every card shows whether someone hasn't noticed you, is suspicious, or is aware of you.
+  - Start with the Sneak button, or by writing it. Your Dexterity is rolled against everyone here, and again when you do something risky, such as moving closer or taking something. A narrow miss makes them suspicious, a clear one aware.
+  - Darkness, bad weather and a bustling place help. Carrying a light, heavy armor, talking and company make it harder.
+  - Suspicion fades after a few turns. Someone who is aware stays so until you leave or hide again.
+  - You sneak alone unless you bring the group, and then its worst sneaker counts.
+  - People see you as before. Creatures haven't noticed you until you do something in the open, and a first blow may take them by surprise.
+  - Whoever hasn't noticed you doesn't speak to you, but can be overheard and is robbed more easily.
+  - You can slip into places that are off-limits. Being caught there, or stealing, costs trust.
+  - The card in the story says in a few words how it went, and names only someone who is alone in noticing. Hover over it for the dice.
+  - Watchfulness is a new setting for each level of difficulty.
+- **Characters > Crowd**: the roles of background figures, such as guards, merchants and commoners, and how watchful each is.
 - **Gathering** can be switched on or off for each place, right of its threat. To begin with it's on outside and in caves, and off in buildings.
   - A building named for its shelves, such as an archive, still has them, and so does one a spot was picked for.
   - Unticked, a place has nothing to gather, also in adventures that had something there already. Its other objects stay.
@@ -577,6 +588,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Stealing coins or a named thing from a person now moves it from their pack to yours.
+- "I sneak into the cellar" takes you there, as walking does.
+- Naming someone who is here no longer brings in another character with the same first name.
 - Seeing what an errand asks for no longer counts as having it, so it isn't paid before the work is done.
 - The same errand isn't offered a second time under a slightly different name.
 - Something you picked up on the way no longer turns up as an object of the place when you use it.

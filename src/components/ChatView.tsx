@@ -26,6 +26,7 @@ import { openChronicle } from "../lib/chronicle";
 import { Backdrop } from "./Backdrop";
 import { CombatCard } from "./CombatCard";
 import { LevelUp } from "./LevelUp";
+import { SneakButton } from "./SneakButton";
 import { ContestForm, useRivals } from "./ContestForm";
 import { WeatherLayer } from "./WeatherLayer";
 import { chatSky, isInterior } from "../lib/climate";
@@ -490,6 +491,7 @@ function Composer({ chatId, onSend }: { chatId: string; onSend: () => void }) {
             <button className="btn-ghost px-2 py-1 text-xs" disabled={generating} title="Ask the narrator to describe something" onClick={() => fill("/describe ")}>
               <Eye size={13} /> Describe
             </button>
+            {chat && settings.dmResolveActions && <SneakButton chat={chat} busy={generating} onAct={onSend} />}
             {canContest && (
               <button className="btn-ghost px-2 py-1 text-xs" disabled={generating} aria-expanded={contest} title="A contest with someone here: a match, a debate, a trial, a dance. Moves are made for it, and nobody gets hurt." onClick={() => setContest((v) => !v)}>
                 <Medal size={13} /> Contest

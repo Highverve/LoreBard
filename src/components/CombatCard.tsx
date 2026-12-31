@@ -88,12 +88,14 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
           <span className="min-w-0 flex-1 text-parchment" title={unready.ids.map((id) => characters[id].name).join(", ")}>
             {unready.ids.length > 1 ? "They haven't" : `${characters[unready.ids[0]].name} hasn't`} noticed you
           </span>
-          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" title="They lose their first turn" disabled={!!generating} onClick={() => (onAct(), startFight(chatId, unready.ids))}>
+          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" title={unready.passing || unready.hidden ? "They lose their first turn" : "Your Dexterity against the most watchful one's Wisdom. Unseen, they lose their first turn"} disabled={!!generating} onClick={() => (onAct(), startFight(chatId, unready.ids))}>
             <Swords size={12} /> Strike first
           </button>
-          <button className="btn-ghost shrink-0 px-2 py-1 text-xs" disabled={!!generating} onClick={() => (onAct(), void slipPast(chatId))}>
-            <Footprints size={12} /> {unready.goal ? "Slip past" : "Stay hidden"}
-          </button>
+          {unready.passing && (
+            <button className="btn-ghost shrink-0 px-2 py-1 text-xs" disabled={!!generating} onClick={() => (onAct(), void slipPast(chatId))}>
+              <Footprints size={12} /> {unready.goal ? "Slip past" : "Stay hidden"}
+            </button>
+          )}
           {unready.back && (
             <button className="btn-ghost shrink-0 px-2 py-1 text-xs" disabled={!!generating} onClick={() => (onAct(), void slipPast(chatId, true))}>
               <Undo2 size={12} /> Turn back

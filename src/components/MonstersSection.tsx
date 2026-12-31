@@ -13,6 +13,9 @@ import { workText } from "../lib/enchant";
 import { barText } from "./ItemBars";
 import { MonsterPortrait } from "./MonsterDialog";
 import { Bar } from "./MemberCard";
+import { NoticeEye } from "./NoticeEye";
+import type { Awareness } from "../lib/awareness";
+import type { Notice } from "../types";
 import { PanelSection } from "./PanelSection";
 
 /** The Creatures section: what's fighting here. */
@@ -20,11 +23,13 @@ export function MonstersSection({
   chatId,
   monsters,
   states,
+  eyes,
   busy,
 }: {
   chatId: string;
   monsters: Character[];
   states: Record<string, ParticipantState>;
+  eyes?: Awareness;
   busy: boolean;
 }) {
   const worldId = useStore((s) => s.chats[chatId]?.worldId);
@@ -95,7 +100,7 @@ export function MonstersSection({
         <div className="space-y-2">
           <AnimatePresence initial={false}>
             {monsters.map((c) => (
-              <MonsterCard key={c.id} chatId={chatId} c={c} st={states[c.id]} of={instanceOf(c.id)} rules={rulesOf(world)} busy={busy} />
+              <MonsterCard key={c.id} chatId={chatId} c={c} st={states[c.id]} of={instanceOf(c.id)} rules={rulesOf(world)} notice={eyes?.of(c.id)} busy={busy} />
             ))}
           </AnimatePresence>
         </div>
@@ -104,7 +109,7 @@ export function MonstersSection({
   );
 }
 
-function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Character; st?: ParticipantState; of?: MonsterInstance; rules: Rules; busy: boolean }) {
+function MonsterCard({ chatId, c, st, of, rules, notice, busy }: { notice?: Notice; chatId: string; c: Character; st?: ParticipantState; of?: MonsterInstance; rules: Rules; busy: boolean }) {
   if (!st) return null;
   const t = threatOf(of?.sheet.threat);
   const down = isDown(c, st);
@@ -125,6 +130,7 @@ function MonsterCard({ chatId, c, st, of, rules, busy }: { chatId: string; c: Ch
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className={`truncate text-sm font-semibold ${down ? "text-muted line-through" : "text-parchment"}`}>{c.name}</span>
+            {notice && !down && <NoticeEye now={notice} />}
             {down && (
               <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-rose-300/80">
                 <Skull size={10} /> Slain

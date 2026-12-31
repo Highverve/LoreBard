@@ -14,6 +14,8 @@ import { rulesOf } from "../lib/rules";
 import { MonstersView } from "./MonstersView";
 import { NamesPage } from "./NamesPage";
 import { RacesPage } from "./RacesPage";
+import { CrowdPage } from "./CrowdPage";
+import { rolesOf } from "../lib/crowdroles";
 import { SlotsPage } from "./SlotsPage";
 import { GenerateCharacterDialog } from "./GenerateCharacterDialog";
 import { SortControl, useSort, type SortOption } from "./SortControl";
@@ -69,6 +71,7 @@ export function CharactersView() {
         { key: "creatures", label: "Creatures", count: creatures },
         { key: "races", label: "Races", count: here && racesOf(rulesOf(here)).length },
         { key: "slots", label: "Slots", count: here && slotTypesOf(rulesOf(here)).length },
+        { key: "crowd", label: "Crowd", count: here && rolesOf(rulesOf(here)).length },
         { key: "names", label: "Names", count: here && (here.names?.length ?? 0) },
       ]}
     />
@@ -108,11 +111,11 @@ export function CharactersView() {
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           {worlds[world] ? (
             <div key={world} className="mx-auto max-w-4xl space-y-4">
-              {page === "races" ? <RacesPage world={worlds[world]} /> : page === "slots" ? <SlotsPage world={worlds[world]} /> : <NamesPage world={worlds[world]} />}
+              {page === "races" ? <RacesPage world={worlds[world]} /> : page === "slots" ? <SlotsPage world={worlds[world]} /> : page === "crowd" ? <CrowdPage world={worlds[world]} /> : <NamesPage world={worlds[world]} />}
             </div>
           ) : (
             <p className="flex h-full items-center justify-center text-center text-sm text-muted">
-              {Object.keys(worlds).length ? `${page === "races" ? "Races" : page === "slots" ? "Slots" : "Names"} belong to a world. Pick one on the left.` : "Create a world first, in the Worlds tab."}
+              {Object.keys(worlds).length ? `${page === "races" ? "Races" : page === "slots" ? "Slots" : page === "crowd" ? "Crowd roles" : "Names"} belong to a world. Pick one on the left.` : "Create a world first, in the Worlds tab."}
             </p>
           )}
         </div>

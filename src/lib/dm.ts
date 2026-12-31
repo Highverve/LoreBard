@@ -996,7 +996,7 @@ const BLOWS = /\b(attack\w*|punch\w*|hit(s|ting)?|str(ike|ikes|iking|uck)|kick\w
 const EASY_WAY = /\b(ladders?|stairs?|stairway|staircase|ramp|gangplank)\b/i;
 const HARD_WAY = /\b(?:(?:no|without|instead of|rather than|before (?:anybody|anyone|somebody|someone)\b.*?)\s+(?:an?y?\s+|the\s+)?(?:[\p{L}-]+\s+)?(?:ladders?|stair\p{L}*|ramp|gangplank)|run\w*|rac(e|es|ing)|sprint\w*|jump\w*|leap\w*|swing\w*|dash\w*|hurr\w*|chas\w*|broken|rotten|rickety|crumbl\w*|collaps\w*|slick|slippery|icy|burning|storm\w*|missing rungs?|carry\w*|dodg\w*|sway\w*)\b/iu;
 export const easyClimb = (words: string) => EASY_WAY.test(words) && !HARD_WAY.test(words);
-const WALKS = /\b(?:go(?:es)?|walks?|heads?|steps?|climbs?|returns?|leaves?|makes? (?:my|his|her|their|your|our) way|descends?|hurr(?:y|ies)|strolls?|wanders?|slips?|enters?|comes?|follows?|leads?)\b/i;
+const WALKS = /\b(?:go(?:es)?|walks?|heads?|steps?|climbs?|returns?|leaves?|makes? (?:my|his|her|their|your|our) way|descends?|hurr(?:y|ies)|strolls?|wanders?|slips?|sneaks?|creeps?|tiptoes?|crawls?|slinks?|enters?|comes?|follows?|leads?)\b/i;
 const NOT_NOW = /\b(?:if|when|before|unless|until|want\w*|would|could|will|won't|wonder\w*|think\w*|plan\w*|hop(?:e|es|ing)|tr(?:y|ies) to|look\w* (?:back|up|down|toward\w*|to)|don't|doesn't|not|never)\b/i;
 /**
  * The neighbouring place (around this one, inside it or beside it) the player
@@ -1487,10 +1487,12 @@ export async function detectPeople(ctx: Ctx, messageIndex: number, signal?: Abor
     const at = places.find((l) => l.id === ctx.chat.whereabouts?.[c.id]);
     return !!here && !!at && (at.id === here.id || at.id === here.parentId || at.parentId === here.id);
   };
+  // "Quintus" is the one who is here, not another of that name.
+  const named = new Set(present.flatMap((c) => c.name.toLowerCase().match(/\p{L}[\p{L}'’-]{2,}/gu) ?? []));
   const near = cast.filter(
     (c) =>
       (wasCalled(c).length > 0 && about(c)) ||
-      (c.name.toLowerCase().match(/\p{L}[\p{L}'’-]{2,}/gu) ?? []).some((w) => !/^(the|of|von|van|der)$/.test(w) && new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "u").test(lately)) ||
+      (c.name.toLowerCase().match(/\p{L}[\p{L}'’-]{2,}/gu) ?? []).some((w) => !/^(the|of|von|van|der)$/.test(w) && !named.has(w) && new RegExp(`(^|[^\\p{L}])${w}([^\\p{L}]|$)`, "u").test(lately)) ||
       ctx.chat.whereabouts?.[c.id] === ctx.chat.currentLocationId ||
       livesAt(c, chatPlaces(ctx.chat, ctx.world), ctx.chat.currentLocationId),
   );

@@ -6,7 +6,7 @@ import type { GameEvent, ID } from "../types";
 import { useStore } from "../store";
 import { useVeil } from "./useVeil";
 import { effectDoes, effectLasts, quiet, rulesFor } from "../lib/rules";
-import { applyEvent, deriveStates, describeEvent, resourceDef } from "../lib/mechanics";
+import { applyEvent, deriveStates, describeEvent, resourceDef, whoNoticed } from "../lib/mechanics";
 import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
@@ -17,7 +17,7 @@ import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
 import { GatherCard } from "./GatherCard";
 import { isGo } from "../lib/gathering";
-import { Gem, GraduationCap, Hammer, Pickaxe, Power, Lock, Search, TrendingUp } from "lucide-react";
+import { Eye, EyeOff, Gem, GraduationCap, Hammer, Pickaxe, Power, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -39,6 +39,8 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   condition: { icon: Sparkles, cls: "text-amber-400" },
   scene: { icon: UserRound, cls: "text-teal-400" },
   monster: { icon: Skull, cls: "text-rose-400" },
+  sneak: { icon: EyeOff, cls: "text-emerald-300" },
+  notice: { icon: Eye, cls: "text-amber-300" },
   hours: { icon: UsersRound, cls: "text-zinc-300" },
   spawn: { icon: UsersRound, cls: "text-zinc-300" },
   crowd: { icon: UsersRound, cls: "text-zinc-300" },
@@ -88,6 +90,12 @@ function RollingNumber({ value, max, animate }: { value: number; max: number; an
     </motion.span>
   );
 }
+
+/** The dice behind a try at staying unseen. */
+const sneakTitle = (e: Extract<GameEvent, { type: "sneak" }>) => {
+  const sign = (n: number) => (n < 0 ? `${n}` : `+${n}`);
+  return e.total === undefined ? undefined : [`${e.roll} ${sign(e.mod ?? 0)} = ${e.total}`, ...(e.odds ?? []).map((o) => `${sign(o.n)} ${o.why}`), ...(e.watch ?? []).map((w) => `${w.name}: ${w.roll} ${sign(w.mod)} = ${w.total}`)].join("\n");
+};
 
 const isBig = (e: GameEvent): e is Extract<GameEvent, { type: "relation" }> => e.type === "relation" && Math.abs(e.delta) >= BIG_CHANGE;
 
@@ -164,7 +172,8 @@ export function EventChips({
         if (e.type === "gather" && chatId && messageId) return null;
         if (gathered && ((e.type === "roll" && e.label.startsWith("Gather from ")) || (e.type === "time" && e.reason.startsWith("gathering from ")))) return null;
         const { icon: Icon, cls } = STYLE[e.type];
-        const text = veil.hide(describeEvent(e, characters));
+        const told = e.type === "sneak" && e.on ? whoNoticed(e, "you") : "";
+        const text = veil.hide(told ? told.charAt(0).toUpperCase() + told.slice(1) : describeEvent(e, characters));
         // Custom bars use their own color.
         const bar = e.type === "resource" || e.type === "mana" ? characters[e.actorId] && resourceDef(characters[e.actorId], e.type === "mana" ? "mana" : e.key) : undefined;
         const tint = bar ? { color: bar.color } : undefined;
@@ -175,7 +184,7 @@ export function EventChips({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ delay: fresh ? i * 0.12 : 0, type: "spring", stiffness: 420, damping: 26 }}
             className="event-chip group/chip inline-flex items-start gap-1.5 py-0.5 text-left font-sans text-xs text-parchment/70 not-italic"
-            title={e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
+            title={e.type === "sneak" ? sneakTitle(e) : e.type === "roll" ? `Dice: [${e.rolls.join(", ")}]${e.modifier ? ` ${e.modifier > 0 ? "+" : ""}${e.modifier}` : ""}` : e.type === "effect" && e.change === "start" ? `${effectDoes(e.effect, rulesFor(characters[e.actorId]))}. Lasts ${effectLasts(e.effect, rulesFor(characters[e.actorId]))}.` : undefined}
           >
             <Icon size={12} className={`mt-0.5 shrink-0 ${cls}`} style={tint} />
             {e.type === "roll" ? (

@@ -7,7 +7,7 @@ import { calledOn, inTurn, sameRef, toldSince, type SpeakerRef } from "./turns";
 import { callName } from "./callname";
 import { calledOut, withoutTalkOf, isGroup, livesAt, sameLabel, timesMet, worksAs } from "./alike";
 import { allHeads, useStore } from "../store";
-import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, ParticipantState, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
+import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameEvent, ID, Item, Location, Message, MessageRole, Participant, ParticipantState, Quest, QuestEvent, SceneStatus, Settings, TradeLine, TurnMode, TurnPlan, Ware, World } from "../types";
 import { newId } from "./defaults";
 import { coverWith, streamChat, type ChatMessage } from "./llm";
 import { asLeft, knownDefects, toldPlainly, veilOf, type Veil } from "./unknown";
@@ -17,10 +17,10 @@ import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, nature
 import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, effectOf, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
-import { cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDead, isDown, layAll, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
+import { trespass, cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDead, isDown, layAll, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
 import { makeStop } from "./landmarkgen";
 import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
-import { barredBy } from "./access";
+import { barredBy, closedNow } from "./access";
 import { earned } from "./earned";
 import { xpRules } from "./levels";
 import { FOUND, holdText, turnsUp, coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
@@ -58,6 +58,7 @@ import { comeForth } from "./enhance";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { comeUpon, unawares, waylaid } from "./ambush";
+import { awarenessOf, caughtBy, readSneak, sneakRoll, watchersOf, type SneakEvent } from "./awareness";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
 import { keepUp } from "./chronicle";
@@ -73,7 +74,7 @@ import { PLAYER, scoreOf } from "./relations";
 import { ALIASES, findAbility, findByName, parseAction, targetsFor } from "./commands";
 import { blankItem, copyFields, itemsForWorld } from "./items";
 import { containerTable, fits, FRESH, wants, worldLoot } from "./loot";
-import { bestiaryMatch, isMonsterCharacter, monstersForWorld, oneOf, withMonsters } from "./monsters";
+import { bestiaryMatch, isMonsterCharacter, isPeaceful, monstersForWorld, oneOf, withMonsters } from "./monsters";
 
 /** The item catalog a world uses. */
 const catalogFor = (worldId?: ID) => itemsForWorld(Object.values(useStore.getState().items), worldId);
@@ -265,6 +266,12 @@ function sneak(chat: Chat, characters: Record<ID, Character>, watchers: Characte
   return !!me && !!watcher && contest(me, "dex", watcher, "wis", SNEAK, events);
 }
 
+/** None of them has noticed you, by a roll that was made: for you to sneak, or to see them in time. */
+function stillHidden(chat: Chat, characters: Record<ID, Character>, foes: Character[]): boolean {
+  const now = awarenessOf(chat);
+  return foes.every((f) => now.of(f.id) === "unaware") && (!!now.sneaking || !!unawares(chat, characters, deriveStates(chat, characters))?.passing);
+}
+
 /** A first blow struck from hiding. Unseen, only the one you struck is in it (and not even that, if it's dead). */
 function ambush(chat: Chat, characters: Record<ID, Character>): GameEvent[] | undefined {
   const me = chat.playerCharacterId;
@@ -273,7 +280,10 @@ function ambush(chat: Chat, characters: Record<ID, Character>): GameEvent[] | un
   const up = sidesOf(chat, characters).foes.filter((f) => !isDown(f, states[f.id]));
   if (!struck.length) return undefined;
   const events: GameEvent[] = [];
-  const seen = !sneak(chat, characters, up.length ? up : struck, events);
+  // They kept out of sight up to now, and that was rolled already.
+  const before = { ...chat, messages: chat.messages.slice(0, -1) };
+  const hidden = stillHidden(before, characters, [...up, ...struck]);
+  const seen = !hidden && !sneak(chat, characters, up.length ? up : struck, events);
   if (seen) return [...events, startEvent(up)];
   const left = struck.filter((f) => up.includes(f));
   return left.length ? [...events, startEvent(left, true)] : events;
@@ -288,9 +298,13 @@ function syncFight(chatId: ID, when: { now?: boolean; over?: boolean } = {}) {
   // The end is a card of its own, with what was earned.
   if (change.change === "end") return closeFight(chatId, change);
   const last = chat.messages[chat.messages.length - 1];
-  const extra = change.change === "start" && last.turn && SNEAKY.test(activeText(last)) ? ambush(chat, characters) : undefined;
-  // They hadn't noticed the group: the first blow finds them unready.
+  // Out of sight, or against something that hasn't noticed them so far, a first blow may come as a surprise.
   const before = { ...chat, messages: chat.messages.slice(0, -1) };
+  const eyes = awarenessOf(before);
+  const mine = !!last.turn && (last.characterId ?? findParticipant({ chat, characters }, last.action && "actor" in last.action ? last.action.actor : undefined)?.id) === chat.playerCharacterId;
+  const sly = mine && (!!eyes.sneaking || !!change.ids?.every((id) => eyes.of(id) === "unaware"));
+  const extra = change.change === "start" && last.turn && (sly || SNEAKY.test(activeText(last))) ? ambush(chat, characters) : undefined;
+  // They hadn't noticed the group: the first blow finds them unready.
   if (!extra && change.change === "start" && last.turn && unawares(before, characters, deriveStates(before, characters))?.ids.some((id) => change.ids?.includes(id))) change.unseen = true;
   // Someone who starts a fight knows what for.
   const aim = change.change === "start" ? last.swipes[last.activeSwipe]?.plan?.aim : undefined;
@@ -950,6 +964,11 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const found = all.filter((a) => !byWord(a));
     const cured = !!attempt && !attempt.length && found.some(heals);
     const told = chat.messages[idx].role === "narrator" ? found : found.filter((a) => !heals(a));
+    // Staying out of sight is rolled against those who are here, not against a number.
+    const now = awarenessOf(chat, idx);
+    const hides = mine && !fightOf(chat) ? readSneak(saidAndDone(chat.messages[idx].swipes[swipeIndex].content), now, watchNames(chat, characters), !!attempt?.some(isStealth)) : undefined;
+    if (hides || (mine && now.sneaking && !fightOf(chat))) for (const list of [attempt, told]) for (let i = (list?.length ?? 0) - 1; i >= 0; i--) if (isStealth(list![i])) list!.splice(i, 1);
+    const sneaks = hides?.does === "start" ? { group: !!hides.group } : hides?.does === "stop" ? undefined : now.sneaking;
     const mechanics = attempt ? [...attempt, ...told.filter((a) => !echoes(a, attempt, (n) => findParticipant({ chat, characters }, n)?.id, (id) => deriveThings(chat, world, idx).things.find((t) => t.thing.id === id)?.thing.name))] : told;
     // Walking to a place next door, by its name, takes them there, whether or not the model noticed.
     if (mine && !fightOf(chat) && !mechanics.some((a) => a.kind === "move" || a.kind === "leave")) {
@@ -1188,14 +1207,15 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     for (const a of await layOut(dmCtx, idx, fresh, signal)) fresh.splice(fresh.indexOf(a), 1);
     if (signal.aborted) return;
     const after = structuredClone(states);
-    const now = chatTime(chat, world, idx + 1);
-    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now, told: chat.messages[idx].role === "user" ? toldLately(chat, idx, placeOf(chat, world, chat.currentLocationId)) : undefined, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.some(spends) && fightOf(chat) && !msg.turn ? 1 : 0) };
-    const kept = keepOut(chat, characters, world, fresh, now);
+    const time = chatTime(chat, world, idx + 1);
+    const rules = { chat, characters, world, states: after, catalog: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), now: time, ...(mine && sneaks && { sneaks }), told: chat.messages[idx].role === "user" ? toldLately(chat, idx, placeOf(chat, world, chat.currentLocationId)) : undefined, yes: await askAhead(chatId, fresh, states, signal), round: roundsOf(chat, idx + 1) + (mine && attempt?.some(spends) && fightOf(chat) && !msg.turn ? 1 : 0) };
+    const kept = keepOut(chat, characters, world, fresh, time);
     // "Lyra takes the first watch".
     const guard = fresh.some((a) => a.kind === "rest") ? guardNamed(activeText(msg), chat, characters) : undefined;
     if (guard) for (const a of fresh) if (a.kind === "rest") a.watch = guard;
     const resolved = fresh.length ? resolveActions(fresh, { ...rules, mayWake: msg.role === "user" && !inFight }, { ignoreOutsiders: true, speakerId }) : [];
     resolved.push(...kept);
+    if (mine && !inFight && hides) resolved.push(...stealsAway({ chat, characters, world, states: after }, hides, now, resolved));
     // What someone else opens is theirs to look into: you do that by opening it yourself.
     if (msg.role === "character") for (const e of resolved) if (e.type === "thing" && e.change === "set") delete e.look;
     if (mine && cured) resolved.push({ type: "note", text: `${mine.name} has nothing on hand that heals` });
@@ -1227,6 +1247,27 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
   } catch (err) {
     if (!signal.aborted) console.warn("DM resolution failed", err);
   }
+}
+
+const isStealth = (a: Action) => a.kind === "check" && a.label === "Stealth";
+/** What those who could notice you are called by. */
+const watchNames = (chat: Chat, characters: Record<ID, Character>) => [
+  ...chat.participants.filter((p) => isPresent(p) && p.status === "scene" && !p.monster && characters[p.characterId]).map((p) => callName(characters[p.characterId].name)),
+  ...crowdHere(chat).map((m) => m.name.replace(/^(?:the|an?)\s+/i, "")),
+];
+
+/** What the player's words do to who has noticed them, beside what else came of them. */
+function stealsAway(at: Parameters<typeof sneakRoll>[0], hides: NonNullable<ReturnType<typeof readSneak>>, now: ReturnType<typeof awarenessOf>, did: GameEvent[]): GameEvent[] {
+  const me = at.chat.playerCharacterId ?? "";
+  if (hides.does === "stop") return [{ type: "sneak", on: false, actorId: me }];
+  const group = hides.does === "start" ? !!hides.group : !!(now.sneaking?.group || hides.group);
+  // A blow is a matter of its own, and so is slipping through a door that is watched.
+  if (did.some((e) => (e.type === "roll" && / vs .+ \(AC /.test(e.label)) || e.type === "hp" || (e.type === "sneak" && e.on))) return [];
+  // Come to another place: those there have their look once the group stands in it.
+  if (did.some((e) => e.type === "move")) return [{ type: "sneak", on: true, ...(group && { group }), actorId: me }];
+  // Whoever was robbed had their roll.
+  const not = did.flatMap((e) => (e.type === "contest" && e.actorId === me ? [e.targetId] : []));
+  return withTrust(at.chat, at.characters, at.world, sneakRoll(at, { group, not, odds: hides.odds, was: now }));
 }
 
 /** Putting something into someone else's hands. */
@@ -1339,10 +1380,51 @@ function wildlife(chatId: ID) {
     const come = rolled ? turnUp({ chat, characters, world, states, catalog: catalogFor(world?.id) }, rolled, leave.map((m) => m.id)) : [];
     events.push({ type: "spawn", placeId: at.place.id, ...(come.length && rolled && { found: rolled.sheet.name }) }, ...come);
   }
-  if (!events.length) return;
-  addEvents(chatId, events);
-  applyMoves(chatId, events);
+  if (events.length) {
+    addEvents(chatId, events);
+    applyMoves(chatId, events);
+  }
+  keepLow(chatId);
 }
+
+/** Those here who have had no chance to notice someone sneaking: they came in, or you came to them. */
+function keepLow(chatId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat?.messages.length || !settings.dmResolveActions || fightOf(chat)) return;
+  const now = awarenessOf(chat);
+  if (!now.sneaking) return;
+  const at = { chat, characters, world, states: deriveStates(chat, characters) };
+  const ids = watchersOf(at).map((w) => w.id).filter((id) => !now.rolled(id));
+  if (ids.length) addEvents(chatId, withTrust(chat, characters, world, sneakRoll(at, { group: now.sneaking.group, ids, was: now })));
+}
+
+/** A roll, and what it costs with those who catch you where you may not be. */
+function withTrust(chat: Chat, characters: Record<ID, Character>, world: World | undefined, e: SneakEvent): GameEvent[] {
+  const shut = closedNow(chat, world);
+  const inside = shut.size > 0 && lineage(chatPlaces(chat, world), chat.currentLocationId).some((l) => shut.has(l.id));
+  return [e, ...(inside ? trespass({ chat, characters }, caughtBy(e)) : [])];
+}
+
+/** Starts sneaking, or tries again to lose those who have noticed. Whoever catches on may do something about it. */
+export async function startSneaking(chatId: ID, group = false) {
+  const { chat, characters, world } = context(chatId);
+  const me = characters[chat?.playerCharacterId ?? ""];
+  if (!chat || !me || isBusy() || stopped(chatId) || fightOf(chat) || awarenessOf(chat).tried) return;
+  const states = deriveStates(chat, characters);
+  if (isDown(me, states[me.id])) return;
+  const e = sneakRoll({ chat, characters, world, states }, { group });
+  sceneChange(chatId, group ? "The group keeps out of sight." : `${callName(me.name)} keeps out of sight.`, withTrust(chat, characters, world, e));
+  stopRequested = false;
+  // A creature that knows doesn't wait for more.
+  if (e.watch?.some((w) => w.now === "aware" && chat.monsters?.some((m) => m.id === w.id && !isPeaceful(m.sheet)))) await letSceneAnswer(chatId);
+}
+
+export function stopSneaking(chatId: ID) {
+  const { chat } = context(chatId);
+  if (!chat?.playerCharacterId || isBusy() || !awarenessOf(chat).sneaking) return;
+  sceneChange(chatId, `${callName(youName(chatId))} stops sneaking.`, [{ type: "sneak", on: false, actorId: chat.playerCharacterId }]);
+}
+
 /** When the group came to where it is, in the story's time. */
 function arrivedAt(chat: Chat, world: World | undefined): number | undefined {
   const came = arrivalOf(chat, world);
@@ -1771,8 +1853,13 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, record
 
 const charRef = (id: ID): SpeakerRef => ({ kind: "character", id });
 const keyToRef = (key: string): SpeakerRef => (key.startsWith("crowd:") ? { kind: "crowd", id: key.slice(6) } : charRef(key));
+/** Whether a figure has anything to answer: one who hasn't noticed you doesn't. */
+const awareOf = (chat: Chat) => {
+  const now = awarenessOf(chat);
+  return (m: { id: ID }) => now.of(m.id) !== "unaware";
+};
 const crowdCandidates = (chat: Chat): Candidate[] =>
-  crowdHere(chat).map((m) => ({ key: `crowd:${m.id}`, name: crowdLabel(m.name), about: `background figure${m.details.length ? `: ${m.details.join("; ")}` : ""}` }));
+  crowdHere(chat).filter(awareOf(chat)).map((m) => ({ key: `crowd:${m.id}`, name: crowdLabel(m.name), about: `background figure${m.details.length ? `: ${m.details.join("; ")}` : ""}` }));
 
 /** A crowd member is named in the text ("the bard", "Madam Grey"). */
 const namedIn = (text: string, name: string) => {
@@ -1811,8 +1898,16 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // Only those present take turns, and never the character the player plays.
   // The unconscious and the dead don't answer.
   const states = deriveStates(chat, characters);
+  const eyes = awarenessOf(chat);
+  const about = crowdHere(chat).filter(awareOf(chat));
+  // Who hasn't noticed the player has nothing to answer, and a creature that only pricks up its ears does nothing yet.
+  // Companions left behind while you sneak off speak up only when you turn to them.
+  const words = activeText(chat.messages[chat.messages.length - 1] ?? { swipes: [], activeSwipe: 0 }).toLowerCase();
+  const back = !!eyes.sneaking && !eyes.sneaking.group && !/["“”«»]/.test(words);
+  const minds = (p: Participant) => (p.status === "group" && (!back || namedIn(words, callName(characters[p.characterId]?.name ?? "")))) || (p.status !== "group" && looks(p));
+  const looks = (p: Participant) => !chat.playerCharacterId || eyes.of(p.characterId) === "aware" || (eyes.of(p.characterId) === "suspicious" && !p.monster);
   const npcs = chat.participants.filter(
-    (p) => isPresent(p) && !!characters[p.characterId] && p.characterId !== chat.playerCharacterId && !(states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
+    (p) => minds(p) && isPresent(p) && !!characters[p.characterId] && p.characterId !== chat.playerCharacterId && !(states[p.characterId] && isDown(characters[p.characterId], states[p.characterId])),
   );
   // Monsters act after everyone else.
   const always = [...npcs.filter((p) => p.turnMode === "always" && !p.monster), ...npcs.filter((p) => p.turnMode === "always" && p.monster)].map((p) => charRef(p.characterId));
@@ -1823,21 +1918,22 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // Something done without a word to anyone may be the narrator's to tell, whoever is around.
   const lastly = chat.messages[chat.messages.length - 1];
   const said = lastly?.role === "user" ? activeText(lastly) : "";
-  const silent = !!said && !fightOf(chat) && !/["“”«»]/.test(said) && !contextual.some((id) => namedIn(said.toLowerCase(), callName(characters[id]?.name ?? ""))) && !calledOut(said.toLowerCase(), crowdHere(chat)).length;
+  const silent = !!said && !(lastly?.swipes[lastly.activeSwipe]?.events ?? []).some((e) => caughtBy(e).length || (e.type === "notice" && e.now === "aware")) && !fightOf(chat) && !/["“”«»]/.test(said) && !contextual.some((id) => namedIn(said.toLowerCase(), callName(characters[id]?.name ?? ""))) && !calledOut(said.toLowerCase(), about).length;
   const teller = silent && settings.dmDecideTurns ? [TELLER] : [];
   // Alone in the scene with the player: a contextual character always answers.
   if (!teller.length && npcs.length === 1 && contextual.length === 1 && crowd.length === 0) return contextual.map(charRef);
 
   const last = chat.messages[chat.messages.length - 1];
   const whole = (last?.swipes[last.activeSwipe]?.content ?? "").toLowerCase();
-  const text = last?.role === "user" ? withoutTalkOf(whole, [...crowdHere(chat).map((m) => m.name), ...contextual.map((id) => callName(characters[id]?.name ?? ""))]) : whole;
+  const text = last?.role === "user" ? withoutTalkOf(whole, [...about.map((m) => m.name), ...contextual.map((id) => callName(characters[id]?.name ?? ""))]) : whole;
   // Someone a game-log action names (a spell cast on them, an item used on them) answers.
   const firstName = (id: ID) => callName(characters[id]?.name ?? "").toLowerCase();
   // So does someone the player speaks to or of by name.
-  const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => !!firstName(id) && text.includes(firstName(id)!)).map(charRef) : [];
+  const caught = new Set(last ? (last.swipes[last.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "notice" && e.now === "aware" ? e.ids : caughtBy(e))) : []);
+  const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => caught.has(id) || (!!firstName(id) && text.includes(firstName(id)!))).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
-  const spokenTo = last?.role === "user" ? calledOut(text, crowdHere(chat)) : [];
-  const addressed = (last?.role === "user" ? spokenTo : crowdHere(chat).filter((m) => namedIn(text, m.name))).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
+  const spokenTo = last?.role === "user" ? calledOut(text, about) : [];
+  const addressed = (caught.size && about.some((m) => caught.has(m.id)) ? about.filter((m) => caught.has(m.id)) : last?.role === "user" ? spokenTo : about.filter((m) => namedIn(text, m.name))).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
   const order = (refs: SpeakerRef[]) => {
     const crowdFirst = [...addressed, ...refs.filter((r) => r.kind === "crowd")];
     const monster = new Set(npcs.filter((p) => p.monster).map((p) => p.characterId));
@@ -1993,6 +2089,7 @@ async function exchange(chatId: ID, text: string) {
   const words = now?.messages[since - 1];
   const arrived = !!moved && !going && !!now && !keptOut(words?.swipes[words.activeSwipe]?.events ?? []);
   const called = (find || arrived) && now ? calledOn(now, all, crowdHere(now), since) : undefined;
+  if (!called) keepLow(chatId);
   const responders = called ? called.filter((r) => canAct(chatId, r)) : await pickResponders(chatId);
   const unseen = wentUnseen(chatId);
   await tellMove(chatId);
@@ -2175,13 +2272,13 @@ export function startFight(chatId: ID, ids?: ID[]) {
   const kin = kinOf(chat, characters, states, foes.map((f) => f.id));
   const events: GameEvent[] = [];
   const name = youName(chatId);
-  const unready = unawares(chat, characters, states);
-  if (unready && foes.every((f) => unready.ids.includes(f.id))) {
+  const now = awarenessOf(chat);
+  if (stillHidden(chat, characters, foes) && kin.every((k) => now.of(k.id) === "unaware")) {
     // Some of them left out: those only notice after the first round, as with any ambush.
     appendMessage(chatId, "system", "The group strikes first.", {}, [startEvent(foes, true)]);
-  } else if (!kin.length || !characters[chat.playerCharacterId ?? ""]) appendMessage(chatId, "system", "Weapons are drawn.", {}, [startEvent(foes)]);
+  } else if ((!kin.length && foes.some((f) => now.of(f.id) !== "unaware")) || !characters[chat.playerCharacterId ?? ""]) appendMessage(chatId, "system", "Weapons are drawn.", {}, [startEvent(foes)]);
   else if (sneak(chat, characters, [...foes, ...kin], events)) appendMessage(chatId, "system", `${name} closes in unseen.`, {}, [...events, startEvent(foes, true)]);
-  else appendMessage(chatId, "system", `${name} is noticed, and the others come running.`, {}, [...events, startEvent([...foes, ...kin])]);
+  else appendMessage(chatId, "system", kin.length ? `${name} is noticed, and the others come running.` : `${name} is noticed.`, {}, [...events, startEvent([...foes, ...kin])]);
 }
 
 /** Keeps clear of creatures that haven't noticed the group: on along the road, back the way they came, or out of sight until they've passed. */
@@ -2189,7 +2286,7 @@ export async function slipPast(chatId: ID, back = false) {
   const { chat, characters } = context(chatId);
   if (!chat || isBusy()) return;
   const seen = unawares(chat, characters, deriveStates(chat, characters));
-  if (!seen) return;
+  if (!seen?.passing) return;
   const to = back ? seen.back : seen.goal;
   if (to) return travelTo(chatId, to);
   sceneChange(chatId, "The group keeps still and out of sight until the danger has passed.", seen.ids.map((id) => ({ type: "scene", change: "leave", characterId: id, reason: MOVED_ON })));
@@ -2969,10 +3066,11 @@ function tellAlone(chatId: ID): string {
   const events = last?.swipes[last.activeSwipe]?.events ?? [];
   const failed = events.some(failedTry);
   const kept = keptOut(events);
+  const hidden = !!chat && !!awarenessOf(chat).sneaking;
   const found = events.flatMap((e) => (e.type === "thing" && e.change === "hold" && e.reason === FOUND ? [e] : []))[0];
   const won = events.some((e) => e.type === "roll" && / vs DC \d+: success/.test(e.label));
   return (
-    `${(chat?.participants ?? []).some((p) => isPresent(p) && p.characterId !== chat?.playerCharacterId) || (chat && crowdHere(chat).length) ? "Nobody here has anything to say to this: give no one any lines, and keep whoever is around in the background at most." : "Nobody else is here to answer."} In 2 to 4 sentences, tell what comes of what ${name} just did. ` +
+    `${hidden ? `Whoever here has noticed ${name} or not stands above: keep to it, and let ${name} see and overhear what those who haven't noticed are about.` : (chat?.participants ?? []).some((p) => isPresent(p) && p.characterId !== chat?.playerCharacterId) || (chat && crowdHere(chat).length) ? "Nobody here has anything to say to this: give no one any lines, and keep whoever is around in the background at most." : "Nobody else is here to answer."} In 2 to 4 sentences, tell what comes of what ${name} just did. ` +
     (kept ? `They did NOT get into ${kept}: it is closed to them, and nobody has let them in. Show what keeps them out (a lock, a guard, a sign, a bolted gate, whatever suits the place); they are still outside. ` : failed ? `The dice decided: the try FAILED. It turns up nothing and changes nothing, and it shows why. ` : found ? `The dice decided: the search WORKED. It turns up exactly this: ${holdText(found)}${found.items.map((i) => (i.description ? `. ${i.name}: ${i.description.split(/(?<=[.!?])\s/)[0]}` : "")).join("")} Show where it was and how it looks, by its name, and leave it lying there: nobody has picked it up. ` : won ? `The dice decided: the try WORKED. Show plainly what it brings, one concrete thing that fits this place and what ${name} was after. ` : "") +
     `Leave ${name}'s words, thoughts and next move to the player, and stop where they can act.`
   );

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Brain, ChevronDown, Coins, Eye, HeartHandshake, Crown, Dices, Drama, Flame, LogOut, MessageCircle, Moon, Hourglass, Package, PictureInPicture2, Store, UserPlus, Users,
 } from "lucide-react";
-import type { Character, EffectUse, ID, Item, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
+import type { Character, EffectUse, ID, Item, Notice, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
   castOnSomeone, castText, openShop, performAction, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
@@ -24,6 +24,7 @@ import { asTheyAre, attributesOf, barsOf, blockedBy, costText, effectDoes, effec
 import { abilityMod, barMax, barStart, fmtMod, isDown, resourceDef, resourceDefs } from "../lib/mechanics";
 import { isPresent } from "../lib/scene";
 import { Avatar } from "./Avatar";
+import { NoticeEye } from "./NoticeEye";
 import { MemoriesDialog } from "./MemoriesDialog";
 import { PLAYER, tierOf } from "../lib/relations";
 import { useChatCharacters } from "./useChatCharacters";
@@ -73,6 +74,7 @@ export function MemberCard({
   status,
   party,
   isPlayer,
+  notice,
   busy,
   onGrab,
   onPop,
@@ -86,6 +88,8 @@ export function MemberCard({
   status: SceneStatus;
   party: Character[];
   isPlayer: boolean;
+  /** Whether they have noticed you: not for those who travel with you. */
+  notice?: Notice;
   busy: boolean;
   /** In a panel: take the card out over the story. */
   onGrab?: (e: ReactPointerEvent) => void;
@@ -122,6 +126,7 @@ export function MemberCard({
                 You
               </span>
             )}
+            {notice && !down && <NoticeEye now={notice} />}
             <ChevronDown size={13} className={`shrink-0 text-muted transition ${open ? "rotate-180" : ""}`} />
           </div>
           <div className="text-xs text-muted">

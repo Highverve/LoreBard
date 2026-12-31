@@ -14,6 +14,7 @@ import { itemLine, mentionedItems } from "./items";
 import { workText } from "./enchant";
 import { stateOf } from "./itembars";
 import { isMonsterCharacter } from "./monsters";
+import { awareBriefing } from "./awareness";
 import { SNEAK, SPOT, fightOf, sidesOf } from "./combat";
 import { fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
@@ -423,7 +424,7 @@ function aroundHere({ chat, world }: BuildArgs): string {
 }
 
 function sceneSections(args: BuildArgs): string[] {
-  const { chat, world, items, history, settings } = args;
+  const { chat, characters, world, items, history, settings } = args;
   const out: string[] = [];
   const location = placeOf(chat, world, chat.currentLocationId);
   const parent = placeOf(chat, world, location?.parentId);
@@ -467,6 +468,8 @@ function sceneSections(args: BuildArgs): string[] {
         crowd.map((m) => `- ${m.name}${m.details.length ? `: ${m.details.join("; ")}` : ""}`).join("\n"),
     );
   }
+  const eyes = awareBriefing(chat, characters, playerOf(chat, characters, settings).name);
+  if (eyes) out.push(`## Who has noticed ${playerOf(chat, characters, settings).name}\n${eyes}`);
   if (location) {
     const { kind, room } = peopleHere(chat, world);
     if (!kind.most) out.push("## Who is about\nNobody but those named here: this is a place without people. Bring in no one else.");

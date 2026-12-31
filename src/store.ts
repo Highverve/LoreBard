@@ -44,7 +44,7 @@ interface Generating {
   phase: "writing" | "dm";
 }
 
-export type CharactersPage = "people" | "creatures" | "races" | "slots" | "names";
+export type CharactersPage = "people" | "creatures" | "races" | "slots" | "crowd" | "names";
 
 export type View =
   /** The open adventure, or Home while none is. */

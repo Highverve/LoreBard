@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Slots** have a tab of their own, right of Races under Characters. Each race and creature picks a slot type, so those with the same slots share one.
+  - To begin with there are Human, Four-legged, Mount (with a saddle), Winged, Many-legged, Legless and No parts. Change, copy or reset them, and add your own.
+  - A creature gets a type from what it is, unless you pick one. Horses, camels and the like are Mounts.
+  - One with a hand can hold weapons, whatever else it is.
+  - Races you already have keep their slots: Human's become the Human type, and any others get a type by the race's name.
+  - Saddles go on a slot of their own, no longer on the back.
+  - Generated races and creatures use slot types too, and so does the world wizard.
 - **Enhanced creatures**: now and then one stands out from its kind, such as a Venomous Reef Crab. To begin with there are Hulking, Armored, Swift, Savage, Venomous, Burning, Regenerating and Cunning.
   - The stronger the creature, the likelier it is. Bosses and legendaries can have two. In a group only one is enhanced.
   - Its card has a tag for each; point at it to see what it does. The narrator is told what it looks like, not its numbers.

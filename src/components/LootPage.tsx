@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, Plus, RotateCcw, Wand2, X } from "lucide-react"
 import type { CatalogItem, ItemKind, Loot, LootFilter, LootRow, LootTable, Rarity, Rules, World } from "../types";
 import { useStore } from "../store";
 import { newId } from "../lib/defaults";
-import { FITS, fitLabel, racesOf } from "../lib/body";
+import { fitLabel, fitsOf } from "../lib/body";
 import { itemsForWorld, RARITIES, rarityOf } from "../lib/items";
 import { fits, FRESH, KINDS_LOOTED, newTable, wants, worldLoot } from "../lib/loot";
 import { gatheringOf } from "../lib/gathering";
@@ -88,7 +88,7 @@ function FilterLine({ filter: f, rules, onChange, onRemove }: { filter: LootFilt
     f.kind === "weapon"
       ? weaponKindsOf(rules).map((k) => ({ key: k.key, label: k.name }))
       : f.kind === "armor" || f.kind === "misc"
-        ? [...new Set([...FITS.map((x) => x.key), ...racesOf(rules).flatMap((r) => r.slots.map((x) => x.fits))])].map((key) => ({ key, label: fitLabel(key) }))
+        ? fitsOf(rules).map((key) => ({ key, label: fitLabel(key) }))
         : [];
   return (
     <div className="flex items-start gap-2">

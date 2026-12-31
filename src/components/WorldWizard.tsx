@@ -50,6 +50,7 @@ import { LandmarkCards, StopsPicker } from "./LandmarksPage";
 import { generateLandmarks, withLandmarks } from "../lib/landmarkgen";
 import { isBuiltIn, STOPS, travelOf } from "../lib/travel";
 import { RaceList } from "./RacesPage";
+import { SlotList } from "./SlotsPage";
 import { ActionTypeList } from "./ActionTypes";
 import { LevelsPage } from "./LevelsPage";
 import { WeaponsPage } from "./WeaponsPage";
@@ -916,6 +917,7 @@ export function WorldWizard({ open, onClose }: { open: boolean; onClose: () => v
                         <h4 className="label">Races</h4>
                         <RaceList world={world} open={openRule} setOpen={setOpenRule} />
                       </div>
+                      <SlotList world={world} open={openRule} setOpen={setOpenRule} />
                       <div className="space-y-2">
                         <h4 className="label">Bars</h4>
                         <BarList world={world} open={openRule} setOpen={setOpenRule} />

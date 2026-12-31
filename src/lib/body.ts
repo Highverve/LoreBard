@@ -1,9 +1,9 @@
 /**
  * Bodies: the slots someone has to wear and hold things in, which item goes
- * where, and what happens when a part gets injured. People have the slots of
- * their race (Characters > Races), creatures those of their build.
+ * where, and what happens when a part gets injured. Slots come in types
+ * (Characters > Slots), which races and creatures pick from.
  */
-import type { BodyPlan, BodySlot, Character, Effect, ID, Item, ItemKind, Monster, PartState, ParticipantState, Race, Rules } from "../types";
+import type { BodySlot, Character, Effect, ID, Item, ItemKind, Monster, PartState, ParticipantState, Race, Rules, SlotType } from "../types";
 import { catalogOf, rulesFor } from "./rules";
 
 /** Kinds of slots an item can be made for. A race may have others of its own, by name ("tail"). */
@@ -17,59 +17,105 @@ export const FITS: { key: string; label: string }[] = [
   { key: "hand", label: "In one hand" },
   { key: "two-handed", label: "In both hands" },
   { key: "accessory", label: "Accessory" },
+  { key: "saddle", label: "Saddle" },
 ];
 
 const slot = (key: string, name: string, fits = key, more: Partial<BodySlot> = {}): BodySlot => ({ key, name, fits, ...more });
 const TRINKETS = [1, 2, 3].map((n) => slot(`acc${n}`, "Accessory", "accessory", { tough: true }));
-export const HUMAN: Race = {
-  id: "human",
-  name: "Human",
-  text: "",
-  slots: [
-    slot("head", "Head"),
-    // Clothes stay on over a broken rib.
-    slot("back", "Back", "back", { keeps: true }),
-    slot("chest", "Chest", "chest", { keeps: true }),
-    // The hands themselves are the two that hold things; gloves only cover them.
-    slot("hands", "Gloves", "hands", { tough: true }),
-    slot("rhand", "Right hand", "hand"),
-    slot("lhand", "Left hand", "hand"),
-    slot("legs", "Legs", "legs", { keeps: true }),
-    slot("feet", "Feet"),
-    ...TRINKETS,
-  ],
-};
+export const PERSON = "person";
+export const HUMAN: Race = { id: "human", name: "Human", text: "", slotType: PERSON };
 
-export const BUILDS: Record<BodyPlan, { label: string; slots: BodySlot[] }> = {
-  person: { label: "Like a person", slots: HUMAN.slots },
-  beast: { label: "On four legs", slots: [slot("head", "Head"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs"), slot("acc1", "Collar", "accessory", { tough: true })] },
-  winged: { label: "Winged", slots: [slot("head", "Head"), slot("wings", "Wings"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs"), slot("acc1", "Collar", "accessory", { tough: true })] },
-  crawler: { label: "Many-legged", slots: [slot("head", "Head"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs")] },
-  serpent: { label: "No legs", slots: [slot("head", "Head"), slot("chest", "Body"), slot("tail", "Tail")] },
-  shapeless: { label: "No parts", slots: [] },
-};
+const COLLAR = slot("acc1", "Collar", "accessory", { tough: true });
+/** The types every world has, theirs to change. `says` tells the model what one is. */
+export const SLOT_TYPES: (SlotType & { says: string })[] = [
+  {
+    id: PERSON,
+    name: "Human",
+    says: "a person's body, with hands",
+    slots: [
+      slot("head", "Head"),
+      // Clothes stay on over a broken rib.
+      slot("back", "Back", "back", { keeps: true }),
+      slot("chest", "Chest", "chest", { keeps: true }),
+      // The hands themselves are the two that hold things; gloves only cover them.
+      slot("hands", "Gloves", "hands", { tough: true }),
+      slot("rhand", "Right hand", "hand"),
+      slot("lhand", "Left hand", "hand"),
+      slot("legs", "Legs", "legs", { keeps: true }),
+      slot("feet", "Feet"),
+      ...TRINKETS,
+    ],
+  },
+  { id: "beast", name: "Four-legged", says: "on four legs", slots: [slot("head", "Head"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs"), COLLAR] },
+  { id: "mount", name: "Mount", says: "on four legs, of a kind people ride", slots: [slot("head", "Head"), slot("saddle", "Saddle", "saddle", { tough: true }), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs"), COLLAR] },
+  { id: "winged", name: "Winged", says: "with wings", slots: [slot("head", "Head"), slot("wings", "Wings"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs"), COLLAR] },
+  { id: "crawler", name: "Many-legged", says: "on six legs or more", slots: [slot("head", "Head"), slot("back", "Back"), slot("chest", "Body"), slot("legs", "Legs")] },
+  { id: "serpent", name: "Legless", says: "with no legs", slots: [slot("head", "Head"), slot("chest", "Body"), slot("tail", "Tail")] },
+  { id: "shapeless", name: "No parts", says: "with no parts at all", slots: [] },
+];
+export const isBuiltInSlots = (id: ID) => SLOT_TYPES.some((t) => t.id === id);
 
-const ANIMALS = "fox|wolf|hound|dog|jackal|cat|lynx|lion|lioness|tiger|panther|leopard|bear|badger|boar|pig|horse|mare|stallion|pony|unicorn|donkey|mule|deer|stag|doe|elk|moose|goat|ram|sheep|lamb|cow|bull|ox|hare|rabbit|rat|mouse|squirrel|weasel|otter|lizard|frog|toad|turtle|tortoise|elephant|camel";
-/** How a creature is built, when nobody has said: from its type, its name and its looks. */
-export function buildOf(m: Pick<Monster, "body" | "type" | "name" | "description">): BodyPlan {
-  if (m.body && BUILDS[m.body]) return m.body;
+/** The same slots in the same order, whatever keys they go by. */
+const alike = (a: BodySlot[], b: BodySlot[]) => a.length === b.length && a.every((s, i) => s.name === b[i].name && s.fits === b[i].fits && !s.tough === !b[i].tough && !s.keeps === !b[i].keeps);
+const bodies = new WeakMap<Rules, { races: Race[]; types: SlotType[] }>();
+/** A world's races and slot types. Races saved with slots of their own get a type for them: those with the same slots share it. */
+function bodiesOf(rules: Rules) {
+  let out = bodies.get(rules);
+  if (!out) {
+    const saved = rules.slotTypes ?? [];
+    let types: SlotType[] = [...saved, ...SLOT_TYPES.filter((t) => !saved.some((x) => x.id === t.id)).map(({ says: _, ...t }) => t)];
+    const given = rules.races?.length ? rules.races : [HUMAN];
+    // What people here had is what the human type has.
+    const people = rules.slotTypes ? undefined : given.find((r) => r.id === HUMAN.id)?.slots;
+    if (people) types = types.map((t) => (t.id === PERSON ? { ...t, slots: people } : t));
+    const races = given.map((r) => {
+      if (!r.slots) return r;
+      const { slots, ...race } = r;
+      if (slots === people) return { ...race, slotType: PERSON };
+      let type = types.find((t) => alike(t.slots, slots));
+      if (!type) types.push((type = { id: `slots:${r.id}`, name: r.name, slots }));
+      return { ...race, slotType: type.id };
+    });
+    bodies.set(rules, (out = { races, types }));
+  }
+  return out;
+}
+export const slotTypesOf = (rules: Rules): SlotType[] => bodiesOf(rules).types;
+/** The rules with races and slot types written down the way they're kept now. */
+export const settled = (rules: Rules): Rules => ({ ...rules, races: bodiesOf(rules).races, slotTypes: bodiesOf(rules).types });
+/** Every kind of thing some slot of the world is for. */
+export const fitsOf = (rules: Rules, types = slotTypesOf(rules)): string[] => [...new Set([...FITS.map((f) => f.key), ...types.flatMap((t) => t.slots.map((s) => s.fits))])];
+
+const ANIMALS = "fox|wolf|hound|dog|jackal|cat|lynx|lion|lioness|tiger|panther|leopard|bear|badger|boar|pig|unicorn|deer|stag|doe|elk|moose|goat|ram|sheep|lamb|cow|bull|ox|hare|rabbit|rat|mouse|squirrel|weasel|otter|lizard|frog|toad|turtle|tortoise|elephant";
+const RIDDEN = "horse|mare|stallion|pony|donkey|mule|camel|steed|mount|warhorse|destrier";
+/** A creature's slot type, read from its type, its name and its looks when nobody has said, or the world doesn't have the one it was given. */
+export function buildOf(m: Pick<Monster, "body" | "type" | "name" | "description">, rules?: Rules): ID {
+  if (m.body && (!rules || slotTypesOf(rules).some((t) => t.id === m.body))) return m.body;
   const says = (re: RegExp) => re.test(m.name) || re.test(m.description.split(/(?<=[.!?])\s/)[0] ?? "");
   if (/ooze|elemental|plant/i.test(m.type) || says(/\b(slime|ooze|swarm|wisp|cloud|mist|jelly)\b/i)) return "shapeless";
   if (/dragon/i.test(m.type) || says(/\b(birds?|bats?|hawk|eagle|owl|crow|raven|gull|harpy|wyvern|griffin|gryphon|moth|wasp|winged)\b/i)) return "winged";
   if (says(/\b(snakes?|serpent|eel|fish|shark|worm|leech|slug|lamprey)\b/i)) return "serpent";
   if (says(/\b(spiders?|crabs?|scorpion|centipede|beetle|insect|ants?|lobster|octopus|squid|many-legged)\b/i)) return "crawler";
   // An animal is one whatever else it is: a ghostly fox has no hands. "A man with a wolf's head" has.
-  const animal = !/humanoid/i.test(m.type) && (new RegExp(`\\b(${ANIMALS})$`, "i").test(m.name.trim()) || new RegExp(`^(an?|the|this)\\s+([\\w-]+,?\\s+){0,4}(${ANIMALS})\\b(?!['’-])`, "i").test(m.description.trim()));
-  return animal || /beast|monstrosity|aberration/i.test(m.type) ? "beast" : "person";
+  const is = (kinds: string) => !/humanoid/i.test(m.type) && (new RegExp(`\\b(${kinds})$`, "i").test(m.name.trim()) || new RegExp(`^(an?|the|this)\\s+([\\w-]+,?\\s+){0,4}(${kinds})\\b(?!['’-])`, "i").test(m.description.trim()));
+  if (is(RIDDEN)) return "mount";
+  return is(ANIMALS) || /beast|monstrosity|aberration/i.test(m.type) ? "beast" : "person";
 }
 
 /** The races of a world: its own, or only people. */
-export const racesOf = (rules: Rules): Race[] => (rules.races?.length ? rules.races : [HUMAN]);
+export const racesOf = (rules: Rules): Race[] => bodiesOf(rules).races;
 export const raceOf = (c: Pick<Character, "race">, rules: Rules): Race => {
   const all = racesOf(rules);
   return all.find((r) => r.id === c.race) ?? all.find((r) => r.id === HUMAN.id) ?? HUMAN;
 };
-export const slotsOf = (c: Character): BodySlot[] => (c.body ? BUILDS[c.body].slots : raceOf(c, rulesFor(c)).slots);
+const typeIn = (types: SlotType[], id: ID | undefined): SlotType => types.find((t) => t.id === id) ?? types.find((t) => t.id === PERSON)!;
+export const slotTypeOf = (r: Race, rules: Rules): SlotType => typeIn(slotTypesOf(rules), r.slotType);
+export function slotsOf(c: Character): BodySlot[] {
+  const rules = rulesFor(c);
+  return c.body ? typeIn(slotTypesOf(rules), buildOf({ body: c.body, type: c.stats.className, name: c.name, description: c.description }, rules)).slots : slotTypeOf(raceOf(c, rules), rules).slots;
+}
+/** Whether a creature has something to hold a weapon with. */
+export const hasHands = (m: Pick<Monster, "body" | "type" | "name" | "description">, rules: Rules) => typeIn(slotTypesOf(rules), buildOf(m, rules)).slots.some((s) => s.fits === "hand");
 
 // ---------------------------------------------------------------------------
 // What goes where
@@ -86,7 +132,8 @@ const PLACES: [string, RegExp][] = [
   ["head", word("hat|helm|helmet|hood|cap|crown|circlet|tiara|mask|veil|coif|headband|headscarf|turban|fedora|visor|wig")],
   ["feet", word("boot|shoe|sandal|slipper|sabaton|heels|sneaker|clog")],
   ["legs", word("trouser|pants|breeches|legging|skirt|greave|chausse|jeans|shorts|kilt|hose")],
-  ["back", word("cloak|cape|mantle|shawl|backpack|rucksack|knapsack|quiver|shroud|saddle|jetpack|poncho")],
+  ["back", word("cloak|cape|mantle|shawl|backpack|rucksack|knapsack|quiver|shroud|jetpack|poncho")],
+  ["saddle", word("saddle|howdah")],
   ["chest", word("robe|tunic|vest|shirt|blouse|dress|gown|coat|jacket|armor|armour|mail|cuirass|breastplate|jerkin|leathers|doublet|habit|apron|suit|uniform|corset|bodice|kimono|kaftan|surcoat|gambeson|garb|clothes|clothing|outfit|attire|tabard|cassock|overalls|jumpsuit|duster|exosuit")],
   ["hand", word("shield|buckler|torch|lantern|lamp|wand|rod|scepter|sceptre|orb|staff|cane|walking stick|parasol|umbrella|flashlight")],
 ];

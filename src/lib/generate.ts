@@ -8,7 +8,7 @@ import { POPULATIONS, isPopulation } from "./population";
 import type { Density, PlaceThreat, Population } from "../types";
 import { PLACE_THREATS, isPlaceThreat } from "./spawns";
 import { THREAT_GUIDE, usualDensity, writeHome } from "./spawngen";
-import { BUILDS, FITS, guessFit, racesOf } from "./body";
+import { SLOT_TYPES, fitsOf, guessFit, racesOf, slotTypeOf, slotTypesOf } from "./body";
 import { loreOf } from "./lore";
 import type { Ability, BarChange, CatalogItem, Character, EffectUse, ID, ItemKind, Location, Monster, PersonName, Rarity, Resource, Rules, Settings, Spell, Threat, World } from "../types";
 import { MONSTER_TYPES, THREATS, attack, clampTo, threatOf } from "./monsters";
@@ -679,7 +679,7 @@ export async function generateItems(args: GenerateItemsArgs): Promise<ItemDraft[
   const taken = new Set(args.existingNames.map((n) => n.trim().toLowerCase()));
   const rarityGuide = RARITIES.map((r) => `${r.label} ~${r.value} coins`).join(", ");
   // Slots the people of this world have, their own kinds too.
-  const fits = [...new Set([...FITS.map((f) => f.key), ...racesOf(rulesOf(world)).flatMap((r) => r.slots.map((s) => s.fits))]), "none"];
+  const fits = [...fitsOf(rulesOf(world), racesOf(rulesOf(world)).map((r) => slotTypeOf(r, rulesOf(world)))), "none"];
   const lessons = lessonsOf(rulesOf(world)).map((a) => a.name).slice(0, 30);
   // Bars an item may have; the ones its kind brings along need no saying.
   const itemBars = (rulesOf(world).itemBars ?? []).filter((b) => !b.off && b.name.trim());
@@ -739,7 +739,7 @@ ${plain ? `- name: 1-3 words, simply what people call it, as on a market list: "
 - description: 1-3 sentences. Start with what it looks like (this also guides its picture), then its history or what makes it special.`}
 - kind: weapon, armor (anything worn: clothing, underwear, boots, sandals, cloaks, armor, jewelry worn for protection; worn things are always armor, never consumable or misc), consumable (used up: potions, food, scrolls), quest (story items) or misc.
 - raw_material: for something raw that is made into other things (a log, ore, a hide, thread, a herb), what it is: ${MATERIALS.map((m) => `${m.key} (${m.says})`).join("; ")}.${raw ? "" : " \"none\" for anything finished: a tool, a meal, a garment."}
-- worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; accessory = jewelry, belts, charms; none = not worn or held (potions, food, goods), and underwear.
+- worn_on: where one person wears or holds it: ${fits.join(", ")}. back = cloaks and packs; hands = gloves; hand = held in one hand; two-handed = needs both; saddle = saddles for riding animals; accessory = jewelry, belts, charms; none = not worn or held (potions, food, goods), and underwear.
 - weapon_type: for a weapon, which of these it is: ${arms.map((k) => k.name).join(", ")}. "none" for anything else.
 - rarity: ${rarity ? `always ${rarity}` : plain ? "common, unless the request says otherwise" : "fits the request; if it doesn't say, mostly common and uncommon"}. Rarer items are more powerful and magical; common items are plain and mundane.
 - value in coins, near the usual worth for its rarity: ${rarityGuide}. One piece of a raw material is worth much less: ${raw && rarity ? rawWorth(rarity).join("-") : "1-10 for a common one, under half the usual for a finer one"}.
@@ -951,6 +951,11 @@ const PICTURE_RULE =
 
 export async function writeMonster(settings: Settings, idea: MonsterIdea, world?: World, signal?: AbortSignal, /** The creatures there are already, to spread the homes. */ others: Monster[] = []): Promise<MonsterDraft> {
   const t = threatOf(idea.threat);
+  // The world's own slot types go by their names; the built-in ones by what they are.
+  const builds = slotTypesOf(rulesOf(world)).filter((b) => b.name.trim()).map((b) => {
+    const usual = SLOT_TYPES.find((x) => x.id === b.id);
+    return { id: b.id, word: usual ? b.id : b.name, says: usual?.says ?? `with ${b.slots.map((s) => s.name.toLowerCase()).join(", ") || "no parts"}` };
+  });
   const r = await completeJSON<{
     description: string;
     picture: string;
@@ -979,7 +984,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
         hp: int,
         abilities: { type: "object", properties: Object.fromEntries(ABILITIES.map((a) => [a, int])), required: ABILITIES },
         speaks: { type: "boolean" },
-        build: { type: "string", enum: Object.keys(BUILDS) },
+        build: { type: "string", enum: builds.map((b) => b.word) },
         attacks: {
           type: "array",
           minItems: 1,
@@ -999,7 +1004,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
 - A ${t.label.toLowerCase()} is usually level ${t.level.join("-")}, HP ${t.hp.join("-")}, AC ${t.ac.join("-")}, attacks around ${t.dice}.
 - abilities 1-30 (10 is an average person).
 - speaks: true only if it can talk (most beasts can't).
-- build: its body: ${Object.entries(BUILDS).map(([k, b]) => `${k} (${b.label.toLowerCase()})`).join(", ")}. person = it has hands.
+- build: its body: ${builds.map((b) => `${b.word} (${b.says})`).join("; ")}.
 - attacks: 1-3, each with dice like "1d6+2" for the damage it does. leaves: the effect a hit leaves (a venomous bite: Poisoned; a web: Restrained), or "" for most.`,
       },
       { role: "user", content: worldBlock(world) + `## Monster\n${idea.name} (${t.label} ${idea.type}): ${idea.description}` },
@@ -1020,7 +1025,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     hp: clampTo(r.hp ?? 0, t.hp),
     abilities,
     speaks: !!r.speaks,
-    ...(r.build in BUILDS && { body: r.build as Monster["body"] }),
+    ...(builds.some((b) => b.word === r.build) && { body: builds.find((b) => b.word === r.build)!.id }),
     ...(await writeHome(settings, { ...idea, description: r.description, behavior: r.behavior }, world, others, signal)),
     attacks: attacks.length ? attacks : [attack("Attack", t.dice)],
   };

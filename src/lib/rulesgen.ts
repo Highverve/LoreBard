@@ -4,7 +4,7 @@
  * picks from lists; everything it says is checked and tidied here.
  */
 import { natureOf } from "./itemactions";
-import { HUMAN, racesOf } from "./body";
+import { PERSON, racesOf, settled, slotTypesOf } from "./body";
 import type { AttributeDef, BarChange, BarMark, BarRule, CatalogItem, Character, Effect, EffectUse, RuleAction, Race, Rules, Settings, Spell, World } from "../types";
 import { typeGuide, typeKey, typesOf } from "./actiontypes";
 import { newId } from "./defaults";
@@ -362,24 +362,25 @@ export async function generateRaces(ask: RulesAsk): Promise<Race[]> {
     130,
   );
   const out: Race[] = [];
+  const people = slotTypesOf(rules).find((t) => t.id === PERSON)!.slots;
   for (const m of made) {
     const name = m.name?.trim();
     if (!name || [...have, ...out].some((r) => same(r.name, name))) continue;
     const key = (n: string) => attributes.find((a) => a.name === n)?.key;
     const [up, down] = [key(m.better_at), key(m.worse_at)];
     const part = m.extra_part?.trim().toLowerCase().replace(/[^\p{L} ]/gu, "");
-    const own = part && part !== none && part.split(" ").length <= 2 && !/\b(bones?|veins?|blood|skin|scales?|hide|eyes?|heart|lungs?|glands?|organs?|voice|hair|fur|patch(es)?|vestigial|nonfunctional|useless)\b/.test(part) && !HUMAN.slots.some((s) => s.name.toLowerCase() === part || s.fits === part) ? part : undefined;
-    const slots = structuredClone(HUMAN.slots).filter((s) => s.fits !== m.missing_part);
-    if (own) slots.splice(-3, 0, { key: `slot_${newId().slice(0, 6)}`, name: own.charAt(0).toUpperCase() + own.slice(1), fits: own });
+    const own = part && part !== none && part.split(" ").length <= 2 && !/\b(bones?|veins?|blood|skin|scales?|hide|eyes?|heart|lungs?|glands?|organs?|voice|hair|fur|patch(es)?|vestigial|nonfunctional|useless)\b/.test(part) && !people.some((s) => s.name.toLowerCase() === part || s.fits === part) ? part : undefined;
+    const slots = structuredClone(people).filter((s) => s.fits !== m.missing_part);
+    if (own) slots.splice(Math.max(0, slots.length - 3), 0, { key: `slot_${newId().slice(0, 6)}`, name: own.charAt(0).toUpperCase() + own.slice(1), fits: own });
     const action = rules.actions.find((a) => a.name === m.action);
-    out.push({ id: newId(), name, text: m.looks?.trim() ?? "", abilities: { ...(down && down !== up && { [down]: -1 }), ...(up && { [up]: 2 }) }, ...(action && { actions: [action.id] }), slots });
+    out.push({ id: newId(), name, text: m.looks?.trim() ?? "", abilities: { ...(down && down !== up && { [down]: -1 }), ...(up && { [up]: 2 }) }, ...(action && { actions: [action.id] }), ...(!own && slots.length === people.length ? { slotType: PERSON } : { slots }) });
   }
   return out;
 }
 
 /** The whole of a world's rules in one go: bars, then effects that know the bars, then actions that use both. */
 export async function generateRules({ settings, world, signal, own = false, onStage }: { settings: Settings; world: World; signal?: AbortSignal; /** Its own attributes too, not the classic six. */ own?: boolean; onStage?: (doing: string, soFar: Rules) => void }): Promise<Rules> {
-  let rules: Rules = { ...rulesOf(undefined), actionTypes: world.rules?.actionTypes, levels: world.rules?.levels, attributes: own ? [] : rulesOf(world).attributes };
+  let rules: Rules = { ...rulesOf(undefined), actionTypes: world.rules?.actionTypes, levels: world.rules?.levels, slotTypes: world.rules?.slotTypes?.filter((t) => !t.id.startsWith("slots:")), attributes: own ? [] : rulesOf(world).attributes };
   const at = () => ({ settings, world: { ...world, rules }, signal, count: 0 });
   if (own) {
     onStage?.("Naming its attributes…", rules);
@@ -392,7 +393,8 @@ export async function generateRules({ settings, world, signal, own = false, onSt
   onStage?.("Writing its actions…", rules);
   rules = { ...rules, actions: await generateActions({ ...at(), count: 5 }) };
   onStage?.("Writing its races…", rules);
-  rules = { ...rules, races: [...racesOf(rules), ...(await generateRaces({ ...at(), count: 3 }))] };
+  // (A race with a body of its own brings a slot type, which the creatures may have too.)
+  rules = settled({ ...rules, races: [...racesOf(rules), ...(await generateRaces({ ...at(), count: 3 }))] });
   return rules;
 }
 

@@ -241,8 +241,8 @@ export interface Monster {
   attacks: Spell[];
   /** What it has on it or is made of; rolled for each one as it appears. */
   carries?: Carry[];
-  /** How it's built, for what it can wear and hold and where it can be hurt. Unset: read from what it is. */
-  body?: BodyPlan;
+  /** Its slot type (Characters > Slots): what it can wear and hold and where it can be hurt. Unset: read from what it is. */
+  body?: ID;
   /** Can talk; otherwise it only acts and makes sounds. */
   speaks: boolean;
   homes?: Homes;
@@ -677,15 +677,24 @@ export interface Race {
   abilities?: Record<Ability, number>;
   /** Actions (of the world's rules) they all have. */
   actions?: ID[];
-  slots: BodySlot[];
+  /** The slot type they have. Unset: a person's. */
+  slotType?: ID;
+  /** Slots of their own, from before there were slot types: they become a type (see `settled`). */
+  slots?: BodySlot[];
 }
 
-/** How a creature is built. */
-export type BodyPlan = "person" | "beast" | "winged" | "crawler" | "serpent" | "shapeless";
+/** A set of slots that races and creatures share. */
+export interface SlotType {
+  id: ID;
+  name: string;
+  slots: BodySlot[];
+}
 
 export interface Rules {
   /** Unset: only people, with a person's slots. */
   races?: Race[];
+  /** Unset: the built-in ones. */
+  slotTypes?: SlotType[];
   bars: BarRule[];
   /** Bars on items. Unset in worlds saved before there were any: the built-in ones. */
   itemBars?: ItemBar[];
@@ -784,8 +793,8 @@ export interface Character {
   homes?: Home[];
   /** Their race, among those of their world (Characters > Races). */
   race?: ID;
-  /** Creatures only: how they're built. */
-  body?: BodyPlan;
+  /** Creatures only: their slot type. */
+  body?: ID;
   /** When they were born, on the calendar of their first home's world (minutes since year 1). Their age follows from it. */
   born?: number;
   /** @deprecated Single world from before homes existed; migrated on load. */

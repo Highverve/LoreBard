@@ -5,7 +5,7 @@
  */
 import type { Carry, CatalogItem, Monster, Rarity, Settings, Threat, World } from "../types";
 import { useStore } from "../store";
-import { buildOf } from "./body";
+import { hasHands } from "./body";
 import { ITEM_PICTURE_RULE } from "./generate";
 import { MATERIALS, RARITIES, blankItem, catalogMatch, itemsForWorld, rarityOf } from "./items";
 import { completeJSON } from "./llm";
@@ -50,9 +50,9 @@ export function fairAmounts(list: Carry[], valueOf: (id: string) => number, thre
 type Kind = Pick<Monster, "name" | "description" | "behavior" | "type" | "threat" | "body" | "worldIds">;
 
 /** Some of what it could have on it: no finer than it is dangerous. */
-function couldCarry(m: Kind, catalog: CatalogItem[]): CatalogItem[] {
+function couldCarry(m: Kind, catalog: CatalogItem[], world?: World): CatalogItem[] {
   // It takes hands: a dragon's hoard is for its loot table.
-  if (!carriesThings(m) || buildOf(m as Monster) !== "person") return [];
+  if (!carriesThings(m) || !hasHands(m, rulesOf(world))) return [];
   const finest = rank(FINEST[m.threat]) + (m.threat === "minion" ? 1 : 0);
   return catalog
     .filter((i) => i.kind !== "quest" && !i.tags?.includes(RESOURCE) && rank(i.rarity) <= finest)
@@ -65,7 +65,7 @@ function couldCarry(m: Kind, catalog: CatalogItem[]): CatalogItem[] {
 /** Thinks of a creature's items. The new ones are saved to its worlds; what's returned goes on the creature. */
 export async function writeCarries(settings: Settings, m: Kind, world?: World, signal?: AbortSignal): Promise<Carry[]> {
   const catalogNow = () => itemsForWorld(Object.values(useStore.getState().items), world?.id);
-  const choice = couldCarry(m, catalogNow());
+  const choice = couldCarry(m, catalogNow(), world);
   const names = [...new Set(choice.map((i) => i.name))];
   // Nobody is skinned for parts: people leave what they had with them.
   const person = /humanoid/i.test(m.type);

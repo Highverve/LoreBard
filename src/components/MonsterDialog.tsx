@@ -1,8 +1,8 @@
-import { BUILDS, buildOf } from "../lib/body";
 import { useEffect, useState } from "react";
 import { Clock, Globe2, Heart, Loader2, Paintbrush, Plus, Shield, Skull, Trash2, Upload, X } from "lucide-react";
 import type { Ability, Monster, Threat } from "../types";
 import { useStore } from "../store";
+import { buildOf, slotTypesOf } from "../lib/body";
 import { Modal } from "./PortraitGrid";
 import { ResistSelect } from "./ResistSelect";
 import { TypeSelect } from "./ActionTypes";
@@ -71,6 +71,7 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
   const saveMonster = useStore((s) => s.saveMonster);
   const deleteMonster = useStore((s) => s.deleteMonster);
   const [d, setD] = useState<Monster>(original);
+  const types = slotTypesOf(rulesOf(worlds[d.worldIds[0]]));
   const [error, setError] = useState<string | null>(null);
   const state = usePortraitState(original.id);
   const isNew = !saved;
@@ -197,7 +198,7 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
               autoFocus={isNew}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-[1fr_1fr_4rem_1.5fr_auto] gap-2">
               <Field label="Type">
                 <input className="field" list="monster-types" value={d.type} onChange={(e) => patch({ type: e.target.value })} />
                 <datalist id="monster-types">
@@ -218,12 +219,12 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
               <Field label="Level">
                 <input type="number" min={1} max={30} className="field tabular-nums" value={d.level} onChange={(e) => patch({ level: num(e.target.value, 1, 30) })} />
               </Field>
-              <Field label="Build">
-                <select className="field" title="What it can wear and hold, and where it can be hurt" value={d.body ?? ""} onChange={(e) => patch({ body: (e.target.value || undefined) as Monster["body"] })}>
-                  <option value="">Auto: {BUILDS[buildOf({ ...d, body: undefined })].label.toLowerCase()}</option>
-                  {Object.entries(BUILDS).map(([k, b]) => (
-                    <option key={k} value={k}>
-                      {b.label}
+              <Field label="Slots">
+                <select className="field" title="What it can wear and hold, and where it can be hurt" value={types.some((s) => s.id === d.body) ? d.body : ""} onChange={(e) => patch({ body: e.target.value || undefined })}>
+                  <option value="">Auto: {types.find((s) => s.id === buildOf({ ...d, body: undefined }))?.name}</option>
+                  {types.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name || "Unnamed"}
                     </option>
                   ))}
                 </select>

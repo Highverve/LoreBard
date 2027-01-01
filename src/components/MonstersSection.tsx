@@ -12,6 +12,7 @@ import { rarityOf } from "../lib/items";
 import { workText } from "../lib/enchant";
 import { barText } from "./ItemBars";
 import { MonsterPortrait } from "./MonsterDialog";
+import { StealButton } from "./PocketCard";
 import { Bar, LookButton, useKnown } from "./MemberCard";
 import { NoticeEye } from "./NoticeEye";
 import type { Awareness } from "../lib/awareness";
@@ -151,6 +152,7 @@ function MonsterCard({ chatId, c, st, of, rules, notice, busy }: { notice?: Noti
         </div>
         <div className="flex opacity-0 transition group-hover:opacity-100">
           {!down && <LookButton chatId={chatId} id={c.id} busy={busy} />}
+          {!down && <StealButton chatId={chatId} id={c.id} busy={busy} size={13} />}
           {!down && (
             <button className="icon-btn p-1" title={`${c.name} acts now`} disabled={busy} onClick={() => promptCharacter(chatId, c.id)}>
               <MessageCircle size={13} />

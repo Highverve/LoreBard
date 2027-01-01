@@ -57,6 +57,9 @@ export interface Fight {
   before: number;
   /** A match nobody keeps score of. */
   unscored?: boolean;
+  /** What ends it, where that was agreed. */
+  ends?: string;
+  doer?: FightEvent["doer"];
   /** In a match: the moves each has won. */
   points: Record<ID, number>;
   /** Your turns taken so far. */
@@ -77,8 +80,8 @@ export function fightOf(chat: Chat): Fight | null {
       else if (e.change === "intent" && fight) {
         // Another kind of fight, or about something else: other moves, and a new count.
         fight.intent = e.intent ?? fight.intent;
-        [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.points, fight.settled, fight.before] = [undefined, undefined, undefined, undefined, undefined, {}, i, fight.turns];
-      } else if (e.change === "moves" && fight) [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.madeAt] = [e.moves, e.theirs, e.called, e.quiet, e.unscored, e.rounds ?? 0];
+        [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.points, fight.settled, fight.before] = [undefined, undefined, undefined, undefined, undefined, {}, i, fight.turns], ([fight.ends, fight.doer] = [undefined, undefined]);
+      } else if (e.change === "moves" && fight) [fight.moves, fight.theirs, fight.called, fight.quiet, fight.unscored, fight.madeAt, fight.ends, fight.doer] = [e.moves, e.theirs, e.called, e.quiet, e.unscored, e.rounds ?? 0, e.ends ?? fight.ends, e.doer ?? fight.doer];
       else if (e.change === "offer" && fight) {
         if (e.ids?.[0] === chat.playerCharacterId) fight.asked = fight.turns;
         else [fight.offer, fight.begged] = [e.ids?.[0], fight.turns];
@@ -101,6 +104,9 @@ export function fightOf(chat: Chat): Fight | null {
   });
   return fight;
 }
+
+/** How many rounds a contest lasts at most. Where something else was to end it, that gets its time. */
+export const roundsOf = (fight: Pick<Fight, "intent" | "ends">) => lengthOf(fight.intent) * (fight.ends ? 2 : 1);
 
 /** The score of a match, your side first; nothing where none is kept. */
 export function scoreIn(fight: Fight, { party, foes }: Pick<Sides, "party" | "foes">): [number, number] | undefined {
@@ -217,7 +223,7 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
   const score = scoreIn(fight, { party, foes });
   // Decided when its rounds are up, or when the lead can't be caught any more. Level at the end, one more round decides; still level, it's a draw.
   const lead = score ? score[0] - score[1] : 0;
-  const rest = lengthOf(fight.intent) - (fight.turns - fight.before);
+  const rest = roundsOf(fight) - (fight.turns - fight.before);
   const drawn = over && !!score && lead === 0 && rest <= -1;
   const settled = over && (drawn || (lead !== 0 && Math.abs(lead) > rest));
   const [won, beaten] = [settled && lead > 0, settled && lead < 0];
@@ -231,7 +237,7 @@ export function fightChange(chat: Chat, characters: Record<ID, Character>, state
 }
 
 /** What a fight ended with, in the story. */
-export const endLine = (e: FightEvent) => (e.intent?.aim === "spar" && e.outcome === "victory" ? "The contest is won." : e.intent?.aim === "spar" && e.outcome === "defeat" ? "The contest is lost." : e.intent?.aim === "spar" && e.outcome === "over" ? "The contest ends level." : e.intent?.aim === "spar" && e.outcome === "truce" ? "They leave it at that, on good terms." : END_LINES[e.outcome ?? "over"]);
+export const endLine = (e: FightEvent) => (e.met && e.intent?.aim === "spar" ? `The contest is over (${e.met}): ${e.outcome === "victory" ? "the player's side wins" : e.outcome === "defeat" ? "the other side wins" : "nobody wins"}.` : e.intent?.join ? `${e.beaten?.[0] ?? "They"} ${e.outcome === "victory" ? "is talked round, and agrees to come along." : "isn't talked round, and won't come along for now."}` : e.intent?.aim === "spar" && e.outcome === "victory" ? "The contest is won." : e.intent?.aim === "spar" && e.outcome === "defeat" ? "The contest is lost." : e.intent?.aim === "spar" && e.outcome === "over" ? "The contest ends level." : e.intent?.aim === "spar" && e.outcome === "truce" ? (e.terms === "forced" ? "The other side gives in, for want of a choice and not out of friendship. Nothing is forgiven." : e.terms === "uneasy" ? "They leave it at that, without trusting each other any more than before." : "They leave it at that, on good terms.") : e.outcome === "truce" && e.terms ? (e.terms === "forced" ? "The other side gives up the fight because it is beaten, not because it wants peace." : "Both sides stop fighting. It is a wary truce, and nobody trusts it.") : END_LINES[e.outcome ?? "over"]);
 
 /** Why a foe is gone when your side got away from it. */
 export const LEFT_BEHIND = "left behind";

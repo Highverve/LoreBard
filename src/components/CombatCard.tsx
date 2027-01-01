@@ -3,8 +3,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { TriangleAlert, RefreshCw, BicepsFlexed, HandCoins, Medal, Link, Check, ChevronDown, Crosshair, DoorOpen, EyeOff, Handshake, Footprints, Heart, Hourglass, Play, Skull, Sparkles, Swords, Trophy, Undo2, X } from "lucide-react";
 import type { Aim, Character, FightIntent, GameEvent, ID, ParticipantState } from "../types";
 import { useStore } from "../store";
-import { fightOf, fightsHere, kinOf, movesOf, scoreIn, roundOf, sidesOf, stillToAct, type Move } from "../lib/combat";
-import { AIMS, AIM_KEYS, lengthOf, freeMoves, isOut } from "../lib/intent";
+import { fightOf, fightsHere, kinOf, movesOf, scoreIn, roundOf, roundsOf, sidesOf, stillToAct, type Move } from "../lib/combat";
+import { AIMS, AIM_KEYS, freeMoves, isOut } from "../lib/intent";
 import { setIntent, otherMoves, castOnSomeone, castText, answerOffer, offerTruce, endTurn, escapeFight, leaveOut, slipPast, startFight } from "../lib/engine";
 import { unawares } from "../lib/ambush";
 import { HP, barMax, deriveStates, isDown, resourceDef } from "../lib/mechanics";
@@ -189,7 +189,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
     >
       <header className="flex items-center gap-2 border-b border-white/5 px-3 py-1.5">
         <Swords size={14} className="text-rose-300" />
-        <span className="font-display text-sm text-parchment">Round {roundOf(fight, waiting) - fight.before}{score && (roundOf(fight, waiting) - fight.before > lengthOf(aim) ? ", the tie-break" : ` of ${lengthOf(aim)}`)}</span>
+        <span className="font-display text-sm text-parchment">Round {roundOf(fight, waiting) - fight.before}{score && (roundOf(fight, waiting) - fight.before > roundsOf(fight) ? ", the tie-break" : ` of ${roundsOf(fight)}`)}</span>
         {aim && AimIcon && (
           <button
             className="inline-flex max-w-72 min-w-0 items-center gap-1.5 rounded-md border border-ember/30 bg-ember/10 px-1.5 py-0.5 text-xs text-amber-100 transition hover:bg-ember/20 disabled:opacity-60"
@@ -204,7 +204,7 @@ export function CombatCard({ chatId, onAct }: { chatId: ID; onAct: () => void })
           </button>
         )}
         {score && (
-          <span className="shrink-0 rounded-md border border-white/10 px-1.5 py-0.5 text-xs text-parchment tabular-nums" title={`Moves won, yours first. Whoever has won more after ${lengthOf(aim)} rounds wins, sooner if the lead can't be caught. Level, one more round decides.`}>
+          <span className="shrink-0 rounded-md border border-white/10 px-1.5 py-0.5 text-xs text-parchment tabular-nums" title={`Moves won, yours first.${fight.ends ? ` It ends with this: ${fight.ends}. Failing that, whoever` : " Whoever"} has won more after ${roundsOf(fight)} rounds wins, sooner if the lead can't be caught. Level, one more round decides.`}>
             {score[0]} : {score[1]}
           </span>
         )}
@@ -387,13 +387,19 @@ const SPORT: Partial<Record<keyof typeof OUTCOME, (typeof OUTCOME)["victory"]>> 
   truce: { title: "On good terms", icon: Handshake, cls: "border-emerald-300/30 text-emerald-200" },
 };
 
+/** How they came to stop: not every truce is a friendly one. */
+const TERMS = {
+  forced: { title: "They give in", icon: Handshake, cls: "border-amber-300/30 text-amber-100" },
+  uneasy: { title: "An uneasy truce", icon: Handshake, cls: "border-white/15 text-parchment" },
+};
+
 /** The card in the story where a fight begins, and where it ends. */
 /** `children`: what a fight earned, under its end. */
 export function CombatBanner({ event, fresh, children }: { event: Extract<GameEvent, { type: "combat" }>; fresh: boolean; children?: ReactNode }) {
   const start = event.change === "start";
-  const o = start ? { title: event.caught ? "Caught off guard" : event.unseen ? "Ambush" : event.intent?.aim === "spar" ? "A contest" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : (event.intent?.aim === "spar" && SPORT[event.outcome ?? "over"]) || OUTCOME[event.outcome ?? "over"];
-  const why = event.intent && `${aimName(event.intent)}${event.intent.detail ? `: ${event.intent.detail}` : ""}`;
-  const line = start ? [`Against ${event.foes.join(", ")}`, why].filter(Boolean).join(" · ") : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, !!event.beaten?.length && `Beaten: ${event.beaten.join(", ")}`, event.outcome === "seized" && event.intent?.detail, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
+  const o = start ? { title: event.caught ? "Caught off guard" : event.unseen ? "Ambush" : event.intent?.aim === "spar" ? "A contest" : "Combat begins", icon: Swords, cls: "border-rose-400/35 text-rose-200" } : event.unseen ? { title: "Silent kill", icon: EyeOff, cls: "border-ember/35 text-amber-200" } : event.intent?.join ? (event.outcome === "victory" ? { ...SPORT.victory!, title: "Talked round" } : { ...SPORT.defeat!, title: "Not convinced" }) : event.terms ? TERMS[event.terms] : (event.intent?.aim === "spar" && SPORT[event.outcome ?? "over"]) || OUTCOME[event.outcome ?? "over"];
+  const why = event.intent?.join ? event.intent.detail : event.intent && `${aimName(event.intent)}${event.intent.detail ? `: ${event.intent.detail}` : ""}`;
+  const line = start ? [`Against ${event.foes.join(", ")}`, why].filter(Boolean).join(" · ") : [`${event.rounds ?? 1} ${event.rounds === 1 ? "round" : "rounds"}`, event.foes.length && `Slain: ${event.foes.join(", ")}`, event.met, event.intent?.join ? why : !!event.beaten?.length && `Beaten: ${event.beaten.join(", ")}`, event.outcome === "seized" && event.intent?.detail, event.unseen && "Nobody noticed"].filter(Boolean).join(" · ");
   return (
     <AnimatePresence>
       <motion.div initial={fresh ? { opacity: 0, scale: 0.94, y: 8 } : false} animate={{ opacity: 1, scale: 1, y: 0 }} className={`mx-auto mt-3 w-full max-w-sm rounded-xl border bg-ink-950/70 px-4 py-2.5 text-left not-italic ${o.cls}`}>

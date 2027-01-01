@@ -29,6 +29,7 @@ export const ITEM_ACTIONS: ItemAction[] = [
   { id: "ia:equip", name: "Equip", verb: "puts on", does: "equip", free: true },
   { id: "ia:inspect", name: "Inspect", verb: "looks over", does: "inspect", ability: "int" },
   { id: "ia:butcher", name: "Butcher", verb: "butchers", does: "butcher" },
+  { id: "ia:give", name: "Give", verb: "gives", does: "give", target: "other" },
   { id: "ia:drop", name: "Drop", verb: "drops", does: "drop", free: true },
 ];
 
@@ -72,15 +73,15 @@ export function actionsOf(i: Thing, rules: Rules): ItemAction[] {
   const out: ItemAction[] = [];
   const has = (f: (a: ItemAction) => boolean) => out.some(f);
   for (const a of all) {
-    if (a.does === "equip" ? fitOf(i as Item) : a.does === "inspect" ? i.veiled : a.does === "butcher" ? known && from?.creature : a.does === "drop") out.push(a);
-    if (["equip", "inspect", "butcher", "drop"].includes(a.does ?? "") || !known || !(own.has(a.id) || forKind(a, i, tags))) continue;
+    if (a.does === "equip" ? fitOf(i as Item) : a.does === "inspect" ? i.veiled : a.does === "butcher" ? known && from?.creature : a.does === "drop" || a.does === "give") out.push(a);
+    if (["equip", "inspect", "butcher", "give", "drop"].includes(a.does ?? "") || !known || !(own.has(a.id) || forKind(a, i, tags))) continue;
     // One way to turn it on, one to use it up: the first that fits.
     if ((a.turns && has((x) => x.turns === a.turns)) || (a.does === "use" && has((x) => x.does === "use"))) continue;
     out.push(a);
   }
   const plain = all.find((a) => a.does === "use" && !a.kinds?.length && !a.tags?.length && !own.has(a.id));
-  if (plain && !has((a) => a.does === "use") && i.kind !== "weapon" && i.kind !== "armor" && (!known || useful(i) && !has((a) => a.does === "burst") || !has((a) => a.does !== "drop" && a.does !== "inspect"))) out.push(plain);
-  const at = (a: ItemAction) => (a.does === "drop" ? 3 : a.does === "inspect" || a.does === "butcher" ? 2 : a.does === "equip" ? 1 : 0);
+  if (plain && !has((a) => a.does === "use") && i.kind !== "weapon" && i.kind !== "armor" && (!known || useful(i) && !has((a) => a.does === "burst") || !has((a) => a.does !== "drop" && a.does !== "give" && a.does !== "inspect"))) out.push(plain);
+  const at = (a: ItemAction) => (a.does === "drop" ? 4 : a.does === "give" ? 3 : a.does === "inspect" || a.does === "butcher" ? 2 : a.does === "equip" ? 1 : 0);
   return out.sort((a, b) => at(a) - at(b));
 }
 
@@ -103,6 +104,7 @@ export function actionsNow(i: Thing, rules: Rules): ItemAction[] {
 /** Why it can't be done now. */
 export function whyNot(a: ItemAction, i: Thing, rules: Rules, fighting: boolean): string | undefined {
   if (a.does === "drop" && !canDrop(i)) return "Can't be dropped";
+  if (a.does === "give" && !canDrop(i)) return "Can't be given";
   if (fighting && (a.does === "butcher" || (a.type && isSlow({ type: a.type } as Parameters<typeof isSlow>[0], rules)))) return "Takes too long in a fight";
   if (a.needs === "on" && !i.pieces?.some(isOn)) return `Not ${switchWord(i, rules, true) || "on"}`;
   if (a.needs === "off" && i.pieces?.some(isOn)) return `Still ${switchWord(i, rules, true) || "on"}`;
@@ -120,7 +122,7 @@ export const actionNamed = (list: ItemAction[], said: string) => list.find((a) =
 
 /** What plain "using it" comes to: a lantern is lit (never put out), a bomb is thrown at whoever is meant. */
 export function usualAction(i: Thing, rules: Rules, aimed: boolean): ItemAction | undefined {
-  const now = actionsNow(i, rules);
+  const now = actionsNow(i, rules).filter((a) => a.does !== "give");
   return (aimed ? now.find((a) => a.target) : undefined) ?? now.find((a) => a.does === "use") ?? now.find((a) => !a.does && !a.target && a.turns !== "off");
 }
 

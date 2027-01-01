@@ -13,6 +13,8 @@ import type { Ability, CatalogItem, Chat, GameEvent, ID, Item, Location, LootTab
 import { extraLoot } from "./enhance";
 import { gatheringOf, gathersAt, spotOf } from "./gathering";
 import { joined, without } from "./itembars";
+import { fitOf, guessFit } from "./body";
+import { goingOwners, lessOwners, moreOwners, ownedBy } from "./owners";
 import { copyFields, rarityOf } from "./items";
 import { RESOURCE, between, containerTable, rollItems, tableFor, words4, worldLoot } from "./loot";
 import { carriesThings } from "./monsters";
@@ -112,8 +114,12 @@ export function applyThing(scene: SceneThings, e: GameEvent) {
     for (const w of e.items) {
       const has = h.items.find((x) => same(x.name, w.name));
       if (has && (has.pieces || w.pieces)) has.pieces = w.quantity < 0 ? without(has, -w.quantity, w.pieces) : joined(has, w.quantity, w.pieces);
-      if (has) has.quantity += w.quantity;
-      else if (w.quantity > 0) h.items.push({ ...w });
+      if (has) {
+        const owners = w.quantity < 0 ? lessOwners(has.owners, w.owners ?? goingOwners(has, -w.quantity), has.quantity + w.quantity) : moreOwners(has.owners, w.owners);
+        if (owners) has.owners = owners;
+        else delete has.owners;
+        has.quantity += w.quantity;
+      } else if (w.quantity > 0) h.items.push({ ...w });
     }
     h.items = h.items.filter((x) => x.quantity > 0);
     const t = e.fill && scene.things.find((x) => x.thing.id === e.holdId);
@@ -295,6 +301,54 @@ export function findHere(scene: SceneThings, placeId: ID | undefined, name: stri
   if (found) return found;
   const thing = named(here.filter((t) => t.thing.takes && !t.broken), name, (t) => t.thing.name);
   return thing && { thing };
+}
+
+const CLOTHES = /^(?:(?:the|a|an|some|all|her|his|their|its|my|your|pile|set|of|own|both|other|spare|folded|discarded|fallen|scattered|new|fresh|clean|rest)\s+)*(?:clothes|clothing|garments?|outfits?|attire|apparel|wardrobe)$/i;
+const ALL_OF_IT = /^(?:(?:the|some|all|her|his|their|its|my|your|pile|of|own|both|other|discarded|fallen|scattered|rest)\s+)*(?:things|items|belongings|possessions|stuff|gear|effects|equipment)$/i;
+/** Said of clothes in general, none in particular. */
+export const isClothes = (said: string) => CLOTHES.test(said.trim());
+/** "The clothes", "her things": what lies loose here that the words mean without naming it. Theirs, if some of it is. */
+export function looseMeant(scene: SceneThings, placeId: ID | undefined, said: string, who: ID): { hold: ID; item: Ware }[] {
+  const hold = groundOf(placeId);
+  const loose = (scene.holds[hold]?.items ?? []).map((item) => ({ hold, item }));
+  const fit = guessFit(said, "misc");
+  const all = ALL_OF_IT.test(said.trim()) ? loose : isClothes(said) ? loose.filter((x) => x.item.kind === "armor") : fit ? loose.filter((x) => x.item.kind === "armor" && fitOf(x.item) === fit) : [];
+  const theirs = all.filter((x) => ownedBy(x.item, who));
+  const meant = theirs.length ? theirs : all;
+  // "A cloak" is one of them: only where there's no telling apart.
+  return fit && !isClothes(said) && meant.length > 1 ? [] : meant;
+}
+
+const PICKS = /(?<!\b(?:you|not|never|didn't|don't|(?:refus|declin|want|ask|tell|told|need|hesitat|hop|plan|try|tri|fail|unable|order|expect|wait)\w*\s(?:\w+\s)?to)\s(?:\w+\s)?)\b(?:pick(?:s|ed|ing)?|gather(?:s|ed|ing)?|collect(?:s|ed|ing)?|retriev(?:es|ed|ing)|snatch(?:es|ed|ing)?|scoop(?:s|ed|ing)?|grab(?:s|bed|bing)?|tak(?:es|ing)|took|recover(?:s|ed|ing)?|reclaim(?:s|ed|ing)?)\b([^.!?;"]{0,70})/giu;
+const DRESSES = /(?<!\b(?:you|not|never|didn't|don't|(?:refus|declin|want|ask|tell|told|need|hesitat|hop|plan|try|tri|fail|unable|order|expect|wait)\w*\s(?:\w+\s)?to)\s(?:\w+\s)?)\b(?:(?:put(?:s|ting)?|pull(?:s|ed|ing)?|slip(?:s|ped|ping)?|throw(?:s|ing)?|tug(?:s|ged|ging)?)\b[^.!?;"]{0,40}?\b(?:on|into|over (?:her|his|their|its) (?:head|shoulders))|(?:chang|step|climb|shrug|wriggl|struggl)\w* into|wrap(?:s|ped|ping)?\b[^.!?;"]{0,30}? around (?:her|him|them|it)sel\w+|(?:gets?|got|getting) dressed|dress(?:es|ed|ing) (?:her|him|them|it)sel\w+|dresses|dons?|donn(?:ed|ing))\b[^.!?;"]{0,50}/iu;
+const GENERAL = /\b(?:clothes|clothing|garments?|outfits?|attire|apparel)\b/i;
+const BELONGINGS = /\b(?:things|belongings|possessions)\b/i;
+/**
+ * What someone's own doings pick up of what lies loose here: by name, or "her
+ * clothes", "them". And whether they put on what is theirs as well.
+ */
+export function picksUp(scene: SceneThings, placeId: ID | undefined, done: string, who: ID, others: string[] = []): { items: Ware[]; dresses: boolean } {
+  // "Lyra watches as Mira gathers her clothes": that is Mira's doing.
+  const own = (at: number) => {
+    const before = done.slice(0, at).split(/[.!?;]/).pop()!.replace(/\b(?:where|that|which|what)\s+\p{L}+/giu, "");
+    return !others.some((n) => new RegExp(`(?<![\\p{L}])${n.replace(/[^\p{L} '-]/gu, ".")}(?![\\p{L}'’])`, "iu").test(before));
+  };
+  const loose = scene.holds[groundOf(placeId)]?.items ?? [];
+  const items = new Set<Ware>();
+  for (const m of done.matchAll(PICKS)) {
+    if (!own(m.index)) continue;
+    const after = m[1];
+    // "Gathers the robe from where the staff lies": only the robe.
+    const what = after.replace(/\b(?:from|where|while|without|with|before|as)\b.*$/i, "");
+    const named = loose.filter((i) => wordsOf(i.name).length > 0 && new RegExp(`(?<![\\p{L}])${wordsOf(i.name).slice(-1)[0]}(?![\\p{L}])`, "iu").test(what));
+    const general = GENERAL.test(what) ? looseMeant(scene, placeId, "the clothes", who) : BELONGINGS.test(what) ? looseMeant(scene, placeId, "the things", who) : /^\s*(?:up\s+)?(?:it|them|both)\b/i.test(what) ? looseMeant(scene, placeId, "the things", who).filter((x) => ownedBy(x.item, who)) : [];
+    for (const i of general.length ? general.map((x) => x.item) : named.length > 1 ? named.filter((i) => ownedBy(i, who) || wordsOf(i.name).every((w) => what.toLowerCase().includes(w))) : named) items.add(i);
+  }
+  const worn = DRESSES.exec(done);
+  const on = worn && own(worn.index) ? worn[0] : undefined;
+  // "Slips into the crowd" is no clothing.
+  const clothing = !!on && (!/\binto\b/i.test(on) || GENERAL.test(on) || /\binto (?:it|them)\b/i.test(on) || [...items].some((i) => on.toLowerCase().includes(wordsOf(i.name).slice(-1)[0] ?? "?")));
+  return { items: [...items], dresses: clothing && !/\b(?:cloak|boots|gloves|hat)\b/i.test(on) };
 }
 
 /** Where loose coins can be had here. */

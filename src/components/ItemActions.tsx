@@ -15,7 +15,7 @@ import { BarChanges, EffectUses, TagsInput, Tick, addBtn, barOptions } from "./r
 
 const DOES = { "": "Only what's below", use: "Uses the item", burst: "Goes off at the target" } as const;
 /** What the game sees to: only its name, and what it's rolled with, can be set. */
-const FIXED = { equip: "Anything worn or held", inspect: "Unknown items", butcher: "Caught creatures", drop: "Anything that can be dropped" } as const;
+const FIXED = { equip: "Anything worn or held", inspect: "Unknown items", butcher: "Caught creatures", give: "Anything that can be dropped", drop: "Anything that can be dropped" } as const;
 const isFixed = (a: ItemAction): a is ItemAction & { does: keyof typeof FIXED } => !!a.does && a.does in FIXED;
 
 /** An action in a line: "Turns on (lit) · light". */

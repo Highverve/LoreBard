@@ -15,7 +15,7 @@ import { anotherLook, firstLook, metSoFar, namesGiven, strangersIn } from "./str
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, fightsHere, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
 import { SURE_NO, SURE_YES, TRUCE_CHECK, sideHealth, truceDc, byInstinct, natureOf, optionsFor, truceLean, type Option } from "./gameai";
-import { canYield, drawLength, isOut, lootOf, settleIntent, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
+import { canYield, drawLength, isOut, lootOf, settleIntent, STOLEN, PLANTED, takeEvents, theftsIn, yieldsAt, type Weighed } from "./intent";
 import { isTried, typeOf } from "./actiontypes";
 import { asTheyAre, attributeName, effectNamed, effectOf, rulesOf, helpKey, helpsOn, inPlay, itemRules, questionsIn, roundsOf, rulesFor } from "./rules";
 import { trespass, cameToNothing, failedTry, keptOut, BARE_HANDS, applyEvent, asMeant, breaker, catchUp, contest, reach, swapText, deriveStates, findParticipant, isDead, isDown, layAll, isVague, knownPlace, resistOf, resolveActions, spoilsOf, travelTime, type Action, type ResolveContext, type States, sameBeast, turnUp } from "./mechanics";
@@ -24,7 +24,7 @@ import { coinShares, doneWith, picksAsActions, picksFrom } from "./share";
 import { barredBy, closedNow } from "./access";
 import { earned } from "./earned";
 import { xpRules } from "./levels";
-import { FOUND, holdText, turnsUp, coinsHere, deedRoll, deedText, deriveThings, findHere, theThing, named, thingsAt, type Deed } from "./things";
+import { FOUND, holdText, turnsUp, coinsHere, deedRoll, deedText, deriveThings, findHere, groundOf, isClothes, looseMeant, picksUp, theThing, named, thingsAt, type Deed } from "./things";
 import { generateThings } from "./thinggen";
 import { journeyOf, landmarkKind, nextStop } from "./travel";
 import { freeCellNear, layout, lineage, placesOn } from "./map";
@@ -35,7 +35,7 @@ import { enchanted, enchantPrice, ENCHANT_MINUTES, freeName, nextUpgrade, upgrad
 import { craftingOf, gather, isEnchanter, merchantRecipes, orderPrice, packsOf, repairPrice } from "./recipes";
 import { buyPrice, dealsIn, lineList, openVisit, rates, repairs, sellPrice, shopVisit } from "./shop";
 import { changeItemBar, handed, toRepair, worthLeft } from "./itembars";
-import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, walksToThing, walksInto, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, takesTurn, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, TELLER, type Candidate } from "./dm";
+import { handedOver, saidAndDone, detectAccess, setsDown, walksTo, walksToThing, walksInto, isSpot, decideResponders, detectActions, inventMoves, detectPeople, detectQuests, extractMemories, ATTEMPT_KINDS, takesTurn, carriesOff, detectThings, chooseAction, readAttempt, bearsOn, judge, placeInside, spellEffect, weighIntent, PEACE, answerTruce, readPeace, weighJoining, contestOver, TELLER, type Candidate } from "./dm";
 import {
   activeQuests,
   completions,
@@ -59,6 +59,9 @@ import { comeForth } from "./enhance";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { comeUpon, unawares, waylaid } from "./ambush";
+import { ASKS_ALONG, refusedFor } from "./joining";
+import { blamesUnseen, findsTheirs, onGuard, pocketCard } from "./pockets";
+import { ownedBy } from "./owners";
 import { awarenessOf, caughtBy, readSneak, sneakRoll, watchersOf, type SneakEvent } from "./awareness";
 import { arrivalOf, justBack, SHORT_WHILE } from "./visits";
 import { childHere, crossesLine, LINE_CROSSED } from "./minors";
@@ -376,12 +379,12 @@ async function readyMoves(chatId: ID, again: boolean | "stale" = false) {
   const abort = new AbortController();
   state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
   try {
-    const { moves, theirs, called, unscored, quiet } = await inventMoves({ chat, characters, world, settings }, fight.intent!, player, foes, [...(fight.moves ?? []), ...(fight.theirs ?? [])].map((m) => m.name), abort.signal, keepsKind(fight) ? { quiet: fight.quiet, called: fight.called } : undefined);
+    const { moves, theirs, called, unscored, quiet, ends, doer } = await inventMoves({ chat, characters, world, settings }, fight.intent!, player, foes, [...(fight.moves ?? []), ...(fight.theirs ?? [])].map((m) => m.name), abort.signal, fight.intent?.join ? { quiet: true, called: "Talking round" } : keepsKind(fight) ? { quiet: fight.quiet, called: fight.called } : undefined, fight.ends !== undefined);
     if (abort.signal.aborted || moves.length < 3) return;
     // Kept where the fight became what it is, so another version of a later message doesn't lose them.
     const at = chat.messages[fight.settled];
     const kept = (at.swipes[at.activeSwipe]?.events ?? []).filter((e) => !(e.type === "combat" && e.change === "moves"));
-    patchSwipe(chatId, at.id, at.activeSwipe, { events: [...kept, { type: "combat", change: "moves", foes: [], moves, ...(theirs.length && { theirs }), ...(called && { called }), rounds: fight.turns, ...((fight.unscored || unscored) && { unscored: true }), ...(quiet && { quiet: true }) }] });
+    patchSwipe(chatId, at.id, at.activeSwipe, { events: [...kept, { type: "combat", change: "moves", foes: [], moves, ...(theirs.length && { theirs }), ...(called && { called }), rounds: fight.turns, ...((fight.unscored || unscored) && { unscored: true }), ...(quiet && { quiet: true }), ...((ends ?? fight.ends) !== undefined && { ends: ends ?? fight.ends }), ...((doer ?? fight.doer) && { doer: doer ?? fight.doer }) }] });
   } catch (err) {
     if (!abort.signal.aborted) console.warn("Finding moves for the fight failed; the plain ones will do", err);
   } finally {
@@ -402,6 +405,34 @@ export async function startContest(chatId: ID, ids: ID[], about: string) {
   stopRequested = false;
   appendMessage(chatId, "system", `${you.name} and ${foes.map((f) => f.name).join(", ")}: ${detail || "a friendly contest"}.`, {}, [{ ...startEvent(foes, false, { aim: "spar", ...(detail && { detail }), rounds: drawLength(state().settings.contestRounds), low }), weighed: true }]);
   await readyMoves(chatId);
+}
+
+/** What was last looked at, so nothing is judged twice. */
+const judged = new Map<ID, string>();
+/** Ends a contest once what was to end it has come about. True when it did. */
+async function refereed(chatId: ID): Promise<boolean> {
+  const { chat, characters, world, settings } = context(chatId);
+  const fight = chat && fightOf(chat);
+  const last = chat?.messages[chat.messages.length - 1];
+  if (!chat || !last || !fight?.ends || fight.intent?.aim !== "spar" || stopRequested || chat.messages.length - 1 <= fight.settled) return false;
+  const now = `${last.id}|${last.activeSwipe}|${activeText(last)}`;
+  if (judged.get(chatId) === now) return false;
+  judged.set(chatId, now);
+  const abort = new AbortController();
+  state().setGenerating({ chatId, messageId: last.id, abort, phase: "dm" });
+  let outcome: "victory" | "defeat" | "over" | undefined;
+  try {
+    const { party, foes } = sidesOf(chat, characters, fight);
+    const did = await contestOver({ chat, characters, world, settings }, fight.intent.detail ?? "a contest", fight.ends, party.map((c) => c.name).join(" and ") || youName(chatId), foes.map((c) => c.name).join(" and "), abort.signal);
+    outcome = !did ? undefined : did === "both" || fight.doer === "neither" ? "over" : (did === "us") === (fight.doer !== "loses") ? "victory" : "defeat";
+  } catch (err) {
+    if (!abort.signal.aborted) console.warn("Reading whether the contest is over failed", err);
+  } finally {
+    state().setGenerating(null);
+  }
+  if (!outcome || abort.signal.aborted) return false;
+  closeFight(chatId, { ...endEvent(chat, characters, fight, outcome, deriveStates(chat, characters)), met: fight.ends });
+  return true;
 }
 
 /** The combat card's Other moves. */
@@ -450,6 +481,18 @@ function settleLoot(chat: Chat, characters: Record<ID, Character>, from: number,
 
 /** Ends the fight with a card of its own, and what it earned under it. */
 function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
+  // Talked round, or not: that is what it was about.
+  const asked = end.intent?.join;
+  if (asked) {
+    const { chat, characters } = context(chatId);
+    const them = characters[asked];
+    const you = chat?.playerCharacterId;
+    if (!chat || !them || !you) return;
+    const won = end.outcome === "victory";
+    const like = scoreOf(deriveStates(chat, characters), asked, you);
+    const done = { ...end, beaten: [them.name] };
+    return void appendMessage(chatId, "system", endLine(done), {}, [done, { type: "invite", actorId: you, targetId: asked, answer: won ? "yes" : "no", like }, ...(won ? [{ type: "scene", change: "join", characterId: asked } as const] : [])]);
+  }
   const { chat, characters, world } = context(chatId);
   const fight = chat && fightOf(chat);
   const back = chat && fight ? settleLoot(chat, characters, fight.from, end) : [];
@@ -457,10 +500,13 @@ function closeFight(chatId: ID, end: Extract<GameEvent, { type: "combat" }>) {
 }
 
 /** Takes away the card a fight ended with, when the message that ended it is about to change. */
-function reopenFight(chatId: ID, messageId: ID): boolean {
+function reopenFight(chatId: ID, messageId: ID, anew = false): boolean {
   const chat = state().chats[chatId];
   const next = chat?.messages[chat.messages.findIndex((m) => m.id === messageId) + 1];
   if (!next || !isEndCard(next)) return false;
+  const end = next.swipes[next.activeSwipe]?.events?.find((e) => e.type === "combat" && e.change === "end");
+  // A truce was agreed on before it was put into words, and other words don't undo it. What met a condition is looked at again once it's told anew.
+  if (end?.type === "combat" && (end.outcome === "truce" || (end.met && !anew))) return false;
   update(chatId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== next.id) }));
   return true;
 }
@@ -876,6 +922,8 @@ function echoes(a: Action, attempt: Action[], by: (name: string) => ID | undefin
     if (t.kind === "swap" || (t.kind === "thing" && t.deed === "take")) return (a.kind === "gain_item" || a.kind === "coins") && (!a.actor || a.actor === t.actor || a.actor.toLowerCase() === t.actor.toLowerCase() || by(a.actor) === t.actor) && (a.kind !== "coins" || !String(a.amount).trim().startsWith("-"));
     if (t.kind === "stunt") return ["heal", "damage", "enemy_attack", "condition", "thing_now", "resource", "dies"].includes(a.kind);
     if (t.kind === "item_action") return ["heal", "damage", "enemy_attack", "condition"].includes(a.kind) || (a.kind === "lose_item" && sameThing(a.item, t.item));
+    // Slipped to someone: the dice say whether it got there.
+    if (t.kind === "contest" && t.label === "Plant") return a.kind === "gain_item" || a.kind === "lose_item";
     if (t.kind !== "use_item" && t.kind !== "cast") return false;
     if (a.kind === "heal" || a.kind === "damage" || a.kind === "enemy_attack") return true;
     return a.kind === "lose_item" && t.kind === "use_item" && a.item.toLowerCase() === t.item.toLowerCase();
@@ -1005,6 +1053,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (room && stays) mechanics[i] = { kind: "move", location: room };
       else if (room) mechanics.push({ kind: "move", location: room });
     }
+    const picked: string[] = [];
     // "I light the lantern": what they plainly do to a thing they carry is done. In a fight there is time for one thing.
     let handled = false;
     const doer = mine ?? (chat.messages[idx].role === "character" && !settled && !acted && actor && !isDown(actor, states[actor.id]) ? actor : undefined);
@@ -1033,6 +1082,25 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const own = states[mine.id].inventory.find((x) => sameName(x.name, a.item));
         if (own && givesAway(chat.messages[idx].swipes[swipeIndex].content, own.name)) mechanics[i] = { kind: "lose_item", actor: a.actor, item: own.name, quantity: Math.min(own.quantity, a.quantity ?? 1), reason: "handed over" };
       }
+    // What they pick up off the floor is the very thing that lies there, whatever it was called.
+    const they = chat.messages[idx].role === "character" && chat.messages[idx].characterId !== chat.playerCharacterId ? characters[chat.messages[idx].characterId ?? ""] : undefined;
+    const ground = they && deriveThings(chat, world, idx);
+    if (they && ground && states[they.id] && !isMonsterCharacter(they)) {
+      const theirs = (a: Action) => "actor" in a && findParticipant({ chat, characters }, a.actor ?? "")?.id === they.id;
+      const { items, dresses } = picksUp(ground, chat.currentLocationId, saidAndDone(chat.messages[idx].swipes[swipeIndex].content).done, they.id, chat.participants.flatMap((p) => (p.characterId !== they.id && isPresent(p) && characters[p.characterId] ? [callName(characters[p.characterId].name)] : [])));
+      if (items.length) {
+        for (let i = mechanics.length - 1; i >= 0; i--) {
+          const a = mechanics[i];
+          if ((a.kind === "gain_item" && theirs(a) && (isClothes(a.item) || items.some((x) => sameThing(x.name, a.item)))) || (a.kind === "lose_item" && items.some((x) => sameThing(x.name, a.item) || isClothes(a.item))) || (dresses && a.kind === "equip" && theirs(a))) mechanics.splice(i, 1);
+        }
+        picked.push(...items.map((x) => x.name));
+        mechanics.push(...items.map((x): Action => ({ kind: "gain_item", actor: they.id, item: x.name, quantity: x.quantity })));
+      }
+      // Dressed in what was lying here, now or a moment ago.
+      const had = states[they.id].inventory.filter((i) => i.kind === "armor" && !i.equipped && chat.messages.slice(Math.max(0, idx - 6), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "item" && e.actorId === they.id && e.delta > 0 && e.itemName === i.name)));
+      const wear = dresses ? [...items.filter((i) => i.kind === "armor"), ...had].map((i) => i.name) : [];
+      for (const name of wear) if (!mechanics.some((a) => a.kind === "equip" && theirs(a) && sameThing(a.item, name))) mechanics.push({ kind: "equip", actor: they.id, item: name, equipped: true });
+    }
     // Held out to someone, and they take it: it's theirs now.
     const prior = chat.messages[idx - 1];
     if (chat.messages[idx].role !== "user" && chat.messages[idx].characterId !== chat.playerCharacterId && prior?.role === "user" && prior.characterId === chat.playerCharacterId && prior.characterId && states[prior.characterId])
@@ -1093,6 +1161,14 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       .slice(Math.max(0, idx - 2), idx)
       .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
       .flatMap((e) => ((e.type === "item" || e.type === "coins") && e.delta > 0 && /^(from |picked up)/.test(e.reason ?? "") ? [e] : []));
+    // What was stolen a moment ago: telling of it, or gloating, moves nothing a second time. Giving it away does.
+    const stolen = chat.messages
+      .slice(Math.max(0, idx - 4), idx)
+      .flatMap((m) => m.swipes[m.activeSwipe]?.events ?? [])
+      .flatMap((e) => (e.type === "item" && e.reason.startsWith(STOLEN) ? [e.itemName] : e.type === "coins" && e.reason.startsWith(STOLEN) ? [String(-e.delta)] : []));
+    // And what was slipped to someone: telling of it moves it no second time.
+    const planted = chat.messages.slice(Math.max(0, idx - 4), idx).flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "item" && e.delta > 0 && e.reason.startsWith(PLANTED) ? [{ to: e.actorId, name: e.itemName }] : []));
+    const partsWith = /\b(giv(e|es|ing)|gave|hands? (it|them|him|her|back|over|the|\w+ (the|back))|handed|return(s|ed|ing)?|offer(s|ed|ing)?|drop(s|ped)?|toss(es|ed)?|throws?|threw|puts?|leaves?|sells?|sold|(tak(es?|ing)|took|snatch\w*|grab\w*|wrest\w*) .{0,40}\bback)\b/.test(said);
     const lying = deriveThings(chat, world, idx);
     const you = callName(characters[chat.playerCharacterId ?? ""]?.name ?? "").toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ".");
     const handed = new RegExp(`\\b(hand(s|ed|ing)|giv(es|ing)|gave|toss(es|ed|ing)?|throws?|threw|pass(es|ed|ing)|press(es|ed)|offer(s|ed|ing)|slid(es?)?|hold(s|ing)? (it|them|one) out|here, take)\\b|\\b(${you || "you"}|you)\\b (\\w+ )?(tak(e|es|ing)|took|pocket(s|ed)?|grab(s|bed)?|pick(s|ed)? up|gather(s|ed)?|scoop(s|ed)?)\\b`).test(said);
@@ -1126,6 +1202,11 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const noPlace = (to: string) => !knownPlace(chat, world, to) && (isSpot(to) || figures.some((n) => sameName(n, to)));
     const player = characters[chat.playerCharacterId ?? ""];
     const withYou = new RegExp(`\\b(you\\w*|we|us|our|together${player ? `|${escapeRe(callName(player.name))}` : ""})\\b`, "i");
+    // Asked, they were asked in so many words, and it was rolled. Of their own accord, only someone who likes you comes along.
+    const mayJoin = (who: string) => {
+      const c = findParticipant({ chat, characters }, who);
+      return !chat.playerCharacterId || !c || (msg.characterId === c.id && scoreOf(states, c.id, chat.playerCharacterId) >= 6 && !refusedFor(chat, world, c.id, scoreOf(states, c.id, chat.playerCharacterId)));
+    };
     const fresh = actions.filter((a) => {
       if (again && (a.kind === "crowd_add" || a.kind === "thing_add")) return false;
       if (a.kind === "move" && noPlace(a.location)) return false;
@@ -1143,6 +1224,8 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       // A slice eaten isn't the pie lost.
       if (a.kind === "lose_item" && (!a.reason || /\b(us(e|ed|es|ing)|eat\w*|ate|dr[aiu]nk\w*|consum\w*|finish\w*)\b/i.test(a.reason)) && chat.messages.slice(Math.max(0, idx - 2), idx + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "wear" && e.reason === "used" && sameThing(e.itemName, a.item)))) return false;
       // Handed to someone: it's in their hands, not lying about as well.
+      // What lies there as an item is no object of the room as well, nor is the pile of it.
+      if (a.kind === "thing_add" && ((lying.holds[groundOf(chat.currentLocationId)]?.items ?? []).some((i) => sameName(i.name, a.thing.name)) || (/\b(?:pile|heap|bundle|clothes|clothing|garments?)\b/i.test(a.thing.name) && looseMeant(lying, chat.currentLocationId, "clothes", "").length))) return false;
       if (a.kind === "thing_add" && actions.some((b) => b.kind === "gain_item" && sameName(b.item, a.thing.name))) return false;
       // A rubbing of the plate isn't the plate.
       if (a.kind === "gain_item" && msg.role === "user" && thingsAt(lying, chat.currentLocationId).some((t) => sameName(t.thing.name, a.item)) && !carriesOff(said)) return false;
@@ -1178,7 +1261,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (a.kind === "trade" && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId) return false;
       // Someone who only talks of a place hasn't taken the group there.
       if (a.kind === "move" && msg.role === "character" && !takesYou(activeText(msg), a.location, player && callName(player.name))) return false;
-      if (a.kind === "join_group" && !JOINS.test(said)) return false;
+      if (a.kind === "join_group" && (!JOINS.test(said) || !mayJoin(a.who))) return false;
       if (traded.length && (a.kind === "coins" || a.kind === "gain_item" || a.kind === "lose_item")) {
         const c = findParticipant({ chat, characters }, a.actor);
         if (c && traded.includes(c.id)) return false;
@@ -1186,6 +1269,21 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       if (tradedBefore(chat.messages.slice(0, idx), a, "actor" in a && a.actor ? findParticipant({ chat, characters }, a.actor)?.id : undefined, said)) return false;
       // Refused a moment ago, because it isn't here: the reply doesn't hand it over after all.
       if ((a.kind === "gain_item" || a.kind === "coins") && findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId && refused.some((t) => (a.kind === "coins" ? t.includes("no coins here") : t.includes(`no ${a.item.toLowerCase().replace(/^(the|a|an)\s+/, "")} here`)))) return false;
+      // Read from their own words already.
+      // Told of again, by them or someone else: they have them already.
+      if (a.kind === "gain_item" && isClothes(a.item)) {
+        const id = findParticipant({ chat, characters }, a.actor)?.id;
+        if (chat.messages.slice(Math.max(0, idx - 4), idx).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "item" && e.actorId === id && e.delta > 0 && (e.item?.kind === "armor" || states[id ?? ""]?.inventory.some((i) => i.kind === "armor" && i.name === e.itemName))))) return false;
+      }
+      if (a.kind === "gain_item" && picked.length) {
+        if (picked.includes(a.item)) return true;
+        if (isClothes(a.item)) return false;
+      }
+      // It lies here already: nobody puts down the next best thing that sounds like it.
+      if (a.kind === "lose_item" && msg.role !== "user") {
+        const c = findParticipant({ chat, characters }, a.actor);
+        if (c && !states[c.id]?.inventory.some((i) => i.name.toLowerCase() === a.item.trim().toLowerCase()) && findHere(lying, chat.currentLocationId, a.item)) return false;
+      }
       // Telling what's in the chest puts it in nobody's pack: that takes handing it over, or taking it (for you, your taking it).
       if ((a.kind === "gain_item" || a.kind === "coins") && msg.role !== "user" && !handed && (!taken || findParticipant({ chat, characters }, a.actor)?.id === chat.playerCharacterId)) {
         if (a.kind === "gain_item" ? findHere(lying, chat.currentLocationId, a.item) : coinsHere(lying, chat.currentLocationId)) return false;
@@ -1206,8 +1304,17 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
         const w = words(a.reason);
         return !recentHurts.some((h) => h.id === id && [...w].some((x) => h.words.has(x)));
       }
+      if (planted.length && (a.kind === "gain_item" || a.kind === "lose_item")) {
+        const id = findParticipant({ chat, characters }, a.actor)?.id;
+        if (planted.some((p) => sameThing(p.name, a.item) && (a.kind === "gain_item" ? p.to === id : id === chat.playerCharacterId))) return false;
+      }
+      if (stolen.length && (a.kind === "gain_item" || a.kind === "lose_item" || a.kind === "coins") && (!partsWith || /\b(stol|steal|theft|thie)/i.test(("reason" in a && a.reason) || ""))) {
+        if (a.kind === "coins" ? stolen.includes(String(a.amount).replace(/\D/g, "")) : stolen.some((n) => sameName(n, a.item) || n.toLowerCase().includes(a.item.toLowerCase()))) return false;
+      }
       if (a.kind === "relationship") {
         const from = findParticipant({ chat, characters }, a.actor)?.id;
+        // Nobody noticed: missing something is no reason to think it was you, however the turn told of it.
+        if (a.amount < 0 && blamesUnseen({ ...chat, messages: chat.messages.slice(0, idx + 1) }, characters, from, a.reason)) return false;
         const to = a.target === PLAYER ? PLAYER : findParticipant({ chat, characters }, a.target)?.id;
         return !recentFeelings.includes(`${from}|${to}|${Math.sign(a.amount)}`);
       }
@@ -1416,6 +1523,133 @@ export function lookAgain(chatId: ID, id: ID) {
   if (!chat || isBusy() || stopped(chatId)) return;
   const e = anotherLook({ chat, characters, world, states: deriveStates(chat, characters) }, id);
   if (e) sceneChange(chatId, `${callName(youName(chatId))} takes a closer look at ${characters[id].name}.`, [e]);
+}
+
+/** Whoever caught you has the first word. A creature does what creatures do. */
+async function answerThief(chatId: ID, them: Character, me: Character, planting = false) {
+  const { chat, characters } = context(chatId);
+  const able = chat && !isDown(them, deriveStates(chat, characters)[them.id]);
+  if (!able || isMonsterCharacter(them)) return letSceneAnswer(chatId);
+  await newTurn(chatId, { kind: "character", id: them.id }, `${them.name} has this moment caught ${me.name} with a hand in ${them.name}'s own things, ${planting ? `trying to slip something in there unseen` : `stealing from ${them.name}`}. React to that, and to nothing else, as ${them.name} would.`, false);
+  await brokeOut(chatId);
+}
+
+/** Asks someone to come along: what they think of you, what they want for themselves, and a roll. Close, and you have to talk them round. */
+export async function inviteAlong(chatId: ID, targetId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  const them = characters[targetId];
+  const me = characters[chat?.playerCharacterId ?? ""];
+  if (!chat || !them || isBusy() || stopped(chatId)) return;
+  // Without dice, or without someone to ask, it's yours to say.
+  if (!me || !settings.dmResolveActions) return setInGroup(chatId, targetId, true);
+  const states = deriveStates(chat, characters);
+  if (fightOf(chat) || isDown(them, states[targetId]) || refusedFor(chat, world, targetId, scoreOf(states, targetId, me.id))) return;
+  stopRequested = false;
+  const line = appendMessage(chatId, "system", `${callName(me.name)} asks ${them.name} to come along.`);
+  const asked = await askAlong(chatId, line.id, targetId);
+  // Stopped before anything was decided: it was never asked.
+  if (!asked && !context(chatId).chat?.messages.find((m) => m.id === line.id)?.swipes[0]?.events?.length) deleteMessage(chatId, line.id);
+  void rememberSoon(chatId);
+}
+
+/** Settles an invitation made in this message. `said`: your words, which may mean something else. False when nothing was asked. */
+async function askAlong(chatId: ID, messageId: ID, targetId: ID, said?: string): Promise<boolean> {
+  const { chat, characters, world, settings } = context(chatId);
+  const [me, them] = [characters[chat?.playerCharacterId ?? ""], characters[targetId]];
+  if (!chat || !me || !them) return false;
+  const speaks = canSpeak(chat, targetId);
+  let own: Awaited<ReturnType<typeof weighJoining>> = { asked: true, pull: 0, why: "" };
+  if (speaks || said) {
+    const abort = new AbortController();
+    state().setGenerating({ chatId, messageId, abort, phase: "dm" });
+    try {
+      own = await weighJoining({ chat, characters, world, settings }, them, said, abort.signal);
+    } catch (err) {
+      if (!abort.signal.aborted) console.warn("Weighing what they want failed; going by what they think of you", err);
+      if (said) own = { ...own, asked: false };
+    } finally {
+      state().setGenerating(null);
+    }
+    if (abort.signal.aborted || !own.asked) return false;
+  }
+  const states = deriveStates(chat, characters);
+  const no = refusedFor(chat, world, targetId, scoreOf(states, targetId, me.id)) > 0;
+  const events = no ? [] : resolveActions([{ kind: "invite", actor: me.id, target: targetId, pull: own.pull }], { chat, characters, world, states, catalog: [] });
+  addEvents(chatId, events);
+  applyMoves(chatId, events);
+  const answer = no ? "no" : events.find((e) => e.type === "invite")?.answer;
+  if (!answer) return true;
+  const why = own.why ? ` What bears on it: ${own.why}.` : "";
+  const you = callName(me.name);
+  if (!speaks) await newTurn(chatId, { kind: "narrator" }, `${them.name} ${answer === "yes" ? `takes to ${you}, and follows along from now on` : `won't come along with ${you}, and stays where it is`}: show it in how it moves, in two or three sentences, without words.`, false);
+  else
+    await newTurn(
+      chatId,
+      charRef(targetId),
+      answer === "yes"
+        ? `${you} has asked ${them.name} to travel along from now on, and ${them.name} AGREES, for reasons of their own.${why} Have them say so.`
+        : answer === "close"
+          ? `${you} has asked ${them.name} to travel along from now on. ${them.name} is in two minds: they neither agree nor refuse.${why} Have them say what holds them back, and leave it to ${you} to talk them round.`
+          : `${you} has asked ${them.name} to travel along from now on, and ${them.name} REFUSES${no ? ", as they did before" : ""}, going by what they think of ${you} and want for themselves.${why} Have them say so. They are not coming.`,
+      false,
+    );
+  const now = context(chatId);
+  if (answer !== "close" || !speaks || stopRequested || !now.chat || fightOf(now.chat)) return true;
+  const after = deriveStates(now.chat, now.characters);
+  const low = Object.fromEntries([me, them].map((c) => [c.id, yieldsAt(c, after[c.id])]));
+  appendMessage(chatId, "system", `${you} tries to talk ${them.name} round.`, {}, [{ ...startEvent([them], false, { aim: "spar", detail: `convince ${them.name} to come along`, join: targetId, rounds: 3, low }), weighed: true }]);
+  await readyMoves(chatId);
+  return true;
+}
+
+/** Your words may have asked someone here to come along: whom. */
+function askedAlong(chat: Chat, characters: Record<ID, Character>, said: string): ID | undefined {
+  if (!ASKS_ALONG.test(said)) return undefined;
+  const states = deriveStates(chat, characters);
+  const eyes = awarenessOf(chat);
+  const here = chat.participants.filter((p) => p.status === "scene" && p.characterId !== chat.playerCharacterId && characters[p.characterId] && !isDown(characters[p.characterId], states[p.characterId]) && eyes.of(p.characterId) !== "unaware").map((p) => characters[p.characterId]);
+  const low = said.toLowerCase();
+  const named = here.filter((c) => namedIn(low, callName(c.name)) || namedIn(low, c.name));
+  if (named.length) return named[0].id;
+  // Nobody by name: whoever you were talking to.
+  const spoke = [...chat.messages].reverse().slice(1, 6).find((m) => m.role === "character" && here.some((c) => c.id === m.characterId))?.characterId;
+  const people = here.filter((c) => !isMonsterCharacter(c));
+  return spoke ?? (people.length === 1 ? people[0].id : undefined);
+}
+
+/** You eye what someone has on them: a card in the story, that nobody in it knows of. */
+export function openPockets(chatId: ID, targetId: ID) {
+  const { chat, characters, world } = context(chatId);
+  const me = characters[chat?.playerCharacterId ?? ""];
+  const them = characters[targetId];
+  if (!chat || !me || !them || isBusy() || stopped(chatId) || fightOf(chat) || onGuard(chat, world, targetId)) return;
+  // It's the last thing in the story already.
+  const last = chat.messages[chat.messages.length - 1];
+  const card = last && pocketCard(chat, last.id);
+  if (card?.open && card.targetId === targetId) return;
+  performAction(chatId, { kind: "pocket", actor: me.id, target: them.id }, `${callName(me.name)} eyes ${them.name}'s things.`);
+}
+
+/** Done with it. */
+export function closePockets(chatId: ID, messageId: ID) {
+  patchMessage(chatId, messageId, (m) => ({ ...m, swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, events: s.events?.map((e) => (e.type === "pocket" ? { ...e, closed: true } : e)) } : s)) }));
+}
+
+/** Your hand goes into someone's pocket, for one thing after the other. Caught, they answer it. */
+export function stealFrom(chatId: ID, targetId: ID, take: { name: string; quantity: number; ware?: boolean }[], coins: boolean, put: { name: string; quantity: number }[] = []): { caught: boolean; got: string[]; put: string[] } | undefined {
+  const { chat, characters, world } = context(chatId);
+  const me = characters[chat?.playerCharacterId ?? ""];
+  const them = characters[targetId];
+  if (!chat || !me || !them || isBusy() || stopped(chatId) || fightOf(chat) || onGuard(chat, world, targetId)) return undefined;
+  const before = chat.messages.length;
+  performAction(chatId, { kind: "steal", actor: me.id, target: them.id, take, coins, ...(put.length && { put }) }, put.length && !take.length && !coins ? `${callName(me.name)} tries to slip something into ${them.name}'s things.` : `${callName(me.name)} tries to steal from ${them.name}.`);
+  const events = context(chatId).chat?.messages.slice(before).flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []) ?? [];
+  const caught = events.some((e) => e.type === "caught");
+  if (caught) {
+    stopRequested = false;
+    void answerThief(chatId, them, me, events.some((e) => e.type === "caught" && e.planting));
+  }
+  return { caught, put: events.flatMap((e) => (e.type === "item" && e.actorId === them.id && e.delta > 0 ? [e.itemName] : [])), got: events.flatMap((e) => (e.type === "item" && e.actorId === me.id && e.delta > 0 ? [e.itemName] : e.type === "coins" && e.actorId === me.id && e.delta > 0 ? [`${e.delta} coins`] : [])) };
 }
 
 /** Those here who have had no chance to notice someone sneaking: they came in, or you came to them. */
@@ -1876,6 +2110,8 @@ async function newTurn(chatId: ID, ref: SpeakerRef, instruction?: string, record
     "",
     ref.kind === "narrator" ? { instruction, ...(told && { told }) } : ref.kind === "crowd" ? { crowdId: ref.id, speakerName: crowdName } : { characterId: ref.id, ...(aside && { aside }) },
   );
+  // What the game asked of them holds for every version of it.
+  if (ref.kind !== "narrator" && !recordDirection && instruction?.trim()) patchMessage(chatId, message.id, (m) => ({ ...m, cue: instruction.trim() }));
   // A character's turn written with a direction keeps it, so regenerating it reuses it.
   if (ref.kind !== "narrator" && recordDirection && instruction?.trim())
     patchMessage(chatId, message.id, (m) => ({ ...m, swipes: m.swipes.map((s, i) => (i === 0 ? { ...s, direction: instruction.trim() } : s)) }));
@@ -1924,7 +2160,7 @@ function canAct(chatId: ID, ref: SpeakerRef): boolean {
 
 /** Who replies after the player speaks: characters present, and background figures when addressed. */
 async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
-  const { chat: written, characters, settings } = context(chatId);
+  const { chat: written, characters, world, settings } = context(chatId);
   // "The human woman" is meant by her name.
   const chat = written && toldPlainly(written, veilFor(chatId));
   if (!chat) return [];
@@ -1951,7 +2187,9 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // Something done without a word to anyone may be the narrator's to tell, whoever is around.
   const lastly = chat.messages[chat.messages.length - 1];
   const said = lastly?.role === "user" ? activeText(lastly) : "";
-  const silent = !!said && !(lastly?.swipes[lastly.activeSwipe]?.events ?? []).some((e) => caughtBy(e).length || (e.type === "notice" && e.now === "aware")) && !fightOf(chat) && !/["“”«»]/.test(said) && !contextual.some((id) => namedIn(said.toLowerCase(), callName(characters[id]?.name ?? ""))) && !calledOut(said.toLowerCase(), about).length;
+  // Something of theirs lies there, and they know it.
+  const finds = new Set(findsTheirs({ chat, characters, world, states }));
+  const silent = !!said && !finds.size && !(lastly?.swipes[lastly.activeSwipe]?.events ?? []).some((e) => caughtBy(e).length || e.type === "caught" || (e.type === "notice" && e.now === "aware")) && !fightOf(chat) && !/["“”«»]/.test(said) && !contextual.some((id) => namedIn(said.toLowerCase(), callName(characters[id]?.name ?? ""))) && !calledOut(said.toLowerCase(), about).length;
   const teller = silent && settings.dmDecideTurns ? [TELLER] : [];
   // Alone in the scene with the player: a contextual character always answers.
   if (!teller.length && npcs.length === 1 && contextual.length === 1 && crowd.length === 0) return contextual.map(charRef);
@@ -1962,8 +2200,8 @@ async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
   // Someone a game-log action names (a spell cast on them, an item used on them) answers.
   const firstName = (id: ID) => callName(characters[id]?.name ?? "").toLowerCase();
   // So does someone the player speaks to or of by name.
-  const caught = new Set(last ? (last.swipes[last.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "notice" && e.now === "aware" ? e.ids : caughtBy(e))) : []);
-  const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => caught.has(id) || (!!firstName(id) && text.includes(firstName(id)!))).map(charRef) : [];
+  const caught = new Set(last ? (last.swipes[last.activeSwipe]?.events ?? []).flatMap((e) => (e.type === "notice" && e.now === "aware" ? e.ids : e.type === "caught" ? [e.actorId] : caughtBy(e))) : []);
+  const targeted = last?.role === "system" || last?.role === "user" ? contextual.filter((id) => caught.has(id) || finds.has(id) || (!!firstName(id) && text.includes(firstName(id)!))).map(charRef) : [];
   // A background figure the player names or addresses answers first, before anyone set to Always.
   const spokenTo = last?.role === "user" ? calledOut(text, about) : [];
   const addressed = (caught.size && about.some((m) => caught.has(m.id)) ? about.filter((m) => caught.has(m.id)) : last?.role === "user" ? spokenTo : about.filter((m) => namedIn(text, m.name))).slice(0, 2).map((m): SpeakerRef => ({ kind: "crowd", id: m.id }));
@@ -2085,6 +2323,15 @@ async function exchange(chatId: ID, text: string) {
     }
   }
 
+  // Asked to come along, they answer that.
+  {
+    const { chat, characters, settings } = context(chatId);
+    const last = chat?.messages[chat.messages.length - 1];
+    const whom = trimmed && chat && last?.role === "user" && settings.dmResolveActions && chat.playerCharacterId && !fightOf(chat) && chat.currentLocationId === from ? askedAlong(chat, characters, veilFor(chatId).faces.told(trimmed)) : undefined;
+    if (whom && last && (await askAlong(chatId, last.id, whom, trimmed))) return;
+    if (stopRequested) return;
+  }
+
   // Something came upon them, on the way or as they slept: that is told before anything else.
   const met = trimmed ? comeUpon(context(chatId).chat) : undefined;
   if (met) return wake(chatId, met);
@@ -2110,6 +2357,7 @@ async function exchange(chatId: ID, text: string) {
       if (stopRequested) break;
       if (canAct(chatId, ref)) await newTurn(chatId, ref, undefined, true, true);
     }
+    await refereed(chatId);
     return;
   }
 
@@ -2241,6 +2489,7 @@ async function tellMove(chatId: ID) {
 /** Everyone still to act this round takes their turn: your side first, then the foes. */
 async function fightRound(chatId: ID) {
   await tellMove(chatId);
+  if (await refereed(chatId)) return;
   if (!stopRequested) {
     // Even when nobody can act (all of them stunned), the round goes by.
     syncRules(chatId);
@@ -2255,6 +2504,7 @@ async function fightRound(chatId: ID) {
     if (!chat || !fight || stopRequested || fight.offer) return;
     const next = stillToAct(chat, characters, deriveStates(chat, characters), fight)[0];
     if (!next) {
+      if (await refereed(chatId)) return;
       syncFight(chatId, { over: true });
       // Someone made a brawl of the match: that has other moves.
       return readyMoves(chatId, "stale");
@@ -2412,6 +2662,8 @@ async function settleTruce(chatId: ID, offer: string) {
   // Creatures without words go by instinct; what was said means nothing to them.
   const yes = new Set(considers.filter((c) => leans.get(c.id)! >= SURE_YES || (mute(c) && Math.random() * 100 < leans.get(c.id)!)).map((c) => c.id));
   const open = considers.filter((c) => !mute(c) && !yes.has(c.id));
+  // Those who stop because they must, and not because they'd like to.
+  const made = new Set(foes.filter((c) => fight.intent?.aim !== "spar" && c.id !== fight.offer && sideHealth([c], states) < 0.5).map((c) => c.id));
   if (open.length) {
     const abort = new AbortController();
     state().setGenerating({ chatId, messageId: chat.messages[chat.messages.length - 1].id, abort, phase: "dm" });
@@ -2421,7 +2673,10 @@ async function settleTruce(chatId: ID, offer: string) {
         return `They are ${own < 0.3 ? "badly hurt" : own < 0.7 ? "hurt" : "in good shape"}, and lean toward ${leans.get(c.id)! >= 50 ? "peace" : "fighting on"}.`;
       };
       const answers = await answerTruce({ chat, characters, world, settings }, open.map((who) => ({ who, about: hp(who) })), offer, abort.signal);
-      open.forEach((c, i) => answers[i] && yes.add(c.id));
+      open.forEach((c, i) => {
+        if (answers[i] !== "refuses" && answers[i]) yes.add(c.id);
+        if (answers[i] === "gives in") made.add(c.id);
+      });
     } catch (err) {
       if (!abort.signal.aborted) console.warn("Asking about the truce failed; going by how they lean", err);
       for (const c of open) if (leans.get(c.id)! >= 50) yes.add(c.id);
@@ -2435,15 +2690,19 @@ async function settleTruce(chatId: ID, offer: string) {
   const refused = foes.filter((c) => !yes.has(c.id));
   const mark = (change: "agree" | "refuse" | "leave", list: Character[]): GameEvent[] => (list.length ? [{ type: "combat", change, foes: list.map((c) => c.name), ids: list.map((c) => c.id) }] : []);
   const all = !refused.length;
+  // Hurt in a contest, or with no love lost: they stop, but not as friends.
+  const like = Math.min(...foes.map((c) => scoreOf(states, c.id, you ?? PLAYER)));
+  const terms = foes.some((c) => made.has(c.id) || sideHealth([c], states) < 0.5) ? "forced" : like <= -20 || (fight.intent?.aim !== "spar" && like < 6) ? "uneasy" : undefined;
+  const why = terms === "forced" ? " They do it because they are in no state to go on, or have no choice, and not out of friendship." : terms === "uneasy" ? " They don't trust them any more than before, and it shows." : "";
   addEvents(chatId, [...mark("agree", agreed), ...mark("refuse", refused), ...(all ? [] : mark("leave", agreed))]);
   // Whoever says no speaks for them; else whoever was asked. Someone who offered it has said their piece.
   const voice = refused.find((c) => !mute(c)) ?? refused[0] ?? agreed.find((c) => c.id !== fight.offer && !mute(c)) ?? agreed.find((c) => c.id !== fight.offer);
   if (voice && !stopRequested && mute(voice))
     await newTurn(chatId, { kind: "narrator" }, all ? `${voice.name} gives up the fight: show it in how it moves, without words. It draws back, wary, and lets ${youName(chatId)} be. The fight is over.` : `${youName(chatId)} tried to end the fight, and ${voice.name} won't have it: show it in how it moves, without words. The fight goes on, but no blow is struck yet.`, false);
-  else if (voice && !stopRequested) await newTurn(chatId, charRef(voice.id), all ? `${voice.name} agrees to the truce ${youName(chatId)} offered, and lowers their guard. The fight is over.` : `${voice.name} refuses the truce ${youName(chatId)} offered, in their own words. The fight goes on, but no blow is struck in this reply.`, false, true);
+  else if (voice && !stopRequested) await newTurn(chatId, charRef(voice.id), all && fight.intent?.join ? `${youName(chatId)} lets the matter of travelling together rest. ${voice.name} isn't convinced, and stays: have them say so in a few words. They are not coming along.` : all ? `${voice.name} agrees to the truce ${youName(chatId)} offered, and lowers their guard. The ${fight.intent?.aim === "spar" ? "contest" : "fight"} is over.${why}` : `${voice.name} refuses the truce ${youName(chatId)} offered, in their own words. The fight goes on, but no blow is struck in this reply.`, false, true);
   const now = context(chatId).chat;
   const still = now && fightOf(now);
-  if (all && still) return closeFight(chatId, endEvent(now, context(chatId).characters, still, "truce"));
+  if (all && still) return closeFight(chatId, { ...endEvent(now, context(chatId).characters, still, "truce"), ...(terms && { terms }) });
   // They had offered it halfway through a round: whoever is left goes on.
   if (!all && fight.offer) await fightRound(chatId);
 }
@@ -2882,6 +3141,7 @@ export async function tradeGoods(chatId: ID, openMessageId: ID, buy: { name: str
     const it = mine.find((x) => same(x.name, s.name));
     if (!it || s.quantity < 1 || s.quantity > it.quantity) return state().setError(`${buyer.name} doesn't have ${s.quantity} ${s.name}.`);
     if (it.kind === "quest") return state().setError(`${merchant.name} won't buy ${it.name}.`);
+    if (s.quantity > it.quantity - ownedBy(it, merchant.id)) return state().setError(`${veilFor(chatId).hide(merchant.name)} knows that ${veilFor(chatId).hide(it.name)}: it was stolen from them.`);
     if (it.equipped && s.quantity >= it.quantity) return state().setError(`Take it off first: ${veilFor(chatId).hide(it.name)}.`);
     sold.push({ name: it.name, quantity: s.quantity, price: sellPrice(it, v.haggled, worthLeft(it, s.quantity, rules)) });
     events.push({ type: "item", actorId: buyer.id, itemName: it.name, delta: -s.quantity, reason: `sold to ${merchant.name}` });
@@ -3044,8 +3304,11 @@ async function rememberSoon(chatId: ID) {
       .map((m) => ({ name: characters[m.characterId]?.name ?? "", text: m.text }));
     const found = await extractMemories({ chat, characters, world, settings }, from, upto, who, existing);
     const lastId = chat.messages[upto - 1].id;
+    const you = characters[chat.playerCharacterId ?? ""];
     const added = found.flatMap((f) => {
       const c = who.find((w) => w.name === f.name);
+      // Nor do they remember a theft as yours when nobody saw it.
+      if (c && you && f.text.includes(callName(you.name)) && blamesUnseen(chat, characters, c.id, f.text)) return [];
       return c ? [{ ...newMemory(c.id, f.text), upto: lastId }] : [];
     });
     state().updateChat(chatId, (c) => ({ ...c, memoriesUpto: lastId, memories: [...(c.memories ?? []), ...added] }));
@@ -3147,8 +3410,10 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string, 
     ref = { kind: "narrator" };
     steer = [msg.instruction, steer].filter(Boolean).join(". Also: ") || undefined;
   } else return;
+  // What the game had them answer stands.
+  if (msg.cue) steer = [msg.cue, steer].filter(Boolean).join(" Also: ");
 
-  reopenFight(chatId, messageId);
+  const reopened = reopenFight(chatId, messageId, true);
   if (msg.characterId) unflee(chatId, msg.characterId, shown?.plan);
 
   const swipeIndex = msg.swipes.length;
@@ -3160,6 +3425,7 @@ export async function regenerate(chatId: ID, messageId: ID, direction?: string, 
     })),
   );
   await streamInto(chatId, messageId, swipeIndex, ref, steer, { turn: turnOf(shown), steered, reroll });
+  if (reopened) await refereed(chatId);
 }
 
 /** Whether a character's turn can be rolled again: it was settled by dice, and it's the latest thing in the story. */

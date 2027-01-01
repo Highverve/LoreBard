@@ -126,8 +126,8 @@ export const hasHands = (m: Pick<Monster, "body" | "type" | "name" | "descriptio
 const word = (list: string) => new RegExp(`\\b(?:${list})s?\\b`, "i");
 /** Read in this order: "a belt pouch" is worn at the belt, "a cloak pin" is jewelry. */
 const PLACES: [string, RegExp][] = [
-  // Has no slot: it stays in the pack.
-  ["none", word("underwear|undergarment|underclothe|underclothing|smallclothe|lingerie|chemise|brassiere|bra|briefs|panties|knickers|loincloth|stocking|undershirt|sock|garter|lace set")],
+  // Has a slot only in worlds that made one; elsewhere it's worn all the same, in none.
+  ["underwear", word("underwear|undergarment|underclothe|underclothing|smallclothe|lingerie|chemise|brassiere|bra|briefs|panties|knickers|loincloth|stocking|undershirt|sock|garter|lace set")],
   ["two-handed", word("greatsword|great sword|greataxe|great axe|maul|halberd|pike|glaive|longbow|shortbow|bow|crossbow|rifle|shotgun|musket|quarterstaff|two-handed [a-z]+")],
   ["accessory", word("ring|amulet|necklace|pendant|locket|brooch|pin|earring|bracelet|bangle|charm|talisman|medallion|medal|badge|belt|sash|girdle|watch|glasses|spectacle|goggle|monocle|signet|scarf|tie|cufflink|bandolier|holster|beads|anklet|collar")],
   ["hands", word("glove|gauntlet|mitten|bracer|vambrace|wristguard")],
@@ -150,7 +150,6 @@ export function guessFit(name: string, kind: ItemKind): string | undefined {
   // The last word names the thing: a "ring box" is no ring.
   const found = PLACES.filter(([, re]) => re.test(name)).map(([key, re]) => ({ key, at: name.search(new RegExp(`${re.source}(?!.*${re.source})`, "i")) }));
   const best = found.sort((a, b) => b.at - a.at)[0]?.key;
-  if (best === "none" && kind !== "weapon") return undefined;
   if (kind === "weapon") return best === "two-handed" ? best : "hand";
   if (kind === "armor") return best ?? "chest";
   return best && !/\b(box|case|bag|pouch|stand|polish|kit|oil|pattern|key|chart|map|book|repair|scrap|token|coin|deed|ticket|recipe|blueprint)s?$/i.test(name.trim()) ? best : undefined;
@@ -180,7 +179,8 @@ export function placeFor(c: Character, st: Pick<ParticipantState, "effects" | "i
   const bad = ruined(c, st);
   const all = slotsOf(c).filter((s) => s.fits === (fit === "two-handed" ? "hand" : fit) && !bad.has(s.key));
   if (fit === "two-handed") return all.length >= 2 ? all.slice(0, 2).map((s) => s.key) : undefined;
-  if (!all.length) return undefined;
+  // Of a kind this world has no slots for: someone with hands can have it on, under or over the rest.
+  if (!all.length) return item.kind !== "weapon" && !fitsOf(rulesFor(c)).includes(fit) && slotsOf(c).some((s) => s.fits === "hand") ? [] : undefined;
   if (want && all.some((s) => s.key === want)) return [want];
   const taken = new Set(st.inventory.flatMap((i) => (i !== item && i.equipped ? (i.at ?? []) : [])));
   // A blade goes in the better hand, a lantern or a shield in the other.

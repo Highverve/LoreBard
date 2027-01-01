@@ -212,6 +212,8 @@ export interface Difficulty {
   watch: number;
   /** Taken off your rolls to make out strangers. */
   strange: number;
+  /** Added to what it takes to steal from someone. */
+  steal: number;
   /** What going down does. Unset: as the world has it. */
   death?: DeathRules["mode"];
 }
@@ -365,6 +367,13 @@ export interface CatalogItem {
   updatedAt: number;
 }
 
+/** So many of a stack that belong to someone else. */
+export interface Owned {
+  id: ID;
+  name: string;
+  n: number;
+}
+
 export interface Item {
   id: ID;
   name: string;
@@ -411,6 +420,8 @@ export interface Item {
   /** How many levels better it was made, and its name before anything was done to it (lib/enchant.ts). */
   upgrade?: number;
   base?: string;
+  /** Whom it was stolen from, and how many of these (lib/owners.ts). */
+  owners?: Owned[];
   /** A gem with an effect in it. */
   bears?: EffectUse;
   /** The catalog item this is a copy of. */
@@ -481,8 +492,8 @@ export interface ItemAction {
   says?: string[];
   /** An action type's key: a slow one takes too long in a fight. */
   type?: string;
-  /** What the game does for it, besides what follows: use it up as it is, put it on, look it over, cut it up, drop it, or have it go off at the target. */
-  does?: "use" | "equip" | "inspect" | "butcher" | "drop" | "burst";
+  /** What the game does for it, besides what follows: use it up as it is, put it on, look it over, cut it up, give it to someone, drop it, or have it go off at the target. */
+  does?: "use" | "equip" | "inspect" | "butcher" | "give" | "drop" | "burst";
   /** In the world's list: which things have it. */
   kinds?: ItemKind[];
   tags?: string[];
@@ -742,6 +753,21 @@ export interface InsightRules {
   hours: number;
 }
 
+/** What it takes to steal from someone: numbers to beat, and what is added to them. */
+export interface PocketRules {
+  rarity: Record<Rarity, number>;
+  coins: number;
+  /** Added for what they wear or hold. */
+  worn: number;
+  /** Taken off when they haven't noticed you, or only suspect something. */
+  unaware: number;
+  suspicious: number;
+  /** Added for each thing taken off them before, in the same place. */
+  more: number;
+  /** How long someone who caught you gives you no other chance. */
+  hours: number;
+}
+
 export interface Rules {
   /** Unset: only people, with a person's slots. */
   races?: Race[];
@@ -749,6 +775,8 @@ export interface Rules {
   slotTypes?: SlotType[];
   /** Unset: the built-in ones. */
   crowdRoles?: CrowdRole[];
+  /** What differs from the usual: see DEFAULT_POCKETS. */
+  pockets?: Partial<PocketRules>;
   /** What differs from the usual: see DEFAULT_INSIGHT. */
   insight?: Partial<InsightRules>;
   bars: BarRule[];
@@ -756,6 +784,8 @@ export interface Rules {
   itemBars?: ItemBar[];
   /** What can be done with items. Unset in worlds saved before there were any: the built-in ones. */
   itemActions?: ItemAction[];
+  /** Saved since there was Give: without it in the list, it was taken out on purpose. */
+  gives?: true;
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
@@ -1638,6 +1668,8 @@ export interface FightIntent {
   bout?: boolean;
   /** A contest: how many rounds it lasts. */
   rounds?: number;
+  /** Won, this one joins the group (lib/joining.ts). */
+  join?: ID;
   /** In a brawl or a sparring match: the HP at which each gives up. */
   low?: Record<ID, number>;
 }
@@ -1690,6 +1722,8 @@ export interface Message {
   turn?: boolean;
   /** The narrator telling how the player's own move (this message) went. */
   told?: ID;
+  /** For a character's reply: what the game had them say or do in it, kept for writing it again. Never shown. */
+  cue?: string;
   /** Words spoken in a fight outside anyone's turn: no action comes with them. */
   aside?: boolean;
   swipes: Swipe[];
@@ -1738,7 +1772,7 @@ type EventKind =
   | { type: "resource"; actorId: ID; key: string; delta: number; reason: string }
   | { type: "mana"; actorId: ID; delta: number; reason: string }
   /** delta > 0 adds (creating the item from `item` if new), delta < 0 removes. */
-  | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity"> }
+  | { type: "item"; actorId: ID; itemName: string; delta: number; reason: string; item?: Omit<Item, "id" | "quantity">; /** From their wares, not their pack. */ ware?: true; /** They had it on. */ worn?: true }
   /** A bar of an item goes up or down: of the one in use, the most worn one, or the whole stack. `say`: worth telling. */
   | { type: "wear"; actorId: ID; itemName: string; key: string; bar: string; delta: number; left: number; max: number; reason: string; on?: "all" | "worst" | "lit"; say?: "now" | "low" | "broken" | "empty" }
   /** One of them is turned on or off: lit, put out. */
@@ -1800,7 +1834,9 @@ type EventKind =
   | { type: "lift"; actorId: ID; itemName: string }
   | { type: "note"; text: string }
   /** A fight begins or ends (see lib/combat.ts). `foes`: who it began against, or who was slain. */
-  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; /** They came out of nowhere, and act first. */ caught?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number }
+  | { type: "combat"; /** "intent": what it's for changed. "taken": the player is led off. "offer": a truce, by `ids`; "agree" and "refuse" answer it. */ change: "start" | "end" | "join" | "leave" | "intent" | "taken" | "offer" | "agree" | "refuse" | "moves"; foes: string[]; /** "moves": the free moves both sides have from here on. */ moves?: FreeMove[]; /** With them: the other side's own ones, what this really is ("Court trial"), and in `rounds` when they were made. */ theirs?: FreeMove[]; called?: string; /** With them: nobody keeps score, it goes on until someone stops. */ unscored?: boolean; /** With them: a contest of words or wits, not of bodies. */ quiet?: boolean; /** Whom they join, when not the foes. */ side?: "party"; intent?: FightIntent; /** The model has read what it's for, and who takes sides. */ weighed?: boolean; /** People beaten in it. */ beaten?: string[]; /** The foes themselves: who it starts against, joins it or stays out of it. */ ids?: ID[]; /** Struck unseen: the foe is caught off guard, and its kind haven't noticed yet. */ unseen?: boolean; /** They came out of nowhere, and act first. */ caught?: boolean; outcome?: "victory" | "defeat" | "escaped" | "over" | "seized" | "robbed" | "truce"; rounds?: number; /** With "moves": what ends this contest, as it was agreed ("": nothing but the score). */ ends?: string; /** Who brings that about: wins by it, loses by it, or neither. */ doer?: "wins" | "loses" | "neither"; /** That came about, and ended it. */ met?: string; /** A truce they took for want of a choice, or without trust. */ terms?: "forced" | "uneasy" }
+  /** You ask someone to come along (lib/joining.ts). `like`: what they thought of you then. */
+  | { type: "invite"; actorId: ID; targetId: ID; answer: "yes" | "close" | "no"; like: number }
   /**
    * You went down for good, as far as this fight goes (see lib/death.ts): the screen over the story stands until
    * "wake" or "end" (the adventure is over). `hours`: how long you will be out.
@@ -1829,6 +1865,10 @@ type EventKind =
       odds?: { n: number; why: string }[];
       watch?: { id: ID; name: string; roll: number; mod: number; total: number; was: Notice; now: Notice }[];
     }
+  /** You look for what could be stolen off someone. `wares`: a merchant's, as they are at that moment. `closed`: by hand. */
+  | { type: "pocket"; targetId: ID; wares?: Ware[]; haggled?: boolean; closed?: boolean }
+  /** Someone catches you with a hand in their pocket. */
+  | { type: "caught"; actorId: ID; by: ID; /** While slipping them something, not taking. */ planting?: true }
   /** You make out people and creatures you don't know, or learn a name (lib/strangers.ts). `as`: what they went by; `by`: a companion who knows them. */
   | {
       type: "glimpse";

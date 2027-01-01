@@ -15,8 +15,9 @@ import { workText } from "./enchant";
 import { stateOf } from "./itembars";
 import { isMonsterCharacter } from "./monsters";
 import { awareBriefing } from "./awareness";
+import { theftBriefing } from "./pockets";
 import { SNEAK, SPOT, fightOf, sidesOf } from "./combat";
-import { fightLine } from "./intent";
+import { PLANTED, fightLine } from "./intent";
 import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
 import { storySoFar } from "./pages";
@@ -33,6 +34,7 @@ import { justBack } from "./visits";
 import { chatPlaces, crowdHere, isPresent, placeOf } from "./scene";
 import { feelingsLines, PLAYER } from "./relations";
 import { lineage, placesOn } from "./map";
+import { ASKS_ALONG } from "./joining";
 import { daysAgo, memoriesForPrompt, memoryTime } from "./memory";
 import { skyBriefing } from "./climate";
 import { journeyOf, travelOf } from "./travel";
@@ -471,6 +473,8 @@ function sceneSections(args: BuildArgs): string[] {
   }
   const eyes = awareBriefing(chat, characters, playerOf(chat, characters, settings).name);
   if (eyes) out.push(`## Who has noticed ${playerOf(chat, characters, settings).name}\n${eyes}`);
+  const thefts = theftBriefing({ chat, characters, world, states: args.states }, playerOf(chat, characters, settings).name);
+  if (thefts) out.push(`## Stolen things\n${thefts}`);
   if (location) {
     const { kind, room } = peopleHere(chat, world);
     if (!kind.most) out.push("## Who is about\nNobody but those named here: this is a place without people. Bring in no one else.");
@@ -512,7 +516,7 @@ function characterSystemPrompt(args: BuildArgs, speaker: Character): string {
       `only use items ${speaker.name} is actually carrying.`,
     ...sceneSections(args),
     `## ${speaker.name}\n${speaker.description}\n\nPersonality: ${speaker.personality}\n\n${characterSheet(speaker, states, clockOf(args))}` +
-      (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.`),
+      (traveling ? `\n${speaker.name} is traveling with ${player.name}.` : `\n${speaker.name} is here, but not traveling with ${player.name}.${ASKS_ALONG.test(args.history.slice(-2).map(activeText).join(" ")) ? " Whether that changes is settled by the game: they don't agree to it on their own." : ""}`),
   ];
   if (strangersIn(chat, characters, args.world).get(speaker.id)?.named === false && !isMonsterCharacter(speaker))
     parts.push(`## Not introduced yet\n${player.name} doesn't know what ${speaker.name} is called. ${speaker.name} gives their name only if asked for it, or if it's in their nature to introduce themselves.`);
@@ -662,6 +666,18 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     // A trade from the shop card is settled: nobody should treat it as an offer still open.
     if (did.some((e) => e.type === "trade")) return `${text} (Done: the goods and the coins have already changed hands.)`;
     // What came of trying something on an object: the roll, the lock, or why it couldn't be done.
+    // Eyeing someone's things: nobody sees it, so nobody is told.
+    if (m.action?.kind === "pocket") return "";
+    // A theft: whether it was noticed is the whole point of it.
+    if (m.action?.kind === "steal") {
+      const all = m.swipes[m.activeSwipe]?.events ?? [];
+      const thief = characters[all.find((e) => e.type === "roll")?.actorId ?? ""]?.name ?? "the thief";
+      const took = all.flatMap((e) => (e.type === "item" && e.delta > 0 && !e.reason.startsWith(PLANTED) ? [e.itemName] : e.type === "coins" && e.delta > 0 ? [`${e.delta} coins`] : []));
+      const put = all.flatMap((e) => (e.type === "item" && e.delta > 0 && e.reason.startsWith(PLANTED) ? [e.itemName] : []));
+      const planting = all.some((e) => e.type === "caught" && e.planting);
+      const who = all.flatMap((e) => (e.type === "caught" ? [characters[e.actorId]?.name ?? "the owner"] : []))[0];
+      return `${text} (${took.length ? `${thief} has taken: ${took.join(", ")}. ` : ""}${put.length ? `${thief} has slipped into their things: ${put.join(", ")}. ` : ""}${who && planting ? `Then ${who} CATCHES ${thief} trying to slip something into their things; ${thief} still has it.` : who ? `Then ${who} CATCHES ${thief} with a hand in their things, and knows it was theft${took.length ? "" : `; ${thief} got nothing, everything is still where it was`}.` : "Nobody notices."})`;
+    }
     if (m.action?.kind === "gather") {
       const came = goesText(m.swipes[m.activeSwipe]?.events ?? []);
       if (came) return `${text} (${came}.)`;

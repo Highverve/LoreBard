@@ -63,10 +63,11 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
   const fast = tied(st);
   const inSlot = (s: BodySlot) => st.inventory.find((i) => i.equipped && i.at?.includes(s.key));
   // One of three daggers in hand leaves two in the pack.
-  const pack = st.inventory.map((i) => ({ i, n: i.quantity - (i.equipped ? 1 : 0) })).filter((x) => x.n > 0);
+  const pack = st.inventory.map((i) => ({ i, n: i.quantity - (i.equipped && i.at?.length ? 1 : 0) })).filter((x) => x.n > 0);
   const open = slots.find((s) => s.key === picking && !bad.has(s.key));
   const fitting = open ? pack.filter(({ i }) => !i.equipped && placeFor(c, st, i, open.key)?.includes(open.key)) : [];
 
+  const ours = !!chat?.participants.some((p) => p.characterId === c.id && p.status === "group") || chat?.playerCharacterId === c.id;
   const held = card && st.inventory.find((i) => i.id === card.id);
 
   return (
@@ -84,6 +85,8 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
           tried={!!chat && !!held.veiled && triedAlready(chat, c.id, held.name, "inspect")}
           fighting={!!chat && !!fightOf(chat)}
           others={others}
+          mates={chat?.participants.filter((p) => p.status === "group").map((p) => p.characterId) ?? []}
+          stolen={ours && held.owners ? veil.hide(held.owners.map((o) => o.name).join(", ")) : undefined}
           count={held.quantity}
           onAct={(a, more) => (setCard(null), onAct(held, a, more))}
           onClose={() => setCard(null)}
@@ -146,7 +149,7 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
           {pack.map(({ i, n }) => {
             return (
               <div key={i.id} className="relative min-w-0">
-              <Tile label={veil.item(i).name} title={say(i)} item open={card?.id === i.id} tone={rarityOf(i.rarity).border} onClick={(tile) => show(i, tile)} corner={n > 1 && <span className="absolute top-0.5 left-1 rounded bg-ink-950/80 px-0.5 text-[10px] tabular-nums">×{n}</span>}>
+              <Tile label={veil.item(i).name} title={say(i)} item open={card?.id === i.id} tone={rarityOf(i.rarity).border} onClick={(tile) => show(i, tile)} corner={i.equipped && !i.at?.length ? <span className="absolute right-0.5 bottom-0.5 rounded bg-ink-950/80 px-0.5 text-[10px] text-ember">on</span> : n > 1 && <span className="absolute top-0.5 left-1 rounded bg-ink-950/80 px-0.5 text-[10px] tabular-nums">×{n}</span>}>
                 <Picture item={i} icon={icon(i)} />
                 {!i.equipped && <BarStrip bars={tileBars(i, rules)} />}
                 {!i.equipped && i.pieces?.some(isOn) && <Glow />}

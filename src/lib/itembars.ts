@@ -8,7 +8,8 @@
  * One that is broken or empty has no dice and no effects (kept in `whole`)
  * until it's set right, so nothing else has to know about it.
  */
-import type { CatalogItem, Effect, EffectUse, GameEvent, ID, Item, ItemBar, Rules, Ware } from "../types";
+import type { CatalogItem, Effect, EffectUse, GameEvent, ID, Item, ItemBar, Owned, Rules, Ware } from "../types";
+import { goingOwners, lessOwners, withOwners } from "./owners";
 import { catalogMatch, copyFields, RARITIES, rarityOf } from "./items";
 import { hasSwitch, natureOf, switchWord } from "./itemactions";
 import { catalogOf, effectOf, itemRules, WITH_TIME } from "./rules";
@@ -108,14 +109,15 @@ function leaving(i: Thing, n: number, rules: Rules, best = false): { gone: Piece
 }
 
 /** An item as so many of it change hands: whole again by name, each with its bars as they are. */
-export function handed<T extends Partial<Item>>(i: Thing, n: number, rules: Rules, fields: (i: Partial<Item>) => T, best = false): T {
-  const { pieces: _p, ...rest } = asWhole(i);
+export function handed<T extends Partial<Item>>(i: Thing, n: number, rules: Rules, fields: (i: Partial<Item>) => T, best = false, to?: string): T {
+  const { pieces: _p, ...rest } = withOwners(asWhole(i), goingOwners(i, n, to));
   const pieces = i.pieces ? trimmed(leaving(i, n, rules, best).gone) : undefined;
   return fields({ ...rest, ...(pieces && { pieces }) } as Partial<Item>);
 }
 
 /** Some of them are gone: these ones (`which`), or the most worn. */
-export function fewer(i: Item, n: number, rules: Rules, which?: Piece[]): Item {
+export function fewer(given: Item, n: number, rules: Rules, which?: Piece[], whose: Owned[] | undefined = goingOwners(given, n)): Item {
+  const i = given.owners ? withOwners(given, lessOwners(given.owners, whose, given.quantity - n)) : given;
   if (!i.pieces) return { ...i, quantity: i.quantity - n };
   const pieces = which ? without(i, n, which) : trimmed(leaving(i, n, rules).kept);
   return settled({ ...asWhole(i), quantity: i.quantity - n, pieces: pieces ?? [] }, rules);

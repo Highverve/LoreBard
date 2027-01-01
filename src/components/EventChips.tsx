@@ -13,13 +13,14 @@ import { BIG_CHANGE, scoreOf } from "../lib/relations";
 import { RelationCard } from "./RelationCard";
 import { QuestOfferCard } from "./QuestPanel";
 import { ShopCard } from "./ShopCard";
+import { PocketCard } from "./PocketCard";
 import { HoldCard } from "./HoldCard";
 import { ContestCard } from "./ContestCard";
 import { HolidayCard } from "./HolidayCard";
 import { SkyCard } from "./SkyCard";
 import { GatherCard } from "./GatherCard";
 import { isGo } from "../lib/gathering";
-import { Eye, EyeOff, Gem, GraduationCap, Hammer, Pickaxe, Power, Lock, Search, TrendingUp } from "lucide-react";
+import { Eye, EyeOff, Gem, HandGrab, GraduationCap, Hammer, Pickaxe, Power, Lock, Search, TrendingUp } from "lucide-react";
 import { CombatBanner } from "./CombatCard";
 
 const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
@@ -43,6 +44,9 @@ const STYLE: Record<GameEvent["type"], { icon: typeof Dices; cls: string }> = {
   monster: { icon: Skull, cls: "text-rose-400" },
   sneak: { icon: EyeOff, cls: "text-emerald-300" },
   glimpse: { icon: Eye, cls: "text-sky-300" },
+  caught: { icon: Eye, cls: "text-rose-300" },
+  invite: { icon: UsersRound, cls: "text-teal-400" },
+  pocket: { icon: HandGrab, cls: "text-rose-300" },
   notice: { icon: Eye, cls: "text-amber-300" },
   hours: { icon: UsersRound, cls: "text-zinc-300" },
   spawn: { icon: UsersRound, cls: "text-zinc-300" },
@@ -233,6 +237,8 @@ export function EventChips({
           <QuestOfferCard key={`offer-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
         ) : e.type === "shop" && e.change === "open" ? (
           <ShopCard key={`shop-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
+        ) : e.type === "pocket" ? (
+          <PocketCard key={`pocket-${i}`} chatId={chatId} messageId={messageId} event={e} fresh={fresh} />
         ) : e.type === "thing" && e.change === "set" && e.look ? (
           <LookInside key={`look-${i}`} chatId={chatId} messageId={messageId} thingId={e.thingId} fresh={fresh} />
         ) : null,

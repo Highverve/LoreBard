@@ -204,7 +204,7 @@ function lift(chat: Chat, characters: Record<ID, Character>, world: World | unde
       if (e.type === "item" && e.delta > 0 && e.item) see(e.itemName, e.item);
       // (What goes out of a hold says nothing about it.)
       else if (e.type === "thing" && e.change === "hold") for (const w of e.items) w.quantity > 0 && see(w.name, w);
-      else if (e.type === "shop" && e.change === "open") for (const w of e.wares) known.add(low(w.name));
+      else if ((e.type === "shop" && e.change === "open") || e.type === "pocket") for (const w of e.wares ?? []) known.add(low(w.name));
       else if (e.type === "identify" && e.won) known.add(low(e.itemName));
     }
   if (!seen.size) return CLEAR;

@@ -17,6 +17,7 @@ import { haggle, leaveShop, tradeGoods } from "../lib/engine";
 import { Avatar } from "./Avatar";
 import { ItemTile, type TileItem } from "./ItemTile";
 import { iconOf, itemsForWorld } from "../lib/items";
+import { ownedBy } from "../lib/owners";
 import { useVeil } from "./useVeil";
 import { useChatCharacters } from "./useChatCharacters";
 
@@ -61,9 +62,11 @@ export function ShopCard({ chatId, messageId, event, fresh }: { chatId: ID; mess
   const wares: Tile[] = visit.wares.map((w) => ({ ...w, strip: tileBars(w, rules), state: [workText(w, rules), barText(w, rules)].filter(Boolean).join("\n"), price: buyPrice(w, h, worthLeft(w, 1, rules)), each: (n) => buyPrice(w, h, worthLeft(w, n, rules)) }));
   const pack: Tile[] = (buyer ? states[buyer.id]?.inventory ?? [] : []).map((i) => ({
     ...(veil.hides(i.name) ? { ...veil.item(i), name: i.name, as: veil.item(i).name } : { ...i, strip: tileBars(i, rules), state: [workText(i, rules), barText(i, rules)].filter(Boolean).join("\n") }),
+    // What was stolen from them they won't pay for.
+    quantity: i.quantity - ownedBy(i, merchant.id),
     price: sellPrice(i, h, worthLeft(i, 1, rules)),
     each: (n) => sellPrice(i, h, worthLeft(i, n, rules)),
-    note: i.kind === "quest" ? "Not for sale" : i.equipped ? "Take it off first" : undefined,
+    note: ownedBy(i, merchant.id) >= i.quantity ? "Stolen from them" : i.kind === "quest" ? "Not for sale" : i.equipped ? "Take it off first" : undefined,
   }));
   // What they can repair, of yours and your companions'.
   const ours = buyer && chat ? [buyer.id, ...chat.participants.filter((p) => p.status === "group" && !p.monster && isPresent(p) && p.characterId !== buyer.id).map((p) => p.characterId)] : [];

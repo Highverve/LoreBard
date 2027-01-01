@@ -62,6 +62,8 @@ const spotFor = (c: Character, st: ParticipantState, i: Item) => placeFor(c, st,
 function wants(c: Character, st: ParticipantState, i: Item): { score: number; wear: boolean } {
   const no = { score: 0, wear: false };
   // What nobody can name is for the player to find out about, and nobody picks up trouble they can see.
+  // Nor what was stolen from someone else.
+  if (i.owners?.some((o) => o.id !== c.id) && !i.owners.some((o) => o.id === c.id)) return no;
   if (i.out || i.kind === "quest" || i.veiled === "all" || (!i.veiled && cursesOf(i).length)) return no;
   const raw = (x: Item) => !!itemRules(x).tags?.includes(RESOURCE);
   if (i.kind === "consumable") {
@@ -77,7 +79,7 @@ function wants(c: Character, st: ParticipantState, i: Item): { score: number; we
   }
   if (!fitOf(i)) return no;
   const at = spotFor(c, st, i);
-  if (!at) return no;
+  if (!at?.length) return no;
   const off = inTheWay(st, i, at);
   if (off.some((x) => boundTo(x, rulesFor(c)))) return no;
   if (i.kind === "weapon") {

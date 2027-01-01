@@ -26,23 +26,26 @@ import { neededHere } from "./errands";
 import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
 import { foundPlace, guessInside, nextStop } from "./travel";
 import { fightOf } from "./combat";
-import { AIMS, GRAB, SNATCH, lootOf, takeEvents } from "./intent";
-import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, maxUses, usesBack, usesLeft, effectNamed, effectOf, forTarget, idOfUse, setApart, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
+import { AIMS, GRAB, SNATCH, lootOf, plantEvents, takeEvents } from "./intent";
+import { answerTo, inviteDc } from "./joining";
+import { moreOwners, withOwners } from "./owners";
+import { asTheyAre, attributeName, attributeOf, attributeShort, attributesOf, barName, barsFor, catalogOf, costsOf, maxUses, usesBack, usesLeft, effectNamed, effectOf, forTarget, idOfUse, setApart, THEIR_TILL, WITH_TIME, tagsFrom, heldBy, helpFor, itemRules, passTime, rulesFor, roundsOf, rulesOf } from "./rules";
 import { bestFor, isSlow, isTried, typeOf, usualResist } from "./actiontypes";
 import { barredBy, closedNow } from "./access";
-import { glimpseText } from "./strangers";
+import { glimpseText, strangersIn } from "./strangers";
+import { onGuard, plantable, pocketsOf, stealDc } from "./pockets";
 import { awarenessOf, sneakRoll } from "./awareness";
 import { barsUnder, barsWith, choosePoints, levelRules, pointsLeft, riseBy, roomIn, xpRules } from "./levels";
 import { canLearn, chooseSkills, knowsAction, lessonsOf, plainOf, skillsLeft, trainables } from "./skills";
 import { wield } from "./weapons";
 import { heft } from "./arms";
-import { clampScore, MAX_STEP, PLAYER, sensitivityOf } from "./relations";
+import { clampScore, MAX_STEP, PLAYER, scoreOf, sensitivityOf } from "./relations";
 import { craftingOf, isEnchanter, recipesOf, discoverDc, DISCOVER_MINUTES, FINE, gather, knownRecipes, makesOf, merchantRecipes, packsOf, partName, pondered, recipeAbility, recipeDc, repairPart, someScroll, spoiled, stationOf, stationsToRepair, suits, timesOver, unknownRecipes, type Take } from "./recipes";
 import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
 import { between, RESOURCE, rollItems, worldLoot } from "./loot";
 import { isMerchant, lineList, lastVisit, pickWares } from "./shop";
 import { asLeft, boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
-import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isGround, isLeft, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
+import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isClothes, isGround, isLeft, looseMeant, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
 export const ABILITIES: Ability[] = ["str", "dex", "con", "int", "wis", "cha"];
 export const abilityMod = (score: number) => Math.floor((score - 10) / 2);
@@ -158,19 +161,21 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
       break;
     }
     case "item": {
+      // Off the counter: it was never in their pack.
+      if (e.ware) break;
       const existing = s.inventory.find((i) => i.name.toLowerCase() === e.itemName.toLowerCase());
       const put = (next: Item) => (s.inventory = s.inventory.map((i) => (i === existing ? next : i)));
       if (existing && e.delta < 0) {
-        const next = fewer(existing, -e.delta, rulesFor(c), e.item?.pieces);
+        const next = fewer(existing, -e.delta, rulesFor(c), e.item?.pieces, e.item && (e.item.owners ?? []));
         if (next.quantity > 0) put(next);
         else s.inventory = s.inventory.filter((i) => i !== existing);
       } else if (existing) {
         const next = { ...asWhole(existing) };
         // One among them is cursed: they can't be told apart, so all of them are.
         if (e.delta > 0 && e.item?.effects?.some((u) => u.curse) && !next.effects?.some((u) => u.curse)) Object.assign(next, { effects: e.item.effects, veiled: e.item.veiled });
-        put(more(next, e.delta, rulesFor(c), e.item?.pieces));
+        put(withOwners(more(next, e.delta, rulesFor(c), e.item?.pieces), moreOwners(existing.owners, e.item?.owners, e.actorId)));
       } else if (e.delta > 0) {
-        s.inventory.push(settled({
+        s.inventory.push(settled(withOwners<Item>({
           // The same every time the story is replayed: a new one each time would redraw its row, and its picture, with every word written.
           id: `story:${e.itemName.toLowerCase()}`,
           kind: "misc",
@@ -178,7 +183,7 @@ export function applyEvent(states: States, e: GameEvent, characters: Record<ID, 
           ...e.item,
           name: e.itemName,
           quantity: e.delta,
-        }, rulesFor(c)));
+        }, moreOwners(undefined, e.item?.owners, e.actorId)), rulesFor(c)));
       }
       break;
     }
@@ -404,6 +409,8 @@ export type Action =
   | { kind: "access"; place: ID; open: boolean; reason?: string }
   | { kind: "leave"; who: string; destination?: string; inside?: ID | null; interior?: boolean }
   | { kind: "join_group"; who: string }
+  /** Asking someone to come along. `pull`: what their own wishes add or take off. */
+  | { kind: "invite"; actor: string; target: string; pull: number }
   | { kind: "leave_group"; who: string }
   | { kind: "dies"; who: string; reason?: string }
   // Background figures
@@ -419,6 +426,10 @@ export type Action =
   // Objects (see lib/things.ts)
   /** Something done with an object here, by its id or name. item: what they strike it with. */
   | { kind: "thing"; actor: string; thing: string; deed: Deed; item?: string }
+  /** Things taken off someone who mustn't notice, one after the other. */
+  /** Looks for what could be stolen off someone. */
+  | { kind: "pocket"; actor: string; target: string }
+  | { kind: "steal"; actor: string; target: string; take: { name: string; quantity: number; /** From their wares. */ ware?: boolean }[]; coins?: boolean; /** Slipped into their things instead. */ put?: { name: string; quantity: number }[] }
   /** Items and coins taken out of an object, off the ground or a body, and put there. `coins` > 0 takes. */
   | { kind: "swap"; actor: string; hold: ID; take?: { name: string; quantity: number }[]; put?: { name: string; quantity: number }[]; coins?: number; all?: boolean }
   /** The story shows an object in another state. */
@@ -543,13 +554,111 @@ function spokenOf(item: string, told: string): boolean {
   return !!last && (text.includes(last) || (/^(bundle|parcel|package|packet|object|thing|item|piece|wrapping|pack)$/.test(last) && words.some((w) => w.length > 3 && text.includes(w))));
 }
 
-/** A d20 with an ability against a difficulty, and what helps or hinders them counted in. */
-function rollCheck(actor: Character | undefined, ability: Ability | undefined, label: string, dc: number | undefined, ctx: ResolveContext, events: GameEvent[], extra = 0): { total: number; nat: number } {
+/** What a check gets added, before the die. */
+function bonusFor(actor: Character | undefined, ability: Ability | undefined, label: string, ctx: ResolveContext) {
   const { amount, help } = actor ? helpFor(actor, ctx.states[actor.id], label, ctx.yes) : { amount: 0, help: undefined };
   const level = levelNow(ctx);
   // For you and yours only.
   const eased = actor && !isFoe(ctx, actor) && (actor.id === ctx.chat.playerCharacterId || ctx.chat.participants.some((p) => p.characterId === actor.id && p.status === "group")) ? level.checks : 0;
-  const mod = (actor && ability ? abilityMod(actor.stats.abilities[ability] ?? 10) : 0) + amount + extra + eased;
+  return { amount, help, level, eased, mod: (actor && ability ? abilityMod(actor.stats.abilities[ability] ?? 10) : 0) + amount + eased };
+}
+/** What you add to a try at someone's pocket. */
+export const stealBonus = (ctx: ResolveContext, me: Character) => bonusFor(asTheyAre(me, ctx.states[me.id]), "dex", STEAL_CHECK, ctx).mod;
+const STEAL_CHECK = "Steal";
+export const plantBonus = (ctx: ResolveContext, me: Character) => bonusFor(asTheyAre(me, ctx.states[me.id]), "dex", PLANT_CHECK, ctx).mod;
+const PLANT_CHECK = "Plant";
+
+/** What a merchant has out now: what was left of it, further back; fresh goods come in a day, not by leaving and coming back. */
+function stockOf(seller: Character, ctx: ResolveContext, push: (e: GameEvent) => void): { wares: Ware[]; haggled?: boolean } {
+  const visit = lastVisit(ctx.chat, seller.id, ctx.states);
+  if (visit) {
+    const since = (ctx.now ?? chatTime(ctx.chat, ctx.world)) - chatTime(ctx.chat, ctx.world, visit.at + 1);
+    const stock = visit.wares.filter((w) => !w.own);
+    if (since < calendarOf(ctx.world).hoursPerDay * 60 && (visit.open || visit.stolen || stock.length || visit.trades.length)) return { wares: stock, ...(visit.haggled !== undefined && { haggled: visit.haggled }) };
+  }
+  // A merchant with an empty till gets one, so they can buy what you sell.
+  if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
+    push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: THEIR_TILL });
+  const wares = pickWares(seller, ctx.catalog ?? [], ctx.world);
+  // Half the time they'll part with a recipe of their trade, too.
+  const fresh = new Set(unknownRecipes(ctx.chat, ctx.world).map((r) => r.id));
+  const me = ctx.chat.playerCharacterId;
+  const scroll = Math.random() < 0.5 ? someScroll(merchantRecipes(seller, ctx.world, ctx.catalog ?? []).map((x) => x.recipe).filter((r) => fresh.has(r.id)), ctx.catalog ?? [], me && ctx.states[me] ? packsOf(ctx.chat, me, ctx.states) : []) : undefined;
+  // Someone who enchants for a living has a gem or two that hold something; others now and then a thing that does.
+  const goods = [...charged(wares, ctx.world), ...(isEnchanter(seller, craftingOf(ctx.world)) ? gemStock(ctx.world, ctx.catalog ?? [], 2) : []), ...(scroll ? [scroll] : [])];
+  return { wares: goods.filter((w, i) => goods.findIndex((x) => x.name === w.name) === i) };
+}
+
+/** Someone who caught you keeps an eye on their things, for hours. */
+function stillOnGuard(actor: Character, target: Character, ctx: ResolveContext, push: (e: GameEvent) => void): boolean {
+  const left = actor.id === ctx.chat.playerCharacterId ? onGuard(ctx.chat, ctx.world, target.id, ctx.now) : 0;
+  if (left) push({ type: "note", text: `${target.name} caught ${actor.name} stealing and is on guard: no chance of that for ${spanLabel(calendarOf(ctx.world), left)}` });
+  return left > 0;
+}
+
+/** One thing after the other, until the first miss: that one stays where it is, and they know. */
+function pickPockets(a: Extract<Action, { kind: "steal" }>, actor: Character, target: Character, ctx: ResolveContext, push: (e: GameEvent) => void) {
+  if (actor.id === target.id || isDead(ctx.states[target.id])) return;
+  if (stillOnGuard(actor, target, ctx, push)) return;
+  const rules = rulesOf(ctx.world);
+  const wares = (lastVisit(ctx.chat, target.id, ctx.states)?.wares ?? []).filter((w) => !w.own).map((w) => ({ ...w }));
+  const known = strangersIn(ctx.chat, ctx.characters, ctx.world).get(target.id)?.depth ?? 3;
+  const tries: ({ coins: true } | { name: string; ware?: boolean; mine?: boolean })[] = a.take.flatMap((l) => Array.from({ length: Math.min(99, Math.max(0, l.quantity)) }, () => ({ name: l.name, ware: l.ware })));
+  if (a.coins) tries.push({ coins: true });
+  for (const l of a.put ?? []) for (let k = 0; k < Math.min(99, l.quantity); k++) tries.push({ name: l.name, mine: true });
+  // Those taken so far are in the adventure only once this is done.
+  let taken = 0;
+  for (const t of tries) {
+    const st = ctx.states[target.id];
+    if ("name" in t && t.mine) {
+      const own = plantable(ctx, actor.id, rules).find((i) => i.name === t.name) ?? fuzzyFind(plantable(ctx, actor.id, rules), t.name);
+      if (!own) {
+        push({ type: "note", text: `${actor.name} has nothing like that to slip them` });
+        continue;
+      }
+      const { dc } = stealDc(ctx, target, { ...own, equipped: false }, taken);
+      const rolled: GameEvent[] = [];
+      const { total } = rollCheck(actor, "dex", `${PLANT_CHECK} the ${own.name} on ${target.name}`, dc, ctx, rolled);
+      rolled.forEach(push);
+      if (total < dc) {
+        push({ type: "caught", actorId: target.id, by: actor.id, planting: true });
+        if (!isMonsterCharacter(target)) push({ type: "relation", actorId: target.id, targetId: actor.id, delta: CAUGHT_STEALING, reason: "caught with a hand in their things" });
+        return;
+      }
+      plantEvents(actor, target, own).forEach(push);
+      taken++;
+      continue;
+    }
+    const ware = "name" in t && t.ware ? wares.find((w) => w.quantity > 0 && w.name.toLowerCase() === t.name.toLowerCase()) : undefined;
+    const item: Item | undefined = ware ? { ...ware, id: "ware" } : "name" in t && !t.ware ? pocketsOf(ctx, target.id, rules).find((i) => i.name === t.name) ?? fuzzyFind(pocketsOf(ctx, target.id, rules), t.name) : undefined;
+    if ("name" in t ? !item : !st.coins) {
+      push({ type: "note", text: `${target.name} has nothing like that to take` });
+      continue;
+    }
+    const { dc } = stealDc(ctx, target, item ?? "coins", taken);
+    // Reaching blindly: it's told what it was once it's in your hand.
+    const seen = ware ? true : item ? known >= 3 || (known >= 1 && item.equipped) : known >= 2;
+    const name = !seen ? "something" : item ? `the ${item.name}` : "coins";
+    const rolled: GameEvent[] = [];
+    const { total } = rollCheck(actor, "dex", `${STEAL_CHECK} ${name} from ${target.name}`, dc, ctx, rolled);
+    rolled.forEach(push);
+    if (total < dc) {
+      push({ type: "caught", actorId: target.id, by: actor.id });
+      if (!isMonsterCharacter(target)) push({ type: "relation", actorId: target.id, targetId: actor.id, delta: CAUGHT_STEALING, reason: "caught stealing" });
+      return;
+    }
+    const [lost, got] = takeEvents(target, actor, item ? { item } : { coins: st.coins });
+    push(lost.type === "item" ? { ...lost, ...(ware && { ware: true as const }), ...(!ware && item?.equipped && { worn: true as const }) } : lost);
+    push(got);
+    if (ware) ware.quantity--;
+    taken++;
+  }
+}
+
+/** A d20 with an ability against a difficulty, and what helps or hinders them counted in. */
+function rollCheck(actor: Character | undefined, ability: Ability | undefined, label: string, dc: number | undefined, ctx: ResolveContext, events: GameEvent[], extra = 0): { total: number; nat: number } {
+  const { amount, help, level, eased, mod: own } = bonusFor(actor, ability, label, ctx);
+  const mod = own + extra;
   const r = roll(`1d20${mod ? fmtMod(mod) : ""}`);
   const verdict = dc !== undefined ? ` vs DC ${dc}: ${r.total >= dc ? "success" : "failure"}` : "";
   const nat = r.rolls[0] === 20 ? " (natural 20!)" : r.rolls[0] === 1 ? " (natural 1)" : "";
@@ -732,7 +841,7 @@ function swapGoods(a: Extract<Action, { kind: "swap" }>, actor: Character, ctx: 
     if (!w || l.quantity < 1 || l.quantity > w.quantity) throw new Error(`There is no ${l.quantity > 1 ? `${l.quantity} × ` : ""}${l.name} ${where ? "in" : "on"} ${from.name}`);
     // Whoever helps themselves takes the best of them.
     const source = (body && ctx.states[body]?.inventory.find((i) => norm(i.name) === norm(w.name))) || w;
-    const given = handed(source, l.quantity, rules, wareFields, true);
+    const given = handed(source, l.quantity, rules, wareFields, true, actor.id);
     moved.push({ ...given, quantity: -l.quantity });
     // Someone knows it on sight: only whether it's sound is still open.
     const seen = w.veiled === "all" && !veilOf(ctx.chat, ctx.characters, ctx.world).hides(w.name) && !events.some((e) => e.type === "thing" && e.change === "hold" && e.fill);
@@ -939,7 +1048,7 @@ export function resolveActions(
       if ("who" in a && typeof a.who === "string") a = { ...a, who: veil.real(a.who) };
       if ("actor" in a && typeof a.actor === "string") a = { ...a, actor: veil.real(a.actor) } as Action;
       if ("target" in a && typeof a.target === "string") a = { ...a, target: veil.real(a.target) } as Action;
-      return a.kind === "swap" ? { ...a, take: lines(a.take), put: lines(a.put) } : { ...a, ...("item" in a && a.item && { item: veil.real(a.item) }), ...("on" in a && a.on && { on: veil.real(a.on) }) };
+      return a.kind === "swap" ? { ...a, take: lines(a.take), put: lines(a.put) } : a.kind === "steal" ? { ...a, take: lines(a.take) ?? [], ...(a.put && { put: lines(a.put) }) } : { ...a, ...("item" in a && a.item && { item: veil.real(a.item) }), ...("on" in a && a.on && { on: veil.real(a.on) }) };
     });
   // What someone tries to steal from a creature that carries things is theirs when the roll says so, not before.
   const robbed = actions.flatMap((a) => {
@@ -1924,9 +2033,18 @@ function itemAct(a: Extract<Action, { kind: "item_action" }>, actor: Character, 
   const before = item.quantity;
   const called = veilOf(ctx.chat, ctx.characters, ctx.world).item(item).name;
   const no = whyNot(meant ? { ...act, needs: undefined } : act, item, rules, !!fightOf(ctx.chat));
-  if (no) return push({ type: "note", text: act.does === "drop" ? `The ${called} can't be dropped` : `${act.name}, ${called}: ${no.charAt(0).toLowerCase()}${no.slice(1)}` });
+  if (no) return push({ type: "note", text: act.does === "drop" || act.does === "give" ? `The ${called} can't be ${act.does === "drop" ? "dropped" : "given away"}` : `${act.name}, ${called}: ${no.charAt(0).toLowerCase()}${no.slice(1)}` });
   if (act.does === "equip") return resolveOne({ kind: "equip", actor: actor.id, item: item.name, equipped: !item.equipped, slot: a.slot }, ctx, push, events);
   if (act.does === "inspect" || act.does === "butcher") return resolveOne({ kind: act.does, actor: actor.id, item: item.name }, ctx, push, events);
+  if (act.does === "give") {
+    const to = a.target ? findParticipant(ctx, a.target) : undefined;
+    if (!to || to.id === actor.id || isDead(ctx.states[to.id])) return push({ type: "note", text: `Give the ${called}: to whom?` });
+    const n = Math.min(item.quantity, Math.max(1, a.quantity ?? 1));
+    if (n >= item.quantity) mustComeOff(actor, item, ctx);
+    const given = handed(item, n, rules, wareFields, false, to.id);
+    push({ type: "item", actorId: actor.id, itemName: item.name, delta: -n, reason: `given to ${to.name}`, item: given });
+    return push({ type: "item", actorId: to.id, itemName: item.name, delta: n, reason: `from ${actor.name}`, item: given });
+  }
   if (act.does === "drop") return swapGoods({ kind: "swap", actor: actor.id, hold: groundOf(ctx.chat.currentLocationId), put: [{ name: item.name, quantity: Math.min(item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
 
   const meantFor = a.target ? findParticipant(ctx, a.target) : undefined;
@@ -2156,12 +2274,23 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (ROMANTIC.test(a.label) && childAbout(ctx)) return;
       // Someone who doesn't know you're there is robbed more easily.
       const mine = a.label === "Steal" && actor.id === ctx.chat.playerCharacterId;
+      if (a.label === PLANT_CHECK) return fightOf(ctx.chat) ? undefined : pickPockets({ kind: "steal", actor: actor.id, target: target.id, take: [], put: [{ name: a.what ?? "", quantity: 1 }] }, actor, target, ctx, push);
+      // Something they carry, and named: the same roll as reaching for it on the card.
+      if (mine && !fightOf(ctx.chat) && !isDead(ctx.states[target.id])) {
+        if (stillOnGuard(actor, target, ctx, push)) return;
+        const loot = lootOf(ctx.states[target.id], a.what);
+        const onSale = !(loot?.item && a.what && sharesWord(a.what, loot.item.name)) && a.what ? lastVisit(ctx.chat, target.id, ctx.states)?.wares.find((w) => !w.own && sharesWord(a.what!, w.name)) : undefined;
+        if (onSale) return pickPockets({ kind: "steal", actor: actor.id, target: target.id, take: [{ name: onSale.name, quantity: 1, ware: true }] }, actor, target, ctx, push);
+        if (loot && (isMonsterCharacter(target) || (loot.coins ? COINS_MEANT.test(a.what ?? "") : loot.item && !!a.what && sharesWord(a.what, loot.item.name))))
+          return pickPockets({ kind: "steal", actor: actor.id, target: target.id, take: loot.item ? [{ name: loot.item.name, quantity: 1 }] : [], coins: !!loot.coins }, actor, target, ctx, push);
+      }
       const eyes = mine ? awarenessOf(ctx.chat).of(target.id) : "aware";
       const won = contest(actor, a.ability, target, a.resist, a.label, events, ctx, eyes === "unaware" ? 5 : eyes === "suspicious" ? 2 : 0);
       const rolled = events[events.length - 1];
       if (a.free && rolled.type === "contest") rolled.free = true;
       if (mine && !won) {
-        if (eyes !== "aware") push({ type: "notice", ids: [target.id], names: [target.name], now: "aware", reason: "caught in the act" });
+        if (!fightOf(ctx.chat)) push({ type: "caught", actorId: target.id, by: actor.id });
+        else if (eyes !== "aware") push({ type: "notice", ids: [target.id], names: [target.name], now: "aware", reason: "caught in the act" });
         if (!isMonsterCharacter(target)) push({ type: "relation", actorId: target.id, targetId: actor.id, delta: CAUGHT_STEALING, reason: "caught stealing" });
       }
       // What a creature carries is known: it goes from its pack into theirs.
@@ -2175,6 +2304,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       if (a.free && won && fightOf(ctx.chat)?.intent?.aim === "brawl" && resourceDef(target, HP)) push({ type: "hp", actorId: target.id, delta: -Math.max(1, amountOf("1d4", a.label, actor.id, events)), reason: a.label });
       return;
     }
+
+    case "steal":
+      return pickPockets(a, who(a.actor)!, who(a.target)!, ctx, push);
 
     case "grab": {
       const [actor, target] = [who(a.actor)!, who(a.target)!];
@@ -2348,6 +2480,9 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       const found = findHere(sceneNow(ctx, events), place, a.item);
       if (found && "thing" in found) return doDeed({ kind: "thing", actor: actor.id, thing: found.thing.thing.id, deed: "take" }, actor, ctx, push, events);
       if (found) return swapGoods({ kind: "swap", actor: actor.id, hold: found.hold, take: [{ name: found.item.name, quantity: Math.min(found.item.quantity, Math.max(1, a.quantity ?? 1)) }] }, actor, ctx, push, events);
+      // "Her clothes", with real ones lying here: those.
+      const loose = looseMeant(sceneNow(ctx, events), place, a.item, actor.id);
+      if (loose.length) return swapGoods({ kind: "swap", actor: actor.id, hold: loose[0].hold, take: loose.map((x) => ({ name: x.item.name, quantity: x.item.quantity })) }, actor, ctx, push, events);
       if (ctx.told !== undefined && actor.id === ctx.chat.playerCharacterId && !spokenOf(a.item, ctx.told)) throw new Error(`There is no ${itemName(a.item)} here to take`);
       // Looked for and not found: "pick it up if it's there" gets them nothing.
       if (ctx.told !== undefined && actor.id === ctx.chat.playerCharacterId && events.some((e) => failedTry(e) && e.type === "roll" && e.actorId === actor.id && /\b(perception|search|investigat|look|find|notice|spot)/i.test(e.label))) throw new Error(`${actor.name} doesn't find the ${itemName(a.item)}`);
@@ -2388,6 +2523,13 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "equip": {
       const actor = who(a.actor)!;
       const item = fuzzyFind(ctx.states[actor.id].inventory, a.item);
+      if (!item && a.equipped && isClothes(a.item)) {
+        // What they just picked up, or else whatever they have that isn't on.
+        const off = ctx.states[actor.id].inventory.filter((i) => i.kind === "armor" && !i.equipped);
+        const got = off.filter((i) => events.some((e) => e.type === "item" && e.actorId === actor.id && e.delta > 0 && e.itemName === i.name));
+        for (const i of got.length ? got : off) if (placeFor(actor, ctx.states[actor.id], i) && !inTheWay(ctx.states[actor.id], i, placeFor(actor, ctx.states[actor.id], i)!).length) wear(actor, i, true, ctx, push, events);
+        return;
+      }
       if (!item) throw new NotInPartyError(`${actor.name} has no "${a.item}"`);
       if (!!item.equipped === a.equipped) return;
       const yes = a.equipped ? (itemRules(item).effects ?? []).filter((u) => u.when === "worn" && u.only?.trim() && ctx.yes?.(u.only.trim())).map(idOfUse) : [];
@@ -2559,6 +2701,16 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
       return;
     }
 
+    case "invite": {
+      const [actor, them] = [who(a.actor)!, who(a.target)!];
+      if (isDown(them, ctx.states[them.id]) || ctx.chat.participants.find((p) => p.characterId === them.id)?.status === "group") return;
+      const like = scoreOf(ctx.states, them.id, actor.id);
+      const dc = inviteDc(like, a.pull);
+      const answer = answerTo(rollCheck(actor, "cha", `Invite ${them.name}`, dc, ctx, events).total, dc);
+      push({ type: "invite", actorId: actor.id, targetId: them.id, answer, like });
+      return answer === "yes" ? push({ type: "scene", change: "join", characterId: them.id }) : undefined;
+    }
+
     case "leave":
     case "join_group":
     case "leave_group":
@@ -2717,26 +2869,15 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
     case "trade": {
       const seller = who(a.actor);
       if (!seller) return;
+      // Their card is right there.
       const visit = lastVisit(ctx.chat, seller.id, ctx.states);
-      if (visit) {
-        // Their card is right there. Further back it's laid out anew, with what was left: fresh goods come in a day, not by leaving and coming back.
-        if (visit.open && ctx.chat.messages.length - visit.at <= 5) return;
-        const since = (ctx.now ?? chatTime(ctx.chat, ctx.world)) - chatTime(ctx.chat, ctx.world, visit.at + 1);
-        const stock = visit.wares.filter((w) => !(w as { own?: boolean }).own);
-        if (since < calendarOf(ctx.world).hoursPerDay * 60 && (visit.open || stock.length || visit.trades.length)) return push({ type: "shop", change: "open", merchantId: seller.id, wares: stock, ...(visit.haggled !== undefined && { haggled: visit.haggled }) });
-      }
-      // A merchant with an empty till gets one, so they can buy what you sell.
-      if (isMerchant(seller) && (ctx.states[seller.id]?.coins ?? 0) < 100)
-        push({ type: "coins", actorId: seller.id, delta: 150 + Math.floor(Math.random() * 6) * 50, reason: "their till" });
-      const wares = pickWares(seller, ctx.catalog ?? [], ctx.world);
-      // Half the time they'll part with a recipe of their trade, too.
-      const fresh = new Set(unknownRecipes(ctx.chat, ctx.world).map((r) => r.id));
-      const me = ctx.chat.playerCharacterId;
-      const scroll = Math.random() < 0.5 ? someScroll(merchantRecipes(seller, ctx.world, ctx.catalog ?? []).map((x) => x.recipe).filter((r) => fresh.has(r.id)), ctx.catalog ?? [], me && ctx.states[me] ? packsOf(ctx.chat, me, ctx.states) : []) : undefined;
-      // Someone who enchants for a living has a gem or two that hold something; others now and then a thing that does.
-      const goods = [...charged(wares, ctx.world), ...(isEnchanter(seller, craftingOf(ctx.world)) ? gemStock(ctx.world, ctx.catalog ?? [], 2) : []), ...(scroll ? [scroll] : [])];
-      push({ type: "shop", change: "open", merchantId: seller.id, wares: goods.filter((w, i) => goods.findIndex((x) => x.name === w.name) === i) });
-      return;
+      if (visit?.open && ctx.chat.messages.length - visit.at <= 5) return;
+      return push({ type: "shop", change: "open", merchantId: seller.id, ...stockOf(seller, ctx, push) });
+    }
+
+    case "pocket": {
+      const them = who(a.target)!;
+      return push({ type: "pocket", targetId: them.id, ...(isMerchant(them) && !isMonsterCharacter(them) && stockOf(them, ctx, push)) });
     }
 
     case "coins": {
@@ -2946,6 +3087,14 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       const found = whoNoticed(e, e.group ? "the group" : name);
       return `${name} sneaks${e.group ? ", with the group" : ""}${e.total !== undefined ? ` (${e.total})` : ""}${found ? `: ${found}` : ""}`;
     }
+    case "pocket":
+      return "";
+    case "invite": {
+      const them = characters[e.targetId]?.name ?? "Someone";
+      return e.answer === "yes" ? `${them} agrees to come along` : e.answer === "close" ? `${them} is in two minds about coming along` : `${them} won't come along`;
+    }
+    case "caught":
+      return `${name} catches ${characters[e.by]?.name ?? "someone"} ${e.planting ? "slipping them something" : "stealing"}`;
     case "glimpse":
       return glimpseText(e);
     case "notice":
@@ -2975,7 +3124,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
       if (e.change === "join") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "join" : "joins"} the fight`;
       if (e.change === "leave") return `${e.foes.join(", ")} ${e.foes.length > 1 ? "stay" : "stays"} out of the fight`;
       if (e.change === "start") return `Combat begins${e.foes.length ? ` against ${e.foes.join(", ")}` : ""}`;
-      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : e.outcome === "seized" ? "captured" : e.outcome === "robbed" ? "robbed" : e.outcome === "truce" ? "a truce" : "it is over"}`;
+      return `Combat ends: ${e.outcome === "victory" ? "victory" : e.outcome === "defeat" ? "defeat" : e.outcome === "escaped" ? "they got away" : e.outcome === "seized" ? "captured" : e.terms === "forced" ? "they give in" : e.outcome === "robbed" ? "robbed" : e.outcome === "truce" ? "a truce" : "it is over"}`;
     case "sky":
       return skyText(e);
     case "holiday":

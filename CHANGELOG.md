@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Stealing card**: a Steal button on people and creatures opens a card in the story with what they have on them, and lets you reach for it.
+  - What you can see shows your chance, with the numbers behind it when you point at it. The rest is a question mark: you can still take it, without knowing what it is or how hard it will be.
+  - A merchant's wares have a tab of their own. What you steal is gone from their shop too.
+  - One Dexterity roll for each thing. Rarer things are harder, worn or held ones much harder, and so is each further thing from the same person.
+  - It is easier when they are unaware of you or only suspicious, but you can also grab and run in plain sight.
+  - The first miss gets you nothing more, costs trust, and they react to it. They are then on guard: no stealing from them for 8 hours.
+  - Until you're caught, nobody holds a theft against you. They may miss what they wore, but not know who has it, unless you own up to it aloud.
+  - Stealing something by writing it uses the same roll, and gloating about it afterwards moves nothing a second time.
+  - Your pack has a tab as well: slip something of yours onto them unseen, with the same chances. Caught at it, they react as to a theft.
+  - Stolen things keep their owner's name. Dropped nearby, their owner recognizes them and is likely to pick them up. Nobody buys back what was stolen from them.
+  - The numbers are under Rules, Stealing. Each difficulty level has its own modifier.
+- **Joining the group**: an invitation is now a roll, by the button or in your own words.
+  - What they think of you and what they want for themselves set the number to beat.
+  - A close roll starts a short contest to talk them round. Win it and they come along.
+  - Turned down, they won't hear of it for 8 hours, unless they come to like you better.
+- **Give**: an action on items, before Drop, that hands them to someone who is here. Worlds with their own list of item actions get it too.
+- **Contests end as agreed**: when a contest's description says what ends it ("whoever laughs first loses"), it ends once that happens, for the one it favors.
+- **Truces have terms**: the card says whether they gave in, agreed without trust, or part on good terms.
+- **Clothes off the floor**: a character who picks up "her clothes" gets the very items lying there, and can put them on.
+  - Nothing is made up in their place, and nobody else's similar item is dropped instead.
+  - Clothes of a kind the world has no slot for, such as underwear, can be worn all the same.
+  - A pile of items on the floor is no longer added to the room's objects as well.
+- **Rewriting after a truce**: another version of the reply that agreed to a truce no longer brings the fight back.
 - **Strangers**: you roll Perception when you first meet someone, and the roll decides what their card shows.
   - A low roll shows only a portrait, their awareness and their health in words. Higher rolls add bars and worn items, then name and attributes, then everything.
   - Until you know a name, people go by their looks ("Human woman") and creatures by their mark and type ("Scarred beast"), in the story as well.

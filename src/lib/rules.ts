@@ -110,15 +110,22 @@ export const ITEM_BARS: ItemBar[] = [
 ];
 
 /** (This file and itemactions.ts need each other: its list may not be there yet while this one loads.) */
-export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, get itemActions() { return ITEM_ACTIONS; }, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS };
+export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, get itemActions() { return ITEM_ACTIONS; }, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS, gives: true };
 
 const WEAR = new Set(["fx:repaired", "fx:blunted", "fx:battered"]);
 const whole = new WeakMap<Rules, Rules>();
+/** An older list of item actions gets Give, right before Drop. */
+function withGive({ itemActions: l, gives }: Rules) {
+  if (!l) return ITEM_ACTIONS;
+  const give = !gives && !l.some((a) => a.id === "ia:give") && ITEM_ACTIONS.find((a) => a.id === "ia:give");
+  const at = l.findIndex((a) => a.does === "drop");
+  return give ? [...l.slice(0, at < 0 ? l.length : at), give, ...(at < 0 ? [] : l.slice(at))] : l;
+}
 /** Rules saved before there were defects, or bars on items, get the built-in ones and the effects that go with them. Once saved again they keep their own lists. */
 function completed(r: Rules): Rules {
-  if (r.defects && r.itemBars && r.itemActions) return r;
+  if (r.defects && r.itemBars && r.itemActions && r.gives) return r;
   let out = whole.get(r);
-  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: !r.itemBars ? ITEM_BARS : r.itemActions || r.itemBars.some((b) => b.key === "fuse") ? r.itemBars : [...r.itemBars, ITEM_BARS.find((b) => b.key === "fuse")!], itemActions: r.itemActions ?? ITEM_ACTIONS }));
+  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: !r.itemBars ? ITEM_BARS : r.itemActions || r.itemBars.some((b) => b.key === "fuse") ? r.itemBars : [...r.itemBars, ITEM_BARS.find((b) => b.key === "fuse")!], itemActions: withGive(r), gives: true }));
   return out;
 }
 export const rulesOf = (world?: Pick<World, "rules">): Rules => (world?.rules ? completed(world.rules) : DEFAULT_RULES);
@@ -485,7 +492,10 @@ export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinu
 const SHAKE = 12;
 /** Why a bar changed by itself. Not worth a line each time. */
 export const WITH_TIME = "with time";
-export const quiet = (e: GameEvent) => (e.type === "identify" && e.how === "held" && !e.won) || (e.type === "item" && (e.reason === "made" || e.reason === "gathered")) || (e.type === "gather" && e.change === "open") || e.type === "clock" || e.type === "hours" || e.type === "spawn" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+export const quiet = (e: GameEvent) => e.type === "pocket" || (e.type === "coins" && e.reason === THEIR_TILL) || (e.type === "identify" && e.how === "held" && !e.won) || (e.type === "item" && (e.reason === "made" || e.reason === "gathered")) || (e.type === "gather" && e.change === "open") || e.type === "clock" || e.type === "hours" || e.type === "spawn" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+
+/** What a merchant with an empty purse gets, to have something to trade with. */
+export const THEIR_TILL = "their till";
 
 /** What came about by itself on the way: an effect that takes hold or ends, a thing worn out, a defect showing. */
 const byItself = (e: GameEvent) =>

@@ -7,9 +7,10 @@ import {
 import type { Character, EffectUse, ID, Item, Notice, ParticipantState, Resource, Rules, SceneStatus, TurnMode } from "../types";
 import { useStore } from "../store";
 import {
-  castOnSomeone, castText, openShop, performAction, promptCharacter, sendAway, setInGroup, setPlayerRole, setTurnMode,
+  castOnSomeone, castText, openShop, performAction, promptCharacter, inviteAlong, sendAway, setInGroup, setPlayerRole, setTurnMode,
   endEffect, lookAgain, setWatch,
 } from "../lib/engine";
+import { refusedFor } from "../lib/joining";
 import { groupOf, watchOver } from "../lib/ambush";
 import { calendarOf, chatTime, spanLabel } from "../lib/calendar";
 import { isSlow, typeOf } from "../lib/actiontypes";
@@ -26,7 +27,8 @@ import { isPresent } from "../lib/scene";
 import { Avatar } from "./Avatar";
 import { NoticeEye } from "./NoticeEye";
 import { MemoriesDialog } from "./MemoriesDialog";
-import { PLAYER, tierOf } from "../lib/relations";
+import { PLAYER, scoreOf, tierOf } from "../lib/relations";
+import { StealButton } from "./PocketCard";
 import { useChatCharacters, useRealCharacters } from "./useChatCharacters";
 import { holdsUp, nextLook, strangersIn, type Known } from "../lib/strangers";
 import { fitOf } from "../lib/body";
@@ -64,6 +66,24 @@ function useCardOpen(key: string): [boolean, (open: boolean) => void] {
       set(v);
     },
   ];
+}
+
+/** Asks them to come along, or parts ways. */
+function GroupButton({ chatId, c, states, joined, busy }: { chatId: ID; c: Character; states: Record<ID, ParticipantState>; joined: boolean; busy: boolean }) {
+  const chat = useStore((s) => s.chats[chatId]);
+  const world = useStore((s) => (chat?.worldId ? s.worlds[chat.worldId] : undefined));
+  const no = !joined && chat?.playerCharacterId ? refusedFor(chat, world, c.id, scoreOf(states, c.id, chat.playerCharacterId)) : 0;
+  const fighting = !joined && !!chat && !!fightOf(chat);
+  return (
+    <button
+      className="icon-btn p-1"
+      title={joined ? "Part ways (stays here)" : no ? `Said no. Ask again in ${spanLabel(calendarOf(world), no)}` : fighting ? "Not in a fight" : "Invite to your group"}
+      disabled={busy || no > 0 || fighting}
+      onClick={() => (joined ? setInGroup(chatId, c.id, false) : void inviteAlong(chatId, c.id))}
+    >
+      {joined ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
+    </button>
+  );
 }
 
 export function MemberCard({
@@ -148,17 +168,11 @@ export function MemberCard({
                 </button>
               )}
               <LookButton chatId={chatId} id={c.id} busy={busy} />
-              <button
-                className="icon-btn p-1"
-                title={status === "group" ? "Part ways (stays here)" : "Invite to your group"}
-                disabled={busy}
-                onClick={() => setInGroup(chatId, c.id, status !== "group")}
-              >
-                {status === "group" ? <Users size={14} className="text-ember" /> : <UserPlus size={14} />}
-              </button>
+              <GroupButton chatId={chatId} c={c} states={states} joined={status === "group"} busy={busy || down} />
               <button className="icon-btn p-1" title={`Trade with ${c.name}`} disabled={busy} onClick={() => void openShop(chatId, c.id)}>
                 <Store size={14} />
               </button>
+              {status === "scene" && !down && <StealButton chatId={chatId} id={c.id} busy={busy} />}
               <button className="icon-btn p-1" title="Leave the scene" disabled={busy} onClick={() => sendAway(chatId, c.id)}>
                 <LogOut size={14} />
               </button>
@@ -468,6 +482,7 @@ export function Deeds({ chatId, character: c, state: st, states, party, tab, can
             if (a.does === "equip") return wear(i, !i.equipped);
             const does = { kind: "item_action" as const, actor: c.id, item: i.name, action: a.id, ...more, ...(a.free && { free: true }) };
             if (a.does === "drop") return act(does, more.quantity! > 1 ? `${c.name} ${a.verb || "drops"} ${more.quantity} × ${i.name}.` : actionText(c.name, a, i.name));
+            if (a.does === "give") return act(does, `${c.name} ${a.verb || "gives"} ${more.quantity! > 1 ? `${more.quantity} ×` : "the"} ${i.name} to ${characters[more.target ?? ""]?.name ?? "someone"}.`);
             if (a.does === "inspect" || a.does === "butcher") return act(does, actionText(c.name, a, i.name));
             const on = aimed([...(a.does === "use" ? (itemRules(i).effects ?? []) : []), ...(a.effects ?? [])]);
             if (on === false) return;

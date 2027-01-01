@@ -71,7 +71,8 @@ export function awarenessOf(chat: Chat, upto = chat.messages.length): Awareness 
   for (const m of chat.messages.slice(0, upto)) {
     const events = m.swipes[m.activeSwipe]?.events ?? [];
     const beast = !!m.characterId && beasts.has(m.characterId);
-    const act = m.role === "user" || (m.role === "system" && !!(m.turn || m.action)) || (m.role === "character" && !beast && !m.crowdId);
+    // A hand in a pocket shows itself only when it's caught.
+    const act = m.role === "user" || (m.role === "system" && !!(m.turn || m.action) && m.action?.kind !== "steal" && m.action?.kind !== "pocket") || (m.role === "character" && !beast && !m.crowdId);
     if (act && !sneaking && !events.some((e) => e.type === "sneak")) seen();
     if (act && sneaking && m.role !== "character") calm(1);
     if (act && m.role !== "character") tried = false;
@@ -90,7 +91,8 @@ export function awarenessOf(chat: Chat, upto = chat.messages.length): Awareness 
         if (m.role === "system") tried = true;
         // Someone still suspicious is on their way to calming down all the same.
         for (const w of e.watch ?? []) if (w.now !== "suspicious" || known.get(w.id)?.now !== "suspicious") set(w.id, w.now);
-      } else if (e.type === "notice") e.ids.forEach((id) => set(id, e.now));
+      } else if (e.type === "caught") set(e.actorId, "aware");
+      else if (e.type === "notice") e.ids.forEach((id) => set(id, e.now));
       else if (e.type === "move") {
         known.clear();
         open = false;

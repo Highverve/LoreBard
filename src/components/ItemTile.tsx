@@ -5,24 +5,25 @@ import { rarityOf } from "../lib/items";
 import { BarStrip, type TileBar } from "./ItemBars";
 import { ItemIconBox } from "./ItemDialog";
 
-export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect" | "base"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string; /** What to call it, when that isn't its name: nobody knows what it is. */ as?: string; strip?: TileBar[]; /** Those bars in words. */ state?: string };
+export type TileItem = Pick<Item, "name" | "description" | "kind" | "rarity" | "icon" | "dice" | "effect" | "base"> & { quantity: number; /** Why it can't be picked, or a word about it. */ note?: string; /** What to call it, when that isn't its name: nobody knows what it is. */ as?: string; /** Nobody can see what it is. */ unseen?: boolean; /** Not an item but money. */ money?: boolean; strip?: TileBar[]; /** Those bars in words. */ state?: string };
 
 /** One item in a grid to pick from: click for one more, the small minus for one less. Used for trading, chests and the ground. */
-export function ItemTile({ item: t, icon, n, price, blocked, onAdd }: { item: TileItem; icon?: string; /** How many are picked. */ n: number; /** Worth in coins; left out where nothing is paid. */ price?: number; blocked?: boolean; onAdd: (d: 1 | -1) => void }) {
+export function ItemTile({ item: t, icon, n, price, chance, blocked, onAdd }: { item: TileItem; icon?: string; /** How many are picked. */ n: number; /** Worth in coins; left out where nothing is paid. */ price?: number; /** Of getting it, in percent. */ chance?: number; blocked?: boolean; onAdd: (d: 1 | -1) => void }) {
   const r = rarityOf(t.rarity);
   return (
     <div className="group/tile relative">
       <button
         disabled={blocked || n >= t.quantity}
         onClick={() => onAdd(1)}
-        title={[t.as ?? t.name, `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.state, t.description, t.note].filter(Boolean).join("\n")}
+        title={t.unseen ? "Unknown" : [t.as ?? t.name, !t.money && `${r.label} ${t.kind}${t.dice ? `, ${t.dice}` : ""}${t.effect ? `, ${t.effect}` : ""}`, t.state, t.description, t.note].filter(Boolean).join("\n")}
         className={`flex w-full flex-col items-center gap-1 rounded-xl border p-2 transition ${n ? "border-yellow-300/70 bg-yellow-300/10" : `${r.border} bg-ink-900/60 hover:bg-white/5`} ${blocked ? "opacity-40" : ""} disabled:cursor-default`}
       >
         <span className="relative">
-          <ItemIconBox icon={icon} size={52} />
+          {t.unseen ? <span className="grid size-[52px] place-items-center rounded-xl bg-ink-950 font-display text-2xl text-muted ring-1 ring-white/8">?</span> : t.money ? <span className="grid size-[52px] place-items-center rounded-xl bg-ink-950 text-yellow-300/80 ring-1 ring-white/8"><Coins size={22} /></span> : <ItemIconBox icon={icon} size={52} />}
           <BarStrip bars={t.strip} />
         </span>
-        <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.as ?? t.name}</span>
+        <span className={`line-clamp-2 min-h-[2lh] text-center text-[11px] leading-tight ${r.text}`}>{t.unseen ? "Unknown" : t.as ?? t.name}</span>
+        {chance !== undefined && <span className={`text-[11px] tabular-nums ${chance >= 65 ? "text-emerald-300" : chance >= 35 ? "text-amber-200" : "text-rose-300"}`}>{chance}%</span>}
         {price !== undefined && (
           <span className="flex items-center gap-1 text-[11px] tabular-nums text-yellow-100">
             <Coins size={10} className="text-yellow-300/80" />

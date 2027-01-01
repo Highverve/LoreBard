@@ -68,22 +68,30 @@ export interface ShopVisit {
   haggled?: boolean;
   /** For sale now: the visit's wares left, then the merchant's own spare things (including what they bought). */
   wares: (Ware & { own?: boolean })[];
+  /** How many of the wares were stolen since. */
+  stolen: number;
   /** Trades made on this visit. */
   trades: Extract<GameEvent, { type: "trade" }>[];
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The visit a shop "open" event at message `at` started, as it stands now. */
+type Opening = { merchantId: ID; wares: Ware[]; haggled?: boolean; shop: boolean };
+/** Where a merchant's goods were laid out: to trade, or for you to eye them with other things in mind. */
+const opening = (e: GameEvent): Opening | undefined =>
+  e.type === "shop" && e.change === "open" ? { merchantId: e.merchantId, wares: e.wares, haggled: e.haggled, shop: true } : e.type === "pocket" && e.wares ? { merchantId: e.targetId, wares: e.wares, haggled: e.haggled, shop: false } : undefined;
+const openingIn = (m: Chat["messages"][number] | undefined) => m?.swipes[m.activeSwipe]?.events?.flatMap((e) => opening(e) ?? [])[0];
+
+/** The visit that started at message `at`, as it stands now. */
 export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | null {
-  const m = chat.messages[at];
-  const opened = m?.swipes[m.activeSwipe]?.events?.find((e): e is Extract<GameEvent, { type: "shop"; change: "open" }> => e.type === "shop" && e.change === "open");
+  const opened = openingIn(chat.messages[at]);
   if (!opened) return null;
   const merchantId = opened.merchantId;
   const left = opened.wares.map((w) => ({ ...w }));
   const trades: ShopVisit["trades"] = [];
   let haggled = opened.haggled;
-  let open = true;
+  let open = opened.shop;
+  let stolen = 0;
   let closedBy: string | undefined;
   const stop = (why: string) => {
     if (open) closedBy = why;
@@ -98,15 +106,20 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
         if (e.change === "open" || e.change === "close") open = false;
         if (e.change === "haggle" && open) haggled = e.won;
       }
-      if (e.type === "trade" && e.merchantId === merchantId && open) {
-        trades.push(e);
+      // What was taken off the counter is gone, with the shop open or not.
+      if (e.type === "item" && e.ware && e.actorId === merchantId && e.delta < 0) {
+        const w = left.find((x) => same(x.name, e.itemName));
+        if (w) w.quantity += e.delta;
+        stolen++;
+      }
+      if (e.type === "trade" && e.merchantId === merchantId) {
+        if (open) trades.push(e);
         for (const b of e.bought) {
           const w = left.find((x) => same(x.name, b.name));
           if (w) w.quantity -= b.quantity;
         }
       }
     }
-    if (!open) break;
   }
   const here = chat.participants.find((p) => p.characterId === merchantId);
   if (open && (!here || !isPresent(here))) stop("they left");
@@ -117,15 +130,12 @@ export function shopVisit(chat: Chat, at: number, states: States): ShopVisit | n
     .filter((i) => !i.equipped && i.kind !== "quest" && !cursesOf(i).length && !left.some((w) => w.quantity > 0 && same(w.name, i.name)))
     .map(asWhole)
     .map(({ id: _id, veiled: _v, ...rest }) => ({ ...rest, own: true }));
-  return { at, merchantId, open, closedBy, haggled, wares: [...left.filter((w) => w.quantity > 0), ...own], trades };
+  return { at, merchantId, open, stolen, closedBy, haggled, wares: [...left.filter((w) => w.quantity > 0), ...own], trades };
 }
 
 /** The latest visit with this merchant, over or not. */
 export function lastVisit(chat: Chat, merchantId: ID, states: States): ShopVisit | null {
-  for (let i = chat.messages.length - 1; i >= 0; i--) {
-    const m = chat.messages[i];
-    if (m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "shop" && e.change === "open" && e.merchantId === merchantId)) return shopVisit(chat, i, states);
-  }
+  for (let i = chat.messages.length - 1; i >= 0; i--) if (openingIn(chat.messages[i])?.merchantId === merchantId) return shopVisit(chat, i, states);
   return null;
 }
 

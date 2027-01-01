@@ -4,6 +4,9 @@
  * *who* acts and *what mechanically happened*.
  */
 import { actionsOf } from "./itemactions";
+import { plantable } from "./pockets";
+import { PULLS, type Pull } from "./joining";
+import { memoriesForPrompt } from "./memory";
 import { ABOUT_ACCESS, closedNow, placesAbout } from "./access";
 import { wornAs } from "./body";
 import { stateOf, toRepair } from "./itembars";
@@ -59,6 +62,8 @@ const passing = (e: GameEvent) => e.type === "time" || e.type === "sky" || e.typ
 function transcript(ctx: Ctx, upto: number, count: number, timeless = false): string {
   return ctx.chat.messages
     .slice(Math.max(0, upto - count), upto)
+    // Eyeing someone's things is between you and the card.
+    .filter((m) => m.action?.kind !== "pocket")
     .map((m) => {
       const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e) && !(timeless && passing(e)));
       const ev = events.length ? `\n  [${events.map((e) => describeEvent(e, ctx.characters)).join("; ")}]` : "";
@@ -445,6 +450,8 @@ ${crowd.length ? `\nBackground figures here:\n${crowd.map((m) => `- ${m.name}${m
 }
 
 const norm = (s: string) => s.trim().toLowerCase();
+/** Something put where someone else has their things. */
+const SLIPS = /\b(?:plant|slip|tuck|sneak|slid|hid|stash|stuff|drop|plac|put)\w*\b[^.!?]{0,80}\b(?:in|into|inside|on|onto|among|under)\b/i;
 const MAKES = /\b(craft\w*|forg(?:e|es|ing)|smith\w*|brew\w*|mak(?:e|es|ing)|bak(?:e|es|ing)|cook\w*|sew\w*|weav\w*|build\w*|carv\w*|mix\w*|distil\w*|fletch\w*|assembl\w*|prepar\w*|stitch\w*|construct\w*|whittl\w*|hammer\w*|shap(?:e|es|ing)|smelt\w*|melt\w*|boil\w*|knit\w*|tailor\w*|mou?ld\w*|into (?:an?|the|some|my|our|new|\d+|two|three))\b/i;
 const CUTS_UP = /\b(butcher\w*|gut(?:s|ting)?|fillet\w*|clean\w*|carv\w*|cut\w*|skin\w*|scal(?:e|es|ing)|dress(?:es|ing)?|prepar\w*)\b/i;
 const UPGRADES = /\b(upgrad\w*|improv\w*|reinforc\w*|temper(?:s|ed|ing)?|strengthen\w*|enhanc\w*|hon(?:e|es|ed|ing)|better)\b/i;
@@ -1184,7 +1191,7 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
   for (const s of me.spells) if (!fight || !isSlow(s, rulesFor(me))) menu.set(`Use their action "${s.name}"`, (target) => ({ kind: "cast", actor: me.id, spell: s.name, target }));
   for (const i of st.inventory) if (i.veiled && !triedAlready(ctx.chat, me.id, i.name, "inspect")) menu.set(`Look the ${i.name} over closely to learn what it is or does`, () => ({ kind: "inspect", actor: me.id, item: i.name }));
   // What can be done with a thing at someone else, by its own word: throwing what burns down.
-  for (const i of st.inventory) for (const x of i.veiled === "all" ? [] : actionsOf(i, rulesFor(me))) if (x.target && others.length) menu.set(`${x.name} their ${i.name}${x.target === "other" ? " at someone" : ""}`, (target) => ({ kind: "item_action", actor: me.id, item: i.name, action: x.id, target: target === me.id && x.target === "other" ? undefined : target, how: done }));
+  for (const i of st.inventory) for (const x of i.veiled === "all" ? [] : actionsOf(i, rulesFor(me))) if (x.target && x.does !== "give" && others.length) menu.set(`${x.name} their ${i.name}${x.target === "other" ? " at someone" : ""}`, (target) => ({ kind: "item_action", actor: me.id, item: i.name, action: x.id, target: target === me.id && x.target === "other" ? undefined : target, how: done }));
   for (const i of st.inventory.filter((i) => i.kind === "consumable" && !actionsOf(i, rulesFor(me)).some((x) => x.does === "burst"))) menu.set(`Drink, eat or use up their ${i.name}`, (target) => ({ kind: "use_item", actor: me.id, item: i.name, target: target ?? me.id }));
   for (const [text, label, ability] of FEATS) menu.set(locked.length ? text.replace("Pick a lock, disarm", "Disarm") : text, (_, d) => ({ kind: "check", actor: me.id, ability, label, dc: DIFFICULTY[d] ?? DIFFICULTY.moderate }));
   // Work with the hands: what the words name, whether or not they can. The game says what it lacks.
@@ -1197,6 +1204,7 @@ async function attemptIn(ctx: Ctx, messageIndex: number, me: Character, states: 
     const full = made.filter((r) => done.toLowerCase().includes(r.name.toLowerCase()));
     for (const r of (full.length ? full : made).slice(0, 8)) menu.set(`Make ${r.name}, by crafting, brewing or cooking it`, () => ({ kind: "craft", actor: me.id, recipe: r.id }));
   }
+  if (!fight && others.length && SLIPS.test(done)) for (const i of plantable({ states }, me.id, rulesOf(ctx.world))) if (says(i.name)) menu.set(`Slip their ${i.name} into someone's own pocket or bag, in secret`, (t) => { const on = t && t !== me.id ? t : sole; return on ? { kind: "contest", actor: me.id, target: on, ability: "dex", resist: "wis", label: "Plant", what: i.name } : null; });
   if (!fight && MENDS.test(done)) for (const i of repairable(st.inventory, rulesOf(ctx.world))) if (says(i.name)) menu.set(`Repair their ${i.name}`, () => ({ kind: "fix", actor: me.id, item: i.name }));
   if (!fight && UPGRADES.test(done)) for (const i of st.inventory) if (says(i.name) && nextUpgrade(i, craftingOf(ctx.world))) menu.set(`Upgrade their ${i.name}: make it better than it is`, () => ({ kind: "upgrade", actor: me.id, item: i.name }));
   if (!fight && ENCHANTS.test(done) && craftingOf(ctx.world).enchanting)
@@ -2080,15 +2088,17 @@ export function shortName(name: string): string {
 const KINDS_OF_CONTEST = ["a match of bodies or blades: someone wins", "a battle of words, wits or skill: someone wins", "closeness or play: nobody wins"] as const;
 
 /** Moves that cost nothing, made for what is going on right now: some for the player, some for whoever is across from them. */
-export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal, stays?: { quiet?: boolean; called?: string }): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean }> {
+export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Character, foes: Character[], old: string[], signal?: AbortSignal, stays?: { quiet?: boolean; called?: string }, termed = false): Promise<{ moves: FreeMove[]; theirs: FreeMove[]; called?: string; unscored: boolean; quiet: boolean; ends?: string; doer?: "wins" | "loses" | "neither" }> {
   const spar = intent.aim === "spar";
+  // Only once, and only where its words may say.
+  const asks = !termed && !intent.join && CONDITION.test(intent.detail ?? "");
   const child = childHere(ctx.chat, ctx.characters, ctx.world);
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   const them = foes.map((f) => f.name).join(" and ");
   const move = { type: "object", properties: { name: { type: "string", maxLength: 60 }, about: { type: "string", maxLength: 70 }, by: { type: "string", enum: Object.keys(RESTS_ON) }, against: { type: "string", enum: Object.keys(RESTS_ON) } }, required: ["name", "about", "by", "against"] };
   type Raw = { name: string; about?: string; by: string; against: string };
   const about = (c: Character) => `- ${c.name}, ${c.stats.className || "commoner"}: ${(c.personality || c.description).slice(0, 240)}`;
-  const r = await completeJSON<{ now: string; called: string; kind: string; moves: Raw[]; theirs: Raw[] }>({
+  const r = await completeJSON<{ now: string; ends?: string; doer?: string; called: string; kind: string; moves: Raw[]; theirs: Raw[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "free_moves",
@@ -2098,12 +2108,13 @@ export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Charact
       type: "object",
       properties: {
         now: { type: "string", maxLength: 120 },
+        ...(asks && { ends: { type: "string", maxLength: 90 }, doer: { type: "string", enum: ["wins", "loses", "nobody wins by it"] } }),
         called: { type: "string", maxLength: 28 },
         kind: { type: "string", enum: stays ? [KINDS_OF_CONTEST[stays.quiet ? 1 : 0]] : spar ? [...KINDS_OF_CONTEST] : [KINDS_OF_CONTEST[0]] },
         moves: { type: "array", minItems: 4, maxItems: 5, items: move },
         theirs: { type: "array", minItems: 3, maxItems: 3, items: { ...move, required: ["name", "by", "against"], properties: { name: move.properties.name, by: move.properties.by, against: move.properties.against } } },
       },
-      required: ["now", "called", "kind", "moves", "theirs"],
+      required: ["now", ...(asks ? ["ends", "doer"] : []), "called", "kind", "moves", "theirs"],
     },
     messages: [
       {
@@ -2117,7 +2128,9 @@ export async function inventMoves(ctx: Ctx, intent: FightIntent, player: Charact
 ${[player, ...foes].map(about).join("\n")}
 
 - now: what is really going on between them at this moment, and what ${player.name} wants from it. The latest messages count most: a match may have turned into something else.
-- called: what it is, in 1 to 3 words ("Court trial", "Arm wrestling", "Stolen moment").
+${asks ? `- ends: only if "${intent.detail}" itself says what ends it or who wins ("whoever laughs first loses", "until one of us falls in the water"): what has to happen, in under 12 words, without who wins ("someone laughs", "someone falls in the water"). If it says nothing of the kind: "".
+- doer: whoever does that, or to whom it happens, wins or loses by it ("whoever laughs first loses": loses. "First to touch the wall": wins).
+` : ""}- called: what it is, in 1 to 3 words ("Court trial", "Arm wrestling", "Stolen moment").
 - kind: what it is by its nature, going by "now". Wrestling, fencing, boxing, a race or a practice bout, however friendly, is a match of bodies or blades. A debate, a trial, haggling, riddles or cards is a battle of words, wits or skill. ${child ? "A game, a secret shared or a dance" : "Flirting, seduction, tenderness, a secret shared by candlelight, a dance together or a pillow fight"} is closeness or play, even when it began as a match.
 - moves: 4 or 5 things ${player.name} could do next. theirs: 3 for ${them}, from their place in it (in a trial, the accuser's moves and not the accused's).
   Each picks up something from the scene: what was just said or done, what is at hand, who they are. "Question the missing ledger" is better than "Strong argument". They differ in kind and mood, from careful to bold.
@@ -2141,8 +2154,55 @@ ${contentRules(child)}`,
   };
   const of = { unscored: spar && r.kind === KINDS_OF_CONTEST[2], quiet: spar && r.kind === KINDS_OF_CONTEST[1] };
   const fit = (list: FreeMove[]) => list.map((f) => fitRolls(f, of));
-  return { moves: fit(tidy(r.moves)).slice(0, 5), theirs: fit(tidy(r.theirs)), called: stays?.called || r.called?.trim().replace(/\.$/, "") || undefined, ...of };
+  return { moves: fit(tidy(r.moves)).slice(0, 5), theirs: fit(tidy(r.theirs)), called: stays?.called || r.called?.trim().replace(/\.$/, "") || undefined, ...of, ...(!termed && { ends: asks && !/^(none|nothing|n\/a|unclear|-)?[.\s]*$/i.test(r.ends ?? "") ? r.ends!.trim().replace(/[.\s]+$/, "") : "" }), ...(asks && r.doer && { doer: r.doer === "wins" || r.doer === "loses" ? r.doer : ("neither" as const) }) };
 }
+
+/** Whether the player asks this one to come along from now on, and what their own wishes say to it. */
+export async function weighJoining(ctx: Ctx, them: Character, said: string | undefined, signal?: AbortSignal): Promise<{ asked: boolean; pull: number; why: string }> {
+  const player = playerOf(ctx.chat, ctx.characters, ctx.settings).name;
+  const ASKED = `${player} asks ${them.name} to travel along from now on`;
+  const r = await completeJSON<{ asked?: string; why: string; own: Pull }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "weigh_joining",
+    maxTokens: 120,
+    temperature: 0,
+    schema: {
+      type: "object",
+      properties: { ...(said && { asked: { type: "string", enum: [ASKED, "something else, or only to go somewhere near"] } }), why: { type: "string", maxLength: 110 }, own: { type: "string", enum: Object.keys(PULLS) } },
+      required: [...(said ? ["asked"] : []), "why", "own"],
+    },
+    messages: [
+      {
+        role: "system",
+        content: `You are the game master of a roleplay. ${said ? `Does ${player} ask ${them.name} to join them? And how` : `${player} asks ${them.name} to join the group and travel along. How`} does that sit with what ${them.name} wants for themselves? Whether they like or trust ${player} is counted elsewhere: leave it out. Only their own goals, duties, work, home, and what the group is after matter.\n- why: under 14 words, what ${them.name} wants or is bound to that bears on it.\n- own: which of these it comes to. "nothing either way" when nothing says.\n\n${them.name}: ${them.description.slice(0, 900)}\nPersonality: ${them.personality.slice(0, 500)}\nRemembers: ${memoriesForPrompt(ctx.chat, them.id, "").slice(-6).map((m) => m.text).join(" ") || "nothing of note"}`,
+      },
+      { role: "user", content: `${transcript(ctx, ctx.chat.messages.length, 6)}${said ? `\n\n${player}'s words: ${said}` : ""}` },
+    ],
+  });
+  return { asked: !said || r.asked === ASKED, pull: PULLS[r.own] ?? 0, why: r.why?.trim().replace(/[.\s]+$/, "") ?? "" };
+}
+
+/** Whether what was to end a contest has come about, and through whom. What that means for the winner is the game's to say. */
+export async function contestOver(ctx: Ctx, about: string, ends: string, us: string, them: string, signal?: AbortSignal): Promise<"us" | "them" | "both" | undefined> {
+  const SAYS = { "not yet": undefined, [`yes: ${us}`]: "us", [`yes: ${them}`]: "them", "yes: both at once": "both" } as const;
+  const r = await completeJSON<{ seen: string; over: keyof typeof SAYS }>({
+    profile: dmProfile(ctx.settings),
+    signal,
+    schemaName: "contest_over",
+    maxTokens: 90,
+    temperature: 0,
+    schema: { type: "object", properties: { seen: { type: "string", maxLength: 120 }, over: { type: "string", enum: Object.keys(SAYS) } }, required: ["seen", "over"] },
+    messages: [
+      { role: "system", content: `You referee a contest in a roleplay between ${us} and ${them}: ${about}.\nWhat ends it: ${ends}.\n- seen: what in the latest messages bears on that, under 15 words.\n- over: whether exactly that has HAPPENED by now, in what was told or rolled, and who did it or had it happen to them. Trying, threatening or coming near it is "not yet". When in doubt, "not yet".` },
+      { role: "user", content: transcript(ctx, ctx.chat.messages.length, 5) },
+    ],
+  });
+  return (SAYS as Record<string, "us" | "them" | "both" | undefined>)[r.over];
+}
+
+/** Words in what a contest is about that may say what ends it. */
+const CONDITION = /\b(first|last|until|till|who(?:ever|soever)?|best of|if|once|when(?:ever)?|unless|los(?:es?|er|ing)|win(?:s|ner|ning)?|ends?|must|has to|have to|needs? to|gets? to|mak(?:es?|ing)|convinc\w*|persuad\w*|admit\w*|confess\w*|yields?|gives? (?:up|in)|blood|to the)\b/i;
 
 /** Words that may be about ending a fight. Only then is the model asked. */
 export const PEACE = /\b(truce|yield\w*|surrender\w*|peace\w*|parley|enough|stop|stand down|back down|back off|give up|lower (your|the|our)|drop (your|the|it)|put (it|that|them|your|the|away|down)\b.*\b(down|away)|lay down|sheathe|no more|call it|end this|don'?t have to|needn'?t|no need|walk away|let(?:'s| us) (not|talk)|spare|mercy|quits|even)\b/i;
@@ -2166,9 +2226,9 @@ export async function readPeace(ctx: Ctx, said: string, offeredBy: string | unde
 }
 
 /** Whether each of these foes takes a truce offered to them, going by who they are and what was said. */
-export async function answerTruce(ctx: Ctx, foes: { who: Character; about: string }[], offer: string, signal?: AbortSignal): Promise<boolean[]> {
+export async function answerTruce(ctx: Ctx, foes: { who: Character; about: string }[], offer: string, signal?: AbortSignal): Promise<("agrees" | "gives in" | "refuses" | undefined)[]> {
   const player = playerOf(ctx.chat, ctx.characters, ctx.settings).name;
-  const r = await completeJSON<{ answers: { why: string; answer: "agrees" | "refuses" }[] }>({
+  const r = await completeJSON<{ answers: { why: string; answer: "agrees" | "gives in" | "refuses" }[] }>({
     profile: dmProfile(ctx.settings),
     signal,
     schemaName: "truce_answer",
@@ -2176,13 +2236,13 @@ export async function answerTruce(ctx: Ctx, foes: { who: Character; about: strin
     temperature: 0.3,
     schema: {
       type: "object",
-      properties: { answers: { type: "array", minItems: foes.length, maxItems: foes.length, items: { type: "object", properties: { why: { type: "string", maxLength: 90 }, answer: { type: "string", enum: ["agrees", "refuses"] } }, required: ["why", "answer"] } } },
+      properties: { answers: { type: "array", minItems: foes.length, maxItems: foes.length, items: { type: "object", properties: { why: { type: "string", maxLength: 90 }, answer: { type: "string", enum: ["agrees", "gives in", "refuses"] } }, required: ["why", "answer"] } } },
       required: ["answers"],
     },
     messages: [
-      { role: "system", content: `You are the game master of a D&D-style roleplay. In the middle of a fight, ${player} offers a truce. Decide whether each foe takes it, as they really would.\n${purpose(ctx.chat, ctx.characters, ctx.settings)}\n\nThe foes, in order:\n${foes.map((f, i) => `${i + 1}. ${f.who.name}: ${(f.who.personality || f.who.description).slice(0, 260)} ${f.about}`).join("\n")}\n\n- answers: one for each, in that order. why: under 12 words. Weigh how the fight goes for them, what they came for, and whether what was said gives them a reason to stop.` },
+      { role: "system", content: `You are the game master of a D&D-style roleplay. In the middle of a fight, ${player} offers a truce. Decide whether each foe takes it, as they really would.\n${purpose(ctx.chat, ctx.characters, ctx.settings)}\n\nThe foes, in order:\n${foes.map((f, i) => `${i + 1}. ${f.who.name}: ${(f.who.personality || f.who.description).slice(0, 260)} ${f.about}`).join("\n")}\n\n- answers: one for each, in that order. why: under 12 words. Weigh how the fight goes for them, what they came for, and whether what was said gives them a reason to stop.\n- answer: "agrees" when they stop because they want to. "gives in" when they stop only because they have no choice: beaten, hurt, afraid, outnumbered or forced.` },
       { role: "user", content: `${transcript(ctx, ctx.chat.messages.length, 5)}\n\nThe offer: ${offer}` },
     ],
   });
-  return foes.map((_, i) => r.answers?.[i]?.answer === "agrees");
+  return foes.map((_, i) => r.answers?.[i]?.answer);
 }

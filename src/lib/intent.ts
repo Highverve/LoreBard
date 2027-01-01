@@ -88,7 +88,7 @@ export const fistsOnly = (intent?: FightIntent) => intent?.aim === "brawl" || (i
 export const GRAB = "Grab hold";
 export const SNATCH = "Snatch";
 /** Reasons on what a thief takes, so it can be found again. */
-const STOLEN = "stolen by ";
+export const STOLEN = "stolen by ";
 
 /** Held in a way that lets them be led off. */
 const FAST = /\b(restrained(?! (?:left |right )?(?:hand|head|back|chest|body|wings|tail)\b)|grappled|bound|pinned|chained|entangled)\b/i;
@@ -150,9 +150,21 @@ export function takeEvents(from: Character, to: Character, loot: { item?: Item; 
   if (loot.coins) return [{ type: "coins", actorId: from.id, delta: -loot.coins, reason: lost }, { type: "coins", actorId: to.id, delta: loot.coins, reason: got }];
   if (!loot.item) return [];
   const item = handed(loot.item, 1, rulesFor(from), wareFields);
+  // From here on it's known whose it was. What they had from a thief themselves is still someone else's.
+  const marked = item.owners ? item : { ...item, owners: [{ id: from.id, name: from.name, n: 1 }] };
   return [
     { type: "item", actorId: from.id, itemName: loot.item.name, delta: -1, reason: lost, item },
-    { type: "item", actorId: to.id, itemName: loot.item.name, delta: 1, reason: got, item },
+    { type: "item", actorId: to.id, itemName: loot.item.name, delta: 1, reason: got, item: marked },
+  ];
+}
+
+export const PLANTED = "planted by ";
+/** One of these slipped into someone else's things. */
+export function plantEvents(from: Character, to: Character, what: Item): GameEvent[] {
+  const item = handed(what, 1, rulesFor(from), wareFields, false, to.id);
+  return [
+    { type: "item", actorId: from.id, itemName: what.name, delta: -1, reason: `planted on ${to.name}`, item },
+    { type: "item", actorId: to.id, itemName: what.name, delta: 1, reason: `${PLANTED}${from.name}`, item },
   ];
 }
 
@@ -189,6 +201,7 @@ export function fightLine(intent: FightIntent | undefined, foes: string[], playe
     case "brawl":
       return `What this fight is for: a brawl${why}. Fists, shoves and curses, no blades, and nobody means to kill.`;
     case "spar":
+      if (intent.join) return `This is no fight: ${player} is trying to talk someone round${why}. They are in two minds, and say what holds them back and what would change it. They don't agree or refuse for good yet: the game says how it ends.`;
       return `This is no fight but a contest or a shared moment${why}, and everyone is in it of their own free will. Nobody is hurt by it. Whoever is less taken with it may turn a move aside, answer in kind, or stop. Let the scene decide its mood: sport, argument, wit, warmth.`;
   }
 }

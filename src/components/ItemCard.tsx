@@ -24,7 +24,7 @@ export interface CardAnchor {
 }
 
 /** What an item is and what can be done with it, right under its row, over the rows below. */
-export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tried, fighting, others, count, onAct, onClose }: {
+export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tried, fighting, others, mates, stolen, count, onAct, onClose }: {
   anchor: CardAnchor;
   item: Item;
   /** As it is known: an unknown thing goes by its plain name. */
@@ -39,6 +39,10 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
   fighting: boolean;
   /** Who else is here to aim at, foes first. */
   others: Character[];
+  /** Those of them in the group. */
+  mates: string[];
+  /** Whom it was stolen from, as it's told. */
+  stolen?: string;
   /** How many there are to drop. */
   count: number;
   onAct: (action: ItemAction, more: { target?: string; quantity?: number }) => void;
@@ -49,6 +53,7 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
   const [whole, setWhole] = useState(false);
   const [many, setMany] = useState(1);
   const [aim, setAim] = useState("");
+  const [to, setTo] = useState("");
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -117,8 +122,12 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
   const lit = (i.pieces ?? []).filter(isOn).length;
   const word = switchWord(i, rules);
   const acts = actionsNow(i, rules);
-  const aimed = acts.some((a) => a.target);
+  const aimed = acts.some((a) => a.target && a.does !== "give");
+  const near = [...others.filter((o) => mates.includes(o.id)), ...others.filter((o) => !mates.includes(o.id))];
+  const taker = near.find((o) => o.id === to) ?? near[0];
   const target = others.find((o) => o.id === aim) ?? others[0];
+  // How many, in front of the first of the two that ask it.
+  const moves = acts.find((a) => a.does === "give" || a.does === "drop");
   const why = (a: ItemAction) => (a.does === "inspect" && tried ? "After a long rest" : a.target === "other" && !others.length ? "Nobody here" : whyNot(a, i, rules, fighting));
   const label = (a: ItemAction) => (a.does === "equip" ? (i.equipped ? "Take off" : a.name) : a.name);
   const does = known ? [i.effect, workText(i, rules)].filter(Boolean).join("\n") : "";
@@ -147,6 +156,7 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
         </button>
       )}
       {does && <div className="mt-1.5 whitespace-pre-line text-amber-100/85">{does}</div>}
+      {stolen && <div className="mt-1.5 text-muted">Stolen from {stolen}</div>}
       {wrong && <div className="mt-1.5 text-rose-300">Defects: {wrong}</div>}
       {bars.length > 0 && (
         <div className="mt-2 space-y-1">
@@ -183,18 +193,27 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
               const Icon = a.type ? typeIcon(typeOf({ type: a.type } as Parameters<typeof typeOf>[0], rules)) : null;
               return (
                 <span key={a.id} className="flex items-center gap-1">
+                  {a === moves && count > 1 && canDrop(i) && <NumberField aria-label="How many" className="field w-12 px-1.5 py-1 text-center text-xs" integer min={1} max={count} value={Math.min(many, count)} onChange={setMany} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />}
                   <button
                     type="button"
                     disabled={!!no}
                     title={a.does === "inspect" ? `${witsName(c)} roll` : undefined}
-                    onClick={() => onAct(a, { ...(a.target && target && { target: target.id }), ...(a.does === "drop" && { quantity: Math.min(many, count) }) })}
+                    onClick={() => onAct(a, { ...(a.does === "give" ? { target: taker?.id } : a.target && target && { target: target.id }), ...((a.does === "drop" || a.does === "give") && { quantity: Math.min(many, count) }) })}
                     className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/4 px-2.5 py-1 text-parchment transition enabled:hover:border-ember/50 enabled:hover:bg-ember/15 disabled:opacity-45"
                   >
                     {Icon && <Icon size={11} />}
                     {label(a)}
                     {no && <span className="text-[10px] text-muted">{no}</span>}
                   </button>
-                  {a.does === "drop" && count > 1 && canDrop(i) && <NumberField aria-label="How many" className="field w-12 px-1.5 py-1 text-center text-xs" integer min={1} max={count} value={Math.min(many, count)} onChange={setMany} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />}
+                  {a.does === "give" && !no && near.length > 0 && (
+                    <select aria-label="To whom" title="To whom" className="field w-auto max-w-32 py-1 text-xs" value={taker?.id} onChange={(e) => (setTo(e.target.value), e.target.blur())}>
+                      {near.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </span>
               );
             })}

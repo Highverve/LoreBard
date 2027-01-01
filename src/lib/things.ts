@@ -182,14 +182,15 @@ export const SEARCHES = /\b(search\w*|track\w* down|hunt\w* for|rummag\w*|look\w
  * for each place, so searching again brings nothing, unless a quest wants
  * something from here (`sought`).
  */
-export function turnsUp(a: { chat: Chat; place: Location | undefined; events: GameEvent[]; done: string; catalog: CatalogItem[]; level: number; sought: boolean; world?: World }): GameEvent[] {
+export function turnsUp(a: { chat: Chat; place: Location | undefined; events: GameEvent[]; done: string; catalog: CatalogItem[]; level: number; sought: boolean; world?: World; /** What the game has them find instead, when it helps. */ help?: () => Ware | undefined }): GameEvent[] {
   const { chat, place, events } = a;
   const you = chat.playerCharacterId;
   if (!place || !SEARCHES.test(a.done) || events.some((e) => e.type === "move" || (e.type === "item" && e.delta > 0) || (e.type === "thing" && e.change === "hold"))) return [];
   if (!events.some((e) => e.type === "roll" && e.actorId === you && /^(Perception|Investigation)\b.* vs DC \d+: success/.test(e.label))) return [];
   const ground = groundOf(place.id);
   if (!a.sought && chat.messages.some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "thing" && e.change === "hold" && e.holdId === ground && e.reason === FOUND))) return [];
-  const items = asLeft(drawItems({ catalog: a.catalog, level: a.level, about: `${place.name} ${place.description} ${a.done}`, count: a.sought ? 2 : 1, luck: 1.2 }), a.world);
+  const help = a.help?.();
+  const items = help ? [help] : asLeft(drawItems({ catalog: a.catalog, level: a.level, about: `${place.name} ${place.description} ${a.done}`, count: a.sought ? 2 : 1, luck: 1.2 }), a.world);
   const coins = items.length ? 0 : 2 + Math.floor(Math.random() * 4) * a.level;
   return [{ type: "thing", change: "hold", holdId: ground, items, ...(coins && { coins }), reason: FOUND }];
 }
@@ -456,7 +457,7 @@ const toldText = (h: Hold) => {
 
 export function describeThing(e: ThingEvent): string {
   if (e.change === "add" && e.where) return `Heard of: ${e.things.map((t) => t.name).join(", ")} (${e.where})`;
-  if (e.change === "add") return e.arrival ? "" : `${e.things.map((t) => t.name).join(", ")} ${e.things.length === 1 ? "is" : "are"} here`;
+  if (e.change === "add") return e.arrival || e.still ? "" : `${e.things.map((t) => t.name).join(", ")} ${e.things.length === 1 ? "is" : "are"} here`;
   if (e.change === "hold") return e.reason ? `${e.reason}: ${holdText(e)}` : "";
   const it = e.name;
   if (e.broken) return `${it} is broken${e.spill ? `. On the floor now: ${e.spill}` : ""}`;

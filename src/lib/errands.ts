@@ -11,7 +11,7 @@ import { xpRules } from "./levels";
 import { deriveQuestLog, givenBy, withReport, type QuestLog } from "./questlog";
 import { sameName } from "./scene";
 
-export type Planted = Extract<QuestEvent, { change: "plant" }>;
+export type Planted = Extract<QuestEvent, { change: "plant" }> & { /** Whoever it was has died, and someone else asks it, wherever they are. */ late?: boolean };
 
 export function plantedIn(chat: Chat, upto = chat.messages.length): Planted[] {
   const out = new Map<ID, Planted>();
@@ -20,13 +20,13 @@ export function plantedIn(chat: Chat, upto = chat.messages.length): Planted[] {
       if (e.type !== "quest") continue;
       if (e.change === "plant") out.set(e.questId, e);
       const p = e.change === "giver" && out.get(e.questId);
-      if (p && e.change === "giver") out.set(e.questId, { ...p, quest: givenBy(p.quest, e) });
+      if (p && e.change === "giver") out.set(e.questId, { ...p, quest: givenBy(p.quest, e), ...(e.late && { late: true }) });
     }
   return [...out.values()];
 }
 
 /** Those nobody has come across yet, at the place the group is at. */
-const waiting = (chat: Chat, log: QuestLog, upto?: number) => plantedIn(chat, upto).filter((p) => p.placeId === chat.currentLocationId && !log[p.questId]);
+const waiting = (chat: Chat, log: QuestLog, upto?: number) => plantedIn(chat, upto).filter((p) => (p.late || p.placeId === chat.currentLocationId) && !log[p.questId]);
 
 /** Is this figure the one an errand was written for? They may have given their name since. */
 const isThem = (m: CrowdMember, name: string) =>

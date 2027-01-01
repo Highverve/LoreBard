@@ -5,6 +5,7 @@
  */
 import type { Character, Chat, GameEvent, ID, Location, Monster, World } from "../types";
 import { awarenessOf } from "./awareness";
+import { groupLevel } from "./assist";
 import { calendarOf, chatTime, timeEvent, travelMinutes } from "./calendar";
 import { isInterior, isNight } from "./climate";
 import { SPOT, fightOf } from "./combat";
@@ -140,7 +141,7 @@ export function waylaid(ctx: ResolveContext, goal: Location, stop?: Stop, random
   if (!spot) return undefined;
   const there = standing(chat, spot);
   const moment = (ctx.now ?? chatTime(chat, world)) + minutes * share;
-  const at = whereNow(there, world, ctx.bestiary ?? [], moment);
+  const at = whereNow(there, world, ctx.bestiary ?? [], moment, groupLevel(ctx));
   if (!at || breather(chat, world, moment)) return undefined;
   const rolled = rollAmbush(at, "travel", lengthShare(minutes));
   if (!rolled) return undefined;
@@ -156,7 +157,7 @@ export type Risk = "Low" | "Medium" | "High";
 export const riskOf = (chance: number): Risk | undefined => (chance < 0.005 ? undefined : chance < 0.1 ? "Low" : chance < 0.3 ? "Medium" : "High");
 
 /** What the way to a place holds: the chance that something comes upon them, and whether it's dark on the way. */
-export function roadAhead(chat: Chat, world: World | undefined, bestiary: Monster[], goalId: ID): { chance: number; dark?: "now" | "later" } {
+export function roadAhead(chat: Chat, world: World | undefined, bestiary: Monster[], goalId: ID, /** The level of the group. */ group?: number): { chance: number; dark?: "now" | "later" } {
   const places = chatPlaces(chat, world);
   const goal = places.find((l) => l.id === goalId);
   const here = places.find((l) => l.id === chat.currentLocationId);
@@ -172,7 +173,7 @@ export function roadAhead(chat: Chat, world: World | undefined, bestiary: Monste
     const samples = [0.25, 0.5, 0.75].map((s) => {
       const at = whole * ((i + s) / stretches);
       const spot = breather(chat, world, start + at) ? undefined : spotOn(places, { from, to: goal, goal, minutes: whole }, (i + s) / stretches);
-      const there = spot && whereNow(standing(chat, spot), world, bestiary, start + at);
+      const there = spot && whereNow(standing(chat, spot), world, bestiary, start + at, group);
       return there ? ambushChance(there, "travel", lengthShare(each)) : 0;
     });
     quiet *= 1 - samples.reduce((n, x) => n + x, 0) / samples.length;

@@ -214,6 +214,8 @@ export interface Difficulty {
   strange: number;
   /** Added to what it takes to steal from someone. */
   steal: number;
+  /** How often the game lends a hand (lib/assist.ts), in percent. 0: never, 100: every time it could. */
+  assist: number;
   /** What going down does. Unset: as the world has it. */
   death?: DeathRules["mode"];
 }
@@ -1851,6 +1853,8 @@ type EventKind =
   | { type: "time"; minutes: number; reason: string; cut?: number }
   /** Rolled what turns up in a place, whatever came of it. */
   /** ambush: it came upon the group, who saw it first, or didn't. */
+  /** The game has seen to what the group lacked as it came here (lib/assist.ts). */
+  | { type: "assist"; placeId: ID }
   | { type: "spawn"; placeId: ID; found?: string; ambush?: "seen" | "caught" }
   /** You begin to sneak, or stop (lib/awareness.ts). One roll of yours, or of the worst of the group (`actorId`), against each of `watch`. */
   | {
@@ -1918,7 +1922,7 @@ type EventKind =
   | { type: "gather"; change: "go"; actorId: ID; thingId: ID; name: string; used: number; at: number; left: number; won: boolean; items: { name: string; quantity: number }[]; tool?: string; roll?: { total: number; dc: number }; minutes?: number }
   /** Objects are found in a place: on arriving there, or because the story brings them up (see lib/things.ts). */
   /** `where`: spoken of as standing elsewhere. Without a `placeId` that place isn't on the map yet, and they wait there until it is. */
-  | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean; where?: string }
+  | { type: "thing"; change: "add"; placeId: ID; things: Thing[]; arrival?: boolean; /** Nobody is told. */ still?: boolean; where?: string }
   /** What became of an object. `left`: the durability it has after `hurt`. `look`: it was looked into, which shows what's in it. */
   | {
       type: "thing";
@@ -1952,7 +1956,7 @@ export type QuestEvent =
   /** Waits at a place until someone comes across it (see lib/errands.ts): on a person, on an object, or inside one. */
   | { type: "quest"; change: "plant"; questId: ID; title: string; quest: Quest; placeId: ID; by: "person" | "notice" | "inside"; name: string; thingId?: ID }
   /** The figure who asks it is a character now; `labels` are what they were called before. */
-  | { type: "quest"; change: "giver"; questId: ID; title: string; characterId: ID; name: string; labels: string[] }
+  | { type: "quest"; change: "giver"; questId: ID; title: string; characterId: ID; name: string; labels: string[]; /** Theirs since the one who asked died. `known`: the player had heard of it. */ late?: { id: ID; name: string; known?: boolean } }
   /** Taken on: from an offer, or straight from the quest panel (then `quest` is the copy). */
   | { type: "quest"; change: "accept"; questId: ID; title: string; quest?: Quest }
   | { type: "quest"; change: "decline" | "abandon"; questId: ID; title: string }

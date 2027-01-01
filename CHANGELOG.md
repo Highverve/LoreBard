@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Assistance**: the game notices what your group lacks compared with how it set out, and sometimes helps.
+  - Someone at half health or less, or with another bar that far off? Containers, slain foes that carry things and searches may hold something for it. Bars that start empty count once they fill up.
+  - Only as much as is missing: each item the group has for it counts for one of those who are low. What was found and left lying nearby counts too, so nobody stocks up this way.
+  - Lost your weapon or armor? One may turn up in the same places.
+  - When weapons or armor wear out, a place you arrive at may have a spot to gather repair materials from, if you have the tool for it, and an old workstation.
+  - Where your level is too low for the place, ambushes may be rarer and fewer creatures come at once. The risk shown on the map counts this in.
+  - Quests go on when the one who gave them dies: someone from the same place, nearby or of the same trade takes them over.
+  - Each difficulty level has a slider under Rules, Difficulty. It is the chance of help each time; 0% turns it off, quests included, and 100% always helps.
 - **Stealing card**: a Steal button on people and creatures opens a card in the story with what they have on them, and lets you reach for it.
   - What you can see shows your chance, with the numbers behind it when you point at it. The rest is a question mark: you can still take it, without knowing what it is or how hard it will be.
   - A merchant's wares have a tab of their own. What you steal is gone from their shop too.
@@ -619,6 +627,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The image library is now called Portraits.
 
 ### Fixed
+- Consumables whose text promises healing ("Restores 2d8+2 hit points") now heal, even if no dice were set on them.
 - Stealing coins or a named thing from a person now moves it from their pack to yours.
 - "I sneak into the cellar" takes you there, as walking does.
 - Naming someone who is here no longer brings in another character with the same first name.

@@ -37,10 +37,26 @@ export const isQuestEvent = (e: GameEvent): e is QuestEvent => e.type === "quest
 
 /** The quest with its giver a character by now: theirs, and told by their name. */
 export function givenBy(quest: Quest, e: Extract<QuestEvent, { change: "giver" }>): Quest {
+  if (e.late) {
+    const { id, name } = e.late;
+    const called = `(?:${[name, callName(name)].map((n) => n.replace(/[^\p{L}\p{N} ]/gu, ".")).join("|")})(?!\\p{L})`;
+    const old = new RegExp(`(?<!\\p{L})${called}`, "gu");
+    // "Fetch the map from Mira", but not "from Mira's brother".
+    const met = new RegExp(`\\b(?:[Ff]rom|[Tt]o|[Ww]ith|[Aa]sk|[Tt]ell|[Mm]eet|[Ss]ee)\\s+${called}(?!(?:\\s+\\p{Lu}\\p{L}*)*['’]s)`, "u");
+    // What is theirs to hear or be handed goes to the new one. The rest may well be about the dead.
+    const steps = quest.steps.map((s) => (s.characterId === id || (!s.characterId && (isReport(s) || met.test(s.goal))) ? { ...s, goal: s.goal.replace(old, () => e.name), ...(s.characterId && { characterId: e.characterId }) } : s));
+    return { ...quest, giverId: e.characterId, hook: `${quest.hook.trim()} ${name} is dead, and ${e.name} asks it in their place.`.trim(), steps };
+  }
   const any = [...e.labels].sort((a, b) => b.length - a.length).map((l) => l.replace(/^(the|an?)\s+/i, "").replace(/[^\p{L}\p{N} ]/gu, "."));
   const called = new RegExp(`(?<!\\p{L})(?:(?:the|an?)\\s+)?(?:${any.join("|")})(?!\\p{L})`, "giu");
   const say = (s: string) => (any.length ? s.replace(called, () => e.name) : s);
   return { ...quest, giverId: e.characterId, hook: say(quest.hook), steps: quest.steps.map((s) => ({ ...s, goal: say(s.goal) })) };
+}
+
+/** A quest of the world as it is in this adventure: someone else's by now, when whoever asked is dead. */
+export function asItIs(chat: Chat, quests: Quest[]): Quest[] {
+  const late = chat.messages.flatMap((m) => m.swipes[m.activeSwipe]?.events ?? []).filter((e): e is Extract<QuestEvent, { change: "giver" }> => e.type === "quest" && e.change === "giver" && !!e.late);
+  return late.length ? quests.map((q) => late.filter((e) => e.questId === q.id).reduce(givenBy, q)) : quests;
 }
 
 /** Applies one quest event to a log in place. `at` = the message index it's on. */
@@ -156,7 +172,7 @@ export function offerableQuests(chat: Chat, templates: Quest[], log: QuestLog, w
   const here = new Set(chat.participants.filter(isPresent).map((p) => p.characterId));
   const done = (id: ID) => log[id]?.status === "completed";
   const places = chatPlaces(chat, world);
-  return templates.filter((t) => {
+  return asItIs(chat, templates).filter((t) => {
     if (t.worldId !== chat.worldId || t.giverId === chat.playerCharacterId) return false;
     const seen = log[t.id];
     if (seen && !(seen.status === "declined" && chat.messages.length - seen.at >= ASK_AGAIN_AFTER)) return false;

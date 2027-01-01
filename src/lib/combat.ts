@@ -6,7 +6,7 @@
  */
 import { placeFor, slotsOf } from "./body";
 import type { Aim, Character, Chat, FightIntent, FreeMove, GameEvent, ID, Item, Message, ParticipantState } from "../types";
-import { BARE_HANDS, HP, asMeant, fists, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
+import { BARE_HANDS, HP, asMeant, fists, healDice, healsHp, resistOf, resourceDef, type Action, type States } from "./mechanics";
 import { isSlow } from "./actiontypes";
 import { wield } from "./weapons";
 import { barsFor, blockedBy, costText, effectOf, heldBy, rulesFor, usesText } from "./rules";
@@ -334,7 +334,7 @@ export function movesOf(me: Character, st: ParticipantState, intent?: FightInten
   if (!brawl) strike(BARE_HANDS, fists(me, st, false).damage);
   for (const i of st.inventory)
     if (i.kind === "consumable" && i.quantity > 0)
-      moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: i.dice, at: "friend", blocked: i.out && "Empty", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
+      moves.push({ key: `i:${i.id}`, name: `${i.name}${i.quantity > 1 ? ` ×${i.quantity}` : ""}`, kind: healsHp(i, me) ? "heal" : "other", dice: healsHp(i, me) ? healDice(i) : i.dice, at: "friend", blocked: i.out && "Empty", about: i.effect || i.description, action: (target) => ({ kind: "use_item", actor: me.id, item: i.name, target }) });
   const held = heldBy(me, st);
   return held ? moves.map((m) => ({ ...m, blocked: held })) : moves;
 }

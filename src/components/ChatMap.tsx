@@ -10,6 +10,9 @@ import { calendarOf, spanLabel, travelMinutes } from "../lib/calendar";
 import { fightOf } from "../lib/combat";
 import { journeyOf, nextStop } from "../lib/travel";
 import { riskOf, roadAhead } from "../lib/ambush";
+import { groupLevel } from "../lib/assist";
+import { deriveStates } from "../lib/mechanics";
+import { useRealCharacters } from "../components/useChatCharacters";
 import { monstersForWorld } from "../lib/monsters";
 import { MapView } from "./MapView";
 import { Modal } from "./PortraitGrid";
@@ -30,6 +33,7 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   // Where an ambush broke off a journey is only on the map while they stand there.
   const places = chat ? chatPlaces(chat, world).filter((l) => !l.between?.spot || l.id === current) : [];
   const monsters = useStore((s) => s.monsters);
+  const characters = useRealCharacters(chatId);
   const [level, setLevel] = useState<ID | undefined>(() => levelOf(places, current));
   const [asking, setAsking] = useState<ID | undefined>();
 
@@ -40,7 +44,7 @@ export function ChatMap({ chatId }: { chatId: ID }) {
   }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const goal = asking ?? (chat && journeyOf(chat)?.id);
-  const ahead = useMemo(() => (chat && goal ? roadAhead(chat, world, monstersForWorld(Object.values(monsters), world?.id), goal) : undefined), [chat, world, monsters, goal]);
+  const ahead = useMemo(() => (chat && goal ? roadAhead(chat, world, monstersForWorld(Object.values(monsters), world?.id), goal, groupLevel({ chat, characters, states: deriveStates(chat, characters) })) : undefined), [chat, world, monsters, goal, characters]);
 
   if (!chat || !world) return null;
   const shown = placesOn(places, level);

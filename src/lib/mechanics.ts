@@ -22,6 +22,7 @@ import { difficultyOf } from "./difficulty";
 import { aimOf, bringsOn, comeForth, extraXp, mightOf, plainSheet } from "./enhance";
 import { GROUPS, MOVED_ON, rollAmbush, whereNow } from "./spawns";
 import { WATCH_REST, breather, metBy, watchOver, waylaid } from "./ambush";
+import { eased, groupLevel, helpFound } from "./assist";
 import { neededHere } from "./errands";
 import { applySceneEvents, chatPlaces, crowdHere, findCrowd, isGone, isPresent, newFacts, sameName, toldBy, placeName, placeOf, tidyName, worldCast } from "./scene";
 import { foundPlace, guessInside, nextStop } from "./travel";
@@ -491,7 +492,7 @@ export function turnUp(ctx: ResolveContext, { sheet, count }: { sheet: Monster; 
   const level = levelNow(ctx);
   // After what the group can take on, or a harder level would bring no more than an easy one.
   const extra = sheet.threat !== "harmless" && GROUPS[sheet.threat] > 1 ? level.group : 0;
-  const more = Math.max(1, fairFor(ctx, sheet, count) + extra) - here;
+  const more = eased(ctx, sheet, Math.max(1, fairFor(ctx, sheet, count) + extra)) - here;
   return more <= 0 ? [] : comeForth(ctx.chat, ctx.world, sheet, more, { catalog: ctx.catalog }).map((instance) => ({ type: "monster", change: "spawn", instance, auto: true }));
 }
 
@@ -512,16 +513,20 @@ function mayStrike(ctx: Pick<ResolveContext, "chat" | "world">) {
 const itemText = (i: Item) => `${i.effect ?? ""} ${i.description}`.toLowerCase();
 
 /** The bars besides HP an item restores for someone, read from its text ("restores 10 mana"). */
-function otherBars(item: Item, c: Character): { key: string; amount: number }[] {
+export function otherBars(item: Item, c: Character): { key: string; amount: number }[] {
   return resourceDefs(c).flatMap((r) => {
     const m = r.key !== HP && itemText(item).match(new RegExp(`(\\d+)\\s*(?:${escapeRe(r.name.toLowerCase())}|${escapeRe(r.key)})`));
     return m ? [{ key: r.key, amount: Number(m[1]) }] : [];
   });
 }
 
+const HEALS = /\b(?:restor\w*|heal\w*|regain\w*|recover\w*)\s+(?:up to\s+)?(\d+d\d+(?:\s*\+\s*\d+)?)\s*(?:hit points?|hp|health)\b/;
+/** The dice it heals with: its own, or those its words give. */
+export const healDice = (item: Item): string | undefined => realDice(item.dice) ?? (item.kind === "consumable" ? itemText(item).match(HEALS)?.[1].replace(/\s/g, "") : undefined);
+
 /** Whether using this item gives someone HP back. */
 export const healsHp = (item: Item, c: Character): boolean =>
-  itemRules(item).bars ? !!resourceDef(c, HP) && itemRules(item).bars!.some((b) => b.key === HP && !b.amount.startsWith("-")) : !!realDice(item.dice) && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
+  itemRules(item).bars ? !!resourceDef(c, HP) && itemRules(item).bars!.some((b) => b.key === HP && !b.amount.startsWith("-")) : !!healDice(item) && /(hp|heal|health|restore)/.test(itemText(item)) && !!resourceDef(c, HP) && !otherBars(item, c).length;
 
 /** The item name of a blow with no weapon. */
 export const BARE_HANDS = "bare hands";
@@ -679,7 +684,11 @@ function settleInside(t: ThingNow, ctx: ResolveContext, push: (e: GameEvent) => 
   if (t.filled || !t.thing.holds) return;
   const me = ctx.chat.playerCharacterId;
   const inside = drawContents(t.thing, placeOf(ctx.chat, ctx.world, t.placeId), ctx.catalog ?? [], me && ctx.characters[me] ? levelOf(ctx, me) : 1, ctx.world, levelNow(ctx).loot / 100);
-  if (!t.thing.contents) inside.items.push(...writtenDown(ctx));
+  if (!t.thing.contents) {
+    inside.items.push(...writtenDown(ctx));
+    const help = helpFound(ctx, inside.items, t.thing);
+    if (help) inside.items.push(help);
+  }
   push({ type: "thing", change: "hold", holdId: t.thing.id, items: inside.items, coins: inside.coins || undefined, fill: true });
 }
 
@@ -1735,10 +1744,14 @@ function victory(ctx: ResolveContext, push: (e: GameEvent) => void, monster: Cha
 function dropSpoils(ctx: Pick<ResolveContext, "chat" | "characters" | "world" | "catalog" | "states">, push: (e: GameEvent) => void, slain: Character[]) {
   const place = placeOf(ctx.chat, ctx.world, ctx.chat.currentLocationId);
   if (!place) return;
+  let helped = false;
   for (const c of slain) {
     const m = ctx.chat.monsters?.find((x) => x.id === c.id);
     const loot = m && drawSpoils(m, place, ctx.catalog ?? [], ctx.world, { items: ctx.states[c.id]?.inventory ?? [], coins: ctx.states[c.id]?.coins ?? 0 }, levelNow(ctx).loot / 100);
     if (m && carriesThings(m.sheet)) loot?.items.push(...writtenDown(ctx));
+    const help: Ware | undefined = loot && carriesThings(m.sheet) && !helped ? helpFound(ctx, loot.items) : undefined;
+    if (help) loot!.items.push(help);
+    helped ||= !!help;
     if (loot && (loot.items.length || loot.coins)) push({ type: "thing", change: "hold", holdId: groundOf(place.id), items: loot.items, coins: loot.coins || undefined, reason: `${c.name} leaves behind` });
   }
 }
@@ -2123,7 +2136,7 @@ function useIt(item: Item, user: Character, target: Character, on: string | unde
   // Without: "Restores 10 mana", "+5 stamina" in its words, for any non-HP bar the target has.
   for (const { key, amount } of otherBars(item, target)) push(resourceEvent(target.id, key, amount, item.name));
   if (healsHp(item, target)) {
-    const amt = amountOf(item.dice!, `${item.name} healing`, target.id, events);
+    const amt = amountOf(healDice(item)!, `${item.name} healing`, target.id, events);
     push({ type: "hp", actorId: target.id, delta: amt, reason: item.name });
   }
   return;
@@ -2784,7 +2797,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const p = ctx.chat.participants.find((x) => x.characterId === i.id);
         return i.sheet.name === sheet.name && p && isPresent(p) && !ctx.states[i.id]?.conditions.includes(DEAD);
       }).length + spawned.filter((i) => i.sheet.name === sheet.name).length;
-      let n = fairFor(ctx, sheet, Math.min(8, Math.max(1, Math.round(a.count ?? 1)))) - alive;
+      let n = eased(ctx, sheet, fairFor(ctx, sheet, Math.min(8, Math.max(1, Math.round(a.count ?? 1))))) - alive;
       // One that was left behind or slipped away comes back as itself, wounds and all.
       for (const i of ctx.chat.monsters ?? []) {
         if (n <= 0) break;
@@ -2806,7 +2819,7 @@ function resolveOne(a: Action, ctx: ResolveContext, push: (e: GameEvent) => void
         const [minutes, name] = a.length === "short" ? [cal.shortRest, "short rest"] : [cal.longRest, "long rest"];
         const cut = 0.25 + Math.random() * 0.5;
         const moment = (ctx.now ?? chatTime(ctx.chat, ctx.world)) + minutes * cut;
-        const at = ctx.mayWake ? whereNow(ctx.chat, ctx.world, ctx.bestiary ?? [], moment) : undefined;
+        const at = ctx.mayWake ? whereNow(ctx.chat, ctx.world, ctx.bestiary ?? [], moment, groupLevel(ctx)) : undefined;
         const how = a.length === "short" ? "short" : "long";
         const rolled = at && !breather(ctx.chat, ctx.world, moment) ? rollAmbush(at, how) : undefined;
         const came = rolled ? turnUp(ctx, rolled) : [];
@@ -3080,6 +3093,7 @@ export function describeEvent(e: GameEvent, characters: Record<ID, Character>): 
     case "monster":
       return `${e.instance.name}${e.instance.title ? `, ${e.instance.title},` : ""} appears${e.instance.wound ? `, already hurt: ${e.instance.wound}` : ""}`;
     case "hours":
+    case "assist":
     case "spawn":
       return "";
     case "sneak": {
@@ -3162,8 +3176,9 @@ function idleFigure(chat: Chat, events: GameEvent[]) {
 function describeQuestEvent(e: QuestEvent): string {
   switch (e.change) {
     case "plant":
-    case "giver":
       return "";
+    case "giver":
+      return e.late ? `${e.title}: ${e.name} asks it now, in place of ${e.late.name}` : "";
     case "offer":
       return `${e.invented ? "New errand" : "Quest offered"}: ${e.title}`;
     case "accept":

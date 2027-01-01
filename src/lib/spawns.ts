@@ -4,6 +4,7 @@
  * back after some hours, travels or lies down to rest; the story only tells it.
  */
 import type { Chat, Density, Difficulty, Homes, ID, Location, Monster, PlaceThreat, SpawnRules, Threat, World } from "../types";
+import { assists, EASED } from "./assist";
 import { calendarOf, chatTime } from "./calendar";
 import { climateFor, climateOf, isInterior, isNight } from "./climate";
 import { lineage } from "./map";
@@ -132,6 +133,8 @@ export interface Whereabouts {
   gone?: (name: string) => boolean;
   /** The adventure's difficulty. */
   level: Difficulty;
+  /** The level of the group, when it counts. */
+  group?: number;
 }
 /** The worst that can turn up here, with the difficulty counted in. */
 const worstAt = (at: Whereabouts): PlaceThreat | undefined => {
@@ -171,11 +174,11 @@ export function rollSpawn(at: Whereabouts, { ambush = false, times = 1 } = {}): 
 }
 
 /** Where the story is, for the rolls. Undefined where nobody has said how dangerous it is. */
-export function whereNow(chat: Chat, world: World | undefined, bestiary: Monster[], now: number): Whereabouts | undefined {
+export function whereNow(chat: Chat, world: World | undefined, bestiary: Monster[], now: number, group?: number): Whereabouts | undefined {
   const places = chatPlaces(chat, world);
   const place = places.find((l) => l.id === chat.currentLocationId);
   if (!world || !place || !threatAt(places, place.id)) return undefined;
-  return { world, places, place, bestiary, night: isNight(calendarOf(world), now), gone: (name) => isGone(chat, name), level: difficultyOf(chat, rulesOf(world)) };
+  return { world, places, place, bestiary, night: isNight(calendarOf(world), now), gone: (name) => isGone(chat, name), level: difficultyOf(chat, rulesOf(world)), group };
 }
 
 /** Indoors with people about: nothing comes upon those who stay there. */
@@ -214,16 +217,24 @@ function ambushTimes(at: Whereabouts, how: AmbushHow): number {
   if (!at.level.combat || !(how === "travel" ? s.travel : s.ambush) || (how !== "travel" && isSheltered(at))) return 0;
   return (s.times[how] / 100) * (at.night && s.dark ? s.times.night / 100 : 1);
 }
+/** Whether the group isn't up to what the place is known for. */
+export function outmatched(at: Whereabouts): boolean {
+  const worst = worstAt(at);
+  return at.group !== undefined && !!worst && worst !== "none" && worst !== "harmless" && at.group < threatOf(worst).level[0];
+}
 /** What comes upon the group, if anything. `share`: how much of the chance there is, 0-1. */
 export function rollAmbush(at: Whereabouts, how: AmbushHow, share = 1): { sheet: Monster; count: number } | undefined {
-  const times = ambushTimes(at, how) * share;
+  const times = ambushTimes(at, how) * share * (outmatched(at) && assists(at.level) ? EASED : 1);
   return times ? rollSpawn(at, { ambush: true, times }) : undefined;
 }
 /** The chance that anything does, 0-1. */
 export function ambushChance(at: Whereabouts, how: AmbushHow, share = 1): number {
   const times = ambushTimes(at, how) * share;
   const come = new Set(dwellers(at).filter((m) => !isPeaceful(m)).map((m) => m.threat));
-  return times ? 1 - chancesAt(at, true).reduce((n, c) => (come.has(c.threat) ? n * (1 - Math.min(1, (c.chance * times) / 100)) : n), 1) : 0;
+  const chance = (x: number) => 1 - chancesAt(at, true).reduce((n, c) => (come.has(c.threat) ? n * (1 - Math.min(1, (c.chance * x) / 100)) : n), 1);
+  if (!times) return 0;
+  const helped = outmatched(at) ? Math.min(1, at.level.assist / 100) : 0;
+  return helped * chance(times * EASED) + (1 - helped) * chance(times);
 }
 
 /**

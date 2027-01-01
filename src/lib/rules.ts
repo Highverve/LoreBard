@@ -492,7 +492,7 @@ export function timeLeft(h: Holding, now: { at: number; round: number }, dayMinu
 const SHAKE = 12;
 /** Why a bar changed by itself. Not worth a line each time. */
 export const WITH_TIME = "with time";
-export const quiet = (e: GameEvent) => e.type === "pocket" || (e.type === "coins" && e.reason === THEIR_TILL) || (e.type === "identify" && e.how === "held" && !e.won) || (e.type === "item" && (e.reason === "made" || e.reason === "gathered")) || (e.type === "gather" && e.change === "open") || e.type === "clock" || e.type === "hours" || e.type === "spawn" || (e.type === "quest" && (e.change === "plant" || e.change === "giver")) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
+export const quiet = (e: GameEvent) => e.type === "pocket" || (e.type === "coins" && e.reason === THEIR_TILL) || (e.type === "identify" && e.how === "held" && !e.won) || (e.type === "item" && (e.reason === "made" || e.reason === "gathered")) || (e.type === "gather" && e.change === "open") || e.type === "clock" || e.type === "hours" || e.type === "spawn" || e.type === "assist" || (e.type === "quest" && (e.change === "plant" || (e.change === "giver" && !e.late?.known))) || (e.type === "wear" && !e.say) || (e.type === "thing" && !describeThing(e)) || (e.type === "resource" && e.reason === WITH_TIME);
 
 /** What a merchant with an empty purse gets, to have something to trade with. */
 export const THEIR_TILL = "their till";

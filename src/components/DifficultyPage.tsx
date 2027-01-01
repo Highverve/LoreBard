@@ -8,7 +8,7 @@ import { ConfirmButton, DeleteIcon } from "./form";
 import { changeRules } from "./RulesView";
 
 type Numeric = { [K in keyof Difficulty]-?: Difficulty[K] extends number ? K : never }[keyof Difficulty];
-type Row = { key: Numeric; label: string; title?: string; /** Still counts where nobody fights. */ calm?: boolean } & ({ unit?: "%"; min: number; max: number } | { picks: [number, string][] });
+type Row = { key: Numeric; label: string; title?: string; /** Still counts where nobody fights. */ calm?: boolean } & ({ unit?: "%"; min: number; max: number } | { picks: [number, string][] } | { slide: true });
 
 const percent = { unit: "%" as const, min: 0, max: 1000 };
 const ROWS: { title: string; rows: Row[] }[] = [
@@ -44,6 +44,7 @@ const ROWS: { title: string; rows: Row[] }[] = [
       { key: "xp", label: "XP", ...percent, calm: true },
       { key: "loot", label: "Loot", title: "Containers and the slain", ...percent, calm: true },
       { key: "checks", label: "Checks", title: "Added to the rolls of you and your group", min: -20, max: 20, calm: true },
+      { key: "assist", label: "Assistance", title: "How often what you lack turns up, and fewer foes come where you're outmatched. 0%: never", slide: true, calm: true },
     ],
   },
 ];
@@ -138,6 +139,11 @@ export function DifficultyPage({ world }: { world: World }) {
                                 </option>
                               ))}
                             </select>
+                          ) : "slide" in r ? (
+                            <span className="flex items-center gap-2 text-xs text-muted">
+                              <input type="range" className="w-full min-w-16 accent-amber-500" aria-label={name} disabled={off} min={0} max={100} step={5} value={d[r.key]} onChange={(e) => set(d.id, { [r.key]: Number(e.target.value) })} />
+                              <span className="w-9 text-right tabular-nums">{d[r.key]}%</span>
+                            </span>
                           ) : (
                             <span className="flex items-center gap-1 text-xs text-muted">
                               <NumberField className={field} aria-label={name} disabled={off} integer min={r.min} max={r.max} value={d[r.key]} onChange={(n) => set(d.id, { [r.key]: n })} />

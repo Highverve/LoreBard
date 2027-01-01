@@ -41,6 +41,7 @@ import {
   completions,
   currentStep,
   deriveQuestLog,
+  asItIs,
   offerableQuests,
   questChecks,
   rewardActions,
@@ -59,6 +60,7 @@ import { comeForth } from "./enhance";
 import { MOVED_ON, isSheltered, lastRoll, mayCome, outstayed, rollSpawn, spawnRules, whereNow } from "./spawns";
 import { DEFAULT_DEATH, atZero, daysSurvived, deathNow, deathRules, fallOf, helpedUp, helperOf, hoursOut, isOver, livingGroup, mend, takeLosses, wakePlace, type DeathEvent } from "./death";
 import { comeUpon, unawares, waylaid } from "./ambush";
+import { helpFound, helpOnArrival, passedOn } from "./assist";
 import { ASKS_ALONG, refusedFor } from "./joining";
 import { blamesUnseen, findsTheirs, onGuard, pocketCard } from "./pockets";
 import { ownedBy } from "./owners";
@@ -1343,7 +1345,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
       const active = Object.values(deriveQuestLog(chat, idx)).filter((q) => q.status === "active");
       const step = active.some((q) => { const s = currentStep(q); return !!s && seeksGoods(q, s, chat, world); });
       // A search that finds what an errand asks for has found enough.
-      if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step, world }));
+      if (!active.some((q) => { const s = currentStep(q); return !!s && searchedOut(q, s, chat, resolved, activeText(msg), world); })) resolved.push(...turnsUp({ chat: { ...chat, messages: chat.messages.slice(0, idx) }, place: placeOf(chat, world, chat.currentLocationId), events: resolved, done: activeText(msg), catalog: rules.catalog, level: after[mine.id]?.level ?? 1, sought: step, world, help: () => helpFound({ chat, characters, world, states: after, catalog: rules.catalog }, []) }));
     }
     resolved.splice(0, resolved.length, ...(await withFresh(chatId, resolved, signal)));
     const quests = signal.aborted ? [] : await questStage({ chat, characters, world, settings }, idx, [...(turn?.events ?? []), ...resolved], after, signal, !settled && !acted, early);
@@ -1413,6 +1415,7 @@ const NEWLY = 6;
 async function settleIn(chatId: ID): Promise<boolean> {
   changeOfHours(chatId);
   wildlife(chatId);
+  lendHand(chatId);
   const { chat, world, settings } = context(chatId);
   const place = placeOf(chat, world, chat?.currentLocationId);
   if (!chat || !world || !place || !chat.messages.length || fightOf(chat)) return true;
@@ -1469,6 +1472,21 @@ async function settleIn(chatId: ID): Promise<boolean> {
     state().setGenerating(null);
   }
   return !abort.signal.aborted;
+}
+
+/** Quests whose giver is dead, and who asks them now. */
+function questsLeft(chat: Chat, characters: Record<ID, Character>, states: States, world: World | undefined, log: QuestLog): QuestEvent[] {
+  const heard = Object.values(log).filter((q) => ["offered", "active", "declined"].includes(q.status)).map((q) => ({ quest: q.quest, known: q.status !== "declined" }));
+  const unheard = [...asItIs(chat, questBook(chat.worldId)), ...plantedIn(chat).map((p) => p.quest)].filter((q) => !log[q.id]).map((quest) => ({ quest, known: false }));
+  return passedOn(chat, characters, states, world, [...heard, ...unheard]);
+}
+
+/** What the game does for the group without being asked: what it lacks is near where it arrives, and the quests of the dead go on. */
+function lendHand(chatId: ID) {
+  const { chat, characters, world, settings } = context(chatId);
+  if (!chat?.messages.length || !world || !settings.dmResolveActions || fightOf(chat)) return;
+  const states = deriveStates(chat, characters);
+  addEvents(chatId, [...helpOnArrival({ chat, characters, world, states, catalog: catalogFor(world.id) }), ...questsLeft(chat, characters, states, world, deriveQuestLog(chat))]);
 }
 
 /** What the active quests say, to tell which creatures belong to them. */
@@ -1888,6 +1906,10 @@ async function questStage(
     out.push(...es);
     log = withEvents(log, es, idx);
   };
+  const left = questsLeft(chat, characters, states, world, log);
+  add(left);
+  // Nobody gives up on those because of it.
+  const goesOn = new Set(left.map((e) => e.title));
   add(questChecks(log, chat, events, { world, catalog, done: chat.messages[idx].role === "user" ? activeText(chat.messages[idx]) : undefined }));
   if (chat.messages[idx].role === "user") add(spotted(log, chat, events, world));
   // What was looked at or into may have an errand to it.
@@ -1910,6 +1932,7 @@ async function questStage(
       if (asked && (p.accepts === "yes" || p.step === "done" || p.ended === "completed")) add([{ type: "quest", change: "accept", questId: asked.quest.id, title: asked.quest.title }]);
       const q = activeQuests(log).find((x) => x.quest.title === p.quest);
       if (!q) continue;
+      if (goesOn.has(p.quest) && (p.ended === "failed" || p.step === "failed")) continue;
       const s = currentStep(q);
       const from = chat.messages[idx].role === "user" ? events : missedBefore(chat, idx);
       const said = !!s && !!from && onlySaid(s, [...from, ...events.filter((e) => e.type === "item")], chat.playerCharacterId);

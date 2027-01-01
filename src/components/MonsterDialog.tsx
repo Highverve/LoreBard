@@ -230,11 +230,16 @@ function Editor({ original, onClose }: { original: Monster; onClose: () => void 
                 </select>
               </Field>
               <Field label="Speaks">
-                <label className="flex h-[34px] items-center gap-2 text-sm text-muted">
-                  <input type="checkbox" className="accent-amber-500" checked={d.speaks} onChange={(e) => patch({ speaks: e.target.checked })} /> Can talk
-                </label>
+                <select className="field" value={!d.speaks ? "none" : d.mind ? "mind" : "voice"} onChange={(e) => patch({ speaks: e.target.value !== "none", mind: e.target.value === "mind" || undefined })}>
+                  <option value="none">None</option>
+                  <option value="voice">Voice</option>
+                  <option value="mind">Mind</option>
+                </select>
               </Field>
             </div>
+            <Field label="Manner of speech">
+              <input className="field" placeholder="in smells and pictures" title="Also how it comes across to someone an effect lets understand it" value={d.talk ?? ""} onChange={(e) => patch({ talk: e.target.value || undefined })} />
+            </Field>
             <div className="grid grid-cols-[auto_auto_1fr] items-end gap-2">
               <Field label="HP">
                 <label className="relative block w-24" title={`Usual for ${t.label}: ${t.hp.join("-")}`}>

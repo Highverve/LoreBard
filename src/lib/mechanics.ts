@@ -45,6 +45,7 @@ import { craftingOf, isEnchanter, recipesOf, discoverDc, DISCOVER_MINUTES, FINE,
 import { gatherAbility, gatherDc, GATHERED, gatheringOf, goesLeft, goesUp, goText, mostGoes, spotOf, toolFor, toolText } from "./gathering";
 import { between, RESOURCE, rollItems, worldLoot } from "./loot";
 import { isMerchant, lineList, lastVisit, pickWares } from "./shop";
+import { noticeAt } from "./errands";
 import { asLeft, boundTo, curseNames, cursesOf, inspectDc, knownDefects, liftsOne, notices, toLift, triedAlready, veilOf } from "./unknown";
 import { applyThing, bodiesAt, bodyIn, coinsHere, deedRoll, deedsFor, deriveThings, describeThing, drawContents, drawSpoils, findHere, groundOf, holdText, isClothes, isGround, isLeft, looseMeant, named, theThing, thingsAt, wareFields, type Deed, type Hold, type SceneThings, type ThingNow } from "./things";
 
@@ -786,7 +787,8 @@ function doDeed(a: Extract<Action, { kind: "thing" }>, actor: Character, ctx: Re
     case "take": {
       const listed = catalogMatch(ctx.catalog ?? [], x.name);
       set({ gone: true, how: "taken" });
-      push({ type: "item", actorId: actor.id, itemName: x.name, delta: 1, reason: "taken", item: listed ? copyFields(listed) : { name: x.name, description: x.text, ...guessItem(x.name) } });
+      const reads = noticeAt(ctx.chat, x.id);
+      push({ type: "item", actorId: actor.id, itemName: x.name, delta: 1, reason: "taken", item: reads ? { name: x.name, description: x.text, kind: "misc", reads } : listed ? copyFields(listed) : { name: x.name, description: x.text, ...guessItem(x.name) } });
       return;
     }
   }

@@ -286,6 +286,10 @@ export interface Monster {
   body?: ID;
   /** Can talk; otherwise it only acts and makes sounds. */
   speaks: boolean;
+  /** It talks without a voice, straight into the mind of the one you play. */
+  mind?: boolean;
+  /** How it comes across when it talks, or would if it were understood: "in smells and pictures". */
+  talk?: string;
   homes?: Homes;
   /** When it is about. Unset: day and night. */
   active?: "day" | "night";
@@ -379,6 +383,8 @@ export interface Owned {
 export interface Item {
   id: ID;
   name: string;
+  /** The errand written on it, which can be read again. */
+  reads?: ID;
   description: string;
   kind: ItemKind;
   quantity: number;
@@ -664,6 +670,8 @@ export interface Effect {
   liftsAll?: boolean;
   /** Fills a bar of one item they carry: a repair, a refill. */
   restores?: { key: string; amount: number };
+  /** They and creatures of these types understand each other; on a creature, everyone understands it. An empty list: every type. */
+  speech?: string[];
   /** They won't strike whoever did this to them. */
   calm?: boolean;
   /** Being hurt ends it. */
@@ -788,6 +796,8 @@ export interface Rules {
   itemActions?: ItemAction[];
   /** Saved since there was Give: without it in the list, it was taken out on purpose. */
   gives?: true;
+  /** The effect of understanding creatures has been added to the list. */
+  talks?: true;
   /** Empty: the classic six. */
   attributes: AttributeDef[];
   actions: RuleAction[];
@@ -1726,6 +1736,8 @@ export interface Message {
   told?: ID;
   /** For a character's reply: what the game had them say or do in it, kept for writing it again. Never shown. */
   cue?: string;
+  /** A creature's line only these took in: to the others it said nothing. */
+  heard?: ID[];
   /** Words spoken in a fight outside anyone's turn: no action comes with them. */
   aside?: boolean;
   swipes: Swipe[];

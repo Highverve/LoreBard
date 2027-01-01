@@ -68,6 +68,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
   const picturing = usePictureBusy((b) => !!b[`msg:${message.id}`]);
   const [zoomed, setZoomed] = useState(false);
   const veil = useVeil(chatId);
+  const heardBy = useStore((s) => (message.heard ?? []).map((id) => s.characters[id]?.name).filter(Boolean).join(", "));
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -185,6 +186,7 @@ export const MessageItem = memo(function MessageItem({ chatId, message, isLast, 
           <span className="shrink-0 whitespace-nowrap font-display text-[15px] font-semibold" style={{ color }}>
             {name}
           </span>
+          {message.heard && <span className="min-w-0 truncate text-[11px] text-muted">only {heardBy} understands</span>}
           {swipeData?.direction && (
             <span
               className="min-w-0 truncate rounded-full border border-arcane/30 bg-arcane/10 px-2 py-0.5 text-[11px] text-arcane"

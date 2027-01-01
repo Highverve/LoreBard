@@ -256,7 +256,7 @@ function MonsterCard({ monster: m, worldNames, onOpen }: { monster: Monster; wor
       {m.description && <p className="line-clamp-2 font-serif text-[13px] leading-snug text-parchment/75">{m.description}</p>}
       <div className="mt-auto flex w-full items-center gap-2 text-[11px] text-muted">
         <span className="truncate">{worldNames.length ? worldNames.join(" · ") : "Any world"}</span>
-        {m.speaks && <span className="ml-auto shrink-0">Speaks</span>}
+        {m.speaks && <span className="ml-auto shrink-0">{m.mind ? "Mind speech" : "Speaks"}</span>}
       </div>
     </button>
   );

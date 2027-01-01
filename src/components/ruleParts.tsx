@@ -5,6 +5,8 @@ import type { ActionUses, BarChange, Effect, EffectUse, Rules, Spell } from "../
 import { newId } from "../lib/defaults";
 import { attributeOf, attributesOf, barName, cleanAmount, effectDoes, effectLasts, effectOf, forTarget, lengthText, stays } from "../lib/rules";
 import { canGo, goesOn } from "../lib/enchant";
+import { MONSTER_TYPES } from "../lib/monsters";
+import { useStore } from "../store";
 import { NumberField } from "./NumberField";
 import { Field } from "./form";
 
@@ -386,10 +388,31 @@ export function EffectForm({ effect: e, onChange, rules, worn = false, shared = 
           <div className="flex flex-wrap gap-4">
             <Tick on={!!e.held} onChange={(v) => patch({ held: v || undefined })} label="Can't act in a fight" />
             <Tick on={!!e.calm} onChange={(v) => patch({ calm: v || undefined })} label="Won't strike whoever did it" />
+            <Tick on={!!e.speech} onChange={(v) => patch({ speech: v ? [] : undefined })} label="Understands creatures" title="On a creature: everyone understands it" />
             {worn && <Tick on={!!e.stuck} onChange={(v) => patch({ stuck: v || undefined })} label="Can't be taken off" />}
           </div>
+          {e.speech && <CreatureTypes picked={e.speech} onChange={(speech) => patch({ speech })} />}
         </>
       )}
+    </div>
+  );
+}
+
+/** Types of creature, the bestiary's own among them. None picked: all of them. */
+function CreatureTypes({ picked, onChange }: { picked: string[]; onChange: (v: string[]) => void }) {
+  const monsters = useStore((s) => s.monsters);
+  const all = [...new Set([...MONSTER_TYPES, ...Object.values(monsters).map((m) => m.type.trim()).filter(Boolean), ...picked])];
+  const on = (t: string) => !picked.length || picked.includes(t);
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {all.map((t) => {
+        const next = all.filter((x) => (x === t ? !on(t) : on(x)));
+        return (
+          <button key={t} type="button" aria-pressed={on(t)} disabled={!next.length} className={`rounded-full border px-2.5 py-1 text-xs transition ${on(t) ? "border-ember/50 bg-ember/10 text-parchment" : "border-white/10 text-muted hover:border-white/30"}`} onClick={() => onChange(next.length === all.length ? [] : next)}>
+            {t}
+          </button>
+        );
+      })}
     </div>
   );
 }

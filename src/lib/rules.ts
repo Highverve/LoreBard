@@ -74,6 +74,7 @@ export const BUILT_IN_EFFECTS: Effect[] = [
   fx("blunted", "Worn weapon", "Their weapon is worn and lands less surely", "cured", { hit: -1 }),
   fx("battered", "Worn gear", "What they wear is battered and gives less cover", "cured", { armor: -1 }),
   fx("inspired", "Inspired", "Heartened, and carrying it in their bearing", { n: 1, unit: "hours" }, { good: true, hit: 1, abilities: { cha: 2 } }),
+  fx("creature-speech", "Creature speech", "The sounds and moves of creatures make sense, and they understand in turn", { n: 1, unit: "hours" }, { good: true, speech: ["Beast", "Fey", "Elemental", "Plant"] }),
 ];
 
 /** What can be wrong with an item: a cost, and mostly something in return. They hold while it's worn or held. */
@@ -110,7 +111,7 @@ export const ITEM_BARS: ItemBar[] = [
 ];
 
 /** (This file and itemactions.ts need each other: its list may not be there yet while this one loads.) */
-export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, get itemActions() { return ITEM_ACTIONS; }, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS, gives: true };
+export const DEFAULT_RULES: Rules = { bars: [], itemBars: ITEM_BARS, get itemActions() { return ITEM_ACTIONS; }, attributes: [], actions: [], effects: BUILT_IN_EFFECTS, defects: BUILT_IN_DEFECTS, gives: true, talks: true };
 
 const WEAR = new Set(["fx:repaired", "fx:blunted", "fx:battered"]);
 const whole = new WeakMap<Rules, Rules>();
@@ -123,9 +124,9 @@ function withGive({ itemActions: l, gives }: Rules) {
 }
 /** Rules saved before there were defects, or bars on items, get the built-in ones and the effects that go with them. Once saved again they keep their own lists. */
 function completed(r: Rules): Rules {
-  if (r.defects && r.itemBars && r.itemActions && r.gives) return r;
+  if (r.defects && r.itemBars && r.itemActions && r.gives && r.talks) return r;
   let out = whole.get(r);
-  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id))) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: !r.itemBars ? ITEM_BARS : r.itemActions || r.itemBars.some((b) => b.key === "fuse") ? r.itemBars : [...r.itemBars, ITEM_BARS.find((b) => b.key === "fuse")!], itemActions: withGive(r), gives: true }));
+  if (!out) whole.set(r, (out = { ...r, effects: [...r.effects, ...BUILT_IN_EFFECTS.filter((e) => ((!r.defects && e.lifts) || (!r.itemBars && WEAR.has(e.id)) || (!r.talks && e.speech)) && !r.effects.some((x) => x.id === e.id))], defects: r.defects ?? BUILT_IN_DEFECTS, itemBars: !r.itemBars ? ITEM_BARS : r.itemActions || r.itemBars.some((b) => b.key === "fuse") ? r.itemBars : [...r.itemBars, ITEM_BARS.find((b) => b.key === "fuse")!], itemActions: withGive(r), gives: true, talks: true }));
   return out;
 }
 export const rulesOf = (world?: Pick<World, "rules">): Rules => (world?.rules ? completed(world.rules) : DEFAULT_RULES);
@@ -259,6 +260,7 @@ export function effectDoes(e: Effect, rules: Rules): string {
     e.helps?.with.trim() && e.helps.amount && `${n0(e.helps.amount)} on rolls ${/^to /i.test(e.helps.with.trim()) ? "" : "about "}${e.helps.with.trim()}`,
     e.held && "can't act",
     e.calm && "won't strike whoever did it",
+    e.speech && `understands creatures${e.speech.length ? ` (${e.speech.join(", ").toLowerCase()})` : ""}`,
     e.stuck && "can't be taken off",
     e.restores && `${signed(`${e.restores.amount}`)} ${rules.itemBars?.find((b) => b.key === e.restores!.key)?.name ?? e.restores.key} on one item`,
     e.lifts && (e.liftsAll ? "removes every defect" : "removes one item's defects"),

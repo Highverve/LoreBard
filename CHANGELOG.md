@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Creature speech**: creatures can talk aloud, straight into your mind, or only to someone who understands them.
+  - Speaks on a creature is now None, Voice or Mind. Mind speech reaches only the character you play. Creatures you have keep what they had.
+  - Manner of speech says how it comes across ("in smells and pictures"). New creatures get one written.
+  - Effects can let someone understand creatures, all of them or only the types you pick. Put one on an action, a potion or something worn. On a creature itself, it lets everyone understand that creature.
+  - Every world gets such an effect to start from: Creature speech, for beasts, fey, elementals and plants.
+  - Those who don't understand a creature miss its words, and a line under its name shows who does. A simple creature speaks simply and knows only its own world.
+  - Creatures you can understand can also agree to a truce, be asked along, or take part in a contest.
+  - A creature that can talk answers first when you speak to it.
+- **Read notices**: notices have a Read button, on the wall and in your pack, which opens their quest card again and takes nothing. So do letters and notes found in containers.
+  - Typing that you read it does the same.
+  - "Not now" hides a notice's card, and only the latest one shows.
 - **Assistance**: the game notices what your group lacks compared with how it set out, and sometimes helps.
   - Someone at half health or less, or with another bar that far off? Containers, slain foes that carry things and searches may hold something for it. Bars that start empty count once they fill up.
   - Only as much as is missing: each item the group has for it counts for one of those who are low. What was found and left lying nearby counts too, so nobody stocks up this way.

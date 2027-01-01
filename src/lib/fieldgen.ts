@@ -220,7 +220,7 @@ export function writeMonsterField(settings: Settings, m: Monster, field: Monster
   const t = threatOf(m.threat);
   const context = [
     worldBlock(world),
-    `## ${m.name || "Unnamed"}\n${t.label} ${m.type}, level ${m.level}. ${m.speaks ? "It can talk." : "It can't talk."}${m.attacks.length ? ` Attacks: ${m.attacks.map((a) => a.name).filter(Boolean).join(", ")}.` : ""}`,
+    `## ${m.name || "Unnamed"}\n${t.label} ${m.type}, level ${m.level}. ${m.speaks ? (m.mind ? "It talks straight into minds, without a sound." : "It can talk.") : "It can't talk."}${m.attacks.length ? ` Attacks: ${m.attacks.map((a) => a.name).filter(Boolean).join(", ")}.` : ""}`,
     field === "behavior" && m.description.trim() ? `Description: ${m.description.trim()}` : "",
   ]
     .filter(Boolean)

@@ -3,7 +3,8 @@ import { Medal, X } from "lucide-react";
 import type { ID } from "../types";
 import { useStore } from "../store";
 import { startContest } from "../lib/engine";
-import { isMonsterCharacter } from "../lib/monsters";
+import { deriveStates } from "../lib/mechanics";
+import { talks } from "../lib/speech";
 import { isPresent } from "../lib/scene";
 import { useChatCharacters } from "./useChatCharacters";
 
@@ -12,7 +13,7 @@ export function useRivals(chatId: ID) {
   const chat = useStore((s) => s.chats[chatId]);
   const characters = useChatCharacters(chatId);
   if (!chat?.playerCharacterId) return [];
-  return chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId && characters[p.characterId]).map((p) => characters[p.characterId]).filter((c) => !isMonsterCharacter(c) || !!chat.monsters?.find((m) => m.id === c.id)?.sheet.speaks);
+  return chat.participants.filter((p) => isPresent(p) && p.characterId !== chat.playerCharacterId && characters[p.characterId]).map((p) => characters[p.characterId]).filter((c) => talks(chat, characters, c.id, () => deriveStates(chat, characters)));
 }
 
 /** Begins a contest of any kind: who with, and what it's about. */

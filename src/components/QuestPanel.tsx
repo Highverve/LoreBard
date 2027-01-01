@@ -9,6 +9,7 @@ import { activeQuests, currentStep, deriveQuestLog, offerableQuests, type ChatQu
 import { tierInfo } from "../lib/quests";
 import { placeOf } from "../lib/scene";
 import { abandonQuest, acceptQuest, declineQuest, keepQuest, takeQuest, tickStep } from "../lib/engine";
+import { noticeFor } from "../lib/errands";
 import { Avatar } from "./Avatar";
 import { PanelSection } from "./PanelSection";
 
@@ -226,8 +227,12 @@ export function QuestOfferCard({ chatId, messageId, event, fresh }: { chatId: ID
   const at = chat?.messages.findIndex((m) => m.id === messageId) ?? -1;
   const q = log[event.questId];
   const open = q?.status === "offered" && q.at === at;
+  // A notice can be read again, so there is only ever its latest card, and none once it's put aside.
+  const notice = useMemo(() => !!chat && !!noticeFor(chat, event.questId), [chat, event.questId]);
+  const later = notice && !!chat?.messages.slice(at + 1).some((m) => m.swipes[m.activeSwipe]?.events?.some((e) => e.type === "quest" && e.change === "offer" && e.questId === event.questId));
   const t = tierInfo(event.quest.tier);
   const status = !q || (q.at !== at && q.status === "offered") ? null : q.status === "declined" ? "Turned down for now" : q.status === "offered" ? null : q.status === "active" ? "Accepted" : q.status === "completed" ? "Completed" : q.status === "failed" ? "Failed" : "Given up";
+  if (later || (notice && q?.status === "declined")) return null;
   return (
     <motion.div
       initial={fresh ? { opacity: 0, y: 8, scale: 0.97 } : false}

@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Anvil, Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Pickaxe, Search, Skull } from "lucide-react";
+import { Anvil, Archive, Box, Coins, DoorClosed, DoorOpen, Flame, FlameKindling, Hammer, Hand, KeyRound, Lock, Package, PackageOpen, Pickaxe, ScrollText, Search, Skull } from "lucide-react";
 import type { ID, Workstation } from "../types";
 import { useStore } from "../store";
-import { goGather, useThing } from "../lib/engine";
+import { goGather, readNotice, useThing } from "../lib/engine";
+import { noticeAt } from "../lib/errands";
 import { chatTime } from "../lib/calendar";
 import { gatheringOf, goesLeft, mostGoes, PICKED_CLEAN, spotOf } from "../lib/gathering";
 import { deriveStates, isDead } from "../lib/mechanics";
@@ -74,7 +75,7 @@ export function ThingsPanel({ chatId, part }: { chatId: ID; part: "objects" | "g
           <div className="space-y-1.5">
             <AnimatePresence initial={false}>
               {here.map((t, at) => (
-                <ThingRow at={at} name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} spot={spot(t)} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
+                <ThingRow at={at} name={veil.hide(t.thing.name)} key={t.thing.id} t={t} station={stationOf(t.thing, crafting)} onCraft={setCraft} spot={spot(t)} picture={chat.itemIcons?.[iconKey(t.thing.name)]} open={open === t.thing.id} onOpen={() => setOpen((o) => (o === t.thing.id ? null : t.thing.id))} disabled={busy || !player} onRead={noticeAt(chat, t.thing.id) && !t.broken ? () => readNotice(chatId, noticeAt(chat, t.thing.id)!) : undefined} onDeed={(d) => (d === "search" && t.filled ? setHold(t.thing.id) : useThing(chatId, t.thing.id, d))} />
               ))}
             </AnimatePresence>
           </div>
@@ -141,7 +142,7 @@ interface Spot {
   onGather: () => void;
 }
 
-function ThingRow({ at, t, name, picture, open, onOpen, disabled, onDeed, station, onCraft, spot }: { /** Its place in the list: only when that changes does it slide, not when a window it's in is moved. */ at: number; spot?: Spot; station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
+function ThingRow({ at, t, name, picture, open, onOpen, disabled, onDeed, onRead, station, onCraft, spot }: { onRead?: () => void; /** Its place in the list: only when that changes does it slide, not when a window it's in is moved. */ at: number; spot?: Spot; station?: Workstation; onCraft: (key: string) => void; t: ThingNow; /** As it may be shown. */ name: string; picture?: string; open: boolean; onOpen: () => void; disabled: boolean; onDeed: (d: Deed) => void }) {
   const x = t.thing;
   const url = useImage(spot?.icon ?? picture);
   const Icon = spot ? Pickaxe : t.locked ? Lock : x.light ? Flame : x.holds ? (t.open ? PackageOpen : Package) : x.opens ? (t.open ? DoorOpen : DoorClosed) : Box;
@@ -194,6 +195,11 @@ function ThingRow({ at, t, name, picture, open, onOpen, disabled, onDeed, statio
                     <Anvil size={12} /> Craft
                   </button>
                 )}
+                {onRead && (
+                  <button disabled={disabled} onClick={onRead} className="flex items-center gap-1.5 rounded-lg border border-ember/30 bg-ember/10 px-2 py-1 text-xs text-ember transition hover:bg-ember/20 disabled:opacity-40">
+                    <ScrollText size={12} /> Read
+                  </button>
+                )}
                 {deedsFor(t).map((d) => {
                   const { label, icon: I } = DEED[d];
                   const roll = deedRoll(x, d);
@@ -212,7 +218,7 @@ function ThingRow({ at, t, name, picture, open, onOpen, disabled, onDeed, statio
                     </button>
                   );
                 })}
-                {deedsFor(t).length === 0 && !spot && !(station && !t.broken) && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
+                {deedsFor(t).length === 0 && !onRead && !spot && !(station && !t.broken) && <span className="text-[11px] text-muted">There is nothing more to do with it.</span>}
               </div>
             </div>
           </motion.div>

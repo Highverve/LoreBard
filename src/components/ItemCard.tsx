@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ScrollText } from "lucide-react";
 import type { Character, Item, ItemAction, Rules } from "../types";
 import { workText } from "../lib/enchant";
 import { rarityOf } from "../lib/items";
@@ -24,7 +25,9 @@ export interface CardAnchor {
 }
 
 /** What an item is and what can be done with it, right under its row, over the rows below. */
-export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tried, fighting, others, mates, stolen, count, onAct, onClose }: {
+export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tried, fighting, others, mates, stolen, count, onAct, onRead, onClose }: {
+  /** There is a quest written on it. */
+  onRead?: () => void;
   anchor: CardAnchor;
   item: Item;
   /** As it is known: an unknown thing goes by its plain name. */
@@ -121,7 +124,7 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
   const bars = known ? barsOn(i, rules) : [];
   const lit = (i.pieces ?? []).filter(isOn).length;
   const word = switchWord(i, rules);
-  const acts = actionsNow(i, rules);
+  const acts = actionsNow(i, rules).filter((a) => !(onRead && a.does === "use"));
   const aimed = acts.some((a) => a.target && a.does !== "give");
   const near = [...others.filter((o) => mates.includes(o.id)), ...others.filter((o) => !mates.includes(o.id))];
   const taker = near.find((o) => o.id === to) ?? near[0];
@@ -188,6 +191,11 @@ export function ItemCard({ anchor, item: i, shown, c, rules, picture, locked, tr
             </label>
           )}
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {onRead && (
+              <button type="button" onClick={onRead} className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/4 px-2.5 py-1 text-parchment transition hover:border-ember/50 hover:bg-ember/15">
+                <ScrollText size={11} /> Read
+              </button>
+            )}
             {acts.map((a) => {
               const no = why(a);
               const Icon = a.type ? typeIcon(typeOf({ type: a.type } as Parameters<typeof typeOf>[0], rules)) : null;

@@ -8,6 +8,7 @@ import type { CatalogItem, Character, Chat, ID, Item, Monster, MonsterInstance, 
 import { PALETTE, newId, preset } from "./defaults";
 import { toInventoryItem } from "./items";
 import { isGone } from "./scene";
+import { speechText } from "./speech";
 
 export interface ThreatInfo {
   key: Threat;
@@ -256,9 +257,7 @@ export function monsterCharacter(i: MonsterInstance): Character {
     personality:
       `${s.behavior || (s.threat === "harmless" ? "Timid: it keeps its distance and flees if threatened." : "Hostile.")} ` +
       (s.threat === "harmless" ? "It is no threat: it never starts a fight, and only bites or kicks to get away. " : "") +
-      (s.speaks
-        ? "It can talk, in its own way."
-        : "It cannot speak: it acts, moves and makes sounds (growls, hisses, shrieks), but never says words. Write only what it does, in *asterisks*."),
+      speechText(s),
     sensitivity: 0,
     exampleDialogue: "",
     greeting: "",

@@ -965,7 +965,8 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     armorClass: number;
     hp: number;
     abilities: Record<string, number>;
-    speaks: boolean;
+    speaks: "none" | "voice" | "mind";
+    talk: string;
     build: string;
     attacks: { name: string; description: string; dice: string; uses: number; leaves: string }[];
   }>({
@@ -984,7 +985,8 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
         armorClass: int,
         hp: int,
         abilities: { type: "object", properties: Object.fromEntries(ABILITIES.map((a) => [a, int])), required: ABILITIES },
-        speaks: { type: "boolean" },
+        speaks: { type: "string", enum: ["none", "voice", "mind"] },
+        talk: str,
         build: { type: "string", enum: builds.map((b) => b.word) },
         attacks: {
           type: "array",
@@ -993,7 +995,7 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
           items: { type: "object", properties: { name: str, description: str, dice: str, uses: int, leaves: { type: "string", enum: ["", ...rulesOf(world).effects.filter((e) => !e.good).map((e) => e.name)] } }, required: ["name", "description", "dice", "uses", "leaves"] },
         },
       },
-      required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "build", "attacks"],
+      required: ["description", "picture", "behavior", "level", "armorClass", "hp", "abilities", "speaks", "talk", "build", "attacks"],
     },
     messages: [
       {
@@ -1004,7 +1006,8 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
 - behavior: 1-2 sentences on how it acts and fights: ambush, swarm, flee when hurt, guard its lair, toy with prey.
 - A ${t.label.toLowerCase()} is usually level ${t.level.join("-")}, HP ${t.hp.join("-")}, AC ${t.ac.join("-")}, attacks around ${t.dice}.
 - abilities 1-30 (10 is an average person).
-- speaks: true only if it can talk (most beasts can't).
+- speaks: voice if it can talk aloud, even crudely; mind if it speaks straight into minds, which is rare; none for all others, such as most beasts.
+- talk: how it talks, in 3 to 8 words; for one that can't, how its meaning would come across to someone who understood it ("in smells and pictures", "slow as stone, one word at a time").
 - build: its body: ${builds.map((b) => `${b.word} (${b.says})`).join("; ")}.
 - attacks: 1-3, each with dice like "1d6+2" for the damage it does. uses: how often in one fight; 0 for as often as it likes, which is most attacks; 1-2 only for one mighty blow, such as a dragon's breath, whose dice may then be about double. The first attack is always 0. leaves: the effect a hit leaves (a venomous bite: Poisoned; a web: Restrained), or "" for most.`,
       },
@@ -1027,7 +1030,9 @@ export async function writeMonster(settings: Settings, idea: MonsterIdea, world?
     armorClass: clampTo(r.armorClass ?? 0, t.ac),
     hp: clampTo(r.hp ?? 0, t.hp),
     abilities,
-    speaks: !!r.speaks,
+    speaks: r.speaks === "voice" || r.speaks === "mind",
+    ...(r.speaks === "mind" && { mind: true }),
+    ...(r.talk?.trim() && { talk: r.talk.trim().replace(/\.$/, "").slice(0, 120) }),
     ...(builds.some((b) => b.word === r.build) && { body: builds.find((b) => b.word === r.build)!.id }),
     ...(await writeHome(settings, { ...idea, description: r.description, behavior: r.behavior }, world, others, signal)),
     attacks: attacks.length ? attacks : [attack("Attack", t.dice)],

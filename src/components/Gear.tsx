@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { readNotice } from "../lib/engine";
+import { noticeOn } from "../lib/errands";
 import { Bandage, BookOpen, FlaskConical, Footprints, Gem, Hammer, Hand, HardHat, Link2, Package, PersonStanding, Shirt, Swords, X } from "lucide-react";
 import type { BodySlot, Character, Item, ItemAction, ParticipantState } from "../types";
 import { useStore } from "../store";
@@ -69,6 +71,7 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
 
   const ours = !!chat?.participants.some((p) => p.characterId === c.id && p.status === "group") || chat?.playerCharacterId === c.id;
   const held = card && st.inventory.find((i) => i.id === card.id);
+  const notice = chat && held && ours ? noticeOn(chat, held) : undefined;
 
   return (
     <div ref={box} className="space-y-2 px-1 pb-1">
@@ -88,6 +91,7 @@ export function Gear({ chatId, c, st, locked, others, onWear, onAct, onCraft }: 
           mates={chat?.participants.filter((p) => p.status === "group").map((p) => p.characterId) ?? []}
           stolen={ours && held.owners ? veil.hide(held.owners.map((o) => o.name).join(", ")) : undefined}
           count={held.quantity}
+          onRead={notice ? () => (setCard(null), readNotice(chatId, notice)) : undefined}
           onAct={(a, more) => (setCard(null), onAct(held, a, more))}
           onClose={() => setCard(null)}
         />

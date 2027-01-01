@@ -4,7 +4,7 @@
  * comes there, and kept in the story as "plant" events. Nobody hears of one
  * until they talk to the right person or look at the right thing.
  */
-import type { Character, Chat, CrowdMember, GameEvent, ID, Quest, QuestEvent, Thing, World } from "../types";
+import type { Character, Chat, CrowdMember, GameEvent, ID, Item, Quest, QuestEvent, Thing, World } from "../types";
 import { formerLabels, isGroup, sameLabel } from "./alike";
 import { newId } from "./defaults";
 import { xpRules } from "./levels";
@@ -66,19 +66,36 @@ function speaksOf(text: string, name: string): boolean {
   return said.includes(` ${n.join(" ")} `) || new RegExp(` (the|that|this|a|an|its) (\\p{L}+ )?${n[n.length - 1]} `, "u").test(said);
 }
 
+const PAPER = /\b(notice|poster|bill|sign|note|message|board|plaque|parchment|letter|list|flyer|placard|scrawl|carving|inscription|screen|display)\b/i;
+/** Something with its errand written on it: a notice, or a letter from a crate, but no locket. */
+const readable = (p: Planted) => p.by === "notice" || (p.by === "inside" && PAPER.test(p.name));
+export const offerOf = (p: Planted): QuestEvent => ({ type: "quest", change: "offer", questId: p.questId, title: p.title, quest: p.quest, invented: true });
+/** The notice a quest was read from, if it was. */
+export const noticeFor = (chat: Chat, questId: ID) => plantedIn(chat).find((p) => p.questId === questId && readable(p));
+/** The quest to be read on an object. */
+export const noticeAt = (chat: Chat, thingId: ID): ID | undefined => plantedIn(chat).find((p) => p.by === "notice" && p.thingId === thingId)?.questId;
+/** The quest to be read on something carried. (Those taken before that was noted down go by their name, among those that came up.) */
+export function noticeOn(chat: Chat, i: Pick<Item, "name" | "reads">): ID | undefined {
+  if (i.reads) return noticeFor(chat, i.reads)?.questId;
+  const log = deriveQuestLog(chat);
+  return plantedIn(chat).filter((p) => readable(p) && log[p.questId] && sameName(p.name, i.name)).pop()?.questId;
+}
+
 /** What the player's words and deeds bring to light: an errand on something looked at, or in something looked into. */
-export function comesUp(chat: Chat, log: QuestLog, events: GameEvent[], text = ""): GameEvent[] {
+export function comesUp(chat: Chat, log: QuestLog, events: GameEvent[], text = "", carried: Item[] = []): GameEvent[] {
   if (events.some((e) => e.type === "move")) return [];
-  return waiting(chat, log).flatMap((p): GameEvent[] => {
+  // Put aside before, and read again.
+  const again = !/\b(?:re-?)?read(?:s|ing)?\b/i.test(text) ? [] : plantedIn(chat).filter((p) => readable(p) && log[p.questId]?.status === "declined" && speaksOf(text, p.name) && ((p.by === "notice" && p.placeId === chat.currentLocationId) || carried.some((i) => noticeOn(chat, i) === p.questId)));
+  return [...again.slice(0, 1).map(offerOf), ...waiting(chat, log).flatMap((p): GameEvent[] => {
     if (p.by === "person" || !p.thingId) return [];
-    const offer: GameEvent = { type: "quest", change: "offer", questId: p.questId, title: p.title, quest: p.quest, invented: true };
+    const offer = offerOf(p);
     if (p.by === "inside") {
       if (!events.some((e) => e.type === "thing" && e.change === "hold" && e.holdId === p.thingId && e.fill)) return [];
-      return [{ type: "thing", change: "hold", holdId: p.thingId, items: [{ name: p.name, quantity: 1, kind: "quest", description: p.quest.hook }] }, offer];
+      return [{ type: "thing", change: "hold", holdId: p.thingId, items: [{ name: p.name, quantity: 1, kind: "quest", description: p.quest.hook, reads: p.questId }] }, offer];
     }
     const touched = events.some((e) => e.type === "thing" && e.change === "set" && e.thingId === p.thingId);
     return touched || speaksOf(text, p.name) ? [offer] : [];
-  });
+  })];
 }
 
 /** What the model says of an errand (see lib/errandgen.ts). */
@@ -90,7 +107,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function plant(e: RawErrand, a: { world: World; placeId: ID; box?: Thing }): GameEvent[] {
   const now = Date.now();
   const plain = e.name.trim().replace(/^(a|an|the)\s+/i, "").replace(/[.:;]+$/, "");
-  const shown = e.found === "notice" && !/\b(notice|poster|bill|sign|note|message|board|plaque|parchment|letter|list|flyer|placard|scrawl|carving|inscription|screen|display)\b/i.test(plain) ? `${plain.replace(/^\p{Lu}+:\s*/u, "")} Notice` : plain;
+  const shown = e.found === "notice" && !PAPER.test(plain) ? `${plain.replace(/^\p{Lu}+:\s*/u, "")} Notice` : plain;
   const name = shown === shown.toUpperCase() ? shown.toLowerCase().replace(/(^|\s)\p{L}/gu, (x) => x.toUpperCase()) : shown;
   const person = e.found === "person";
   const steps = e.steps.map((s) => s.trim()).filter(Boolean);

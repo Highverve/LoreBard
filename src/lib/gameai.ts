@@ -20,6 +20,7 @@ import { heft } from "./arms";
 import { rankBonus, wield } from "./weapons";
 import { isPresent } from "./scene";
 import { scoreOf } from "./relations";
+import { talks } from "./speech";
 
 export type OptionKind = "talk" | "attack" | "hinder" | "heal" | "call" | "flee" | "truce";
 
@@ -140,7 +141,7 @@ export function optionsFor(ctx: Actors & { states: States }, actorId: ID, upto =
 
   const beast = isMonsterCharacter(me);
   const timid = harmless(chat, actorId);
-  const speaks = !beast || !!chat.monsters?.find((m) => m.id === actorId)?.sheet.speaks;
+  const speaks = talks(chat, characters, actorId, states);
   // A fight under way keeps its sides, however long ago the first blow fell.
   const then = { ...chat, messages: chat.messages.slice(0, upto) };
   const fight = fightOf(then);

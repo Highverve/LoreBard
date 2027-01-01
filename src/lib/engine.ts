@@ -11,6 +11,7 @@ import type { CatalogItem, CrowdMember, Aim, Chat, Character, FightIntent, GameE
 import { newId } from "./defaults";
 import { coverWith, streamChat, type ChatMessage } from "./llm";
 import { asLeft, knownDefects, toldPlainly, veilOf, type Veil } from "./unknown";
+import { talks, tongueOf, voiced } from "./speech";
 import { anotherLook, firstLook, metSoFar, namesGiven, strangersIn } from "./strangers";
 import { beatOf, activeText, beatEnd, beatPrompt, buildPrompt, copyOf, withoutCopy, wholeSentences, cleanReply, crowdLabel, playerOf, replyLength, type Speaker } from "./prompt";
 import { LEFT_BEHIND, endLine, SNEAK, endEvent, fightChange, fightOf, fightsHere, isEndCard, isLatest, kinOf, struckNow, sidesOf, startEvent, stillToAct } from "./combat";
@@ -53,7 +54,7 @@ import {
 } from "./questlog";
 import { isNight } from "./climate";
 import { writeErrands } from "./errandgen";
-import { comesUp, errandsOf, handOver, neededHere, plant, plantedIn } from "./errands";
+import { comesUp, errandsOf, handOver, neededHere, noticeFor, offerOf, plant, plantedIn } from "./errands";
 import { peopleHere } from "./population";
 import { difficultyOf } from "./difficulty";
 import { comeForth } from "./enhance";
@@ -337,7 +338,7 @@ async function weighFight(chatId: ID, asked?: ID[]) {
   const states = deriveStates(chat, characters);
   const sides = sidesOf(chat, characters, fight);
   const foes = sides.foes.filter((c) => states[c.id] && !isOut(c, states[c.id], fight.intent));
-  const speaks = (c: Character) => !isMonsterCharacter(c) || !!chat.monsters?.find((m) => m.id === c.id)?.sheet.speaks;
+  const speaks = (c: Character) => talks(chat, characters, c.id, states);
   if (!foes.some(speaks)) return;
   const near = sides.bystanders.filter((c) => !isMonsterCharacter(c) && states[c.id] && !isDown(c, states[c.id]) && (!asked || asked.includes(c.id)));
   if (asked && !near.length) return;
@@ -601,13 +602,15 @@ async function streamInto(chatId: ID, messageId: ID, swipeIndex: number, ref: Sp
   // A turn in a fight is a beat: short. The narrator tells every move, so each is told once.
   const told = chat.messages.find((m) => m.id === chat.messages[idx].told);
   const beat = !!told || (speaker.kind === "character" && !!fightOf({ ...chat, messages: history }));
-  const mute = speaker.kind === "character" && chat.monsters?.some((m) => m.id === speaker.character.id && !m.sheet.speaks);
+  const tongue = speaker.kind === "character" ? tongueOf(chat, characters, states, speaker.character.id) : undefined;
+  const mute = speaker.kind === "character" && !tongue && isMonsterCharacter(speaker.character);
+  if (tongue?.hearers || chat.messages[idx].heard) patchMessage(chatId, messageId, ({ heard: _h, ...m }) => ({ ...m, ...(tongue?.hearers && { heard: tongue.hearers.map((c) => c.id) }) }));
   const base = { chat, history, characters, world, settings, states, direction };
   const mover = told && (characters[told.characterId ?? ""] ?? playerOf(chat, characters, settings).character);
   const { messages, stop } = told && mover
     ? beatPrompt({ ...base, history: history.filter((m) => m.id !== told.id) }, mover, activeText(told), told.action, told.swipes[told.activeSwipe]?.events ?? [])
     : beat && turn && (turn.plan.kind !== "talk" || (mute && !chat.messages[idx].aside)) && speaker.kind === "character"
-      ? beatPrompt(base, speaker.character, `${turn.plan.label}.`, turn.plan.action, turn.events, !mute)
+      ? beatPrompt(base, voiced(speaker.character, tongue), `${turn.plan.label}.`, turn.plan.action, turn.events, !mute)
       : buildPrompt({ ...base, speaker, beat, items: catalogFor(world?.id), bestiary: bestiaryFor(world?.id), quests: beat ? undefined : questsForPrompt(chat, characters, world, idx, speaker.kind === "character" ? speaker.character : speaker.kind === "crowd" ? speaker.member : "narrator"), plan: turn });
 
   state().setGenerating({ chatId, messageId, abort, phase: "writing" });
@@ -794,10 +797,10 @@ async function decideTurn(chatId: ID, messageId: ID, idx: number, who: Character
   let option: Option;
   let intent = "";
   const sheet = chat.monsters?.find((m) => m.id === who.id)?.sheet;
-  if (sheet && !sheet.speaks && !direction?.trim()) option = byInstinct(options);
+  if (sheet && !talks(chat, characters, who.id, states) && !direction?.trim()) option = byInstinct(options);
   else
     try {
-      ({ option, intent } = await chooseAction({ chat, characters, world, settings }, idx, who, options, states, abort.signal, direction));
+      ({ option, intent } = await chooseAction({ chat, characters, world, settings }, idx, voiced(who, tongueOf(chat, characters, states, who.id)), options, states, abort.signal, direction));
     } catch (err) {
       if (abort.signal.aborted) return undefined;
       console.warn("Choosing a turn failed; going with the strongest instinct", err);
@@ -997,7 +1000,7 @@ async function resolveMessage(chatId: ID, messageId: ID, swipeIndex: number, sig
     const actor = chat.messages[idx].characterId ? characters[chat.messages[idx].characterId!] : undefined;
     const acted = !!turn && turn.plan.kind !== "talk";
     // A beast's turn holds nothing else to find.
-    const settled = !!turn && !!actor && !!chat.monsters?.some((m) => m.id === actor.id && !m.sheet.speaks);
+    const settled = !!turn && !!actor && !talks(chat, characters, actor.id, states);
     const dmCtx = { chat, characters, world, settings, bestiary: bestiaryFor(world?.id) };
     // Everything is asked side by side: the model reads and writes several at once in little more time than one.
     // The player's own try is asked for on its own, at the same time: the broad pass tends to miss it.
@@ -1575,13 +1578,14 @@ async function askAlong(chatId: ID, messageId: ID, targetId: ID, said?: string):
   const { chat, characters, world, settings } = context(chatId);
   const [me, them] = [characters[chat?.playerCharacterId ?? ""], characters[targetId]];
   if (!chat || !me || !them) return false;
-  const speaks = canSpeak(chat, targetId);
+  const before = deriveStates(chat, characters);
+  const speaks = talks(chat, characters, targetId, before);
   let own: Awaited<ReturnType<typeof weighJoining>> = { asked: true, pull: 0, why: "" };
   if (speaks || said) {
     const abort = new AbortController();
     state().setGenerating({ chatId, messageId, abort, phase: "dm" });
     try {
-      own = await weighJoining({ chat, characters, world, settings }, them, said, abort.signal);
+      own = await weighJoining({ chat, characters, world, settings }, voiced(them, tongueOf(chat, characters, before, targetId)), said, abort.signal);
     } catch (err) {
       if (!abort.signal.aborted) console.warn("Weighing what they want failed; going by what they think of you", err);
       if (said) own = { ...own, asked: false };
@@ -1914,7 +1918,7 @@ async function questStage(
   if (chat.messages[idx].role === "user") add(spotted(log, chat, events, world));
   // What was looked at or into may have an errand to it.
   const lying: GameEvent[] = [];
-  if (chat.messages[idx].role === "user") for (const e of comesUp(chat, log, events, activeText(chat.messages[idx]))) e.type === "quest" ? add([e]) : lying.push(e);
+  if (chat.messages[idx].role === "user") for (const e of comesUp(chat, log, events, activeText(chat.messages[idx]), states[chat.playerCharacterId ?? ""]?.inventory)) e.type === "quest" ? add([e]) : lying.push(e);
 
   const { args, open, offerable, npc, speaker } = questsAt(chat, characters, world, idx, log);
   const extra: Action[] = [];
@@ -2083,7 +2087,18 @@ export function declineQuest(chatId: ID, questId: ID) {
   const { chat } = context(chatId);
   const q = chat && deriveQuestLog(chat)[questId];
   if (!q || isBusy() || q.status !== "offered") return;
-  appendMessage(chatId, "system", `${youName(chatId)} turns down ${q.quest.title}, for now.`, {}, [{ type: "quest", change: "decline", questId, title: q.quest.title }]);
+  appendMessage(chatId, "system", `${youName(chatId)} ${noticeFor(chat, questId) ? "leaves" : "turns down"} ${q.quest.title}, for now.`, {}, [{ type: "quest", change: "decline", questId, title: q.quest.title }]);
+}
+
+/** Reads a notice, hanging there or carried along: its quest card opens in the story. It takes no time, and the notice stays where it is. */
+export function readNotice(chatId: ID, questId: ID) {
+  const { chat } = context(chatId);
+  const p = chat && noticeFor(chat, questId);
+  if (!chat || !p || isBusy()) return;
+  // Open in front of you already.
+  const last = chat.messages[chat.messages.length - 1];
+  if (last && deriveQuestLog(chat)[questId]?.status !== "declined" && last.swipes[last.activeSwipe]?.events?.some((e) => e.type === "quest" && e.change === "offer" && e.questId === questId)) return;
+  appendMessage(chatId, "system", `${youName(chatId)} reads ${theThing(p.name)}.`, {}, [offerOf(p)]);
 }
 
 /** Takes on a quest straight from the Quests tab, without anyone offering it. */
@@ -2181,8 +2196,26 @@ function canAct(chatId: ID, ref: SpeakerRef): boolean {
   return !!c && !!st && !isDown(c, st) && chat.participants.some((p) => p.characterId === ref.id && isPresent(p));
 }
 
-/** Who replies after the player speaks: characters present, and background figures when addressed. */
+/** Who replies, in what order: a creature you talk to, if it can talk, before those who only look on. */
 async function pickResponders(chatId: ID): Promise<SpeakerRef[]> {
+  const refs = await whoReplies(chatId);
+  const { chat: written, characters } = context(chatId);
+  const last = written?.messages[written.messages.length - 1];
+  if (!written || last?.role !== "user" || !written.monsters?.length || fightOf(written)) return refs;
+  const chat = toldPlainly(written, veilFor(chatId));
+  const text = activeText(chat.messages[chat.messages.length - 1]).toLowerCase();
+  if (!/["“”«»]/.test(text)) return refs;
+  // "The hare" is the Prismatic Hare; a number tells two of them apart.
+  const called = (r: SpeakerRef) => {
+    const name = r.kind === "character" && chat.monsters?.some((m) => m.id === r.id) ? characters[r.id]?.name : undefined;
+    return !!name && r.kind === "character" && (namedIn(text, name) || new RegExp(`(?<!\\p{L})${name.replace(/\s+\d+$/, "").split(/\s+/).pop()!.toLowerCase().replace(/[^\p{L}'-]/gu, ".")}(?!\\p{L})`, "u").test(text)) && talks(chat, characters, r.id, () => deriveStates(chat, characters));
+  };
+  const first = refs.find(called);
+  return first ? [first, ...refs.filter((r) => r !== first)] : refs;
+}
+
+/** Who replies after the player speaks: characters present, and background figures when addressed. */
+async function whoReplies(chatId: ID): Promise<SpeakerRef[]> {
   const { chat: written, characters, world, settings } = context(chatId);
   // "The human woman" is meant by her name.
   const chat = written && toldPlainly(written, veilFor(chatId));
@@ -2375,7 +2408,7 @@ async function exchange(chatId: ID, text: string) {
     const called = sidesOf(fighting, all, fightOf(fighting)).bystanders.filter((c) => !isMonsterCharacter(c) && namedIn(trimmed.toLowerCase(), callName(c.name))).map((c) => c.id);
     if (called.length) await weighFight(chatId, called);
     if (await heardPeace(chatId, trimmed)) return;
-    const speaks = (r: SpeakerRef) => r.kind !== "character" || !fighting.monsters?.some((m) => m.id === r.id && !m.sheet.speaks);
+    const speaks = (r: SpeakerRef) => r.kind !== "character" || talks(fighting, all, r.id, () => deriveStates(fighting, all));
     for (const ref of (await pickResponders(chatId)).filter(speaks).slice(0, 2)) {
       if (stopRequested) break;
       if (canAct(chatId, ref)) await newTurn(chatId, ref, undefined, true, true);
@@ -2621,9 +2654,6 @@ function parleyWith(chatId: ID) {
   return { chat, characters, fight, states, foes };
 }
 
-/** Whether they answer in words: people, and creatures that speak. */
-const canSpeak = (chat: Chat, id: ID) => !chat.monsters?.some((m) => m.id === id && !m.sheet.speaks);
-
 /** Your words in a fight: if they ask for peace, or answer an offer, it's settled here. False when they mean something else. */
 async function heardPeace(chatId: ID, said: string): Promise<boolean> {
   const at = parleyWith(chatId);
@@ -2681,7 +2711,7 @@ async function settleTruce(chatId: ID, offer: string) {
     addEvents(chatId, rolled);
     return passed(rolled);
   });
-  const mute = (c: Character) => !canSpeak(chat, c.id);
+  const mute = (c: Character) => !talks(chat, characters, c.id, states);
   // Creatures without words go by instinct; what was said means nothing to them.
   const yes = new Set(considers.filter((c) => leans.get(c.id)! >= SURE_YES || (mute(c) && Math.random() * 100 < leans.get(c.id)!)).map((c) => c.id));
   const open = considers.filter((c) => !mute(c) && !yes.has(c.id));
@@ -2695,7 +2725,7 @@ async function settleTruce(chatId: ID, offer: string) {
         const own = sideHealth([c], states);
         return `They are ${own < 0.3 ? "badly hurt" : own < 0.7 ? "hurt" : "in good shape"}, and lean toward ${leans.get(c.id)! >= 50 ? "peace" : "fighting on"}.`;
       };
-      const answers = await answerTruce({ chat, characters, world, settings }, open.map((who) => ({ who, about: hp(who) })), offer, abort.signal);
+      const answers = await answerTruce({ chat, characters, world, settings }, open.map((who) => ({ who: voiced(who, tongueOf(chat, characters, states, who.id)), about: hp(who) })), offer, abort.signal);
       open.forEach((c, i) => {
         if (answers[i] !== "refuses" && answers[i]) yes.add(c.id);
         if (answers[i] === "gives in") made.add(c.id);

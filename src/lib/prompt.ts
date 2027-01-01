@@ -22,6 +22,7 @@ import { TRUCE_CHECK } from "./gameai";
 import type { ChatMessage } from "./llm";
 import { storySoFar } from "./pages";
 import { strangersIn } from "./strangers";
+import { talks, tongueOf, unheard, voiced } from "./speech";
 import { HP, barMax, describeEvent, failedTry, isDown, resourceDefs, resourceDef, type States } from "./mechanics";
 import { typeNote, typeOf } from "./actiontypes";
 import { asTheyAre, attributesOf, costText, effectsOn, quiet, rulesFor, rulesOf, usesLeft } from "./rules";
@@ -641,7 +642,9 @@ function recentStory(chat: Chat, history: Message[], crowd: boolean): { from: nu
  * game notes) become "user", prefixed with a name. Consecutive same-side turns
  * are merged.
  */
-export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: string[] } {
+export function buildPrompt(given: BuildArgs): { messages: ChatMessage[]; stop: string[] } {
+  const tongue = given.speaker.kind === "character" ? tongueOf(given.chat, given.characters, given.states, given.speaker.character.id) : undefined;
+  const args: BuildArgs = given.speaker.kind === "character" ? { ...given, speaker: { ...given.speaker, character: voiced(given.speaker.character, tongue) } } : given;
   const { speaker, characters, settings, history, direction } = args;
   const system =
     speaker.kind === "character"
@@ -699,11 +702,13 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
   const { from, before } = recentStory(args.chat, history, speaker.kind === "crowd");
   const turns: ChatMessage[] = before ? [{ role: "user", content: `[The story so far, in short:\n${before}\nWhat follows is the latest part of it.]` }] : [];
   for (const m of history.slice(from)) {
-    const text = m.role === "system" ? gameLine(m) : activeText(m).trim();
+    // What a creature told one of them, the others never heard.
+    const deaf = !!m.heard && speaker.kind !== "narrator" && !isMine(m) && !(speaker.kind === "character" && m.heard.includes(speaker.character.id));
+    const text = m.role === "system" ? gameLine(m) : deaf ? unheard(activeText(m).trim(), speakerName(m, characters, settings)) : activeText(m).trim();
     if (text) {
       if (isMine(m)) turns.push({ role: "assistant", content: text });
       else if (m.role === "system") turns.push({ role: "user", content: `[Game: ${text}]` });
-      else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}: ${text}` });
+      else turns.push({ role: "user", content: `${speakerName(m, characters, settings)}${m.heard && !deaf ? ` (only ${m.heard.map((id) => characters[id]?.name).filter(Boolean).join(" and ")} can understand this)` : ""}: ${text}` });
     }
     const events = (m.swipes[m.activeSwipe]?.events ?? []).filter((e) => !quiet(e) && (e.type !== "glimpse" || e.how === "told"));
     const say = (list: GameEvent[]) => list.map((e) => describeEvent(e, characters)).filter((s) => s && !(m.role === "system" && text.includes(s)));
@@ -746,9 +751,9 @@ export function buildPrompt(args: BuildArgs): { messages: ChatMessage[]; stop: s
     const label = speaker.kind === "crowd" ? headOf(speaker.member.name) : "";
     const meant = label.length > 2 && new RegExp(`(^|[^\\p{L}])${label}s?([^\\p{L}]|$)`, "u").test(words) && crowdHere(args.chat).filter((m) => headOf(m.name) === label).length === 1;
     const asked = latestSaid && !to.length && (calls(speakerLabel) || meant || quiet.length === 0);
-    const able = speaker.kind === "crowd" || (!args.chat.monsters?.some((m) => m.id === speaker.character.id && !m.sheet.speaks) && !isDown(speaker.character, args.states[speaker.character.id]) && !MUTE.test(`${speaker.character.description} ${speaker.character.personality}`));
+    const able = speaker.kind === "crowd" || (talks(args.chat, characters, speaker.character.id, args.states) && !isDown(speaker.character, args.states[speaker.character.id]) && (!!tongue || !MUTE.test(`${speaker.character.description} ${speaker.character.personality}`)));
     if (able && (asked || still) && !args.beat && (!args.plan || args.plan.plan.kind === "talk") && !direction?.trim())
-      crowdReminder += ` ${speakerLabel} SPEAKS ALOUD in this reply: open with or come quickly to at least one full line of ${speakerLabel}'s own words in "double quotes"${asked ? ", answering what was just said to them" : ""}. Even someone of few words says a few. Don't write that they are about to speak, or that something is understood without words: write the words.`;
+      crowdReminder += ` ${speakerLabel} SPEAKS${tongue?.hearers ? "" : " ALOUD"} in this reply: open with or come quickly to at least one full line of ${speakerLabel}'s own words in "double quotes"${asked ? ", answering what was just said to them" : ""}. Even someone of few words says a few. Don't write that they are about to speak, or that something is understood without words: write the words.`;
     if (quiet.length) crowdReminder += ` Write only ${speakerLabel}: no dialogue, actions or thoughts for ${quiet.join(", ")}; they speak for themselves.`;
     ask = ask.replace(/\]$/, `${crowdReminder}]`);
   }
